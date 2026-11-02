@@ -1,0 +1,11 @@
+# Course used by the headless test: stairs ahead (turned 15 deg), terrain box off to the right.
+# x, y = centre of the obstacle's entry face in the map frame; yaw_deg = crossing direction.
+world:
+  - {type: stairs, x: 2.6, y: 0.0, yaw_deg: 15}
+  - {type: terrain_box, x: 4.6, y: -1.4, yaw_deg: -90}
+start: [0.0, 0.0, 0.0]
+mission:
+  steps:
+    - auto_mode: true
+    - cross: {type: stairs, search_spin: true, timeout: 40}
+    - cross: {type: terrain_box, search_spin: true, timeout: 60}

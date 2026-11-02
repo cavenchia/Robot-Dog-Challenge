@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>lite3_gazebo_sim</name>
+  <version>0.1.0</version>
+  <description>Gazebo (Fortress) simulation of the Lite3 obstacle crossings: stairs and terrain box worlds,
+    simulated Livox Mid-360 and Orbbec Gemini 335 point clouds, a kinematic gait-limited Lite3, a Nav2
+    stand-in that plans on the live sensor clouds, and random obstacle layouts for challenge-day practice.</description>
+  <maintainer email="cavenchia@gmail.com">caven</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <depend>ignition-gazebo6</depend>
+  <depend>ignition-plugin</depend>
+  <depend>ignition-transport11</depend>
+  <depend>ignition-msgs8</depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>ros_gz_sim</exec_depend>
+  <exec_depend>ros_gz_bridge</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>sensor_msgs_py</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>lite3_crossing_sim</exec_depend>
+  <exec_depend>lite3_obstacle_crossing</exec_depend>
+  <exec_depend>lite3_obstacle_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

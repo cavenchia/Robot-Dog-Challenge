@@ -1,0 +1,4 @@
+# Gazebo Fortress + ROS 2 Humble image for the lite3_gazebo_sim tests (headless rendering on CPU).
+FROM osrf/ros:humble-desktop-full
+RUN apt-get update && apt-get install -y --no-install-recommends python3-pytest python3-numpy python3-yaml \
+    && rm -rf /var/lib/apt/lists/*

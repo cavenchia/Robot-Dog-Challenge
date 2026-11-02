@@ -1,0 +1,75 @@
+"""Turn nav2_params.yaml (heights above the floor) into the frames Nav2 works in.
+
+The costmap voxel layers take z in their global frame (odom for the local costmap, map for the
+global one; both share odom's z here), the collision monitor takes z in base_link, and
+pointcloud_to_laserscan takes z in its target frame (base_link). Writing every height "above the
+floor" in the YAML and shifting them here means only two numbers change between the sim and the
+robot: odom_floor_z (z of the floor in odom) and base_height (base_link above the floor).
+
+No ROS imports, so the tests run anywhere.
+"""
+
+import copy
+
+import yaml
+
+VOXEL_LAYER_KEYS = ('origin_z', 'max_obstacle_height')
+VOXEL_SOURCE_KEYS = ('min_obstacle_height', 'max_obstacle_height')
+CM_SOURCE_KEYS = ('min_height', 'max_height')
+
+
+def _costmap_params(params, name):
+    return params.get(name, {}).get(name, {}).get('ros__parameters', {})
+
+
+def shift_heights(params, odom_floor_z=0.0, base_height=0.30):
+    """Return a copy of a Nav2 params dict with floor-relative heights moved into frame z."""
+    out = copy.deepcopy(params)
+    for name in ('local_costmap', 'global_costmap'):
+        cm = _costmap_params(out, name)
+        for plugin in cm.get('plugins', []):
+            layer = cm.get(plugin, {})
+            if 'VoxelLayer' not in str(layer.get('plugin', '')) and \
+                    'ObstacleLayer' not in str(layer.get('plugin', '')):
+                continue
+            for k in VOXEL_LAYER_KEYS:
+                if k in layer:
+                    layer[k] = float(layer[k]) + odom_floor_z
+            for src in str(layer.get('observation_sources', '')).split():
+                s = layer.get(src, {})
+                for k in VOXEL_SOURCE_KEYS:
+                    if k in s:
+                        s[k] = float(s[k]) + odom_floor_z
+    cm = out.get('collision_monitor', {}).get('ros__parameters', {})
+    for src in cm.get('observation_sources', []):
+        s = cm.get(src, {})
+        if s.get('type') == 'pointcloud':
+            for k in CM_SOURCE_KEYS:
+                if k in s:
+                    s[k] = float(s[k]) - base_height
+    return out
+
+
+def set_use_sim_time(params, value):
+    for node in params.values():
+        if isinstance(node, dict):
+            if 'ros__parameters' in node:
+                node['ros__parameters']['use_sim_time'] = bool(value)
+            else:
+                set_use_sim_time(node, value)
+    return params
+
+
+def rewrite(path_in, path_out, odom_floor_z=0.0, base_height=0.30, use_sim_time=False):
+    with open(path_in) as f:
+        params = yaml.safe_load(f)
+    params = set_use_sim_time(shift_heights(params, odom_floor_z, base_height), use_sim_time)
+    with open(path_out, 'w') as f:
+        yaml.safe_dump(params, f, sort_keys=False)
+    return params
+
+
+def scan_slice(base_height, floor_min=0.20, floor_max=0.90):
+    """pointcloud_to_laserscan min/max height in base_link for a slice floor_min..floor_max above
+    the floor: walls and props, not the floor, not the low obstacles (those are the costmap's job)."""
+    return floor_min - base_height, floor_max - base_height

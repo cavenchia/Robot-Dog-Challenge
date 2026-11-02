@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# deploy.sh: copy this workspace to the group computer on the robot's NUC, build it, and
+# (optionally) launch it in a tmux session that survives Wi-Fi drops.
+#
+# Run from WSL (or any Linux shell) anywhere inside the workspace:
+#
+#   tools/deploy.sh                       # copy + build (no launch)
+#   tools/deploy.sh --check               # copy + build + preflight (robot_check.py)
+#   tools/deploy.sh --launch dry          # copy + build + launch detector/crossing with dry_run:=true
+#   tools/deploy.sh --launch live         # same, gait switches enabled (no mission: send goals yourself)
+#   tools/deploy.sh --launch mission:src/lite3_obstacle_crossing/config/mission_example.yaml   # copy that mission and run it
+#   tools/deploy.sh --attach              # watch the running launch (Ctrl-b d to detach)
+#   tools/deploy.sh --stop                # stop the launch (Ctrl-C in tmux, then kill)
+#   tools/deploy.sh --hotspot ...         # robot's own Wi-Fi: 192.168.1.84 instead of 192.168.10.84
+#
+# Settings (flags win over environment variables):
+#   LITE3_HOST    ssh target                 default: lite3 if ~/.ssh/config has it, else user@192.168.10.84
+#   LITE3_WS      workspace on the robot      default: ~/ros2_ws
+#   LITE3_DOMAIN  ROS_DOMAIN_ID               default: 14
+#
+# What gets copied: src/lite3_obstacle_msgs, src/lite3_obstacle_crossing, src/lite3_navigation (and with --sim,
+# src/lite3_crossing_sim), plus tools/. Never test_support/nav2_msgs (cloud-only stand-in).
+# The previous copy of each package is kept in <ws>/.deploy_backup/<time>/ (last 5 kept), so a
+# bad deploy can be rolled back with --rollback.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WS_LOCAL="$(cd "$HERE/.." && pwd)"
+
+GROUP_IP_RI=192.168.10.84
+GROUP_IP_HOTSPOT=192.168.1.84
+SSH_USER=user
+if [[ -n "${LITE3_HOST:-}" ]]; then HOST="$LITE3_HOST"
+elif grep -qsE '^\s*Host\s+(.*\s)?lite3(\s|$)' "$HOME/.ssh/config"; then HOST=lite3
+else HOST="$SSH_USER@$GROUP_IP_RI"; fi
+REMOTE_WS="${LITE3_WS:-~/ros2_ws}"
+DOMAIN="${LITE3_DOMAIN:-14}"
+SESSION=lite3x
+
+PKGS=(lite3_obstacle_msgs lite3_obstacle_crossing lite3_navigation)
+WITH_SIM=0
+WITH_TI=0
+DO_COPY=1
+DO_BUILD=1
+DO_CHECK=0
+LAUNCH=none
+ACTION=deploy
+DRY=0
+CLEAN=0
+
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-0}"; }
+die() { echo "deploy: $*" >&2; exit 1; }
+say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -H|--host) HOST="$2"; shift 2 ;;
+    --hotspot) if grep -qsE '^\s*Host\s+(.*\s)?lite3-hotspot(\s|$)' "$HOME/.ssh/config"; then HOST=lite3-hotspot
+               else HOST="$SSH_USER@$GROUP_IP_HOTSPOT"; fi; shift ;;
+    -w|--remote-ws) REMOTE_WS="$2"; shift 2 ;;
+    --domain) DOMAIN="$2"; shift 2 ;;
+    --sim) WITH_SIM=1; shift ;;
+    --transfer-interfaces) WITH_TI=1; shift ;;
+    --no-copy) DO_COPY=0; shift ;;
+    --no-build) DO_BUILD=0; shift ;;
+    --clean) CLEAN=1; shift ;;
+    --check) DO_CHECK=1; shift ;;
+    --launch) LAUNCH="$2"; shift 2 ;;
+    --attach) ACTION=attach; shift ;;
+    --stop) ACTION=stop; shift ;;
+    --status) ACTION=status; shift ;;
+    --logs) ACTION=logs; shift ;;
+    --rollback) ACTION=rollback; shift ;;
+    --shell) ACTION=shell; shift ;;
+    -n|--dry-run) DRY=1; shift ;;
+    -h|--help) usage 0 ;;
+    *) echo "unknown option: $1" >&2; usage 1 ;;
+  esac
+done
+[[ $WITH_SIM == 1 ]] && PKGS+=(lite3_crossing_sim)
+
+case "$LAUNCH" in
+  none|dry|live) MISSION_LOCAL="" ;;
+  mission:*) MISSION_LOCAL="${LAUNCH#mission:}"
+    [[ -f "$MISSION_LOCAL" ]] || MISSION_LOCAL="$WS_LOCAL/$MISSION_LOCAL"
+    [[ -f "$MISSION_LOCAL" ]] || die "mission file not found: ${LAUNCH#mission:}" ;;
+  *) die "--launch must be none, dry, live or mission:FILE" ;;
+esac
+
+# One ssh connection reused for every step: one password prompt at most, and fast.
+CTL="${XDG_RUNTIME_DIR:-/tmp}/lite3-deploy-$$"
+SSH=(ssh -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=3
+     -o ControlMaster=auto -o "ControlPath=$CTL" -o ControlPersist=120)
+cleanup() { ssh -o "ControlPath=$CTL" -O exit "$HOST" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+run() { if [[ $DRY == 1 ]]; then echo "[dry-run] $*"; else "$@"; fi; }
+
+# The remote side runs bash with the environment the group computer's ~/.bashrc sets up
+# (ROS distro, domain, lab workspace), without needing an interactive shell.
+REMOTE_PRELUDE=$(cat <<EOF
+set -eo pipefail
+WS=$REMOTE_WS; WS=\${WS/#\~/\$HOME}
+DOMAIN=$DOMAIN
+SESSION=$SESSION
+src_bashrc() {
+  # Ubuntu's .bashrc returns early when not interactive; replay just its source/export lines.
+  [[ -f ~/.bashrc ]] || return 0
+  while IFS= read -r line; do eval "\$line" >/dev/null 2>&1 || true
+  done < <(grep -E '^[[:space:]]*(export[[:space:]]+[A-Za-z_]+=|source[[:space:]]|\.[[:space:]])' ~/.bashrc)
+}
+set +u; src_bashrc
+if [[ -z "\${ROS_DISTRO:-}" ]]; then
+  for d in humble jazzy iron rolling; do [[ -f /opt/ros/\$d/setup.bash ]] && { source /opt/ros/\$d/setup.bash; break; }; done
+fi
+[[ -n "\${ROS_DISTRO:-}" ]] || { echo "no ROS found under /opt/ros on \$(hostname)"; exit 1; }
+if [[ "\${ROS_DOMAIN_ID:-}" != "\$DOMAIN" ]]; then
+  echo "note: ~/.bashrc on \$(hostname) has ROS_DOMAIN_ID=\${ROS_DOMAIN_ID:-unset}; using \$DOMAIN"
+  export ROS_DOMAIN_ID=\$DOMAIN
+fi
+EOF
+)
+
+remote() {  # remote "script"  (runs with the prelude)
+  if [[ $DRY == 1 ]]; then echo "[dry-run] on $HOST:"; echo "$1" | sed 's/^/    /'; return 0; fi
+  "${SSH[@]}" "$HOST" "bash -s" <<<"$REMOTE_PRELUDE
+$1"
+}
+
+connect() {
+  [[ $DRY == 1 ]] && return 0
+  say "connecting to $HOST"
+  if ! "${SSH[@]}" -o BatchMode=yes "$HOST" true 2>/dev/null; then
+    # no key yet (or wrong host): try once with a password prompt
+    "${SSH[@]}" "$HOST" true || die "cannot ssh to $HOST.
+  - On RI_network? Laptop must be on the same Wi-Fi as the robot. Try: ping ${HOST#*@}
+  - On the robot's hotspot? Use --hotspot.
+  - 'Host key verification failed'? The group computer was rebuilt: ssh-keygen -R ${HOST#*@}
+  - Tip: run tools/laptop/setup_wsl_humble.sh --copy-key once so you never type the password."
+  fi
+}
+
+case "$ACTION" in
+  attach) connect; exec "${SSH[@]}" -t "$HOST" "tmux attach -t $SESSION || echo 'nothing running (tmux session $SESSION not found)'" ;;
+  shell) connect; exec "${SSH[@]}" -t "$HOST" "cd $REMOTE_WS 2>/dev/null; exec bash -l" ;;
+  stop) connect; remote '
+    if tmux has-session -t $SESSION 2>/dev/null; then
+      tmux send-keys -t $SESSION C-c; sleep 3
+      tmux kill-session -t $SESSION 2>/dev/null || true
+      echo "stopped $SESSION"
+    else echo "nothing running"; fi'
+    exit 0 ;;
+  status) connect; remote '
+    echo "host: $(hostname)  ROS_DISTRO=$ROS_DISTRO  ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
+    cat "$WS/.lite3_deploy_info" 2>/dev/null || echo "no deploy info in $WS"
+    tmux has-session -t $SESSION 2>/dev/null && echo "launch: running (tmux $SESSION)" || echo "launch: not running"
+    echo "load: $(cut -d" " -f1-3 /proc/loadavg)   free: $(free -m | awk "/Mem/{print \$7}") MB"'
+    exit 0 ;;
+  logs) connect; remote 'f=$(ls -t "$WS"/lite3_logs/*.log 2>/dev/null | head -1); [[ -n "$f" ]] && { echo "== $f"; tail -n 80 "$f"; } || echo "no logs yet"'
+    exit 0 ;;
+  rollback) connect; remote '
+    b=$(ls -1d "$WS"/.deploy_backup/*/ 2>/dev/null | tail -1); [[ -n "$b" ]] || { echo "no backup to roll back to"; exit 1; }
+    echo "restoring $b"
+    for p in "$b"*/; do n=$(basename "$p"); rm -rf "$WS/src/$n"; mv "$p" "$WS/src/$n"; done
+    rmdir "$b"
+    cd "$WS" && colcon build --symlink-install --packages-select lite3_obstacle_msgs lite3_obstacle_crossing 2>&1 | tail -5'
+    exit 0 ;;
+esac
+
+# ---------------------------------------------------------------------- local checks
+say "workspace: $WS_LOCAL"
+for p in "${PKGS[@]}"; do [[ -d "$WS_LOCAL/src/$p" ]] || die "missing src/$p"; done
+if command -v python3 >/dev/null; then
+  python3 - "$WS_LOCAL" <<'PY' || die "fix the errors above before deploying"
+import pathlib, sys
+ws = pathlib.Path(sys.argv[1]); bad = 0
+for f in list((ws / 'src').rglob('*.py')) + list((ws / 'tools').glob('*.py')):
+    try: compile(f.read_text(), str(f), 'exec')
+    except SyntaxError as e: print(f'{f}:{e.lineno}: {e.msg}'); bad += 1
+try:
+    import yaml
+    for f in (ws / 'src').rglob('*.yaml'):
+        try: yaml.safe_load(f.read_text())
+        except yaml.YAMLError as e: print(f'{f}: {e}'); bad += 1
+except ImportError: pass
+sys.exit(1 if bad else 0)
+PY
+  echo "    python and yaml files parse"
+fi
+
+connect
+
+# ---------------------------------------------------------------------- copy
+STAMP=$(date +%Y%m%d-%H%M%S)
+if [[ $DO_COPY == 1 ]]; then
+  COPY=("${PKGS[@]/#/src/}" tools)
+  [[ $WITH_TI == 1 ]] && COPY+=(test_support/transfer_interfaces)
+  say "copying ${COPY[*]}"
+  TARBALL=$(mktemp --suffix=.tgz)
+  tar -C "$WS_LOCAL" --exclude=__pycache__ --exclude=.pytest_cache --exclude='*.pyc' \
+      -czf "$TARBALL" "${COPY[@]}"
+  SUM=$(sha1sum "$TARBALL" | cut -c1-10)
+  echo "    $(du -h "$TARBALL" | cut -f1) archive, sha1 $SUM"
+  run "${SSH[@]}" "$HOST" "mkdir -p /tmp/lite3_stage_$STAMP && tar -xzf - -C /tmp/lite3_stage_$STAMP" <"$TARBALL"
+  if [[ -n "$MISSION_LOCAL" ]]; then
+    run "${SSH[@]}" "$HOST" "mkdir -p $REMOTE_WS/missions && cat > $REMOTE_WS/missions/$(basename "$MISSION_LOCAL")" <"$MISSION_LOCAL"
+  fi
+  rm -f "$TARBALL"
+  remote "
+    STAGE=/tmp/lite3_stage_$STAMP
+    mkdir -p \"\$WS/src\" \"\$WS/.deploy_backup/$STAMP\"
+    for p in \$(ls \"\$STAGE/src\") \$( [[ -d \$STAGE/test_support ]] && ls \"\$STAGE/test_support\"); do
+      from=\"\$STAGE/src/\$p\"; [[ -d \$from ]] || from=\"\$STAGE/test_support/\$p\"
+      [[ -d \"\$WS/src/\$p\" ]] && mv \"\$WS/src/\$p\" \"\$WS/.deploy_backup/$STAMP/\"
+      mv \"\$from\" \"\$WS/src/\$p\"
+    done
+    rm -rf \"\$WS/lite3_tools\"; mv \"\$STAGE/tools\" \"\$WS/lite3_tools\"; chmod +x \"\$WS\"/lite3_tools/*.sh \"\$WS\"/lite3_tools/*.py
+    rm -rf \"\$STAGE\"
+    rmdir \"\$WS/.deploy_backup/$STAMP\" 2>/dev/null || true
+    ls -1d \"\$WS\"/.deploy_backup/*/ 2>/dev/null | head -n -5 | xargs -r rm -rf || true
+    printf 'deployed %s from %s (sha1 %s)\n' \"$STAMP\" \"$(hostname)\" \"$SUM\" > \"\$WS/.lite3_deploy_info\"
+    echo \"    copied to \$WS/src on \$(hostname)\""
+fi
+
+# ---------------------------------------------------------------------- build
+if [[ $DO_BUILD == 1 ]]; then
+  say "building on the robot"
+  BUILD_PKGS="${PKGS[*]}"
+  [[ $WITH_TI == 1 ]] && BUILD_PKGS="transfer_interfaces $BUILD_PKGS"
+  remote "
+    cd \"\$WS\"
+    [[ -f install/setup.bash ]] && source install/setup.bash
+    missing=0
+    if ! python3 -c 'import transfer_interfaces.msg' 2>/dev/null && [[ ! -d src/transfer_interfaces ]]; then
+      echo 'transfer_interfaces not found: rerun with --transfer-interfaces (copies DEEP'\''s package from test_support)'; missing=1
+    fi
+    if ! python3 -c 'import nav2_msgs.action' 2>/dev/null; then
+      echo 'nav2_msgs not found: Nav2 is not installed/sourced here (never copy the test_support stand-in)'; missing=1
+    fi
+    [[ \$missing == 0 ]] || exit 1
+    if [[ $CLEAN == 1 ]]; then rm -rf build/{${BUILD_PKGS// /,}} install/{${BUILD_PKGS// /,}}; fi
+    t0=\$(date +%s)
+    colcon build --symlink-install --packages-select $BUILD_PKGS --event-handlers console_cohesion- 2>&1 | tail -n 12
+    echo \"    built in \$(( \$(date +%s) - t0 )) s with ROS \$ROS_DISTRO\"
+    grep -qs 'ros2_ws/install/setup.bash' ~/.bashrc || echo 'tip: add \"source \$WS/install/setup.bash\" to ~/.bashrc on the robot'
+  "
+fi
+
+# ---------------------------------------------------------------------- preflight
+if [[ $DO_CHECK == 1 ]]; then
+  say "preflight check (listens only, sends nothing)"
+  remote "
+    source \"\$WS/install/setup.bash\"
+    mkdir -p \"\$WS/lite3_logs\"
+    python3 \"\$WS/lite3_tools/robot_check.py\" --save \"\$WS/lite3_logs/check_$STAMP.md\"
+  " || echo "preflight reported failures (see above). Fix them before launching."
+fi
+
+# ---------------------------------------------------------------------- launch
+if [[ "$LAUNCH" != none ]]; then
+  case "$LAUNCH" in
+    dry) ARGS="dry_run:=true" ;;
+    live) ARGS="" ;;
+    mission:*) ARGS="mission:=\$WS/missions/$(basename "$MISSION_LOCAL")" ;;
+  esac
+  say "launching obstacle_crossing.launch.py $ARGS in tmux session '$SESSION'"
+  remote "
+    command -v tmux >/dev/null || { echo 'tmux is not installed on the robot: sudo apt install tmux, or run the launch over ssh yourself'; exit 1; }
+    mkdir -p \"\$WS/lite3_logs\"
+    LOG=\"\$WS/lite3_logs/launch_$STAMP.log\"
+    tmux kill-session -t \$SESSION 2>/dev/null && echo '    stopped the previous launch' || true
+    tmux new-session -d -s \$SESSION -x 200 -y 50
+    tmux send-keys -t \$SESSION \"export ROS_DOMAIN_ID=\$DOMAIN; source \$WS/install/setup.bash; ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py $ARGS 2>&1 | tee \$LOG\" C-m
+    sleep 4
+    if tmux capture-pane -p -t \$SESSION | grep -qiE 'error|exception|traceback'; then
+      tmux capture-pane -p -t \$SESSION | tail -n 20; echo 'launch shows errors (above)'; exit 1
+    fi
+    echo \"    running. log: \$LOG\"
+  "
+  echo "    watch:  tools/deploy.sh --attach   (detach with Ctrl-b then d)"
+  echo "    stop:   tools/deploy.sh --stop      (or the remote: switch to manual mode)"
+fi
+say "done"

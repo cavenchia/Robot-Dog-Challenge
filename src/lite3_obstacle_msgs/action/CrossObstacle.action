@@ -1,0 +1,10 @@
+# Drive to a detected obstacle, square up, switch gait, cross it, switch back.
+uint32 obstacle_id              # 0 = pick the nearest confirmed, uncrossed obstacle matching obstacle_type
+string obstacle_type            # "" = any type
+---
+bool success
+string message
+uint32 obstacle_id
+---
+string state
+float32 progress                # 0..1 within the crossing

@@ -1,0 +1,44 @@
+# Manual override test, with a scripted operator using the real teleop controller:
+#  1. takes over while the dog squares up to the stairs, backs it up 0.3 m, hands back (retry)
+#  2. takes over while Nav2 drives to the terrain box, turns it, hands back (retry)
+#  3. step 4 asks for stairs that are already crossed, so it fails and the mission waits for
+#     the operator, who answers "skip".
+# Nothing autonomous may publish /cmd_vel while the operator has control.
+world:
+  - {type: stairs, x: 2.6, y: 0.0, yaw_deg: 15}
+  - {type: terrain_box, x: 4.6, y: -1.4, yaw_deg: -90}
+start: [0.0, 0.0, 0.0]
+mission:
+  steps:
+    - auto_mode: true
+    - cross: {type: stairs, search_spin: true, timeout: 40}
+    - cross: {type: terrain_box, search_spin: true, timeout: 60}
+    - cross: {type: stairs, search_spin: false, inspect_unknown: false, retries: 0}
+override_script:
+  - {wait_state: SQUARE_UP, source: crossing, occurrence: 1}
+  - {sleep: 0.5}
+  - {engage: true}
+  - {sleep: 1.0}
+  - {drive: [-0.15, 0.0, 0.0], for: 2.0}
+  - {release: retry}
+  # NAV_TO_PRESTAGE no. 1 and 2 are the stairs (before and after the first takeover)
+  - {wait_state: NAV_TO_PRESTAGE, source: crossing, occurrence: 3}
+  - {sleep: 2.0}
+  - {engage: true}
+  - {drive: [0.0, 0.0, 0.4], for: 1.5}
+  - {sleep: 1.0}
+  - {release: retry}
+  - {wait_state: WAITING_OPERATOR, source: mission, occurrence: 1}
+  - {sleep: 1.0}
+  - {command: skip}
+expect:
+  log_contains:
+    - "MANUAL OVERRIDE: operator has control"
+    - "crossing stopped: manual override"
+    - "operator handed back control: retry"
+    - "operator says skip"
+    - "MISSION COMPLETE (skipped steps [4])"
+  override:
+    foreign_cmd_vel: 0
+    min_moves: [0.2, 0.0]       # metres moved by each drive event, at least
+    min_turns: [0.0, 20.0]      # degrees turned by each drive event, at least

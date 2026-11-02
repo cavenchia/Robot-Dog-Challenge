@@ -1,0 +1,244 @@
+"""Obstacle type definitions (from obstacles.yaml), classification and tracking.
+
+No ROS imports, so this is unit-testable on its own.
+"""
+
+from dataclasses import dataclass, field
+import math
+
+import numpy as np
+import yaml
+
+from .geometry import Candidate, wrap_angle
+
+
+def _range(v, default=(0.0, float('inf'))):
+    if v is None:
+        return default
+    return float(v[0]), float(v[1])
+
+
+@dataclass
+class Segment:
+    """One straight leg of a crossing, driven at constant speed in one gait."""
+    gait: str
+    distance: float            # m; may be negative-free "auto" handled by CrossingPlan
+    speed: float               # m/s forward
+    auto: bool = False         # distance = obstacle depth + robot length/2 + exit_margin
+
+
+@dataclass
+class ObstacleType:
+    name: str
+    entry_step_height: tuple = (0.0, float('inf'))
+    face_width: tuple = (0.0, float('inf'))
+    depth: tuple = (0.0, float('inf'))
+    max_height: tuple = (0.0, float('inf'))
+    segments: list = field(default_factory=list)
+    exit_margin: float = 0.3
+    min_depth: float = 0.0     # measured depth; the camera often sees less (far side hidden)
+    cross: bool = True
+
+    def matches(self, c: Candidate):
+        def inside(v, r):
+            return r[0] <= v <= r[1]
+        return (inside(c.entry_step_height, self.entry_step_height)
+                and inside(c.face_width, self.face_width)
+                and inside(c.depth, self.depth)
+                and inside(c.max_height, self.max_height))
+
+
+@dataclass
+class Config:
+    types: list
+    gaits: dict                # name -> cmd_code
+    flat_gait: str = 'flat_slow'
+    robot_length: float = 0.61
+    generic_by_step: list = field(default_factory=list)   # [(max_step, gait)], for "unknown"
+
+    def type_by_name(self, name):
+        for t in self.types:
+            if t.name == name:
+                return t
+        return None
+
+    def classify(self, c: Candidate, hint=None):
+        if hint:
+            t = self.type_by_name(hint)
+            if t is not None:
+                return t.name
+        for t in self.types:
+            if t.matches(c):
+                return t.name
+        return 'unknown'
+
+    def plan(self, type_name, depth, entry_step_height, start_offset=0.0):
+        """Return the list of Segments to drive for an obstacle, with auto distances filled.
+
+        start_offset is how far before the face the crossing starts (base_link to face). An
+        auto segment ends with base_link robot_length/2 + exit_margin past the far side.
+        """
+        t = self.type_by_name(type_name)
+        if t is None or not t.segments:
+            gait = None
+            for max_step, g in self.generic_by_step:
+                if entry_step_height <= max_step:
+                    gait = g
+                    break
+            if gait is None:
+                return []
+            margin = t.exit_margin if t else 0.3
+            return [Segment(gait, start_offset + depth + self.robot_length / 2 + margin, 0.12)]
+        out = []
+        depth = max(depth, t.min_depth)
+        for s in t.segments:
+            d = start_offset + depth + self.robot_length / 2 + t.exit_margin if s.auto \
+                else s.distance
+            out.append(Segment(s.gait, d, s.speed))
+        return out
+
+
+def load_config(path):
+    with open(path) as f:
+        raw = yaml.safe_load(f)
+    gaits = {k: int(str(v), 0) for k, v in raw['gaits'].items()}
+    types = []
+    for name, d in (raw.get('obstacle_types') or {}).items():
+        segs = []
+        for s in d.get('segments', []):
+            dist = s.get('distance', 'auto')
+            segs.append(Segment(gait=s['gait'], distance=0.0 if dist == 'auto' else float(dist),
+                                speed=float(s.get('speed', 0.12)), auto=(dist == 'auto')))
+        for s in segs:
+            if s.gait not in gaits:
+                raise ValueError(f'obstacle type {name}: unknown gait {s.gait}')
+        types.append(ObstacleType(
+            name=name,
+            entry_step_height=_range(d.get('entry_step_height')),
+            face_width=_range(d.get('face_width')),
+            depth=_range(d.get('depth')),
+            max_height=_range(d.get('max_height')),
+            segments=segs,
+            exit_margin=float(d.get('exit_margin', 0.3)),
+            min_depth=float(d.get('min_depth', 0.0)),
+            cross=bool(d.get('cross', True))))
+    generic = [(float(m), g) for m, g in (raw.get('unknown_obstacles_by_step') or [])]
+    return Config(types=types, gaits=gaits, flat_gait=raw.get('flat_gait', 'flat_slow'),
+                  robot_length=float(raw.get('robot_length', 0.61)), generic_by_step=generic)
+
+
+@dataclass
+class Track:
+    id: int
+    type: str
+    x: float
+    y: float
+    yaw: float
+    entry_width: float
+    entry_step_height: float
+    face_width: float
+    depth: float
+    max_height: float
+    observations: int = 1
+    last_seen: float = 0.0
+    first_seen: float = 0.0
+    crossed: bool = False
+    type_votes: dict = field(default_factory=dict)
+
+
+class Tracker:
+    """Fuses per-cloud candidates into persistent obstacle tracks (world frame).
+
+    Obstacles are static during a run, so tracks never move far: a candidate is
+    matched to a track if its entry point is within ``match_dist`` and its
+    crossing direction within ``match_yaw``. Matched tracks are smoothed with an
+    exponential moving average.
+    """
+
+    def __init__(self, match_dist=0.6, match_yaw=math.radians(35), alpha=0.3,
+                 confirm_count=5, drop_unconfirmed_after=5.0):
+        self.match_dist = match_dist
+        self.match_yaw = match_yaw
+        self.alpha = alpha
+        self.confirm_count = confirm_count
+        self.drop_unconfirmed_after = drop_unconfirmed_after
+        self.tracks = []
+        self._next_id = 1
+        # (cx, cy, yaw, half_depth, half_width) of crossed obstacles. The far side of a crossed
+        # obstacle shows up as a new face afterwards; tracks born inside these are crossed too.
+        self.crossed_regions = []
+
+    def confirmed(self, t: Track):
+        return t.observations >= self.confirm_count
+
+    def update(self, candidates, types, now):
+        """candidates: list of Candidate; types: list of type names (same order). A type of
+        None updates the position only (seen too far away to trust the classification)."""
+        for c, tname in zip(candidates, types):
+            best, best_d = None, None
+            for t in self.tracks:
+                d = math.hypot(c.entry_xy[0] - t.x, c.entry_xy[1] - t.y)
+                if d < self.match_dist and abs(wrap_angle(c.yaw - t.yaw)) < self.match_yaw:
+                    if best is None or d < best_d:
+                        best, best_d = t, d
+            if best is None:
+                t = Track(self._next_id, tname or 'unknown', float(c.entry_xy[0]),
+                          float(c.entry_xy[1]), c.yaw, c.entry_width, c.entry_step_height,
+                          c.face_width, c.depth, c.max_height, last_seen=now, first_seen=now,
+                          type_votes={tname: 1} if tname else {})
+                t.crossed = self.in_crossed_region(t.x, t.y)
+                self._next_id += 1
+                self.tracks.append(t)
+                continue
+            a = self.alpha
+            best.x += a * (c.entry_xy[0] - best.x)
+            best.y += a * (c.entry_xy[1] - best.y)
+            best.yaw = wrap_angle(best.yaw + a * wrap_angle(c.yaw - best.yaw))
+            for attr in ('entry_width', 'entry_step_height', 'face_width', 'depth', 'max_height'):
+                setattr(best, attr, getattr(best, attr) + a * (getattr(c, attr) - getattr(best, attr)))
+            best.observations += 1
+            best.last_seen = now
+            if tname:
+                best.type_votes[tname] = best.type_votes.get(tname, 0) + 1
+            # the most-voted real type wins; 'unknown' only if nothing else was ever seen
+            named = {k: v for k, v in best.type_votes.items() if k != 'unknown'}
+            best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
+        self.tracks = [t for t in self.tracks
+                       if self.confirmed(t) or now - t.last_seen < self.drop_unconfirmed_after]
+        return self.tracks
+
+    def in_crossed_region(self, x, y, margin=0.4):
+        for cx, cy, yaw, hd, hw in self.crossed_regions:
+            dx, dy = x - cx, y - cy
+            a = math.cos(yaw) * dx + math.sin(yaw) * dy
+            b = -math.sin(yaw) * dx + math.cos(yaw) * dy
+            if abs(a) <= hd + margin and abs(b) <= hw + margin:
+                return True
+        return False
+
+    def mark_crossed(self, track_id):
+        for t in self.tracks:
+            if t.id == track_id:
+                t.crossed = True
+                hd = t.depth / 2
+                self.crossed_regions.append((t.x + hd * math.cos(t.yaw), t.y + hd * math.sin(t.yaw),
+                                             t.yaw, hd, t.face_width / 2))
+        for t in self.tracks:
+            if not t.crossed and self.in_crossed_region(t.x, t.y):
+                t.crossed = True
+
+
+def nearest_track(tracks, robot_xy, type_name='', confirmed_only=True, tracker=None,
+                  include_crossed=False):
+    best, best_d = None, None
+    for t in tracks:
+        if confirmed_only and tracker is not None and not tracker.confirmed(t):
+            continue
+        if t.crossed and not include_crossed:
+            continue
+        if type_name and t.type != type_name:
+            continue
+        d = float(np.hypot(t.x - robot_xy[0], t.y - robot_xy[1]))
+        if best is None or d < best_d:
+            best, best_d = t, d
+    return best

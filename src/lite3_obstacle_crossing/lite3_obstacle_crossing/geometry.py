@@ -1,0 +1,437 @@
+"""Pure-numpy geometry for finding climbable obstacles in a point cloud.
+
+Nothing here imports ROS, so it can be unit-tested anywhere. All functions work
+in one "world" frame whose z axis points up (map or odom), with the sensor at
+``sensor_xy``.
+
+Pipeline (see ``detect_obstacles``):
+  1. estimate the floor height,
+  2. keep points that stand above the floor ("raised" points) and rasterise them,
+  3. sort the raster cells into three kinds:
+       low      everything in the cell is below tall_height: treads, ramps, slats, a pipe
+       tall     reaches the floor and rises above tall_height: walls, posts, box side walls
+       hanging  nothing below hang_min_height but the floor is visible right there: a curtain
+     In a walled arena every obstacle touches a wall; splitting by kind keeps the low part of
+     an obstacle apart from the walls next to it, and a curtain apart from the posts it hangs on,
+  4. split low cells into connected clusters, fit a minimum-area rectangle to each,
+  5. for every rectangle side that faces the sensor, build the edge height
+     profile along that side and look for an entry segment wide enough for the
+     dog whose edge is low enough to step onto,
+  6. return one candidate per cluster (the best entry), plus one per thin hanging panel
+     between two tall ends (a curtain in a doorway; entry_step_height 0, clearance = its
+     bottom edge). Tall clusters only go to `rejected` (walls, an obstacle seen side-on).
+"""
+
+from dataclasses import dataclass, field
+import math
+
+import numpy as np
+
+
+@dataclass
+class DetectorParams:
+    cell: float = 0.04                 # raster cell size (m)
+    min_raise: float = 0.04            # a point this far above the floor counts as obstacle
+    max_consider_height: float = 1.5   # ignore points above this (ceilings, people's heads)
+    min_cluster_cells: int = 15        # drop clusters smaller than this
+    min_cluster_extent: float = 0.25   # drop clusters whose longer side is smaller (m)
+    face_band: float = 0.12            # depth of the strip behind an edge used for its height (m)
+    profile_bin: float = 0.04          # bin size along the edge (m)
+    min_bin_points: int = 3            # bins with fewer points are "unknown"
+    edge_percentile: float = 90.0      # percentile of heights in a bin used as the edge height
+    min_entry_width: float = 0.50      # dog is 0.37 m wide; this includes margin (m)
+    max_entry_step: float = 0.16       # highest edge the dog can step onto (m)
+    min_face_support: float = 0.5      # fraction of a side's bins that must have data
+    floor_bin: float = 0.02
+    floor_min_fraction: float = 0.03   # lowest z bin with at least this share of points is the floor
+    fixed_floor_z: float = float('nan')  # set to use a known floor height instead
+    tall_height: float = 0.40          # a cell reaching higher than this is a wall/post (m)
+    hang_min_height: float = 0.25      # a cell with nothing below this is hanging (m)
+    attach_margin: float = 0.08        # tall cells this close count towards max_height (m)
+    curtain_min_width: float = 0.50    # a hanging panel must be at least this wide (m)
+    curtain_max_thickness: float = 0.20
+    curtain_end_gap: float = 0.15      # tall cells (posts, walls) within this of both ends
+
+
+@dataclass
+class Rect:
+    center: np.ndarray        # (2,)
+    axes: np.ndarray          # (2, 2) rows are unit axes u, v
+    half: np.ndarray          # (2,) half extents along u, v
+
+    def corners(self):
+        u, v = self.axes
+        hu, hv = self.half
+        c = self.center
+        return np.array([c + hu * u + hv * v, c - hu * u + hv * v,
+                         c - hu * u - hv * v, c + hu * u - hv * v])
+
+    def sides(self):
+        """Yield (edge_midpoint, edge_direction, outward_normal, edge_length, depth)."""
+        u, v = self.axes
+        hu, hv = self.half
+        c = self.center
+        for sign in (1.0, -1.0):
+            yield c + sign * hu * u, v, sign * u, 2 * hv, 2 * hu
+            yield c + sign * hv * v, u, sign * v, 2 * hu, 2 * hv
+
+
+@dataclass
+class Candidate:
+    entry_xy: np.ndarray          # centre of the entry on the face, floor level
+    direction: np.ndarray         # unit vector into the obstacle
+    entry_width: float
+    entry_step_height: float
+    face_width: float
+    depth: float
+    max_height: float
+    footprint: Rect
+    num_points: int
+    profile: list = field(default_factory=list)   # edge heights along the face (nan = unknown)
+    clearance: float = 0.0        # free height under it (0 for anything standing on the floor)
+    inner_height: float = 0.0     # 98th percentile height of the low part (no walls or posts)
+
+    @property
+    def yaw(self):
+        return math.atan2(self.direction[1], self.direction[0])
+
+
+def estimate_floor_z(z, p: DetectorParams):
+    if not math.isnan(p.fixed_floor_z):
+        return p.fixed_floor_z
+    if z.size == 0:
+        return float('nan')
+    lo, hi = np.percentile(z, 0.5), np.percentile(z, 99.5)
+    if hi - lo < p.floor_bin:
+        return float(np.median(z))
+    bins = np.arange(lo, hi + p.floor_bin, p.floor_bin)
+    counts, edges = np.histogram(z, bins=bins)
+    need = max(5, int(p.floor_min_fraction * z.size))
+    for i, c in enumerate(counts):
+        if c >= need:
+            sel = (z >= edges[i]) & (z < edges[i + 1] + p.floor_bin)
+            return float(np.median(z[sel]))
+    return float(lo)
+
+
+def cluster_cells(ij):
+    """8-connected components of integer cells. Returns list of index arrays into ij."""
+    if len(ij) == 0:
+        return []
+    lookup = {}
+    for idx, (i, j) in enumerate(map(tuple, ij)):
+        lookup.setdefault((i, j), []).append(idx)
+    seen = set()
+    clusters = []
+    for start in lookup:
+        if start in seen:
+            continue
+        stack = [start]
+        seen.add(start)
+        members = []
+        while stack:
+            ci, cj = stack.pop()
+            members.extend(lookup[(ci, cj)])
+            for di in (-1, 0, 1):
+                for dj in (-1, 0, 1):
+                    nb = (ci + di, cj + dj)
+                    if nb in lookup and nb not in seen:
+                        seen.add(nb)
+                        stack.append(nb)
+        clusters.append(np.array(members))
+    return clusters
+
+
+def convex_hull(pts):
+    """Andrew's monotone chain. pts (N,2) -> hull (M,2) counter-clockwise."""
+    pts = np.unique(np.round(pts, 6), axis=0)
+    if len(pts) <= 2:
+        return pts
+    pts = pts[np.lexsort((pts[:, 1], pts[:, 0]))]
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in pts[::-1]:
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return np.array(lower[:-1] + upper[:-1])
+
+
+def min_area_rect(pts):
+    hull = convex_hull(pts)
+    if len(hull) < 3:
+        c = pts.mean(axis=0)
+        return Rect(c, np.eye(2), np.array([0.01, 0.01]))
+    best = None
+    for k in range(len(hull)):
+        e = hull[(k + 1) % len(hull)] - hull[k]
+        n = np.linalg.norm(e)
+        if n < 1e-9:
+            continue
+        u = e / n
+        v = np.array([-u[1], u[0]])
+        pu, pv = hull @ u, hull @ v
+        area = (pu.max() - pu.min()) * (pv.max() - pv.min())
+        if best is None or area < best[0]:
+            best = (area, u, v, pu, pv)
+    _, u, v, pu, pv = best
+    cu, cv = (pu.max() + pu.min()) / 2, (pv.max() + pv.min()) / 2
+    center = cu * u + cv * v
+    return Rect(center, np.vstack([u, v]), np.array([(pu.max() - pu.min()) / 2,
+                                                     (pv.max() - pv.min()) / 2]))
+
+
+def edge_profile(xy, h, mid, along, inward, length, p: DetectorParams):
+    """Edge heights along one rectangle side.
+
+    Points within ``face_band`` behind the edge are binned along the edge; each
+    bin's height is a high percentile of its points (nan if too few points).
+    Returns (bin_centres_along, heights).
+    """
+    rel = xy - mid
+    s = rel @ along
+    d = rel @ inward
+    sel = (d >= -p.cell) & (d <= p.face_band) & (np.abs(s) <= length / 2 + p.cell)
+    nbins = max(1, int(math.ceil(length / p.profile_bin)))
+    centres = (np.arange(nbins) + 0.5) * (length / nbins) - length / 2
+    heights = np.full(nbins, np.nan)
+    if not np.any(sel):
+        return centres, heights
+    idx = np.clip(((s[sel] + length / 2) / (length / nbins)).astype(int), 0, nbins - 1)
+    hs = h[sel]
+    for b in range(nbins):
+        vals = hs[idx == b]
+        if vals.size >= p.min_bin_points:
+            heights[b] = np.percentile(vals, p.edge_percentile)
+    return centres, heights
+
+
+def find_entry(centres, heights, p: DetectorParams):
+    """Best contiguous run of known, low-enough bins at least min_entry_width wide.
+
+    Picks the run with the lowest maximum edge height, then the widest, and
+    returns (centre_along, width, step_height) for a window of exactly the
+    needed width placed in the middle of that run, or None.
+    """
+    if len(centres) < 2:
+        return None
+    binw = centres[1] - centres[0]
+    need = max(1, int(math.ceil(p.min_entry_width / binw)))
+    ok = ~np.isnan(heights) & (heights <= p.max_entry_step)
+    best = None
+    i = 0
+    n = len(heights)
+    while i < n:
+        if not ok[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and ok[j]:
+            j += 1
+        if j - i >= need:
+            # slide a window of `need` bins inside the run, keep the lowest one
+            for a in range(i, j - need + 1):
+                hmax = float(np.max(heights[a:a + need]))
+                mid_dist = abs((a + need / 2) - (i + j) / 2)
+                key = (round(hmax, 2), mid_dist)
+                if best is None or key < best[0]:
+                    best = (key, a, hmax)
+        i = j
+    if best is None:
+        return None
+    _, a, hmax = best
+    centre = float(np.mean(centres[a:a + need]))
+    return centre, need * binw, hmax
+
+
+def _cell_stats(ij, h):
+    """Per raster cell: (unique cells (K,2), inverse index (N,), min h (K,), max h (K,))."""
+    cells, inv = np.unique(ij, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    k = len(cells)
+    hmin = np.full(k, np.inf)
+    hmax = np.full(k, -np.inf)
+    np.minimum.at(hmin, inv, h)
+    np.maximum.at(hmax, inv, h)
+    return cells, inv, hmin, hmax
+
+
+def _near(cells, ref_cells, r):
+    """For each cell, is there a ref cell within r cells (Chebyshev)?"""
+    ref = set(map(tuple, ref_cells))
+    out = np.zeros(len(cells), dtype=bool)
+    if not ref:
+        return out
+    for n, (i, j) in enumerate(map(tuple, cells)):
+        for di in range(-r, r + 1):
+            for dj in range(-r, r + 1):
+                if (i + di, j + dj) in ref:
+                    out[n] = True
+                    break
+            if out[n]:
+                break
+    return out
+
+
+def _step_candidate(cxy, ch, rect, sensor_xy, p):
+    """Best entry on a low cluster (see module doc), or None."""
+    best = None
+    for mid, along, outward, length, depth in rect.sides():
+        to_sensor = sensor_xy - mid
+        dist = np.linalg.norm(to_sensor)
+        if dist < 1e-6 or (to_sensor @ outward) / dist < 0.2:
+            continue   # side not facing the sensor: we can't see its edge
+        centres, heights = edge_profile(cxy, ch, mid, along, -outward, length, p)
+        support = np.mean(~np.isnan(heights))
+        if support < p.min_face_support:
+            continue
+        entry = find_entry(centres, heights, p)
+        if entry is None:
+            continue
+        s, width, step = entry
+        facing = (to_sensor @ outward) / dist
+        score = (step, -facing)
+        if best is None or score < best[0]:
+            best = (score, Candidate(
+                entry_xy=mid + s * along,
+                direction=-outward,
+                entry_width=width,
+                entry_step_height=step,
+                face_width=length,
+                depth=depth,
+                max_height=float(np.percentile(ch, 98)),
+                footprint=rect,
+                num_points=len(ch),
+                profile=[None if math.isnan(x) else round(float(x), 3) for x in heights],
+                inner_height=float(np.percentile(ch, 98))))
+    return None if best is None else best[1]
+
+
+def _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p):
+    """A thin hanging panel with a post or wall at both ends, seen from the front, or None."""
+    k = int(np.argmin(rect.half))
+    thick, width = 2 * rect.half[k], 2 * rect.half[1 - k]
+    if width < p.curtain_min_width or thick > p.curtain_max_thickness:
+        return None
+    n = rect.axes[k].copy()
+    to_c = rect.center - sensor_xy
+    dist = np.linalg.norm(to_c)
+    if dist < 1e-6 or abs(to_c @ n) / dist < 0.3:
+        return None          # seen edge-on: can't tell its face
+    if to_c @ n < 0:
+        n = -n               # crossing direction: away from the sensor
+    along = rect.axes[1 - k]
+    if len(tall_xy) == 0:
+        return None
+    for end in (1.0, -1.0):
+        e = rect.center + end * (width / 2) * along
+        if np.min(np.linalg.norm(tall_xy - e, axis=1)) > p.curtain_end_gap + p.cell:
+            return None      # not hung between posts or walls
+    bottom = float(np.percentile(ch, 5))
+    return Candidate(
+        entry_xy=rect.center - (thick / 2) * n,
+        direction=n,
+        entry_width=width,
+        entry_step_height=0.0,
+        face_width=width,
+        depth=thick,
+        max_height=float(np.percentile(ch, 98)),
+        footprint=rect,
+        num_points=len(ch),
+        clearance=bottom,
+        inner_height=0.0)
+
+
+def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), rejected=None):
+    """points (N,3) in a z-up world frame. Returns (floor_z, [Candidate]).
+
+    If `rejected` is a list, raised clusters with no usable entry on any side facing the sensor
+    (for example the terrain box seen side-on, only its tall side wall visible) are appended to
+    it as (Rect, max_height, num_points). The mission walks around those to look for an entry."""
+    points = np.asarray(points, dtype=float)
+    points = points[np.all(np.isfinite(points), axis=1)]
+    if len(points) < 20:
+        return float('nan'), []
+    floor = estimate_floor_z(points[:, 2], p)
+    h_all = points[:, 2] - floor
+    keep = (h_all >= p.min_raise) & (h_all <= p.max_consider_height)
+    pts = points[keep]
+    h = h_all[keep]
+    if len(pts) < p.min_cluster_cells:
+        return floor, []
+    ij = np.floor(pts[:, :2] / p.cell).astype(int)
+    cells, inv, cmin, cmax = _cell_stats(ij, h)
+    on_floor = np.abs(h_all) < p.min_raise
+    floor_cells = np.unique(np.floor(points[on_floor, :2] / p.cell).astype(int), axis=0)
+    hanging = cmin >= p.hang_min_height
+    if hanging.any():
+        hanging[hanging] = _near(cells[hanging], floor_cells, 1)
+    tall = ~hanging & (cmax > p.tall_height)
+    low = ~hanging & ~tall
+    kind = np.where(hanging, 2, np.where(tall, 1, 0))[inv]     # per point
+    sensor_xy = np.asarray(sensor_xy, dtype=float)
+    tall_xy = pts[kind == 1, :2]
+    cands = []
+    for k in (0, 2, 1):
+        sel = np.nonzero(kind == k)[0]
+        for members in cluster_cells(ij[sel]):
+            idx = sel[members]
+            if len(np.unique(ij[idx], axis=0)) < p.min_cluster_cells:
+                continue
+            cxy, ch = pts[idx, :2], h[idx]
+            rect = min_area_rect(cxy)
+            if 2 * rect.half.max() < p.min_cluster_extent:
+                continue
+            cand = None
+            if k == 0:
+                cand = _step_candidate(cxy, ch, rect, sensor_xy, p)
+                if cand is not None:
+                    # walls, posts and box side walls attached to it count for its height
+                    rel = pts[:, :2] - rect.center
+                    near = np.all(np.abs(rel @ rect.axes.T) <= rect.half + p.attach_margin, axis=1)
+                    cand.max_height = max(cand.max_height, float(np.percentile(h[near], 98)))
+            elif k == 2:
+                cand = _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p)
+                if cand is None:
+                    continue     # a table top, a sign: not ours to cross, Nav2 avoids it
+            if cand is not None:
+                cands.append(cand)
+            elif rejected is not None:
+                rejected.append((rect, float(np.percentile(ch, 98)), len(idx)))
+    return floor, cands
+
+
+def wrap_angle(a):
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+def quat_to_yaw(x, y, z, w):
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+
+def yaw_to_quat(yaw):
+    return 0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)
+
+
+def quat_to_matrix(x, y, z, w):
+    n = x * x + y * y + z * z + w * w
+    if n < 1e-12:
+        return np.eye(3)
+    s = 2.0 / n
+    return np.array([
+        [1 - s * (y * y + z * z), s * (x * y - z * w), s * (x * z + y * w)],
+        [s * (x * y + z * w), 1 - s * (x * x + z * z), s * (y * z - x * w)],
+        [s * (x * z - y * w), s * (y * z + x * w), 1 - s * (x * x + y * y)]])
+
+
+def quat_to_roll_pitch(x, y, z, w):
+    roll = math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
+    pitch = math.asin(max(-1.0, min(1.0, 2 * (w * y - z * x))))
+    return roll, pitch

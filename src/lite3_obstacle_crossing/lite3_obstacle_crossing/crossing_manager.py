@@ -1,0 +1,679 @@
+"""crossing_manager: the CrossObstacle action server.
+
+For one obstacle from /obstacles it runs:
+
+  NAV_TO_PRESTAGE  Nav2 drives to a pose nav_standoff in front of the entry, facing it.
+  SQUARE_UP        Holonomic P control on the live (still updating) obstacle track until the
+                   dog is centred on the entry, facing straight in, at nav_standoff.
+                   This is done from ~1 m because the depth camera can't see the step edge
+                   when the nose is right at it.
+  APPROACH         Drive straight forward on odometry to cross_standoff (nose close to the edge).
+  SETTLE           Zero velocity for settle_time.
+  SWITCH_GAIT      Send the crossing gait on /simple_cmd, wait gait_switch_wait.
+  CROSS            Drive each segment straight on odometry, holding heading, slowly.
+                   Aborts on tilt over max_tilt_deg or timeout.
+  SETTLE, SWITCH_BACK to the flat gait, DONE. Publishes the id on /obstacle_crossed.
+
+Every state publishes /cmd_vel continuously (zero when holding) so the dog never sees a gap.
+
+Failure recovery (one crossing goal makes up to cross_attempts attempts):
+  * Nav2 fails or times out: retried nav_retries times, backing the pre-stage pose off.
+  * Square-up times out (obstacle lost): the whole attempt is retried.
+  * APPROACH or CROSS stalls (no progress for stall_time) or times out: if the dog has gone
+    no more than backout_max_dist onto the obstacle, it BACKS OUT straight along its own line
+    in the same gait, switches to the flat gait and tries again from Nav2. Further on than
+    that, or on too much tilt, it stops, stays in its gait and waits for a person (backing
+    down a whole flight of stairs on its own is riskier than standing still).
+  * /manual_override True: stops publishing /cmd_vel at once, cancels Nav2 and aborts the
+    goal with "manual override". The mission runner decides what happens next.
+"""
+
+import math
+import threading
+import time
+
+import rclpy
+from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.time import Time
+from geometry_msgs.msg import Twist
+from sensor_msgs.msg import Imu
+from std_msgs.msg import String, UInt32
+import tf2_ros
+
+from nav2_msgs.action import NavigateToPose
+from transfer_interfaces.msg import MotionSimpleCMD
+from lite3_obstacle_msgs.action import CrossObstacle
+from lite3_obstacle_msgs.msg import ObstacleArray
+
+from . import lite3_commands as cmds
+from .override import OverrideListener
+from .geometry import quat_to_roll_pitch, wrap_angle
+from .obstacle_types import load_config
+from .ros_utils import (lookup_xyyaw, make_pose_stamped, pose_xyyaw, to_robot_frame,
+                        velocity_qos)
+
+
+class Aborted(Exception):
+    """Stop the crossing. Needs a person (or the mission) to decide what next."""
+
+
+class Retryable(Aborted):
+    """Failed before or early in the crossing: safe to back out `backout` m and try again."""
+
+    def __init__(self, msg, backout=0.0):
+        super().__init__(msg)
+        self.backout = backout
+
+
+class Overridden(Aborted):
+    """A person took control (/manual_override)."""
+
+    def __init__(self, msg='manual override'):
+        super().__init__(msg)
+
+
+def clamp(v, lim):
+    return max(-lim, min(lim, v))
+
+
+class CrossingManager(Node):
+
+    def __init__(self):
+        super().__init__('crossing_manager')
+        P = self.declare_parameter
+        P('config_file', '')
+        P('global_frame', 'map')
+        P('odom_frame', 'odom')
+        P('robot_frame', 'base_link')
+        P('cmd_vel_topic', '/cmd_vel')
+        P('cmd_vel_best_effort', True)
+        P('imu_topic', '/imu/data')
+        P('nav2_action', 'navigate_to_pose')
+        P('use_nav2', True)
+        P('nav_retries', 2)
+        P('nav_retry_backoff', 0.3)     # move the pre-stage pose back this much per retry
+        P('nav_timeout', 120.0)
+        P('nav_standoff', 1.1)          # base_link to face when squaring up (m)
+        P('cross_standoff', 0.45)       # base_link to face when the crossing starts (m)
+        P('square_tol_lateral', 0.03)
+        P('square_tol_dist', 0.05)
+        P('square_tol_yaw_deg', 2.5)
+        P('square_hold_time', 1.0)      # must stay inside tolerance this long
+        # ...and the obstacle track must hold still meanwhile: a young track seen at an angle
+        # still moves as it averages new views, and squaring up on it left the dog 10 deg off
+        P('square_settle_dist', 0.02)
+        P('square_settle_yaw_deg', 1.0)
+        P('square_timeout', 25.0)
+        P('track_fresh_time', 1.5)      # track must have been seen this recently to servo on it
+        P('retarget_dist', 1.0)         # switch to a fresh track this close if ours goes stale
+        P('square_kx', 0.8)
+        P('square_ky', 0.8)
+        P('square_kyaw', 1.2)
+        P('square_max_vx', 0.15)
+        P('square_max_vy', 0.10)
+        P('square_max_wz', 0.35)
+        P('approach_speed', 0.10)
+        P('settle_time', 1.0)
+        P('gait_switch_wait', 1.5)
+        P('cmd_rate', 20.0)
+        P('heading_kp', 1.0)            # heading hold during straight drives
+        P('lateral_kp', 0.5)            # line hold during straight drives (0 disables)
+        P('max_correction_wz', 0.25)
+        P('max_correction_vy', 0.05)
+        P('max_tilt_deg', 35.0)
+        P('cross_timeout_factor', 3.0)  # segment timeout = distance / speed * factor + extra
+        P('cross_timeout_extra', 10.0)
+        P('cross_attempts', 3)          # whole attempts per goal (Nav2 .. cross)
+        P('stall_time', 8.0)            # no progress for this long while driving = stalled
+        P('stall_progress', 0.02)       # (m) what counts as progress
+        P('backout_max_dist', 0.35)     # back out automatically only if no further on than this
+        P('backout_margin', 0.05)       # back out this much further than we went in
+        P('backout_speed', 0.08)
+        P('ensure_auto_mode', False)    # send lite3_auto before moving
+        P('dry_run', False)             # log gait switches but don't send them
+        # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans
+        # draw false walls and shift the map. '' disables. Skipped quietly without slam_toolbox.
+        P('slam_pause_service', '/slam_toolbox/pause_new_measurements')
+
+        gp = lambda n: self.get_parameter(n).value  # noqa: E731
+        self.p = {n: gp(n) for n in self._parameters}
+        cfg = self.p['config_file']
+        if not cfg:
+            raise RuntimeError('config_file parameter (obstacles.yaml) is required')
+        self.config = load_config(cfg)
+
+        self.cb = ReentrantCallbackGroup()
+        self.tf_buffer = tf2_ros.Buffer()
+        self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
+        self.cmd_pub = self.create_publisher(Twist, self.p['cmd_vel_topic'],
+                                             velocity_qos(self.p['cmd_vel_best_effort']))
+        self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', 10)
+        self.crossed_pub = self.create_publisher(UInt32, '/obstacle_crossed', 10)
+        self.state_pub = self.create_publisher(String, '~/state', 10)
+        self.create_subscription(ObstacleArray, '/obstacles', self.on_obstacles, 10,
+                                 callback_group=self.cb)
+        self.create_subscription(Imu, self.p['imu_topic'], self.on_imu, 50,
+                                 callback_group=self.cb)
+        self.nav = ActionClient(self, NavigateToPose, self.p['nav2_action'],
+                                callback_group=self.cb)
+        self.obstacles = None
+        self.tilt = (0.0, 0.0)
+        self.busy = threading.Lock()
+        self.state = 'IDLE'
+        self.current_gait = None
+        self.last_along = 0.0
+        self.override = OverrideListener(self, self.cb, on_change=self.on_override)
+        self.slam_paused = False
+        self.slam_client = None
+        if self.p['slam_pause_service']:
+            try:
+                from slam_toolbox.srv import Pause
+                self.slam_client = self.create_client(Pause, self.p['slam_pause_service'],
+                                                      callback_group=self.cb)
+                self._pause_req = Pause.Request
+            except ImportError:
+                self.get_logger().info('slam_toolbox not installed: SLAM is not paused while crossing')
+        self.gait_by_code = {c: n for n, c in self.config.gaits.items()}
+        # track gait changes made by anyone (mission gait steps, the teleop)
+        self.create_subscription(MotionSimpleCMD, '/simple_cmd', self.on_simple_cmd, 10,
+                                 callback_group=self.cb)
+        self.server = ActionServer(
+            self, CrossObstacle, 'cross_obstacle', self.execute,
+            goal_callback=self.on_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
+            callback_group=self.cb)
+        self.get_logger().info('ready: action /cross_obstacle')
+
+    # ---------------------------------------------------------------- inputs
+    def on_obstacles(self, msg):
+        self.obstacles = msg
+
+    def on_imu(self, msg):
+        q = msg.orientation
+        self.tilt = quat_to_roll_pitch(q.x, q.y, q.z, q.w)
+
+    def on_goal(self, _):
+        if self.override.engaged:
+            self.get_logger().warn('goal rejected: manual override engaged')
+            return GoalResponse.REJECT
+        return GoalResponse.REJECT if self.busy.locked() else GoalResponse.ACCEPT
+
+    def on_override(self, engaged):
+        if engaged:
+            self.state_pub.publish(String(data='MANUAL_OVERRIDE'))
+
+    def on_simple_cmd(self, msg):
+        name = self.gait_by_code.get(msg.cmd_code)
+        if name is not None and name != self.current_gait:
+            if self.current_gait is not None:
+                self.get_logger().info(f'gait is now {name}')
+            self.current_gait = name
+
+    # ---------------------------------------------------------------- helpers
+    def set_state(self, s, gh=None, progress=0.0):
+        if s != self.state:
+            self.get_logger().info(f'state {self.state} -> {s}')
+        self.state = s
+        self.state_pub.publish(String(data=s))
+        if gh is not None:
+            fb = CrossObstacle.Feedback()
+            fb.state = s
+            fb.progress = float(progress)
+            gh.publish_feedback(fb)
+
+    def send_vel(self, vx=0.0, vy=0.0, wz=0.0):
+        if self.override.engaged:
+            return          # the operator drives; never fight the teleop
+        t = Twist()
+        t.linear.x, t.linear.y, t.angular.z = float(vx), float(vy), float(wz)
+        self.cmd_pub.publish(t)
+
+    def send_code(self, code, label):
+        self.get_logger().info(f'/simple_cmd {label} ({hex(code)})'
+                               + (' [dry run, not sent]' if self.p['dry_run'] else ''))
+        if not self.p['dry_run']:
+            if not cmds.wait_for_subscriber(self.simple_pub, 3.0, self.get_logger(), self):
+                raise Aborted('/simple_cmd has no subscriber, gait not sent')
+            self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, code))
+
+    def switch_gait(self, name, gh):
+        self.set_state(f'SWITCH_GAIT:{name}', gh)
+        self.hold(self.p['settle_time'], gh)
+        self.send_code(self.config.gaits[name], name)
+        self.current_gait = name
+        self.hold(self.p['gait_switch_wait'], gh)
+
+    def check_cancel(self, gh):
+        if self.override.engaged:
+            raise Overridden()
+        if gh.is_cancel_requested:
+            raise Aborted('cancelled')
+        if not rclpy.ok():
+            raise Aborted('shutdown')
+
+    def hold(self, seconds, gh):
+        """Publish zero velocity for `seconds`."""
+        period = 1.0 / self.p['cmd_rate']
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.check_cancel(gh)
+            self.send_vel()
+            time.sleep(period)
+
+    def robot(self, frame):
+        return lookup_xyyaw(self.tf_buffer, frame, self.p['robot_frame'])
+
+    def find_track(self, obstacle_id, type_name):
+        if self.obstacles is None:
+            return None
+        robot = self.robot(self.p['global_frame'])
+        best, best_d = None, None
+        for o in self.obstacles.obstacles:
+            if obstacle_id:
+                if o.id == obstacle_id:
+                    return o
+                continue
+            if not o.confirmed or o.crossed:
+                continue
+            if type_name:
+                if o.type != type_name:
+                    continue
+            else:
+                t = self.config.type_by_name(o.type)
+                if t is None or not t.cross:
+                    continue   # "unknown" is only crossed when asked for by name
+            if robot is None:
+                return o
+            d = math.hypot(o.entry_pose.position.x - robot[0], o.entry_pose.position.y - robot[1])
+            if best is None or d < best_d:
+                best, best_d = o, d
+        return best
+
+    def track_by_id(self, obstacle_id):
+        if self.obstacles is None:
+            return None
+        for o in self.obstacles.obstacles:
+            if o.id == obstacle_id:
+                return o
+        return None
+
+    def is_fresh(self, o):
+        age = (self.get_clock().now() - Time.from_msg(o.last_seen)).nanoseconds * 1e-9
+        return age < self.p['track_fresh_time']
+
+    def fresh_neighbour(self, o):
+        best, best_d = None, None
+        ox, oy, oyaw = pose_xyyaw(o.entry_pose)
+        for t in (self.obstacles.obstacles if self.obstacles else []):
+            if t.id == o.id or t.crossed or not self.is_fresh(t):
+                continue
+            if t.type not in (o.type, 'unknown'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            d = math.hypot(tx - ox, ty - oy)
+            if d < self.p['retarget_dist'] and abs(wrap_angle(tyaw - oyaw)) < math.radians(50):
+                if best is None or d < best_d:
+                    best, best_d = t, d
+        return best
+
+    def staging_pose(self, o, standoff):
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        return x - standoff * math.cos(yaw), y - standoff * math.sin(yaw), yaw
+
+    # ---------------------------------------------------------------- phases
+    def navigate(self, target, gh):
+        if not self.p['use_nav2']:
+            return True
+        if not self.nav.wait_for_server(timeout_sec=5.0):
+            raise Aborted(f'Nav2 action {self.p["nav2_action"]} not available')
+        goal = NavigateToPose.Goal()
+        goal.pose = make_pose_stamped(self.p['global_frame'], self.get_clock().now().to_msg(),
+                                      *target)
+        fut = self.nav.send_goal_async(goal)
+        start = time.monotonic()
+        while not fut.done():
+            self.check_cancel(gh)
+            if time.monotonic() - start > 10.0:
+                self.get_logger().warn('Nav2 did not answer the goal')
+                return False
+            time.sleep(0.05)
+        handle = fut.result()
+        if not handle.accepted:
+            self.get_logger().warn('Nav2 rejected the goal')
+            return False
+        res_fut = handle.get_result_async()
+        start = time.monotonic()
+        while not res_fut.done():
+            try:
+                self.check_cancel(gh)
+            except Aborted:
+                handle.cancel_goal_async()
+                raise
+            if time.monotonic() - start > self.p['nav_timeout']:
+                self.get_logger().warn(f'Nav2 timed out after {self.p["nav_timeout"]:.0f} s, '
+                                       'cancelling')
+                handle.cancel_goal_async()
+                self.hold(0.5, gh)
+                return False
+            time.sleep(0.05)
+        from action_msgs.msg import GoalStatus
+        return res_fut.result().status == GoalStatus.STATUS_SUCCEEDED
+
+    def track_settled(self, ref, target):
+        """True if the staging pose has stayed within the settle limits of where it was when the
+        hold started (the track is no longer moving under the dog)."""
+        if ref is None:
+            return False
+        return (math.hypot(target[0] - ref[0], target[1] - ref[1]) < self.p['square_settle_dist']
+                and abs(wrap_angle(target[2] - ref[2])) < math.radians(self.p['square_settle_yaw_deg']))
+
+    def square_up(self, obstacle_id, gh):
+        p = self.p
+        period = 1.0 / p['cmd_rate']
+        start = time.monotonic()
+        inside_since, hold_target = None, None
+        tol_yaw = math.radians(p['square_tol_yaw_deg'])
+        while True:
+            self.check_cancel(gh)
+            if time.monotonic() - start > p['square_timeout']:
+                raise Retryable('square-up timed out')
+            o = self.track_by_id(obstacle_id)
+            robot = self.robot(p['global_frame'])
+            fresh = o is not None and self.is_fresh(o)
+            if o is not None and not fresh:
+                # Seen from closer, the entry can move enough to start a new track. Switch to a
+                # fresh track of the same obstacle if there is one.
+                alt = self.fresh_neighbour(o)
+                if alt is not None:
+                    self.get_logger().info(f'obstacle {o.id} re-detected as {alt.id}, switching')
+                    obstacle_id, o, fresh = alt.id, alt, True
+            if o is not None and robot is not None:
+                ex, ey, eyaw = to_robot_frame(robot, self.staging_pose(o, p['nav_standoff']))
+                self.get_logger().info(
+                    f'square-up error x {ex:+.3f} y {ey:+.3f} m yaw {math.degrees(eyaw):+.1f} deg'
+                    f'{"" if fresh else " (obstacle not in view, waiting)"}',
+                    throttle_duration_sec=1.0)
+            if o is None or robot is None or not fresh:
+                self.send_vel()       # wait still until the obstacle is seen again
+                inside_since = None
+                time.sleep(period)
+                continue
+            target = self.staging_pose(o, p['nav_standoff'])
+            ex, ey, eyaw = to_robot_frame(robot, target)
+            if abs(ex) < p['square_tol_dist'] and abs(ey) < p['square_tol_lateral'] \
+                    and abs(eyaw) < tol_yaw:
+                if inside_since is None or not self.track_settled(hold_target, target):
+                    inside_since, hold_target = time.monotonic(), target
+                self.send_vel()
+                if time.monotonic() - inside_since > p['square_hold_time']:
+                    return o
+            else:
+                inside_since = None
+                self.send_vel(clamp(p['square_kx'] * ex, p['square_max_vx']),
+                              clamp(p['square_ky'] * ey, p['square_max_vy']),
+                              clamp(p['square_kyaw'] * eyaw, p['square_max_wz']))
+            time.sleep(period)
+
+    def drive_straight(self, distance, speed, gh, state, timeout, check_tilt, reverse=False):
+        """Drive `distance` forward (or backward) along the current heading on odometry.
+
+        self.last_along is how far it got. Stalls and timeouts raise Retryable with
+        backout = that distance; too much tilt raises Aborted."""
+        p = self.p
+        period = 1.0 / p['cmd_rate']
+        sign = -1.0 if reverse else 1.0
+        self.last_along = 0.0
+        start_pose = self.robot(p['odom_frame'])
+        if start_pose is None:
+            raise Aborted(f'no TF {p["odom_frame"]} -> {p["robot_frame"]}')
+        x0, y0, yaw0 = start_pose
+        c, s = math.cos(yaw0), math.sin(yaw0)
+        t0 = time.monotonic()
+        best, best_t = 0.0, t0
+        max_tilt = math.radians(p['max_tilt_deg'])
+        while True:
+            self.check_cancel(gh)
+            r = self.robot(p['odom_frame'])
+            now = time.monotonic()
+            if r is None:
+                self.send_vel()
+                if now - t0 > timeout:
+                    raise Aborted(f'{state}: lost odometry TF')
+                time.sleep(period)
+                continue
+            dx, dy = r[0] - x0, r[1] - y0
+            along = sign * (c * dx + s * dy)
+            lateral = -s * dx + c * dy
+            self.last_along = max(0.0, along)
+            if along >= distance:
+                self.send_vel()
+                return
+            if along > best + p['stall_progress']:
+                best, best_t = along, now
+            if check_tilt and max(abs(self.tilt[0]), abs(self.tilt[1])) > max_tilt:
+                self.send_vel()
+                raise Aborted(f'{state}: tilt {math.degrees(max(map(abs, self.tilt))):.0f} deg '
+                              f'over limit, needs a person')
+            if now - t0 > timeout:
+                self.send_vel()
+                raise Retryable(f'{state}: timed out after {along:.2f} of {distance:.2f} m',
+                                self.last_along)
+            if now - best_t > p['stall_time']:
+                self.send_vel()
+                raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
+                                f'(no progress for {p["stall_time"]:.0f} s)', self.last_along)
+            wz = clamp(p['heading_kp'] * wrap_angle(yaw0 - r[2]), p['max_correction_wz'])
+            vy = clamp(-p['lateral_kp'] * lateral, p['max_correction_vy'])
+            # slow down over the last 10 cm so the dog stops close to the target
+            v = speed if distance - along > 0.10 else max(0.04, speed * (distance - along) / 0.10)
+            self.send_vel(sign * v, vy, wz)
+            self.set_state(state, gh, along / max(distance, 1e-3))
+            time.sleep(period)
+
+    def back_out(self, distance, gh):
+        """Reverse straight out the way we came, in the current gait, then go to flat gait."""
+        d = distance + self.p['backout_margin']
+        self.get_logger().warn(f'backing out {d:.2f} m in {self.current_gait}')
+        self.set_state('BACK_OUT', gh)
+        self.hold(self.p['settle_time'], gh)
+        try:
+            self.drive_straight(d, self.p['backout_speed'], gh, 'BACK_OUT',
+                                d / self.p['backout_speed'] * 3 + 5, True, reverse=True)
+        except Overridden:
+            raise
+        except Aborted as e:
+            raise Aborted(f'back-out failed ({e}), needs a person')
+        self.set_state('SETTLE', gh)
+        self.hold(self.p['settle_time'], gh)
+        if self.current_gait != self.config.flat_gait:
+            self.switch_gait(self.config.flat_gait, gh)
+
+    # ---------------------------------------------------------------- action
+    def slam_pause(self, pause):
+        """Pause or resume SLAM. The service toggles, so only call it when the state changes."""
+        if self.slam_client is None or pause == self.slam_paused:
+            return
+        if not self.slam_client.service_is_ready():
+            if pause:
+                self.get_logger().info(f'{self.p["slam_pause_service"]} not available: '
+                                       'not pausing SLAM', throttle_duration_sec=60.0)
+            return
+        fut = self.slam_client.call_async(self._pause_req())
+        end = time.monotonic() + 2.0
+        while not fut.done() and time.monotonic() < end:
+            time.sleep(0.02)
+        if fut.done():
+            self.slam_paused = pause
+            self.get_logger().info('SLAM ' + ('paused' if pause else 'resumed'))
+        else:
+            self.get_logger().warn('SLAM pause service did not answer')
+
+    def attempt(self, o, gh, attempt):
+        """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
+        p = self.p
+        # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
+        self.set_state('NAV_TO_PRESTAGE', gh)
+        ok = False
+        for i in range(p['nav_retries'] + 1):
+            standoff = p['nav_standoff'] + i * p['nav_retry_backoff']
+            ok = self.navigate(self.staging_pose(o, standoff), gh)
+            if ok:
+                break
+            self.get_logger().warn(f'Nav2 failed (try {i + 1}/{p["nav_retries"] + 1}), '
+                                   'backing off')
+            o = self.track_by_id(o.id) or o
+        if not ok:
+            raise Retryable('Nav2 could not reach the pre-stage pose')
+
+        # 2. Square up on the live track. SLAM is paused from here until the dog is back on the
+        # floor: a map -> odom correction in the middle of the square-up moved the robot against
+        # the (averaged) obstacle track and left it up to 13 cm off the approach spot in Gazebo,
+        # and tilted scans on the obstacle would draw false walls.
+        self.slam_pause(True)
+        self.set_state('SQUARE_UP', gh)
+        o = self.square_up(o.id, gh)
+        # The plan uses the depth seen from close up, which is the most accurate.
+        plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
+        if not plan:
+            raise Retryable(f'no crossing plan for type {o.type} seen close up '
+                            f'(step {o.entry_step_height:.2f} m)')
+
+        # 3. Straight in to the crossing start.
+        approach = p['nav_standoff'] - p['cross_standoff']
+        if approach > 0.01:
+            self.drive_straight(approach, p['approach_speed'], gh, 'APPROACH',
+                                approach / p['approach_speed'] * 3 + 5, False)
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+
+        # 4. Cross, one segment per gait.
+        total = sum(seg.distance for seg in plan)
+        done = 0.0
+        for i, seg in enumerate(plan):
+            if seg.gait != self.current_gait:
+                self.switch_gait(seg.gait, gh)
+            timeout = seg.distance / max(seg.speed, 0.02) * p['cross_timeout_factor'] \
+                + p['cross_timeout_extra']
+            try:
+                self.drive_straight(seg.distance, seg.speed, gh, f'CROSS:{i + 1}/{len(plan)}',
+                                    timeout, True)
+            except Retryable as e:
+                went_in = done + self.last_along
+                if went_in > p['backout_max_dist']:
+                    raise Aborted(f'{e}; {went_in:.2f} m onto the obstacle, too far to back '
+                                  'out on its own, needs a person')
+                raise Retryable(str(e), went_in)
+            done += seg.distance
+            self.set_state('CROSS', gh, done / total)
+
+        # 5. Back to flat ground gait.
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+        self.switch_gait(self.config.flat_gait, gh)
+        self.slam_pause(False)
+        return o
+
+    def execute(self, gh):
+        result = CrossObstacle.Result()
+        if not self.busy.acquire(blocking=False):
+            gh.abort()
+            result.message = 'busy'
+            return result
+        try:
+            req = gh.request
+            o = None
+            for _ in range(20):          # give /obstacles a moment after start-up
+                o = self.find_track(req.obstacle_id, req.obstacle_type)
+                if o is not None:
+                    break
+                time.sleep(0.1)
+            if o is None:
+                raise Aborted('no matching confirmed obstacle')
+            result.obstacle_id = o.id
+            plan = self.config.plan(o.type, o.depth, o.entry_step_height,
+                                    self.p['cross_standoff'])
+            if not plan:
+                raise Aborted(f'no crossing plan for type {o.type} '
+                              f'(step {o.entry_step_height:.2f} m)')
+            self.get_logger().info(
+                f'crossing obstacle {o.id} ({o.type}), step {o.entry_step_height:.3f} m, '
+                f'depth {o.depth:.2f} m, plan '
+                + ', '.join(f'{s.gait} {s.distance:.2f} m @ {s.speed:.2f}' for s in plan))
+
+            if self.p['ensure_auto_mode']:
+                self.send_code(cmds.AUTO_MODE, 'auto mode')
+                self.hold(1.0, gh)
+            if self.current_gait not in (None, self.config.flat_gait):
+                # e.g. left in a crossing gait by an earlier abort or the operator
+                self.get_logger().warn(f'starting in {self.current_gait}, '
+                                       f'switching to {self.config.flat_gait} first')
+                self.switch_gait(self.config.flat_gait, gh)
+
+            attempts = max(1, self.p['cross_attempts'])
+            first_id = o.id
+            for n in range(1, attempts + 1):
+                try:
+                    o = self.attempt(o, gh, n)
+                    break
+                except Retryable as e:
+                    if n == attempts:
+                        raise Aborted(f'gave up after {attempts} attempts, last: {e}')
+                    self.get_logger().warn(f'attempt {n}/{attempts} failed: {e}; recovering '
+                                           'and retrying')
+                    if e.backout > 0.01:
+                        self.back_out(e.backout, gh)
+                    elif self.current_gait not in (None, self.config.flat_gait):
+                        self.switch_gait(self.config.flat_gait, gh)
+                    self.slam_pause(False)   # back on flat ground
+                    self.set_state(f'RETRY:{n + 1}/{attempts}', gh)
+                    self.hold(self.p['settle_time'], gh)
+                    # the obstacle may have been re-detected under a new id
+                    o = self.track_by_id(o.id) or self.find_track(0, o.type) or o
+
+            for oid in {first_id, o.id}:
+                self.crossed_pub.publish(UInt32(data=oid))
+            self.set_state('DONE', gh, 1.0)
+            result.success = True
+            result.message = f'crossed obstacle {o.id} ({o.type})'
+            gh.succeed()
+        except Aborted as e:
+            self.send_vel()
+            result.success = False
+            result.message = str(e)
+            if isinstance(e, Overridden):
+                self.get_logger().warn(f'crossing stopped: manual override '
+                                       f'(gait is {self.current_gait})')
+            else:
+                self.get_logger().error(f'crossing aborted: {e} '
+                                        f'(gait left as {self.current_gait})')
+            self.set_state('ABORTED')
+            if gh.is_cancel_requested:
+                gh.canceled()
+            else:
+                gh.abort()
+        finally:
+            self.send_vel()
+            self.slam_pause(False)
+            self.set_state('MANUAL_OVERRIDE' if self.override.engaged else 'IDLE')
+            self.busy.release()
+        return result
+
+
+def main():
+    rclpy.init()
+    node = CrossingManager()
+    ex = MultiThreadedExecutor(num_threads=4)
+    ex.add_node(node)
+    try:
+        ex.spin()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            node.send_vel()
+        except Exception:
+            pass   # context already shut down by Ctrl-C
+        node.destroy_node()
+        rclpy.try_shutdown()

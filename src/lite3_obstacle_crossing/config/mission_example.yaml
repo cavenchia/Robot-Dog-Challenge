@@ -1,0 +1,16 @@
+# Example mission. The dog finds the obstacles itself; the goto steps are only places to look
+# from / drive to between obstacles. Edit for the real course.
+# When a step still fails after its retries: operator = wait for r (retry) / n (skip) / k (abort)
+# from teleop_override; skip = go on; stop = end the mission.
+on_fail: operator
+steps:
+  - goto: [1.0, 0.0, 0.0]
+  - cross:
+      type: stairs
+      search_spin: true
+      timeout: 40
+  - cross:
+      type: terrain_box
+      search_spin: true
+      timeout: 40
+  - goto: [0.0, 0.0, 180.0]

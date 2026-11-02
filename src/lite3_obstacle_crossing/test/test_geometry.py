@@ -1,0 +1,164 @@
+"""Unit tests for the point-cloud geometry and tracking (no ROS needed)."""
+
+import math
+import os
+
+import numpy as np
+import pytest
+
+from lite3_obstacle_crossing.geometry import (DetectorParams, detect_obstacles, find_entry,
+                                              min_area_rect)
+from lite3_obstacle_crossing.obstacle_types import Tracker, load_config
+
+CONFIG = os.path.join(os.path.dirname(__file__), '..', 'config', 'obstacles.yaml')
+
+
+def surface_points(heightfn, xs, ys, yaw=0.0, origin=(0.0, 0.0), seed=0):
+    """Sample a heightfield defined in a local frame, rotated by yaw and moved to origin.
+    Only the top surfaces and vertical faces visible from -x are sampled (enough for tests)."""
+    rng = np.random.default_rng(seed)
+    U, V = np.meshgrid(xs, ys, indexing='ij')
+    H = heightfn(U, V)
+    pts = []
+    m = ~np.isnan(H)
+    pts.append(np.stack([U[m], V[m], H[m]], 1))
+    # vertical faces between neighbouring u samples
+    for i in range(len(xs) - 1):
+        h0 = np.nan_to_num(H[i], nan=0.0)
+        h1 = np.nan_to_num(H[i + 1], nan=0.0)
+        for j in np.nonzero(h1 > h0 + 0.02)[0]:
+            for z in np.arange(h0[j], h1[j], 0.02):
+                pts.append(np.array([[xs[i + 1], ys[j], z]]))
+    P = np.vstack(pts)
+    c, s = math.cos(yaw), math.sin(yaw)
+    X = origin[0] + c * P[:, 0] - s * P[:, 1]
+    Y = origin[1] + s * P[:, 0] + c * P[:, 1]
+    out = np.stack([X, Y, P[:, 2]], 1)
+    return out + rng.normal(0, 0.003, out.shape)
+
+
+def floor(x0=-1.5, x1=3.0, y0=-2.0, y1=2.0, step=0.03):
+    xs, ys = np.arange(x0, x1, step), np.arange(y0, y1, step)
+    X, Y = np.meshgrid(xs, ys)
+    return np.stack([X.ravel(), Y.ravel(), np.zeros(X.size)], 1)
+
+
+def stairs(u, v):
+    out = np.full(u.shape, np.nan)
+    inside = np.abs(v) <= 0.4
+    out[inside & (u >= 0) & (u < 0.18)] = 0.15
+    out[inside & (u >= 0.18) & (u < 0.32)] = 0.25
+    out[inside & (u >= 0.32) & (u < 0.50)] = 0.15
+    return out
+
+
+def box(u, v):
+    out = np.full(u.shape, np.nan)
+    inside = (u >= 0) & (u <= 1.6) & (np.abs(v) <= 0.8)
+    out[inside] = 0.10
+    core = inside & (u >= 0.03) & (np.abs(v) <= 0.77)
+    out[core & (v < 0)] = 0.20
+    left = core & (v >= 0)
+    ramp = 0.10 + math.tan(math.radians(15)) * np.minimum(u - 0.03, 1.57 - u)
+    out[left] = ramp[left]
+    out[inside & (np.abs(v) > 0.77)] = 0.60
+    return out
+
+
+
+
+@pytest.mark.parametrize('yaw_deg', [0, 15, -30, 90])
+def test_stairs_entry_found(yaw_deg):
+    yaw = math.radians(yaw_deg)
+    origin = (1.2, 0.3)
+    pts = np.vstack([floor(), surface_points(stairs, np.arange(-0.02, 0.52, 0.015),
+                                             np.arange(-0.45, 0.45, 0.015), yaw, origin)])
+    # sensor in front of the face
+    sensor = np.array(origin) - 1.0 * np.array([math.cos(yaw), math.sin(yaw)])
+    fz, cands = detect_obstacles(pts, sensor, DetectorParams())
+    assert abs(fz) < 0.01
+    assert len(cands) == 1
+    c = cands[0]
+    assert np.hypot(*(c.entry_xy - origin)) < 0.06
+    assert abs(math.atan2(math.sin(c.yaw - yaw), math.cos(c.yaw - yaw))) < math.radians(4)
+    assert 0.13 < c.entry_step_height < 0.17
+    assert 0.4 < c.depth < 0.6
+    assert 0.7 < c.face_width < 0.9
+    cfg = load_config(CONFIG)
+    assert cfg.classify(c) == 'stairs'
+
+
+def test_box_picks_low_left_entry():
+    yaw = math.radians(-90)
+    origin = (1.0, 1.5)
+    pts = np.vstack([floor(-1, 3, -1, 3.5), surface_points(
+        box, np.arange(-0.02, 1.62, 0.015), np.arange(-0.82, 0.82, 0.015), yaw, origin)])
+    sensor = np.array([1.0, 2.6])
+    _, cands = detect_obstacles(pts, sensor, DetectorParams())
+    assert len(cands) == 1
+    c = cands[0]
+    # left of the crossing direction (0,-1) is +x, so the entry must be at x > origin
+    assert c.entry_xy[0] > origin[0] + 0.15
+    assert abs(c.entry_xy[1] - origin[1]) < 0.06
+    assert c.entry_step_height < 0.14
+    assert load_config(CONFIG).classify(c) == 'terrain_box'
+
+
+def test_twenty_cm_ledge_is_not_an_entry():
+    def ledge(u, v):
+        out = np.full(u.shape, np.nan)
+        out[(u >= 0) & (u < 1.0) & (np.abs(v) < 0.6)] = 0.20
+        return out
+    pts = np.vstack([floor(), surface_points(ledge, np.arange(0, 1.0, 0.015),
+                                             np.arange(-0.6, 0.6, 0.015))])
+    _, cands = detect_obstacles(pts, np.array([-1.0, 0.0]), DetectorParams())
+    assert cands == []
+
+
+def test_narrow_gap_is_not_an_entry():
+    centres = np.arange(0.02, 1.0, 0.04)
+    heights = np.full(len(centres), 0.30)
+    heights[10:16] = 0.10          # 24 cm wide low part: too narrow for the dog
+    assert find_entry(centres, heights, DetectorParams()) is None
+    heights[8:22] = 0.10           # 56 cm
+    c, w, h = find_entry(centres, heights, DetectorParams())
+    assert w >= 0.5 and h == pytest.approx(0.10)
+
+
+def test_min_area_rect_rotated():
+    rng = np.random.default_rng(0)
+    pts = rng.uniform([-0.5, -0.2], [0.5, 0.2], (500, 2))
+    a = math.radians(30)
+    R = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    r = min_area_rect(pts @ R.T + [2, 1])
+    assert sorted(2 * r.half) == pytest.approx([0.4, 1.0], abs=0.03)
+    assert np.allclose(r.center, [2, 1], atol=0.03)
+
+
+def test_tracker_confirms_and_marks_far_side_crossed():
+    yaw = 0.0
+    origin = (1.2, 0.0)
+    pts = np.vstack([floor(), surface_points(stairs, np.arange(-0.02, 0.52, 0.015),
+                                             np.arange(-0.45, 0.45, 0.015), yaw, origin)])
+    _, cands = detect_obstacles(pts, np.array([0.2, 0.0]), DetectorParams())
+    tr = Tracker(confirm_count=3)
+    for k in range(3):
+        tr.update(cands, ['stairs'], float(k))
+    assert len(tr.tracks) == 1 and tr.confirmed(tr.tracks[0])
+    tr.mark_crossed(tr.tracks[0].id)
+    # the far side seen from beyond the stairs is a new face pointing back: born crossed
+    _, back = detect_obstacles(pts, np.array([2.6, 0.0]), DetectorParams())
+    assert len(back) == 1 and back[0].direction[0] < 0
+    tr.update(back, ['stairs'], 5.0)
+    assert len(tr.tracks) == 2 and all(t.crossed for t in tr.tracks)
+
+
+def test_config_plan_auto_distance():
+    cfg = load_config(CONFIG)
+    plan = cfg.plan('stairs', depth=0.3, entry_step_height=0.15, start_offset=0.45)
+    assert plan[0].gait == 'rug_h_step'
+    # depth seen (0.3) is below the measured min_depth (0.5), so 0.5 is used
+    assert plan[0].distance == pytest.approx(0.45 + 0.5 + 0.61 / 2 + 0.35)
+    unknown = cfg.plan('unknown', depth=0.3, entry_step_height=0.08)
+    assert unknown[0].gait == 'rug_general'
+    assert cfg.plan('unknown', depth=0.3, entry_step_height=0.19) == []

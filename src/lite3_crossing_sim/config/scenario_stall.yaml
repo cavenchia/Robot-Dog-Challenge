@@ -1,0 +1,22 @@
+# Recovery test: the first stairs crossing stalls 0.3 m in (a foot catches the step). The
+# crossing manager must notice, back out in H-Step, switch to flat, and cross on attempt 2.
+world:
+  - {type: stairs, x: 2.6, y: 0.0, yaw_deg: 15}
+  - {type: terrain_box, x: 4.6, y: -1.4, yaw_deg: -90}
+start: [0.0, 0.0, 0.0]
+sim_params:
+  stall_crossings: 1
+  stall_distance: 0.3
+crossing_params:
+  stall_time: 4.0
+mission:
+  steps:
+    - auto_mode: true
+    - cross: {type: stairs, search_spin: true, timeout: 40}
+    - cross: {type: terrain_box, search_spin: true, timeout: 60}
+expect:
+  gait_log: [rug_h_step, flat_slow, rug_h_step, flat_slow, rug_general, flat_slow]
+  log_contains:
+    - "stalled at"
+    - "backing out"
+    - "attempt 1/3 failed"

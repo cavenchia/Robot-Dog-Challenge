@@ -1,0 +1,433 @@
+# Nav2 (Humble) for the Lite3 on unit 07: online SLAM map, Mid-360 + Gemini 335 in the costmaps,
+# MPPI with the omni model (the Lite3 strafes), collision monitor in front of /cmd_vel.
+#
+# HEIGHTS IN THIS FILE ARE METRES ABOVE THE FLOOR. navigation.launch.py shifts them into the frames
+# Nav2 uses: + odom_floor_z for the costmap voxel layers (they work in odom/map z), and - base_height
+# for the collision monitor (base_link z). Measure both on the robot standing on flat ground:
+#   ros2 run tf2_ros tf2_echo odom base_link   -> z of base_link in odom (odom_floor_z = z - base_height)
+#   tape measure floor -> body centre         -> base_height (about 0.30 in the sim)
+#
+# cmd_vel chain: controller_server -> /cmd_vel_nav -> velocity_smoother -> /cmd_vel_smoothed ->
+# collision_monitor -> /cmd_vel. When Nav2 is idle nothing is published on /cmd_vel, so the crossing
+# manager and the mission's search spin drive the dog directly (and bypass the collision monitor,
+# which would otherwise refuse to step onto stairs or push through a curtain).
+#
+# Climbable obstacles are LETHAL here on purpose: Nav2 only drives to the pre-stage spot in front of
+# them; crossing_manager does the crossing. Speeds are for the flat_slow gait; the Lite3's own limits
+# are vx +-1.0, vy +-0.5, wz +-1.5.
+
+bt_navigator:
+  ros__parameters:
+    use_sim_time: false
+    global_frame: map
+    robot_base_frame: base_link
+    odom_topic: /leg_odom2
+    bt_loop_duration: 10
+    default_server_timeout: 20
+    wait_for_service_timeout: 1000
+    plugin_lib_names:
+      - nav2_compute_path_to_pose_action_bt_node
+      - nav2_compute_path_through_poses_action_bt_node
+      - nav2_smooth_path_action_bt_node
+      - nav2_follow_path_action_bt_node
+      - nav2_spin_action_bt_node
+      - nav2_wait_action_bt_node
+      - nav2_assisted_teleop_action_bt_node
+      - nav2_back_up_action_bt_node
+      - nav2_drive_on_heading_bt_node
+      - nav2_clear_costmap_service_bt_node
+      - nav2_is_stuck_condition_bt_node
+      - nav2_goal_reached_condition_bt_node
+      - nav2_goal_updated_condition_bt_node
+      - nav2_globally_updated_goal_condition_bt_node
+      - nav2_is_path_valid_condition_bt_node
+      - nav2_initial_pose_received_condition_bt_node
+      - nav2_reinitialize_global_localization_service_bt_node
+      - nav2_rate_controller_bt_node
+      - nav2_distance_controller_bt_node
+      - nav2_speed_controller_bt_node
+      - nav2_truncate_path_action_bt_node
+      - nav2_truncate_path_local_action_bt_node
+      - nav2_goal_updater_node_bt_node
+      - nav2_recovery_node_bt_node
+      - nav2_pipeline_sequence_bt_node
+      - nav2_round_robin_node_bt_node
+      - nav2_transform_available_condition_bt_node
+      - nav2_time_expired_condition_bt_node
+      - nav2_path_expiring_timer_condition
+      - nav2_distance_traveled_condition_bt_node
+      - nav2_single_trigger_bt_node
+      - nav2_goal_updated_controller_bt_node
+      - nav2_is_battery_low_condition_bt_node
+      - nav2_navigate_through_poses_action_bt_node
+      - nav2_navigate_to_pose_action_bt_node
+      - nav2_remove_passed_goals_action_bt_node
+      - nav2_planner_selector_bt_node
+      - nav2_controller_selector_bt_node
+      - nav2_goal_checker_selector_bt_node
+      - nav2_controller_cancel_bt_node
+      - nav2_path_longer_on_approach_bt_node
+      - nav2_wait_cancel_bt_node
+      - nav2_spin_cancel_bt_node
+      - nav2_back_up_cancel_bt_node
+      - nav2_assisted_teleop_cancel_bt_node
+      - nav2_drive_on_heading_cancel_bt_node
+      - nav2_is_battery_charging_condition_bt_node
+
+bt_navigator_navigate_through_poses_rclcpp_node:
+  ros__parameters:
+    use_sim_time: false
+
+bt_navigator_navigate_to_pose_rclcpp_node:
+  ros__parameters:
+    use_sim_time: false
+
+controller_server:
+  ros__parameters:
+    use_sim_time: false
+    controller_frequency: 20.0
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.001     # omni: keep sideways commands
+    min_theta_velocity_threshold: 0.001
+    failure_tolerance: 0.5
+    progress_checker_plugin: "progress_checker"
+    goal_checker_plugins: ["general_goal_checker"]
+    controller_plugins: ["FollowPath"]
+    progress_checker:
+      plugin: "nav2_controller::SimpleProgressChecker"
+      required_movement_radius: 0.3
+      movement_time_allowance: 15.0     # the dog is slow to start after a gait switch
+    general_goal_checker:
+      stateful: true
+      plugin: "nav2_controller::SimpleGoalChecker"
+      # the crossing manager squares up on the live detection afterwards, so the pre-stage pose
+      # only needs to be roughly right
+      xy_goal_tolerance: 0.15
+      yaw_goal_tolerance: 0.20
+    FollowPath:
+      plugin: "nav2_mppi_controller::MPPIController"
+      time_steps: 56
+      model_dt: 0.05                    # = 1 / controller_frequency
+      batch_size: 1000                  # group VC is 8 shared CPU cores, no GPU
+      vx_std: 0.2
+      vy_std: 0.15
+      wz_std: 0.4
+      vx_max: 0.40
+      vx_min: -0.20
+      vy_max: 0.25
+      wz_max: 0.8
+      iteration_count: 1
+      prune_distance: 1.7
+      transform_tolerance: 0.3
+      temperature: 0.3
+      gamma: 0.015
+      motion_model: "Omni"
+      visualize: false
+      retry_attempt_limit: 2
+      critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic",
+                "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic", "TwirlingCritic"]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 1.4
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.5
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.81
+        critical_cost: 300.0
+        consider_footprint: true        # 61 x 37 cm is far from round
+        collision_cost: 1000000.0
+        near_goal_distance: 1.0
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 14.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 3
+        threshold_to_consider: 0.5
+        offset_from_furthest: 20
+        use_path_orientations: false
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        offset_from_furthest: 5
+        threshold_to_consider: 1.4
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.5
+        max_angle_to_furthest: 1.0
+        forward_preference: true        # cameras face forward: walk forward, strafe only to correct
+      TwirlingCritic:
+        enabled: true
+        twirling_cost_power: 1
+        twirling_cost_weight: 10.0
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      use_sim_time: false
+      update_frequency: 5.0
+      publish_frequency: 2.0
+      global_frame: odom
+      robot_base_frame: base_link
+      rolling_window: true
+      width: 4
+      height: 4
+      resolution: 0.05
+      # Lite3: 0.55 x 0.37 m body, about 0.61 m long with the legs; a few cm of margin
+      footprint: "[[0.33, 0.20], [0.33, -0.20], [-0.33, -0.20], [-0.33, 0.20]]"
+      footprint_padding: 0.0
+      transform_tolerance: 0.3
+      plugins: ["voxel_layer", "inflation_layer"]
+      voxel_layer:
+        plugin: "nav2_costmap_2d::VoxelLayer"
+        enabled: true
+        publish_voxel_map: false
+        origin_z: 0.0                   # floor (shifted by odom_floor_z)
+        z_resolution: 0.05
+        z_voxels: 16
+        max_obstacle_height: 0.80       # above the floor (shifted)
+        mark_threshold: 0
+        combination_method: 1
+        observation_sources: lidar camera
+        lidar:
+          topic: /livox/lidar
+          data_type: "PointCloud2"
+          # the Mid-360 sees walls and props from body height up; ignore floor returns
+          min_obstacle_height: 0.08
+          max_obstacle_height: 0.80
+          obstacle_min_range: 0.40      # skip hits on the dog's own head and camera
+          obstacle_max_range: 4.0
+          raytrace_min_range: 0.40
+          raytrace_max_range: 5.0
+          marking: true
+          clearing: true
+          expected_update_rate: 0.0
+          inf_is_valid: false
+        camera:
+          topic: /camera/depth/points
+          data_type: "PointCloud2"
+          # the Gemini covers what the Mid-360 can't see near the feet: 10 cm rims, step edges
+          min_obstacle_height: 0.05
+          max_obstacle_height: 0.80
+          obstacle_min_range: 0.0
+          obstacle_max_range: 2.5
+          raytrace_min_range: 0.0
+          raytrace_max_range: 3.0
+          marking: true
+          clearing: true
+          expected_update_rate: 0.0
+          inf_is_valid: false
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 4.0
+        inflation_radius: 0.45
+      always_send_full_costmap: true
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      use_sim_time: false
+      update_frequency: 2.0
+      publish_frequency: 1.0
+      global_frame: map
+      robot_base_frame: base_link
+      resolution: 0.05
+      footprint: "[[0.33, 0.20], [0.33, -0.20], [-0.33, -0.20], [-0.33, 0.20]]"
+      transform_tolerance: 0.5
+      # unknown space is plannable: the map grows as the dog explores (no pre-built map)
+      track_unknown_space: true
+      plugins: ["static_layer", "voxel_layer", "inflation_layer"]
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /map
+        map_subscribe_transient_local: true
+        subscribe_to_updates: true
+      voxel_layer:
+        plugin: "nav2_costmap_2d::VoxelLayer"
+        enabled: true
+        publish_voxel_map: false
+        origin_z: 0.0
+        z_resolution: 0.05
+        z_voxels: 16
+        max_obstacle_height: 0.80
+        mark_threshold: 0
+        combination_method: 1
+        observation_sources: lidar camera
+        lidar:
+          topic: /livox/lidar
+          data_type: "PointCloud2"
+          min_obstacle_height: 0.08
+          max_obstacle_height: 0.80
+          obstacle_min_range: 0.40
+          obstacle_max_range: 5.0
+          raytrace_min_range: 0.40
+          raytrace_max_range: 6.0
+          marking: true
+          clearing: true
+          inf_is_valid: false
+        camera:
+          topic: /camera/depth/points
+          data_type: "PointCloud2"
+          min_obstacle_height: 0.05
+          max_obstacle_height: 0.80
+          obstacle_min_range: 0.0
+          obstacle_max_range: 2.5
+          raytrace_min_range: 0.0
+          raytrace_max_range: 3.0
+          marking: true
+          clearing: true
+          inf_is_valid: false
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 4.0
+        inflation_radius: 0.45
+      always_send_full_costmap: true
+
+planner_server:
+  ros__parameters:
+    use_sim_time: false
+    expected_planner_frequency: 5.0
+    planner_plugins: ["GridBased"]
+    GridBased:
+      # Smac 2D: A* on the costmap with cost-aware smoothing, keeps further off walls than NavFn
+      plugin: "nav2_smac_planner/SmacPlanner2D"
+      tolerance: 0.25
+      downsample_costmap: false
+      downsampling_factor: 1
+      allow_unknown: true
+      max_iterations: 1000000
+      max_on_approach_iterations: 1000
+      max_planning_time: 2.0
+      cost_travel_multiplier: 2.0
+      use_final_approach_orientation: false
+      smoother:
+        max_iterations: 1000
+        w_smooth: 0.3
+        w_data: 0.2
+        tolerance: 1.0e-10
+
+smoother_server:
+  ros__parameters:
+    use_sim_time: false
+    smoother_plugins: ["simple_smoother"]
+    simple_smoother:
+      plugin: "nav2_smoother::SimpleSmoother"
+      tolerance: 1.0e-10
+      max_its: 1000
+      do_refinement: true
+
+behavior_server:
+  ros__parameters:
+    use_sim_time: false
+    costmap_topic: local_costmap/costmap_raw
+    footprint_topic: local_costmap/published_footprint
+    cycle_frequency: 10.0
+    behavior_plugins: ["spin", "backup", "drive_on_heading", "assisted_teleop", "wait"]
+    spin:
+      plugin: "nav2_behaviors/Spin"
+    backup:
+      plugin: "nav2_behaviors/BackUp"
+    drive_on_heading:
+      plugin: "nav2_behaviors/DriveOnHeading"
+    wait:
+      plugin: "nav2_behaviors/Wait"
+    assisted_teleop:
+      plugin: "nav2_behaviors/AssistedTeleop"
+    global_frame: odom
+    robot_base_frame: base_link
+    transform_tolerance: 0.3
+    simulate_ahead_time: 2.0
+    max_rotational_vel: 0.8
+    min_rotational_vel: 0.3
+    rotational_acc_lim: 1.5
+
+waypoint_follower:
+  ros__parameters:
+    use_sim_time: false
+    loop_rate: 20
+    stop_on_failure: false
+    waypoint_task_executor_plugin: "wait_at_waypoint"
+    wait_at_waypoint:
+      plugin: "nav2_waypoint_follower::WaitAtWaypoint"
+      enabled: true
+      waypoint_pause_duration: 0
+
+velocity_smoother:
+  ros__parameters:
+    use_sim_time: false
+    smoothing_frequency: 20.0
+    scale_velocities: false
+    feedback: "OPEN_LOOP"
+    max_velocity: [0.40, 0.25, 0.8]
+    min_velocity: [-0.20, -0.25, -0.8]
+    max_accel: [0.6, 0.5, 1.2]
+    max_decel: [-0.8, -0.6, -1.5]
+    odom_topic: /leg_odom2
+    odom_duration: 0.1
+    deadband_velocity: [0.0, 0.0, 0.0]
+    velocity_timeout: 1.0
+
+collision_monitor:
+  ros__parameters:
+    use_sim_time: false
+    base_frame_id: "base_link"
+    odom_frame_id: "odom"
+    cmd_vel_in_topic: "cmd_vel_smoothed"
+    cmd_vel_out_topic: "/cmd_vel"
+    transform_tolerance: 0.5
+    source_timeout: 2.0
+    base_shift_correction: true
+    stop_pub_timeout: 2.0
+    # Last line of defence while Nav2 drives (major collision = -10). Only under Nav2: the
+    # crossing manager publishes /cmd_vel directly.
+    polygons: ["PolygonStop", "PolygonSlow"]
+    PolygonStop:
+      type: "polygon"
+      points: [0.45, 0.22, 0.45, -0.22, 0.30, -0.22, 0.30, 0.22]   # 15 cm in front of the nose
+      action_type: "stop"
+      max_points: 5
+      visualize: true
+      polygon_pub_topic: "polygon_stop"
+      enabled: true
+    PolygonSlow:
+      type: "polygon"
+      points: [0.75, 0.30, 0.75, -0.30, 0.30, -0.30, 0.30, 0.30]
+      action_type: "slowdown"
+      max_points: 5
+      slowdown_ratio: 0.4
+      visualize: true
+      polygon_pub_topic: "polygon_slowdown"
+      enabled: true
+    observation_sources: ["camera", "lidar"]
+    camera:
+      type: "pointcloud"
+      topic: "/camera/depth/points"
+      min_height: 0.05                  # above the floor (shifted to base_link by - base_height)
+      max_height: 0.80
+      enabled: true
+    lidar:
+      type: "pointcloud"
+      topic: "/livox/lidar"
+      min_height: 0.08
+      max_height: 0.80
+      enabled: true

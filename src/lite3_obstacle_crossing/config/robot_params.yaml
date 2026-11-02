@@ -1,0 +1,56 @@
+# Parameters for the real Lite3 (unit 07, group 14). Check topic and frame names on the group
+# computer with `ros2 topic list` and `ros2 run tf2_tools view_frames` before the first run.
+obstacle_detector:
+  ros__parameters:
+    # The first cloud (Gemini) sets types and exact entries: it sees the step edges near the feet
+    # that the Mid-360 (-7 deg lower edge) misses. The Mid-360 adds position-only candidates all
+    # round and further away (fewer search spins), outside the camera's view. Check both names with `ros2 topic list`. The Livox driver must
+    # publish PointCloud2 (xfer_format 0), not livox_ros_driver2/CustomMsg.
+    cloud_topics: ['/camera/depth/points', '/livox/lidar']   # Gemini needs enable_point_cloud:=true
+    cloud_max_age: 0.5                  # s; a cloud older than this is skipped
+    primary_view: [3.0, 40.0]           # Mid-360 candidates inside the camera view (m, deg) are dropped
+    self_filter_box: [-0.45, 0.45, -0.28, 0.28]   # drop points on the dog itself (base_link xy)
+    global_frame: map
+    robot_frame: base_link
+    max_range: 4.5
+    classify_range: 3.5
+    process_rate: 5.0
+    max_entry_step: 0.16
+    min_entry_width: 0.50
+    confirm_count: 5
+
+crossing_manager:
+  ros__parameters:
+    global_frame: map
+    odom_frame: odom
+    robot_frame: base_link
+    cmd_vel_topic: /cmd_vel
+    cmd_vel_best_effort: true
+    imu_topic: /imu/data
+    nav_standoff: 1.1
+    cross_standoff: 0.45
+    approach_speed: 0.10
+    settle_time: 1.0
+    gait_switch_wait: 1.5
+    max_tilt_deg: 35.0
+    ensure_auto_mode: false   # run lite3_auto yourself, with a hand on the remote
+    dry_run: false
+    # failure recovery
+    nav_retries: 2            # Nav2 tries per attempt, backing the pre-stage pose off 0.3 m each
+    nav_timeout: 120.0
+    cross_attempts: 3         # whole attempts per obstacle (Nav2 .. cross)
+    stall_time: 8.0           # no 2 cm of progress for this long = stalled
+    backout_max_dist: 0.35    # back out on its own only if no further onto the obstacle than this
+    backout_speed: 0.08
+
+mission_runner:
+  ros__parameters:
+    global_frame: map
+    robot_frame: base_link
+    cmd_vel_topic: /cmd_vel
+    goto_timeout: 120.0
+    goto_retries: 2
+    cross_retries: 1          # search + cross again once if the crossing manager gives up
+    cross_timeout: 400.0
+    on_fail: operator         # operator | skip | stop (a mission file's on_fail wins)
+    operator_timeout: 0.0     # 0 = wait for the operator forever

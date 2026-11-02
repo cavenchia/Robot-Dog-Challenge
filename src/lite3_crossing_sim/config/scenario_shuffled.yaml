@@ -1,0 +1,16 @@
+# "Challenge day" layout: obstacles moved and turned, the dog starts facing away from both,
+# leg odometry under-reads by 5 %, and map->odom has a different offset.
+world:
+  - {type: terrain_box, x: -2.6, y: 1.0, yaw_deg: 160}
+  - {type: stairs, x: 0.5, y: 2.4, yaw_deg: 75}
+start: [0.0, 0.0, -30.0]
+sim_params:
+  odom_scale_error: 0.05
+  map_to_odom: [-0.7, 0.3, -12.0]
+mission:
+  steps:
+    - auto_mode: true
+    - cross: {type: terrain_box, search_spin: true, timeout: 60}
+    - cross: {type: stairs, search_spin: true, timeout: 60}
+expect:
+  gait_log: [rug_general, flat_slow, rug_h_step, flat_slow]

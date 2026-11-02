@@ -1,0 +1,23 @@
+# Recovery test: Nav2 fails and hangs. Goal 1 (the mission goto) aborts, goal 2 (its retry)
+# never finishes and has to time out, goal 4 (the first try to reach the stairs' pre-stage
+# pose) aborts. The mission and the crossing manager must retry their way through.
+world:
+  - {type: stairs, x: 2.6, y: 0.0, yaw_deg: 15}
+  - {type: terrain_box, x: 4.6, y: -1.4, yaw_deg: -90}
+start: [0.0, 0.0, 0.0]
+nav_params:
+  fail_goals: [1, 4]
+  hang_goals: [2]
+mission_params:
+  goto_timeout: 12.0
+mission:
+  steps:
+    - auto_mode: true
+    - goto: [0.3, 0.0, 0.0]
+    - cross: {type: stairs, search_spin: true, timeout: 40}
+    - cross: {type: terrain_box, search_spin: true, timeout: 60}
+expect:
+  log_contains:
+    - "step 2 (goto) failed, retry 1/2"
+    - "navigate_to_pose timed out after 12 s"
+    - "Nav2 failed (try 1/3)"

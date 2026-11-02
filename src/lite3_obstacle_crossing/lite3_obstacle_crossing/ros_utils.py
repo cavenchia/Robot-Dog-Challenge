@@ -1,0 +1,78 @@
+"""Small ROS helpers shared by the nodes."""
+
+import math
+
+import numpy as np
+from geometry_msgs.msg import Pose, PoseStamped
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy
+from rclpy.time import Time
+from sensor_msgs_py import point_cloud2
+
+from .geometry import quat_to_matrix, quat_to_yaw, yaw_to_quat
+
+
+def velocity_qos(best_effort=True):
+    # The Lite3 transfer node subscribes to /cmd_vel with best-effort, depth 1.
+    return QoSProfile(
+        depth=1,
+        history=HistoryPolicy.KEEP_LAST,
+        reliability=ReliabilityPolicy.BEST_EFFORT if best_effort else ReliabilityPolicy.RELIABLE,
+        durability=DurabilityPolicy.VOLATILE)
+
+
+def cloud_to_xyz(msg, max_points=60000):
+    pts = point_cloud2.read_points(msg, field_names=('x', 'y', 'z'), skip_nans=True)
+    arr = np.column_stack([pts['x'], pts['y'], pts['z']]).astype(np.float64) \
+        if len(pts) else np.zeros((0, 3))
+    if len(arr) > max_points:
+        arr = arr[np.random.default_rng(0).choice(len(arr), max_points, replace=False)]
+    return arr
+
+
+def transform_points(pts, tf):
+    t = tf.transform.translation
+    q = tf.transform.rotation
+    R = quat_to_matrix(q.x, q.y, q.z, q.w)
+    return pts @ R.T + np.array([t.x, t.y, t.z])
+
+
+def lookup_xyyaw(buffer, target, source, time=None, timeout=0.0):
+    """(x, y, yaw) of `source` frame origin in `target`, or None."""
+    from rclpy.duration import Duration
+    try:
+        tf = buffer.lookup_transform(target, source, time or Time(),
+                                     timeout=Duration(seconds=timeout))
+    except Exception:
+        return None
+    t = tf.transform.translation
+    q = tf.transform.rotation
+    return t.x, t.y, quat_to_yaw(q.x, q.y, q.z, q.w)
+
+
+def make_pose(x, y, yaw, z=0.0):
+    p = Pose()
+    p.position.x, p.position.y, p.position.z = float(x), float(y), float(z)
+    qx, qy, qz, qw = yaw_to_quat(yaw)
+    p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w = qx, qy, qz, qw
+    return p
+
+
+def make_pose_stamped(frame, stamp, x, y, yaw):
+    ps = PoseStamped()
+    ps.header.frame_id = frame
+    ps.header.stamp = stamp
+    ps.pose = make_pose(x, y, yaw)
+    return ps
+
+
+def pose_xyyaw(pose):
+    q = pose.orientation
+    return pose.position.x, pose.position.y, quat_to_yaw(q.x, q.y, q.z, q.w)
+
+
+def to_robot_frame(robot, target):
+    """Error of `target` (x, y, yaw) expressed in the `robot` (x, y, yaw) frame."""
+    dx, dy = target[0] - robot[0], target[1] - robot[1]
+    c, s = math.cos(robot[2]), math.sin(robot[2])
+    from .geometry import wrap_angle
+    return c * dx + s * dy, -s * dx + c * dy, wrap_angle(target[2] - robot[2])

@@ -1,0 +1,107 @@
+"""SLAM + Nav2 for the Lite3, from scratch at the start of the run (no pre-built map).
+
+  ros2 launch lite3_navigation navigation.launch.py                       # on the group VC
+  ros2 launch lite3_navigation navigation.launch.py odom_floor_z:=-0.30   # if odom z=0 is the body
+  ros2 launch lite3_navigation navigation.launch.py start_slam:=false     # Nav2 only (map from elsewhere)
+
+Starts:
+  pointcloud_to_laserscan  /livox/lidar -> /scan, a slice 0.2-0.9 m above the floor (walls, props)
+  slam_toolbox             online async mapping: /map + TF map -> odom
+  Nav2                     planner (Smac 2D), controller (MPPI omni), smoother, behaviors,
+                           bt_navigator (navigate_to_pose, used by crossing_manager and
+                           mission_runner), waypoint_follower, velocity_smoother, collision_monitor
+
+Run this instead of the course's lite3_launcher Nav2, not next to it (two map -> odom publishers
+and two Nav2 stacks fight). The robot drivers (odom -> base_link TF, /leg_odom2, the clouds) must
+already be up.
+"""
+
+import os
+import tempfile
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+from lite3_navigation.params import rewrite, scan_slice
+
+NAV2_NODES = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server',
+              'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor']
+
+
+def setup(context):
+    share = get_package_share_directory('lite3_navigation')
+    lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
+    sim = lc('use_sim_time').lower() == 'true'
+    floor_z = float(lc('odom_floor_z'))
+    base_h = float(lc('base_height'))
+    params_in = lc('params_file') or os.path.join(share, 'config', 'nav2_params.yaml')
+    params = os.path.join(tempfile.mkdtemp(prefix='lite3_nav_'), 'nav2_params.yaml')
+    rewrite(params_in, params, floor_z, base_h, sim)
+    slam_params = lc('slam_params_file') or os.path.join(share, 'config', 'slam_toolbox.yaml')
+    log = lc('log_level')
+    zmin, zmax = scan_slice(base_h)
+    common = {'use_sim_time': sim}
+    remap_cmd = [('cmd_vel', 'cmd_vel_nav')]
+
+    actions = []
+    if lc('start_slam').lower() == 'true':
+        actions += [
+            Node(package='pointcloud_to_laserscan', executable='pointcloud_to_laserscan_node',
+                 name='lidar_to_scan', output='screen',
+                 remappings=[('cloud_in', lc('lidar_topic')), ('scan', '/scan')],
+                 parameters=[{**common, 'target_frame': 'base_link', 'transform_tolerance': 0.05,
+                              'min_height': zmin, 'max_height': zmax,
+                              'angle_min': -3.14159, 'angle_max': 3.14159,
+                              'angle_increment': 0.00873,       # 0.5 deg
+                              'scan_time': 0.1, 'range_min': 0.45, 'range_max': 15.0,
+                              'use_inf': True, 'inf_epsilon': 1.0}]),
+            Node(package='slam_toolbox', executable='async_slam_toolbox_node', name='slam_toolbox',
+                 output='screen', parameters=[slam_params, common],
+                 arguments=['--ros-args', '--log-level', log]),
+        ]
+    if lc('start_nav2').lower() == 'true':
+        args = ['--ros-args', '--log-level', log]
+        actions += [
+            Node(package='nav2_controller', executable='controller_server', output='screen',
+                 parameters=[params], remappings=remap_cmd, arguments=args),
+            Node(package='nav2_smoother', executable='smoother_server', name='smoother_server',
+                 output='screen', parameters=[params], arguments=args),
+            Node(package='nav2_planner', executable='planner_server', name='planner_server',
+                 output='screen', parameters=[params], arguments=args),
+            Node(package='nav2_behaviors', executable='behavior_server', name='behavior_server',
+                 output='screen', parameters=[params], remappings=remap_cmd, arguments=args),
+            Node(package='nav2_bt_navigator', executable='bt_navigator', name='bt_navigator',
+                 output='screen', parameters=[params], arguments=args),
+            Node(package='nav2_waypoint_follower', executable='waypoint_follower',
+                 name='waypoint_follower', output='screen', parameters=[params], arguments=args),
+            Node(package='nav2_velocity_smoother', executable='velocity_smoother',
+                 name='velocity_smoother', output='screen', parameters=[params], arguments=args,
+                 remappings=[('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel_smoothed')]),
+            Node(package='nav2_collision_monitor', executable='collision_monitor',
+                 name='collision_monitor', output='screen', parameters=[params], arguments=args),
+            Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
+                 name='lifecycle_manager_navigation', output='screen',
+                 parameters=[{**common, 'autostart': True, 'node_names': NAV2_NODES,
+                              'bond_timeout': 10.0}]),
+        ]
+    return actions
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('use_sim_time', default_value='false'),
+        DeclareLaunchArgument('start_slam', default_value='true'),
+        DeclareLaunchArgument('start_nav2', default_value='true'),
+        DeclareLaunchArgument('params_file', default_value=''),
+        DeclareLaunchArgument('slam_params_file', default_value=''),
+        DeclareLaunchArgument('lidar_topic', default_value='/livox/lidar'),
+        # z of the floor in the odom frame. 0.0 if odom -> base_link z is the body height (sim);
+        # -base_height if the robot's odom keeps base_link at z = 0.
+        DeclareLaunchArgument('odom_floor_z', default_value='0.0'),
+        DeclareLaunchArgument('base_height', default_value='0.30'),
+        DeclareLaunchArgument('log_level', default_value='info'),
+        OpaqueFunction(function=setup),
+    ])

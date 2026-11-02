@@ -1,0 +1,120 @@
+"""Gazebo run: Lite3 in a stairs + terrain box world with simulated Mid-360 and Gemini 335 clouds,
+and the real detector, crossing manager and mission runner.
+
+  ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py                       # course layout
+  ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py scenario:=/tmp/layout_7.yaml
+  ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py gui:=true             # with the Gazebo window
+  ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py nav:=ground_truth     # fake_nav2 on the true map
+
+nav:=live (default) plans on the Mid-360 + Gemini clouds; nav:=ground_truth uses fake_nav2.
+nav:=nav2 runs the real stack from lite3_navigation instead: slam_toolbox mapping from scratch
+(map -> odom comes from SLAM, not the sim) and Nav2 with MPPI, Smac 2D and the collision monitor.
+detector_clouds:=/camera/depth/points,/livox/lidar (default) feeds the detector both clouds.
+mission:=false starts everything except the mission runner (drive it yourself / send actions).
+"""
+
+import json
+import os
+import tempfile
+
+import yaml
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription,
+                            OpaqueFunction, SetEnvironmentVariable, Shutdown, TimerAction)
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+from lite3_gazebo_sim.sdf_world import build_world_sdf
+
+
+def setup(context):
+    share = get_package_share_directory('lite3_gazebo_sim')
+    oc_share = get_package_share_directory('lite3_obstacle_crossing')
+    lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
+    scenario_path = lc('scenario') or os.path.join(share, 'config', 'scenario_course_gz.yaml')
+    with open(scenario_path) as f:
+        sc = yaml.safe_load(f)
+    tmp = tempfile.mkdtemp(prefix='lite3_gz_')
+    world_file = os.path.join(tmp, 'world.sdf')
+    with open(world_file, 'w') as f:
+        f.write(build_world_sdf(sc))
+    mission_file = os.path.join(tmp, 'mission.yaml')
+    with open(mission_file, 'w') as f:
+        yaml.safe_dump(sc['mission'], f)
+    world = json.dumps(sc['world'])
+    obstacles = os.path.join(oc_share, 'config', 'obstacles.yaml')
+    gui = lc('gui').lower() == 'true'
+    nav = lc('nav')
+    sim_params = dict(sc.get('sim_params', {}))
+    if nav == 'nav2':
+        # SLAM owns map -> odom. odom = world frame, so the SLAM map starts aligned with the
+        # ground truth the practice scoring uses; leg-odometry error is kept for SLAM to correct.
+        sim_params.update(publish_map_odom=False, map_to_odom=[0.0, 0.0, 0.0])
+    clouds = [c.strip() for c in (lc('detector_cloud') or lc('detector_clouds')).split(',')
+              if c.strip()]
+    gz_cmd = ['ign', 'gazebo', '-r', world_file] if gui else \
+        ['ign', 'gazebo', '-s', '-r', '--headless-rendering', world_file]
+
+    actions = [
+        SetEnvironmentVariable('IGN_GAZEBO_SYSTEM_PLUGIN_PATH',
+                               os.path.join(get_package_prefix('lite3_gazebo_sim'), 'lib') + ':'
+                               + os.environ.get('IGN_GAZEBO_SYSTEM_PLUGIN_PATH', '')),
+        ExecuteProcess(cmd=gz_cmd, output='log', name='gazebo'),
+        Node(package='ros_gz_bridge', executable='parameter_bridge', name='gz_bridge',
+             output='log', arguments=[
+                 '/model/lite3/set_pose@geometry_msgs/msg/Pose]ignition.msgs.Pose',
+                 '/lite3/gemini/points@sensor_msgs/msg/PointCloud2[ignition.msgs.PointCloudPacked',
+                 '/lite3/mid360/points@sensor_msgs/msg/PointCloud2[ignition.msgs.PointCloudPacked',
+             ]),
+        Node(package='lite3_gazebo_sim', executable='cloud_relay', output='screen'),
+        Node(package='lite3_gazebo_sim', executable='gz_lite3', output='screen',
+             parameters=[{'world': world, 'arena': json.dumps(sc.get('arena') or {}),
+                          'start': [float(v) for v in sc['start']], **sim_params}]),
+    ]
+    if nav == 'nav2':
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(
+                get_package_share_directory('lite3_navigation'), 'launch', 'navigation.launch.py')),
+            launch_arguments={'odom_floor_z': '0.0', 'base_height': '0.30',
+                              'start_slam': 'true', 'start_nav2': 'true',
+                              'log_level': lc('nav_log_level')}.items()))
+    elif nav == 'ground_truth':
+        actions.append(Node(package='lite3_crossing_sim', executable='fake_nav2', output='screen',
+                            parameters=[{'world': world}]))
+    else:
+        actions.append(Node(package='lite3_gazebo_sim', executable='live_nav2', output='screen',
+                            parameters=[{'dump_dir': lc('nav_dump_dir')}]))
+    actions += [
+        Node(package='lite3_obstacle_crossing', executable='obstacle_detector', output='screen',
+             parameters=[{'config_file': obstacles, 'cloud_topics': clouds,
+                          **sc.get('detector_params', {})}]),
+        Node(package='lite3_obstacle_crossing', executable='crossing_manager', output='screen',
+             parameters=[{'config_file': obstacles, **sc.get('crossing_params', {})}]),
+    ]
+    if lc('mission').lower() == 'true':
+        # give Gazebo a few seconds to load and start rendering before the dog starts looking
+        # real Nav2 needs ~10 s more to configure and activate its lifecycle nodes
+        delay = float(lc('mission_delay')) + (12.0 if nav == 'nav2' else 0.0)
+        actions.append(TimerAction(period=delay, actions=[
+            Node(package='lite3_obstacle_crossing', executable='mission_runner', output='screen',
+                 parameters=[{'config_file': obstacles, 'mission_file': mission_file}],
+                 on_exit=Shutdown())]))
+    return actions
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('scenario', default_value=''),
+        DeclareLaunchArgument('gui', default_value='false'),
+        DeclareLaunchArgument('nav', default_value='live'),
+        DeclareLaunchArgument('mission', default_value='true'),
+        DeclareLaunchArgument('mission_delay', default_value='8.0'),
+        DeclareLaunchArgument('nav_dump_dir', default_value=''),
+        DeclareLaunchArgument('detector_clouds', default_value='/camera/depth/points,/livox/lidar'),
+        DeclareLaunchArgument('detector_cloud', default_value='',
+                              description='one cloud only (old option); overrides detector_clouds'),
+        DeclareLaunchArgument('nav_log_level', default_value='warn'),
+        OpaqueFunction(function=setup),
+    ])
