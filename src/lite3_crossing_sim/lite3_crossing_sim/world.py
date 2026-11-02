@@ -81,6 +81,64 @@ class World:
         self.obstacles.append(('terrain_box', fx, fy, yaw))
 
 
+    # ---- arena parts (booklet layout): walls, terrain cells, curtains -----------------------
+    def add_wall(self, x1, y1, x2, y2, height=0.6, thick=0.05):
+        """A straight wall from (x1, y1) to (x2, y2)."""
+        dx, dy = x2 - x1, y2 - y1
+        n = math.hypot(dx, dy)
+        if n < 1e-6:
+            return
+        ux, uy = dx / n, dy / n
+        rx, ry = self.gx - x1, self.gy - y1
+        s = rx * ux + ry * uy
+        d = np.abs(-rx * uy + ry * ux)
+        m = (s >= -thick / 2) & (s <= n + thick / 2) & (d <= thick / 2)
+        self.h = np.where(m, np.maximum(self.h, height), self.h).astype(np.float32)
+
+    def add_terrain_cell(self, fx, fy, yaw, fill='slats', width=1.9, depth=1.6):
+        """Booklet uneven-terrain cell (sizes are guesses, MEASURE): OSB floor 6 cm up, 40 cm
+        side boards, and on top transverse slats (4.5 cm), a pipe lying across (11 cm across)
+        or diagonal slats over a mat."""
+        base, slat_h, slat_w, side = 0.06, 0.045, 0.09, 0.02
+
+        def f(u, v):
+            out = np.full(u.shape, np.nan)
+            inside = (u >= 0) & (u <= depth) & (np.abs(v) <= width / 2)
+            out[inside] = base
+            if fill == 'slats':
+                for k in range(int((depth - 0.2) / 0.30)):
+                    u0 = 0.2 + 0.30 * k
+                    out[inside & (u >= u0) & (u < u0 + slat_w)] = base + slat_h
+            elif fill == 'pipe':
+                r = 0.055
+                du = np.abs(u - depth / 2)
+                m = inside & (du < r)
+                out[m] = base + r + np.sqrt(np.maximum(r * r - du[m] ** 2, 0.0))
+            elif fill == 'diag':
+                out[inside] = base + 0.01                                  # the mat
+                w = (u - v) / math.sqrt(2)
+                for k in range(-6, 7):
+                    m = inside & (u > 0.15) & (u < depth - 0.15) & (np.abs(w - 0.35 * k) < 0.045)
+                    out[m] = base + 0.01 + slat_h
+            out[inside & (np.abs(v) > width / 2 - side)] = 0.40
+            return out
+        self.add_field(fx, fy, yaw, f)
+        self.obstacles.append(('terrain_cell', fx, fy, yaw))
+
+    def add_curtain(self, fx, fy, yaw, gap=1.0, post=0.07):
+        """Two posts at the sides of a doorway (centre fx, fy; yaw = a crossing direction). The
+        cloth hangs from 0.45 m up: it is not ground, so it is not in the heightfield, and the
+        kinematic dog walks through it (the real one pushes it aside)."""
+        def f(u, v):
+            out = np.full(u.shape, np.nan)
+            for sgn in (1.0, -1.0):
+                m = (np.abs(u) <= post / 2) & (np.abs(v - sgn * (gap / 2 - post / 2)) <= post / 2)
+                out[m] = 1.4
+            return out
+        self.add_field(fx, fy, yaw, f)
+        self.obstacles.append(('curtain', fx, fy, yaw))
+
+
 class DepthCamera:
     """Pinhole depth camera that raycasts the heightfield. Returns points in the optical frame
     (z forward, x right, y down) like a real driver."""

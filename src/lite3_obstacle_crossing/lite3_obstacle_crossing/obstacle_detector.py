@@ -18,6 +18,7 @@ Publishes
                                           = its size): mission_runner looks at them from other sides
 """
 
+import copy
 import dataclasses
 import math
 import time
@@ -29,6 +30,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from rclpy.duration import Duration
 from sensor_msgs.msg import PointCloud2
+from sensor_msgs_py import point_cloud2
 from std_msgs.msg import String, UInt32
 from visualization_msgs.msg import Marker, MarkerArray
 import tf2_ros
@@ -40,6 +42,16 @@ from .obstacle_types import Tracker, load_config
 from .ros_utils import cloud_to_xyz, make_pose, pose_xyyaw, transform_points
 from .unexplored import UnexploredTracker
 
+
+
+def drop_under_robot(pts, robot, box):
+    """Points (N, 3+) outside box = (xmin, xmax, ymin, ymax) in the frame of robot (x, y, yaw)."""
+    x, y, yaw = robot
+    c, sn = math.cos(yaw), math.sin(yaw)
+    dx, dy = pts[:, 0] - x, pts[:, 1] - y
+    u, v = c * dx + sn * dy, -sn * dx + c * dy
+    inside = (u >= box[0]) & (u <= box[1]) & (v >= box[2]) & (v <= box[3])
+    return pts[~inside]
 
 class ObstacleDetector(Node):
 
@@ -67,9 +79,28 @@ class ObstacleDetector(Node):
         self.declare_parameter('confirm_count', 5)
         self.declare_parameter('track_alpha', 0.3)
         self.declare_parameter('hint_timeout', 1.0)
+        # confirmed obstacles as points on /obstacles/footprints, for Nav2's known_layer: the
+        # LiDAR clears low things (the 10-15 cm stairs, a terrain cell) behind the dog by
+        # raytracing, and Nav2 would then plan or back up over them. Spacing in metres.
+        # half the costmap cell: at exactly one cell, float rounding puts two points in one cell
+        # and none in the next, leaving holes in the known obstacle
+        self.declare_parameter('footprint_spacing', 0.025)
+        self.declare_parameter('footprint_padding', 0.08)   # added on every side (m)
+        # the same points in the local costmap's frame on /obstacles/footprints_local, moved with
+        # the latest map->odom. Nav2's local known_layer reads this one, so it doesn't need
+        # map->odom at the cloud's own stamp.
+        self.declare_parameter('footprint_local_frame', 'odom')
+        # leave out the points under the dog itself (a box in robot_frame: xmin xmax ymin ymax).
+        # A crossing ends with the dog's back legs just past the far edge, inside the padded
+        # region; with those cells lethal Nav2 could not plan or move from there at all. Nav2's
+        # known_layer clears under the footprint, and the cells the dog walks off are marked
+        # again by the next cloud, so it still can't step back onto the obstacle.
+        self.declare_parameter('footprint_robot_clear', [-0.43, 0.43, -0.30, 0.30])
         for name in ('cell', 'min_raise', 'max_consider_height', 'face_band', 'profile_bin',
                      'edge_percentile', 'min_entry_width', 'max_entry_step', 'min_face_support',
-                     'min_cluster_extent', 'fixed_floor_z'):
+                     'min_cluster_extent', 'fixed_floor_z', 'tall_height', 'hang_min_height',
+                     'attach_margin', 'hang_floor_behind', 'curtain_min_width', 'curtain_max_thickness',
+                     'curtain_end_gap'):
             self.declare_parameter(name, float(getattr(d, name)))
         self.declare_parameter('min_cluster_cells', d.min_cluster_cells)
         self.declare_parameter('min_bin_points', d.min_bin_points)
@@ -119,6 +150,13 @@ class ObstacleDetector(Node):
         self.pub = self.create_publisher(ObstacleArray, '/obstacles', 10)
         self.marker_pub = self.create_publisher(MarkerArray, '/obstacles/markers', 10)
         self.unexplored_pub = self.create_publisher(ObstacleArray, '/obstacles/unexplored', 10)
+        self.footprint_pub = self.create_publisher(PointCloud2, '/obstacles/footprints', 10)
+        self.footprint_local_pub = self.create_publisher(PointCloud2, '/obstacles/footprints_local',
+                                                         10)
+        self.footprint_local_frame = gp('footprint_local_frame').value
+        self.footprint_spacing = max(0.02, float(gp('footprint_spacing').value))
+        self.footprint_padding = max(0.0, float(gp('footprint_padding').value))
+        self.footprint_robot_clear = [float(v) for v in gp('footprint_robot_clear').value]
         self.create_timer(0.5, self.publish)
         self.get_logger().info(
             f'listening on {self.cloud_topics}, tracking in {self.global_frame}, '
@@ -132,7 +170,10 @@ class ObstacleDetector(Node):
         self.paused = msg.data.split(':')[0] in ('APPROACH', 'SETTLE', 'SWITCH_GAIT', 'CROSS')
 
     def on_crossed(self, msg):
-        self.tracker.mark_crossed(int(msg.data))
+        def min_depth(name):
+            t = self.config.type_by_name(name)
+            return t.min_depth if t is not None else 0.0
+        self.tracker.mark_crossed(int(msg.data), min_depth)
         self.get_logger().info(f'obstacle {msg.data} marked as crossed')
 
     def hint_for(self, entry_xy, stamp):
@@ -280,16 +321,74 @@ class ObstacleDetector(Node):
         self.pub.publish(out)
         self.marker_pub.publish(markers)
         self.publish_unexplored(out)
+        self.publish_footprints(out)
+        extra = {t.id: (t.inner_height, t.clearance, t.type_votes) for t in self.tracker.tracks}
         if out.obstacles:
             self.get_logger().info(
                 'tracks: ' + '; '.join(
                     f'{o.id}:{o.type}{"" if o.confirmed else "?"}{" crossed" if o.crossed else ""} '
                     f'({o.entry_pose.position.x:.2f},{o.entry_pose.position.y:.2f}) '
                     f'step {o.entry_step_height:.2f} w {o.face_width:.2f} d {o.depth:.2f} '
-                    f'x{o.observations}' for o in out.obstacles),
+                    f'in {extra[o.id][0]:.2f} cl {extra[o.id][1]:.2f} yaw '
+                    f'{math.degrees(pose_xyyaw(o.entry_pose)[2]):.0f} '
+                    f'x{o.observations} {extra[o.id][2]}' for o in out.obstacles),
                 throttle_duration_sec=3.0)
         self.get_logger().info(f'clouds processed {self.clouds_processed}, held a tick for TF '
                                f'{self.tf_waits}', throttle_duration_sec=30.0)
+
+    def footprint_points(self, obstacles):
+        """Points (z = 0.10 in the global frame) filling each confirmed obstacle's outline:
+        from the entry face, depth (at least the type's min_depth: the camera often sees only
+        the front) by face_width. Crossed ones as they were when crossed (the region the dog
+        drove over); tracks of their far side seen afterwards are left out."""
+        rects = []          # (x, y, yaw, depth, width) from the entry face
+        for o in obstacles:
+            if not o.confirmed or o.crossed:
+                continue
+            t = self.config.type_by_name(o.type)
+            x, y, yaw = pose_xyyaw(o.entry_pose)
+            rects.append((x, y, yaw, max(o.depth, t.min_depth if t is not None else 0.0),
+                          o.face_width))
+        for cx, cy, yaw, hd, hw in self.tracker.crossed_regions:
+            rects.append((cx - hd * math.cos(yaw), cy - hd * math.sin(yaw), yaw, 2 * hd, 2 * hw))
+        sp, pad = self.footprint_spacing, self.footprint_padding
+        pts = []
+        for x, y, yaw, depth, width in rects:
+            depth, width = max(depth, sp), max(width, sp)
+            c, s = math.cos(yaw), math.sin(yaw)
+            uu, vv = np.meshgrid(np.arange(-pad, depth + pad + 1e-6, sp),
+                                 np.arange(-width / 2 - pad, width / 2 + pad + 1e-6, sp))
+            uu, vv = uu.ravel(), vv.ravel()
+            pts.append(np.stack([x + c * uu - s * vv, y + s * uu + c * vv,
+                                 np.full(uu.shape, 0.10)], axis=1))
+        return np.concatenate(pts) if pts else np.zeros((0, 3))
+
+    def publish_footprints(self, known):
+        pts = self.footprint_points(known.obstacles)
+        if len(pts) and len(self.footprint_robot_clear) == 4:
+            try:
+                rtf = self.tf_buffer.lookup_transform(self.global_frame, self.robot_frame, Time())
+                q = rtf.transform.rotation
+                yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+                pts = drop_under_robot(pts, (rtf.transform.translation.x,
+                                             rtf.transform.translation.y, yaw),
+                                       self.footprint_robot_clear)
+            except Exception:
+                pass
+        self.footprint_pub.publish(
+            point_cloud2.create_cloud_xyz32(known.header, pts.astype(np.float32).tolist()))
+        lf = self.footprint_local_frame
+        if not lf:
+            return
+        try:
+            tf = self.tf_buffer.lookup_transform(lf, self.global_frame, Time())
+        except Exception:
+            return
+        header = copy.copy(known.header)
+        header.frame_id = lf
+        local = transform_points(pts, tf) if len(pts) else pts
+        self.footprint_local_pub.publish(
+            point_cloud2.create_cloud_xyz32(header, local.astype(np.float32).tolist()))
 
     def publish_unexplored(self, known):
         self.unexplored.prune([(*pose_xyyaw(o.entry_pose), o.depth, o.face_width)

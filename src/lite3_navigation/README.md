@@ -9,7 +9,10 @@ The challenge bans a pre-built map, so the dog maps while it explores. This pack
 | Nav2 planner | Smac 2D on the global costmap (SLAM map + both clouds), unknown space allowed |
 | Nav2 controller | MPPI with the **omni** model (the Lite3 strafes), flat_slow speeds: vx 0.4, vy 0.25, wz 0.8 |
 | Costmaps | Voxel layers fed by **both** the Mid-360 and the Gemini 335. The Gemini covers low edges near the feet that the Mid-360 (−7° lower edge) can't see |
-| `velocity_smoother` → `collision_monitor` → `/cmd_vel` | Stop zone 15 cm ahead of the nose, slow zone to 45 cm. Only on Nav2's output: the crossing manager publishes `/cmd_vel` directly |
+| `known_layer` (both costmaps) | Every obstacle the detector has confirmed (`/obstacles/footprints`), never cleared. The Mid-360 raytraces through the 10–15 cm stairs and clears them from the voxel layer once the dog has passed them; without this Nav2 backed the dog onto the stairs in Gazebo. Its source sets `sensor_frame: base_link`: with the origin left at map/odom (0, 0), Nav2 drops the whole cloud whenever that point is outside the costmap, and the layer silently marked nothing |
+| `velocity_smoother` → `collision_monitor` → `/cmd_vel` | "Approach" on the footprint plus 3 cm: it simulates the command 1.2 s ahead and slows only motion that would hit something, so the dog can always turn or strafe away (a plain stop zone left it stuck nose to a wall in Gazebo). Slow zone to 32 cm ahead. Only on Nav2's output: the crossing manager publishes `/cmd_vel` directly |
+| SLAM loop closure | Off: in Gazebo a wrong match between two similar cells jumped the dog 2.3 m. The arena is small enough to map without it |
+| MPPI `vx_min` | 0: Nav2 never walks the dog backwards (backing up blind onto a crossed obstacle caused falls) |
 | `bt_navigator` | `navigate_to_pose`, which `crossing_manager` and `mission_runner` already use |
 
 Stairs, terrain cells and (for now) curtains are lethal in the costmaps on purpose. Nav2 only drives to the
@@ -72,5 +75,6 @@ on the stairs smear the map. Odometry alone is good enough for the few metres of
 
 ## Not done yet (next steps in the plan)
 
-- Curtains: `cloud_gate` to remove confirmed curtain points before SLAM and the costmaps.
-- Exploration planner (frontiers, gateways through obstacles, room look points).
+- Curtains: `cloud_gate` to remove confirmed curtain points before SLAM and the costmaps. For now a curtain
+  is a wall to SLAM and Nav2, and only the crossing manager pushes through it.
+- The exploration planner is in `lite3_obstacle_crossing` (`explore` and `exit` mission steps, `explore.py`).

@@ -56,6 +56,9 @@ from .ros_utils import (lookup_xyyaw, make_pose_stamped, pose_xyyaw, to_robot_fr
                         velocity_qos)
 
 
+NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
+
+
 class Aborted(Exception):
     """Stop the crossing. Needs a person (or the mission) to decide what next."""
 
@@ -137,6 +140,10 @@ class CrossingManager(Node):
         # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans
         # draw false walls and shift the map. '' disables. Skipped quietly without slam_toolbox.
         P('slam_pause_service', '/slam_toolbox/pause_new_measurements')
+        # Optionally clear Nav2's local costmap after each crossing (ghosts the camera marks while
+        # the body pitches). Off: in Gazebo a clear also wiped the detector's known_layer for
+        # 10-20 s, and the stairs just crossed were missing from the local costmap.
+        P('clear_costmap_service', '')
 
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         self.p = {n: gp(n) for n in self._parameters}
@@ -176,6 +183,15 @@ class CrossingManager(Node):
                 self._pause_req = Pause.Request
             except ImportError:
                 self.get_logger().info('slam_toolbox not installed: SLAM is not paused while crossing')
+        self.clear_client = None
+        if self.p['clear_costmap_service']:
+            try:
+                from nav2_msgs.srv import ClearEntireCostmap
+                self.clear_client = self.create_client(
+                    ClearEntireCostmap, self.p['clear_costmap_service'], callback_group=self.cb)
+                self._clear_req = ClearEntireCostmap.Request
+            except ImportError:
+                pass
         self.gait_by_code = {c: n for n, c in self.config.gaits.items()}
         # track gait changes made by anyone (mission gait steps, the teleop)
         self.create_subscription(MotionSimpleCMD, '/simple_cmd', self.on_simple_cmd, 10,
@@ -491,6 +507,17 @@ class CrossingManager(Node):
             self.switch_gait(self.config.flat_gait, gh)
 
     # ---------------------------------------------------------------- action
+    def clear_local_costmap(self):
+        """Best effort, waits at most 1 s."""
+        if self.clear_client is None or not self.clear_client.service_is_ready():
+            return
+        fut = self.clear_client.call_async(self._clear_req())
+        end = time.monotonic() + 1.0
+        while not fut.done() and time.monotonic() < end:
+            time.sleep(0.02)
+        self.get_logger().info('local costmap cleared' if fut.done() else
+                               'local costmap clear did not answer')
+
     def slam_pause(self, pause):
         """Pause or resume SLAM. The service toggles, so only call it when the state changes."""
         if self.slam_client is None or pause == self.slam_paused:
@@ -561,6 +588,12 @@ class CrossingManager(Node):
                                     timeout, True)
             except Retryable as e:
                 went_in = done + self.last_along
+                t = self.config.type_by_name(o.type)
+                if t is not None and t.push_through:
+                    # it should have given way (a curtain) and didn't: a wall, a prop, or a
+                    # curtain weighted down. Back out and never try this one again.
+                    self.back_out(went_in, gh)
+                    raise Aborted(f'{o.type} {o.id} {NOT_PASSABLE} ({e})')
                 if went_in > p['backout_max_dist']:
                     raise Aborted(f'{e}; {went_in:.2f} m onto the obstacle, too far to back '
                                   'out on its own, needs a person')
@@ -573,6 +606,7 @@ class CrossingManager(Node):
         self.hold(p['settle_time'], gh)
         self.switch_gait(self.config.flat_gait, gh)
         self.slam_pause(False)
+        self.clear_local_costmap()
         return o
 
     def execute(self, gh):

@@ -34,10 +34,16 @@ class ObstacleType:
     face_width: tuple = (0.0, float('inf'))
     depth: tuple = (0.0, float('inf'))
     max_height: tuple = (0.0, float('inf'))
+    # free height under it: a hanging curtain has its bottom edge here, everything else 0
+    clearance: tuple = (0.0, 0.0)
+    inner_height: tuple = (0.0, float('inf'))   # height of the low part, without walls/posts
     segments: list = field(default_factory=list)
     exit_margin: float = 0.3
     min_depth: float = 0.0     # measured depth; the camera often sees less (far side hidden)
     cross: bool = True
+    # walk into it and expect it to give way (a curtain). If the dog stalls it is not what we
+    # thought: back out, and the obstacle is not tried again.
+    push_through: bool = False
 
     def matches(self, c: Candidate):
         def inside(v, r):
@@ -45,7 +51,9 @@ class ObstacleType:
         return (inside(c.entry_step_height, self.entry_step_height)
                 and inside(c.face_width, self.face_width)
                 and inside(c.depth, self.depth)
-                and inside(c.max_height, self.max_height))
+                and inside(c.max_height, self.max_height)
+                and inside(getattr(c, 'clearance', 0.0), self.clearance)
+                and inside(getattr(c, 'inner_height', 0.0), self.inner_height))
 
 
 @dataclass
@@ -70,7 +78,8 @@ class Config:
         for t in self.types:
             if t.matches(c):
                 return t.name
-        return 'unknown'
+        # a hanging thing we don't know is never "unknown" (which may be stepped over by height)
+        return 'blocked' if getattr(c, 'clearance', 0.0) > 0 else 'unknown'
 
     def plan(self, type_name, depth, entry_step_height, start_offset=0.0):
         """Return the list of Segments to drive for an obstacle, with auto distances filled.
@@ -79,6 +88,8 @@ class Config:
         auto segment ends with base_link robot_length/2 + exit_margin past the far side.
         """
         t = self.type_by_name(type_name)
+        if type_name == 'blocked':
+            return []
         if t is None or not t.segments:
             gait = None
             for max_step, g in self.generic_by_step:
@@ -121,7 +132,10 @@ def load_config(path):
             segments=segs,
             exit_margin=float(d.get('exit_margin', 0.3)),
             min_depth=float(d.get('min_depth', 0.0)),
-            cross=bool(d.get('cross', True))))
+            clearance=_range(d.get('clearance'), (0.0, 0.0)),
+            inner_height=_range(d.get('inner_height')),
+            cross=bool(d.get('cross', True)),
+            push_through=bool(d.get('push_through', False))))
     generic = [(float(m), g) for m, g in (raw.get('unknown_obstacles_by_step') or [])]
     return Config(types=types, gaits=gaits, flat_gait=raw.get('flat_gait', 'flat_slow'),
                   robot_length=float(raw.get('robot_length', 0.61)), generic_by_step=generic)
@@ -144,6 +158,8 @@ class Track:
     first_seen: float = 0.0
     crossed: bool = False
     type_votes: dict = field(default_factory=dict)
+    inner_height: float = 0.0
+    clearance: float = 0.0
 
 
 class Tracker:
@@ -185,7 +201,8 @@ class Tracker:
                 t = Track(self._next_id, tname or 'unknown', float(c.entry_xy[0]),
                           float(c.entry_xy[1]), c.yaw, c.entry_width, c.entry_step_height,
                           c.face_width, c.depth, c.max_height, last_seen=now, first_seen=now,
-                          type_votes={tname: 1} if tname else {})
+                          type_votes={tname: 1} if tname else {},
+                          inner_height=c.inner_height, clearance=c.clearance)
                 t.crossed = self.in_crossed_region(t.x, t.y)
                 self._next_id += 1
                 self.tracks.append(t)
@@ -194,7 +211,8 @@ class Tracker:
             best.x += a * (c.entry_xy[0] - best.x)
             best.y += a * (c.entry_xy[1] - best.y)
             best.yaw = wrap_angle(best.yaw + a * wrap_angle(c.yaw - best.yaw))
-            for attr in ('entry_width', 'entry_step_height', 'face_width', 'depth', 'max_height'):
+            for attr in ('entry_width', 'entry_step_height', 'face_width', 'depth', 'max_height',
+                         'inner_height', 'clearance'):
                 setattr(best, attr, getattr(best, attr) + a * (getattr(c, attr) - getattr(best, attr)))
             best.observations += 1
             best.last_seen = now
@@ -216,11 +234,13 @@ class Tracker:
                 return True
         return False
 
-    def mark_crossed(self, track_id):
+    def mark_crossed(self, track_id, min_depth=None):
+        """min_depth: callable type name -> the type's real depth (the camera often measures
+        only the front part)."""
         for t in self.tracks:
             if t.id == track_id:
                 t.crossed = True
-                hd = t.depth / 2
+                hd = max(t.depth, min_depth(t.type) if min_depth else 0.0) / 2
                 self.crossed_regions.append((t.x + hd * math.cos(t.yaw), t.y + hd * math.sin(t.yaw),
                                              t.yaw, hd, t.face_width / 2))
         for t in self.tracks:

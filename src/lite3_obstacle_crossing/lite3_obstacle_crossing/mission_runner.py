@@ -13,6 +13,17 @@ Steps (see config/mission_example.yaml):
                 cross_timeout: 400      give up on one crossing goal after this (s)
                 retries: 1              search + cross again this many times on failure
                 on_fail: operator       see below
+  - explore: {bounds: [xmin, xmax, ymin, ymax], timeout: 900}
+                                          explore the arena on the SLAM map: frontiers inside
+                                          the bounds, crossing every obstacle it can (gateways),
+                                          inspecting ones it can't classify yet. Bounds are the
+                                          arena outline in the START frame (x ahead, y left of
+                                          the dog where it started), measured on the day. Ends
+                                          when nothing is left or at the timeout. See explore.py.
+      optional: gateway_bonus: 2.0        prefer an obstacle this many metres over a frontier
+                cross: true               false: map only, never cross
+  - exit: {timeout: 120}                  leave through the gap found in the arena outline
+                                          during explore (a frontier outside the bounds)
   - wait: 2.0                             seconds
   - gait: flat_medium                     send a gait from obstacles.yaml
   - auto_mode: true                       send lite3_auto
@@ -48,17 +59,26 @@ from std_msgs.msg import String
 import tf2_ros
 
 from nav2_msgs.action import NavigateToPose
+try:
+    from nav2_msgs.action import ComputePathToPose
+except ImportError:                    # stand-in nav2_msgs in the headless tests
+    ComputePathToPose = None
+from nav_msgs.msg import OccupancyGrid
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from transfer_interfaces.msg import MotionSimpleCMD
 from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
+from .explore import (Bounds, Grid, crosses_through_gap, find_frontiers, near_any, path_inside,
+                      path_length)
 from .obstacle_types import load_config
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .ros_utils import lookup_xyyaw, make_pose_stamped, pose_xyyaw, velocity_qos
 
 ON_FAIL = ('operator', 'skip', 'stop')
 NEEDS_PERSON = 'needs a person'     # crossing_manager says this when it stopped on the obstacle
+NOT_PASSABLE = 'did not give way'   # crossing_manager: a curtain that wasn't one
 
 
 class Paused(Exception):
@@ -99,6 +119,14 @@ class MissionRunner(Node):
         self.declare_parameter('on_fail', 'operator')
         self.declare_parameter('operator_timeout', 0.0)    # 0 = wait for the operator forever
         self.declare_parameter('release_command_wait', 1.0)
+        self.declare_parameter('map_topic', '/map')
+        self.declare_parameter('planner_action', 'compute_path_to_pose')
+        self.declare_parameter('frontier_timeout', 45.0)   # s per frontier goal
+        self.declare_parameter('frontier_clearance', 0.35)  # goal this far from walls (m)
+        self.declare_parameter('frontier_min_size', 0.3)    # ignore frontiers shorter than this (m)
+        self.declare_parameter('gateway_bonus', 2.0)        # prefer crossing over a frontier (m)
+        self.declare_parameter('inspect_bonus', 1.0)
+        self.declare_parameter('gateway_standoff', 1.1)     # where the crossing starts lining up
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         with open(gp('mission_file')) as f:
             mission = yaml.safe_load(f)
@@ -139,6 +167,16 @@ class MissionRunner(Node):
         self.create_subscription(ObstacleArray, '/obstacles/unexplored',
                                  lambda m: setattr(self, 'unexplored', m), 10, callback_group=cb)
         self.override = OverrideListener(self, cb)
+        self.map = None
+        self.create_subscription(
+            OccupancyGrid, gp('map_topic'), lambda m: setattr(self, 'map', m),
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       reliability=ReliabilityPolicy.RELIABLE), callback_group=cb)
+        self.planner = (ActionClient(self, ComputePathToPose, gp('planner_action'),
+                                     callback_group=cb) if ComputePathToPose else None)
+        self.start_pose = None
+        self.exits = []            # frontier goals outside the arena bounds (the way out)
+        self.bounds = None
         self.done = False
         self.success = False
         self.skipped = []
@@ -361,7 +399,257 @@ class MissionRunner(Node):
             raise NeedsOperator(r.result.message)
         return r.result.success
 
+    # ---------------------------------------------------------------- exploration
+    def plan_path(self, x, y):
+        """Nav2's global plan from here to (x, y) as [(x, y)], None if there is none. A straight
+        line without a planner."""
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is None:
+            return None
+        if self.planner is None or not self.planner.wait_for_server(timeout_sec=1.0):
+            return [(robot[0], robot[1]), (x, y)]
+        g = ComputePathToPose.Goal()
+        g.goal = make_pose_stamped(self.frame, self.get_clock().now().to_msg(), x, y, 0.0)
+        g.use_start = False
+        handle = self.wait_future(self.planner.send_goal_async(g), 5.0)
+        if handle is None or not handle.accepted:
+            return None
+        r = self.wait_future(handle.get_result_async(), 5.0)
+        if r is None or r.status != GoalStatus.STATUS_SUCCEEDED:
+            return None
+        poses = [(p.pose.position.x, p.pose.position.y) for p in r.result.path.poses]
+        return poses or None
+
+    def plan_length(self, x, y, bounds=None):
+        """Length of the plan to (x, y), or None if there is none (or it leaves the arena)."""
+        poses = self.plan_path(x, y)
+        if poses is None:
+            return None
+        if bounds is not None and not path_inside(poses, bounds):
+            return None
+        return path_length(poses)
+
+    def explore_targets(self, bounds, spec, robot, state):
+        """All candidate targets: [(cost_estimate, kind, data)] (see explore.py)."""
+        out = []
+        cross_ok = spec.get('cross', True)
+        gw_bonus = float(spec.get('gateway_bonus', self.get_parameter('gateway_bonus').value))
+        in_bonus = self.get_parameter('inspect_bonus').value
+        standoff = self.get_parameter('gateway_standoff').value
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            if o.crossed or o.id in state['blocked'] or o.id in state['crossed'] \
+                    or not o.confirmed:
+                continue
+            x, y, yaw = pose_xyyaw(o.entry_pose)
+            if not bounds.inside(x, y, -0.2):
+                continue
+            t = self.config.type_by_name(o.type)
+            if t is not None and t.cross and cross_ok:
+                sx, sy = x - standoff * math.cos(yaw), y - standoff * math.sin(yaw)
+                d = math.hypot(sx - robot[0], sy - robot[1])
+                out.append((d - gw_bonus, 'gateway', (o, sx, sy)))
+            elif o.type == 'unknown' and o.id not in state['inspected']:
+                d0 = self.inspect_standoff
+                vx, vy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
+                d = math.hypot(vx - robot[0], vy - robot[1])
+                out.append((d - in_bonus, 'inspect', (o, vx, vy, yaw)))
+        if self.map is not None:
+            grid = Grid.from_msg(self.map)
+            for f in find_frontiers(grid, self.get_parameter('frontier_clearance').value,
+                                    self.get_parameter('frontier_min_size').value):
+                if f.goal is None:
+                    continue
+                if not bounds.inside(*f.centroid, 0.1):
+                    # open space well beyond the arena outline: a way out, for the exit step
+                    # (do_exit checks it's reached through an opening). Frontiers in the band
+                    # along the outline are wall-edge noise: neither explored nor exits.
+                    if not bounds.inside(*f.centroid, -0.3) and \
+                            not near_any(f.goal, self.exits, 0.5):
+                        self.exits.append(f.goal)
+                    continue
+                if near_any(f.goal, state['failed_goals'], 0.5) or \
+                        sum(near_any(f.goal, [p], 0.5) for p in state['no_plan']) >= 3:
+                    continue
+                d = math.hypot(f.goal[0] - robot[0], f.goal[1] - robot[1])
+                out.append((d - 0.5 * min(f.size, 2.0), 'frontier', f))
+        return sorted(out, key=lambda t: t[0])
+
+    def do_explore(self, spec):
+        spec = spec if isinstance(spec, dict) else {}
+        if self.start_pose is None:
+            self.start_pose = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        b = spec.get('bounds', [-15.0, 15.0, -15.0, 15.0])
+        bounds = Bounds(self.start_pose, *[float(v) for v in b])
+        self.bounds = bounds
+        timeout = float(spec.get('timeout', 900.0))
+        start = time.monotonic()
+        # no_plan: frontier goals Nav2 found no path to (dropped after 3; a busy planner or a
+        # costmap still filling in fails now and then). failed_goals: visited or timed out.
+        state = {'blocked': set(), 'inspected': set(), 'crossed': set(), 'failed_goals': [],
+                 'no_plan': [], 'cross_fail': {}, 'looked': []}
+        retries = 0
+        self.set_state('EXPLORE')
+        self.log(f'exploring inside {b} (start frame), for up to {timeout:.0f} s')
+        while time.monotonic() - start < timeout:
+            self.check_pause()
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if robot is None or self.map is None:
+                self.sleep(0.5)
+                continue
+            targets = self.explore_targets(bounds, spec, robot, state)
+            if not targets and self.look_at_blocked(bounds, robot, state):
+                continue
+            if not targets and state['no_plan'] and retries < 2:
+                retries += 1
+                self.log(f'explore: nothing left but {len(state["no_plan"])} goals with no plan; '
+                         f'looking again')
+                state['no_plan'].clear()
+                self.sleep(2.0)
+                continue
+            if not targets:
+                self.log(f'exploration done in {time.monotonic() - start:.0f} s: no frontier, '
+                         f'obstacle or unknown left inside the bounds; exits seen: '
+                         f'{[(round(x, 1), round(y, 1)) for x, y in self.exits]}')
+                return True
+            kinds = [k for _, k, _ in targets]
+            self.get_logger().info(
+                f'explore: {kinds.count("frontier")} frontiers, {kinds.count("gateway")} '
+                f'obstacles to cross, {kinds.count("inspect")} to look at; best {kinds[0]}',
+                throttle_duration_sec=5.0)
+            # Euclidean first, then the real plan length for the best few (walls in between)
+            best, best_cost = None, None
+            for est, kind, data in targets[:4]:
+                if kind == 'gateway':
+                    xy = data[1:3]
+                elif kind == 'inspect':
+                    xy = data[1:3]
+                else:
+                    xy = data.goal
+                L = self.plan_length(*xy, bounds=bounds)
+                if L is None:
+                    if kind == 'frontier':
+                        state['no_plan'].append(xy)
+                    continue
+                cost = est + (L - math.hypot(xy[0] - robot[0], xy[1] - robot[1]))
+                if best is None or cost < best_cost:
+                    best, best_cost = (kind, data), cost
+            if best is None:
+                if all(k == 'frontier' for _, k, _ in targets[:4]):
+                    continue          # all blacklisted now: look again
+                # gateways/inspections with no plan: try the nearest one anyway
+                best = targets[0][1:]
+            kind, data = best
+            if kind == 'gateway':
+                o = data[0]
+                self.log(f'explore: crossing {o.type} {o.id}')
+                self.set_state(f'EXPLORE:CROSS:{o.type}')
+                g = CrossObstacle.Goal()
+                g.obstacle_id = o.id
+                g.obstacle_type = o.type
+                r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_timeout)
+                ok = r is not None and r.result.success
+                msg = r.result.message if r is not None else 'no result'
+                self.log(f'explore: cross {o.type} {o.id}: {ok} {msg}')
+                if ok:
+                    # /obstacles says so only on its next message: don't go back for it
+                    state['crossed'].add(o.id)
+                if not ok:
+                    if self.override.engaged:
+                        raise Paused()
+                    if NEEDS_PERSON in msg:
+                        raise NeedsOperator(msg)
+                    n = state['cross_fail'].get(o.id, 0) + 1
+                    state['cross_fail'][o.id] = n
+                    if NOT_PASSABLE in msg or n >= 2:
+                        self.get_logger().warn(f'explore: giving up on {o.type} {o.id}')
+                        state['blocked'].add(o.id)
+            elif kind == 'inspect':
+                o, vx, vy, yaw = data
+                state['inspected'].add(o.id)
+                self.log(f'explore: looking at unknown obstacle {o.id}')
+                self.set_state('EXPLORE:INSPECT')
+                if self.goto(vx, vy, math.degrees(yaw), timeout=40.0):
+                    self.sleep(1.5)
+            else:
+                f = data
+                self.set_state('EXPLORE:FRONTIER')
+                self.log(f'explore: frontier at ({f.centroid[0]:.1f},{f.centroid[1]:.1f}), '
+                         f'{f.size:.1f} m')
+                ok = self.goto(f.goal[0], f.goal[1], math.degrees(f.facing),
+                               timeout=self.get_parameter('frontier_timeout').value)
+                if ok:
+                    self.sleep(1.0)          # let the camera see what is ahead
+                # reached or not, don't come back to the same spot
+                state['failed_goals'].append(f.goal)
+        self.get_logger().warn(f'exploration stopped at the {timeout:.0f} s timeout')
+        return True
+
+    def look_at_blocked(self, bounds, robot, state):
+        """Unknown space Nav2 can't plan to is often behind something the detector hasn't
+        classified yet: a curtain is a wall to SLAM and the costmaps until the camera sees it
+        from the front, from a metre or so. Go to a reachable spot 1.3-2.4 m short of the
+        nearest such frontier, on the robot's side, face it and look. (The frontier is up to a
+        metre behind the blocker; in Gazebo, looking from closer put the camera 20 cm from a
+        curtain, too close to see its width and posts.) True if it went."""
+        todo = [g for g in state['no_plan'] if not near_any(g, state['looked'], 0.8)]
+        if not todo:
+            return False
+        gx, gy = min(todo, key=lambda g: math.hypot(g[0] - robot[0], g[1] - robot[1]))
+        state['looked'].append((gx, gy))
+        d = math.hypot(robot[0] - gx, robot[1] - gy)
+        if d < 1e-3:
+            return False
+        ux, uy = (robot[0] - gx) / d, (robot[1] - gy) / d
+        for k in (2.0, 1.7, 2.4, 1.3):
+            vx, vy = gx + k * ux, gy + k * uy
+            if not bounds.inside(vx, vy, 0.3) or self.plan_length(vx, vy, bounds) is None:
+                continue
+            yaw = math.degrees(math.atan2(gy - vy, gx - vx))
+            self.log(f'explore: no way to ({gx:.1f},{gy:.1f}); looking at it from '
+                     f'({vx:.1f},{vy:.1f})')
+            self.set_state('EXPLORE:LOOK')
+            if self.goto(vx, vy, yaw, timeout=40.0):
+                self.sleep(2.5)
+            return True
+        return False
+
+    def do_exit(self, spec):
+        """Leave the arena through the gap seen during explore."""
+        spec = spec if isinstance(spec, dict) else {}
+        timeout = float(spec.get('timeout', 120.0))
+        if not self.exits or self.bounds is None:
+            self.get_logger().error('no way out of the arena was seen while exploring')
+            return False
+        # an exit is good when the plan to it leaves the arena through a gap the dog has seen
+        # (explore.crosses_through_gap); shortest first. Others only if none passes.
+        grid = Grid.from_msg(self.map) if self.map is not None else None
+        good, other = [], []
+        for x, y in self.exits:
+            poses = self.plan_path(x, y)
+            if poses is None:
+                continue
+            ok = grid is not None and crosses_through_gap(poses, self.bounds, grid)
+            (good if ok else other).append((path_length(poses), x, y))
+        self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
+                 f'(of {len(self.exits)} open areas seen outside the bounds)')
+        ranked = sorted(good) + sorted(other)
+        if not ranked:
+            self.get_logger().error('no plan to any open area outside the arena')
+            return False
+        for _, x, y in ranked[:3]:
+            ox, oy = self.bounds.outward(x, y)
+            tx, ty = x + 1.2 * ox, y + 1.2 * oy
+            self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
+            self.set_state('EXIT')
+            if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout):
+                return True
+        return False
+
     def run_step(self, kind, arg):
+        if kind == 'explore':
+            return self.do_explore(arg)
+        if kind == 'exit':
+            return self.do_exit(arg)
         if kind == 'goto':
             return self.do_goto(arg)
         if kind == 'cross':

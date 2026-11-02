@@ -41,10 +41,38 @@ obstacle_types:
     face_width: [1.2, 3.0]
     depth: [0.8, 3.0]
     max_height: [0.3, 1.5]        # the tall side walls
+    inner_height: [0.19, 0.40]    # ramps and the 20 cm ledge, without the side walls
     min_depth: 1.6                # MEASURE the real box
     exit_margin: 0.35
     segments:
       - {gait: rug_general, distance: auto, speed: 0.12}
+  terrain_cell:
+    # Booklet "uneven terrain" cells: OSB floor with transverse slats, a pipe lying across, or
+    # diagonal slats over a mat. Lower inside than the ramp box. Several cells in a row are one
+    # obstacle (the depth covers them all). Sizes are guesses from the booklet photo: MEASURE
+    # the cell floor height, slat and pipe heights and the cell length in practice week.
+    entry_step_height: [0.03, 0.12]
+    face_width: [0.6, 2.4]
+    depth: [0.3, 6.0]
+    inner_height: [0.0, 0.19]     # slats ~10 cm, the pipe ~17 cm above the arena floor
+    min_depth: 1.6
+    exit_margin: 0.35
+    segments:
+      - {gait: rug_general, distance: auto, speed: 0.12}
+  curtain:
+    # Cloth panels on a rod in a doorway, hanging to about the dog's back, clear floor below.
+    # Found by shape only so far (a thin hanging panel between two posts or walls with the
+    # floor visible under it); the camera classifier will be a second vote. Pushed through
+    # slowly in the flat gait; if the dog stalls it is not a curtain: it backs out and the
+    # explorer never tries that one again. The dog's own obstacle stop must be OFF for this.
+    clearance: [0.25, 0.90]       # bottom edge above the floor
+    face_width: [0.5, 2.2]
+    depth: [0.0, 0.20]
+    min_depth: 0.05
+    exit_margin: 0.35
+    push_through: true
+    segments:
+      - {gait: flat_slow, distance: auto, speed: 0.15}
 
 # Anything that doesn't match a type above: pick a gait from the first edge height.
 # Remove these lines to never cross unknown obstacles.

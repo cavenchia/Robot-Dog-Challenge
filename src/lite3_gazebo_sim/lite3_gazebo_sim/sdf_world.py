@@ -79,9 +79,85 @@ def terrain_box_parts(width=1.6, depth=1.6, ramp_deg=15.0):
     return ''.join(p)
 
 
+def terrain_cell_parts(fill='slats', width=1.9, depth=1.6):
+    """Booklet uneven-terrain cell. Matches World.add_terrain_cell."""
+    base, slat_h, slat_w, side = 0.06, 0.045, 0.09, 0.02
+    p = [_box('floor', (depth, width, base), (depth / 2, 0, base / 2, 0, 0, 0), OSB)]
+    if fill == 'slats':
+        for k in range(int((depth - 0.2) / 0.30)):
+            u0 = 0.2 + 0.30 * k
+            p.append(_box(f'slat{k}', (slat_w, width - 2 * side, slat_h),
+                          (u0 + slat_w / 2, 0, base + slat_h / 2, 0, 0, 0), OSB))
+    elif fill == 'pipe':
+        r = 0.055
+        p.append(f'<visual name="pipe"><pose>{_f(depth / 2, 0, base + r, math.pi / 2, 0, 0)}</pose>'
+                 f'<geometry><cylinder><radius>{r}</radius><length>{width - 2 * side:.3f}</length>'
+                 f'</cylinder></geometry><material><ambient>0.95 0.95 0.95 1</ambient>'
+                 f'<diffuse>0.95 0.95 0.95 1</diffuse></material></visual>')
+    elif fill == 'diag':
+        p.append(_box('mat', (depth - 0.04, width - 2 * side, 0.01),
+                      (depth / 2, 0, base + 0.005, 0, 0, 0), '0.85 0.82 0.7 1'))
+        # slats along u - v = const (45 deg), clipped to the cell by their length
+        for k in range(-6, 7):
+            w = 0.35 * k
+            # line u - v = w*sqrt(2): points (u, v) = (t + w/sqrt2, t - w/sqrt2)
+            ts = []
+            for t in [x * 0.01 for x in range(-300, 300)]:
+                u, v = t + w / math.sqrt(2), t - w / math.sqrt(2)
+                if 0.15 < u < depth - 0.15 and abs(v) < width / 2 - side:
+                    ts.append(t)
+            if len(ts) < 10:
+                continue
+            t0, t1 = ts[0], ts[-1]
+            tm, length = (t0 + t1) / 2, (t1 - t0)
+            p.append(_box(f'dslat{k + 6}', (length, 0.09 * math.sqrt(2) / math.sqrt(2), slat_h),
+                          (tm + w / math.sqrt(2), tm - w / math.sqrt(2), base + 0.01 + slat_h / 2,
+                           0, 0, math.pi / 4), OSB))
+    for name, sgn in (('side_l', 1.0), ('side_r', -1.0)):
+        p.append(_box(name, (depth, side, 0.40), (depth / 2, sgn * (width / 2 - side / 2), 0.20,
+                                                   0, 0, 0), OSB))
+    return ''.join(p)
+
+
+CLOTH = '0.93 0.88 0.78 1'
+WOOD = '0.85 0.72 0.50 1'
+
+
+def curtain_parts(gap=1.0, post=0.07, bottom=0.45, top=1.25):
+    """Two wooden posts at the doorway sides, a rod and two cloth panels hanging from it down to
+    `bottom` (booklet photo). Model origin: the doorway centre; x = crossing direction."""
+    p = []
+    for name, sgn in (('post_l', 1.0), ('post_r', -1.0)):
+        p.append(_box(name, (post, post, 1.4), (0, sgn * (gap / 2 - post / 2), 0.7, 0, 0, 0), WOOD))
+    p.append(_box('rod', (0.02, gap, 0.02), (0, 0, top + 0.02, 0, 0, 0), '0.1 0.1 0.1 1'))
+    half = (gap - 2 * post) / 2
+    for name, sgn in (('cloth_l', 1.0), ('cloth_r', -1.0)):
+        p.append(_box(name, (0.01, half - 0.005, top - bottom),
+                      (0, sgn * half / 2, (top + bottom) / 2, 0, 0, 0), CLOTH, collide=False))
+    return ''.join(p)
+
+
+def wall_model(i, o):
+    x1, y1, x2, y2 = o['x1'], o['y1'], o['x2'], o['y2']
+    h, t = o.get('height', 0.6), o.get('thick', 0.05)
+    n = math.hypot(x2 - x1, y2 - y1)
+    yaw = math.atan2(y2 - y1, x2 - x1)
+    box = _box('w', (n + t, t, h), (0, 0, h / 2, 0, 0, 0), '0.92 0.92 0.90 1')
+    return (f'<model name="wall_{i}"><static>true</static>'
+            f'<pose>{_f((x1 + x2) / 2, (y1 + y2) / 2, 0, 0, 0, yaw)}</pose>'
+            f'<link name="link">{box}</link></model>')
+
+
 def obstacle_model(i, o):
     kind = o['type']
-    parts = {'stairs': stairs_parts, 'terrain_box': terrain_box_parts}[kind]()
+    if kind == 'wall':
+        return wall_model(i, o)
+    if kind == 'terrain_cell':
+        parts = terrain_cell_parts(o.get('fill', 'slats'), o.get('width', 1.9), o.get('depth', 1.6))
+    elif kind == 'curtain':
+        parts = curtain_parts(o.get('gap', 1.0))
+    else:
+        parts = {'stairs': stairs_parts, 'terrain_box': terrain_box_parts}[kind]()
     yaw = math.radians(o.get('yaw_deg', 0.0))
     return (f'<model name="{kind}_{i}"><static>true</static><pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}'
             f'</pose><link name="link">{parts}</link></model>')

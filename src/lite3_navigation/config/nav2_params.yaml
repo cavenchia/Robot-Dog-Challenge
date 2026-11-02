@@ -113,7 +113,11 @@ controller_server:
       vy_std: 0.15
       wz_std: 0.4
       vx_max: 0.40
-      vx_min: -0.20
+      # never walk backwards: the camera only looks ahead, and the low obstacles behind the dog
+      # (stairs, terrain cells) exist only as the detector's known_layer, which a costmap clear
+      # (crossing, BT recovery) wipes for a while. In Gazebo MPPI reversed onto the stairs and
+      # into a terrain cell right after crossing them. The Lite3 turns on the spot instead.
+      vx_min: 0.0
       vy_max: 0.25
       wz_max: 0.8
       iteration_count: 1
@@ -197,7 +201,7 @@ local_costmap:
       footprint: "[[0.33, 0.20], [0.33, -0.20], [-0.33, -0.20], [-0.33, 0.20]]"
       footprint_padding: 0.0
       transform_tolerance: 0.3
-      plugins: ["voxel_layer", "inflation_layer"]
+      plugins: ["voxel_layer", "known_layer", "inflation_layer"]
       voxel_layer:
         plugin: "nav2_costmap_2d::VoxelLayer"
         enabled: true
@@ -237,10 +241,46 @@ local_costmap:
           clearing: true
           expected_update_rate: 0.0
           inf_is_valid: false
+      known_layer:
+        # obstacles the detector confirmed (/obstacles/footprints, points over each one's
+        # outline, map frame). The LiDAR raytraces through the low ones (stairs, terrain cell)
+        # and clears them from voxel_layer behind the dog; this layer never clears, so Nav2
+        # can't plan or back up over an obstacle once it's been found. Crossings are driven by
+        # the crossing manager, not Nav2.
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        # cleared under the dog: a crossing ends with the back legs just past the far edge,
+        # inside the padded region, and Nav2 can't plan from a lethal cell. The detector leaves
+        # those points out of the cloud while the dog stands there and marks them again once it
+        # walks off, and MPPI never reverses (vx_min 0), so the dog can't creep back onto it.
+        footprint_clearing_enabled: true
+        max_obstacle_height: 5.0
+        combination_method: 1
+        observation_sources: known
+        known:
+          topic: /obstacles/footprints_local   # already in odom (see obstacle_detector)
+          data_type: "PointCloud2"
+          min_obstacle_height: -5.0
+          max_obstacle_height: 5.0
+          obstacle_min_range: 0.0
+          # Measure from the dog, not from the cloud's frame origin. Without this the origin
+          # is (0, 0) of map/odom, and Nav2 drops every point of an observation whose origin
+          # is outside the costmap: the global map starts where SLAM put it (often just past
+          # x = 0) and the local window leaves odom's origin once the dog is 2 m away. The
+          # layer then marked nothing and Nav2 walked the dog back onto a crossed obstacle.
+          sensor_frame: base_link
+          obstacle_max_range: 1000.0
+          raytrace_max_range: 1000.0
+          marking: true
+          clearing: false
+          expected_update_rate: 0.0
+          inf_is_valid: false
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.45
+        # steep fall-off: the middle of a 1 m doorway stays cheap (in Gazebo MPPI stalled in one
+        # with 4.0 / 0.45: the whole doorway was high cost)
+        cost_scaling_factor: 8.0
+        inflation_radius: 0.40
       always_send_full_costmap: true
 
 global_costmap:
@@ -256,7 +296,7 @@ global_costmap:
       transform_tolerance: 0.5
       # unknown space is plannable: the map grows as the dog explores (no pre-built map)
       track_unknown_space: true
-      plugins: ["static_layer", "voxel_layer", "inflation_layer"]
+      plugins: ["static_layer", "voxel_layer", "known_layer", "inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /map
@@ -297,10 +337,46 @@ global_costmap:
           marking: true
           clearing: true
           inf_is_valid: false
+      known_layer:
+        # obstacles the detector confirmed (/obstacles/footprints, points over each one's
+        # outline, map frame). The LiDAR raytraces through the low ones (stairs, terrain cell)
+        # and clears them from voxel_layer behind the dog; this layer never clears, so Nav2
+        # can't plan or back up over an obstacle once it's been found. Crossings are driven by
+        # the crossing manager, not Nav2.
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        # cleared under the dog: a crossing ends with the back legs just past the far edge,
+        # inside the padded region, and Nav2 can't plan from a lethal cell. The detector leaves
+        # those points out of the cloud while the dog stands there and marks them again once it
+        # walks off, and MPPI never reverses (vx_min 0), so the dog can't creep back onto it.
+        footprint_clearing_enabled: true
+        max_obstacle_height: 5.0
+        combination_method: 1
+        observation_sources: known
+        known:
+          topic: /obstacles/footprints
+          data_type: "PointCloud2"
+          min_obstacle_height: -5.0
+          max_obstacle_height: 5.0
+          obstacle_min_range: 0.0
+          # Measure from the dog, not from the cloud's frame origin. Without this the origin
+          # is (0, 0) of map/odom, and Nav2 drops every point of an observation whose origin
+          # is outside the costmap: the global map starts where SLAM put it (often just past
+          # x = 0) and the local window leaves odom's origin once the dog is 2 m away. The
+          # layer then marked nothing and Nav2 walked the dog back onto a crossed obstacle.
+          sensor_frame: base_link
+          obstacle_max_range: 1000.0
+          raytrace_max_range: 1000.0
+          marking: true
+          clearing: false
+          expected_update_rate: 0.0
+          inf_is_valid: false
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.45
+        # steep fall-off: the middle of a 1 m doorway stays cheap (in Gazebo MPPI stalled in one
+        # with 4.0 / 0.45: the whole doorway was high cost)
+        cost_scaling_factor: 8.0
+        inflation_radius: 0.40
       always_send_full_costmap: true
 
 planner_server:
@@ -379,7 +455,7 @@ velocity_smoother:
     scale_velocities: false
     feedback: "OPEN_LOOP"
     max_velocity: [0.40, 0.25, 0.8]
-    min_velocity: [-0.20, -0.25, -0.8]
+    min_velocity: [0.0, -0.25, -0.8]
     max_accel: [0.6, 0.5, 1.2]
     max_decel: [-0.8, -0.6, -1.5]
     odom_topic: /leg_odom2
@@ -400,21 +476,27 @@ collision_monitor:
     stop_pub_timeout: 2.0
     # Last line of defence while Nav2 drives (major collision = -10). Only under Nav2: the
     # crossing manager publishes /cmd_vel directly.
-    polygons: ["PolygonStop", "PolygonSlow"]
-    PolygonStop:
+    polygons: ["FootprintApproach", "PolygonSlow"]
+    # No plain stop zone: a stop also stops turning and strafing, so once a wall sat in it the dog
+    # could never get away (in Gazebo it stood nose to a wall for minutes while Nav2 asked it to
+    # turn). "approach" instead simulates the commanded motion with the footprint (plus 3 cm) and
+    # only slows the parts that would hit something within 1.2 s, so moving away is always allowed.
+    FootprintApproach:
       type: "polygon"
-      points: [0.45, 0.22, 0.45, -0.22, 0.30, -0.22, 0.30, 0.22]   # 15 cm in front of the nose
-      action_type: "stop"
-      max_points: 5
+      points: [0.36, 0.23, 0.36, -0.23, -0.36, -0.23, -0.36, 0.23]
+      action_type: "approach"
+      time_before_collision: 1.2
+      simulation_time_step: 0.1
+      max_points: 3
       visualize: true
-      polygon_pub_topic: "polygon_stop"
+      polygon_pub_topic: "polygon_approach"
       enabled: true
     PolygonSlow:
       type: "polygon"
-      points: [0.75, 0.30, 0.75, -0.30, 0.30, -0.30, 0.30, 0.30]
+      points: [0.65, 0.26, 0.65, -0.26, 0.33, -0.26, 0.33, 0.26]
       action_type: "slowdown"
       max_points: 5
-      slowdown_ratio: 0.4
+      slowdown_ratio: 0.6
       visualize: true
       polygon_pub_topic: "polygon_slowdown"
       enabled: true

@@ -21,5 +21,6 @@ export LITE3_PRACTICE_DIR=${LITE3_PRACTICE_DIR:-/tmp/practice}
 export LITE3_NAV=${LITE3_NAV:-nav2}
 mkdir -p "$LITE3_PRACTICE_DIR"
 python3 -m pytest -q -p no:cacheprovider src/lite3_navigation/test
+# LITE3_K=arena LITE3_GZ_ARENAS=2: the walled arenas (explore + exit) instead of the layouts
 LITE3_RANDOM_LAYOUTS=0 python3 -m pytest -q -s -p no:cacheprovider \
-  src/lite3_gazebo_sim/test/test_practice.py -k gazebo
+  src/lite3_gazebo_sim/test/test_practice.py -k "${LITE3_K:-gazebo}"

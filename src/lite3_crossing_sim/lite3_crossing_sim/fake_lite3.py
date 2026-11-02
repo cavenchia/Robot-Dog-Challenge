@@ -48,6 +48,11 @@ GAITS = {
 CODE_TO_GAIT = {v[0]: k for k, v in GAITS.items()}
 BODY_HEIGHT = 0.30
 FEET = [(0.24, 0.13), (0.24, -0.13), (-0.24, 0.13), (-0.24, -0.13)]
+# body outline samples (base_link frame): anything this much above the feet inside it is a
+# collision (walls, posts, the terrain cells' side boards); the move is refused, so the dog
+# stalls against it like the real one would
+BODY = [(u, v) for u in (-0.30, -0.15, 0.0, 0.15, 0.30) for v in (-0.17, 0.0, 0.17)]
+COLLIDE_HEIGHT = 0.30
 
 
 def rpy_to_quat(r, p, y):
@@ -76,6 +81,14 @@ def build_world(spec):
             w.add_stairs(args['x'], args['y'], yaw)
         elif kind == 'terrain_box':
             w.add_terrain_box(args['x'], args['y'], yaw)
+        elif kind == 'terrain_cell':
+            w.add_terrain_cell(args['x'], args['y'], yaw, args.get('fill', 'slats'),
+                               args.get('width', 1.9), args.get('depth', 1.6))
+        elif kind == 'curtain':
+            w.add_curtain(args['x'], args['y'], yaw, args.get('gap', 1.0))
+        elif kind == 'wall':
+            w.add_wall(args['x1'], args['y1'], args['x2'], args['y2'], args.get('height', 0.6),
+                       args.get('thick', 0.05))
         else:
             raise ValueError(kind)
     return w
@@ -116,6 +129,8 @@ class FakeLite3(Node):
         self.odom_scale = 1.0 - gp('odom_scale_error')
         self.odom_pose = self._map_to_odom(self.x, self.y, self.yaw)
         self.max_climb = 0.0
+        self.collisions = 0
+        self.last_collision = -10.0
         self.foot_h = self._feet_heights()
         self.roll = self.pitch = 0.0
         self.z = BODY_HEIGHT
@@ -207,6 +222,13 @@ class FakeLite3(Node):
         ys = [self.y + s * fx + c * fy for fx, fy in FEET]
         return np.array(self.world.height(np.array(xs), np.array(ys)), dtype=float)
 
+    def _collides(self, x, y, yaw):
+        c, s = math.cos(yaw), math.sin(yaw)
+        xs = np.array([x + c * u - s * v for u, v in BODY])
+        ys = np.array([y + s * u + c * v for u, v in BODY])
+        ground = float(np.mean(self.foot_h)) if self.foot_h is not None else 0.0
+        return bool(np.max(self.world.height(xs, ys)) > ground + COLLIDE_HEIGHT)
+
     def step(self):
         now = time.monotonic()
         self.dt = min(0.1, now - self.last_step) if self.last_step else 0.02
@@ -230,6 +252,15 @@ class FakeLite3(Node):
                 self.warnings.append(f'moving {since:.2f}s after switching to {self.gait}')
             c, s = math.cos(self.yaw), math.sin(self.yaw)
             dx, dy = (c * vx - s * vy) * self.dt, (s * vx + c * vy) * self.dt
+            if self._collides(self.x + dx, self.y + dy, self.yaw + wz * self.dt):
+                now_c = time.monotonic()
+                if now_c - self.last_collision > 3.0:
+                    self.collisions += 1
+                    self.warnings.append(f'collision at ({self.x:.2f},{self.y:.2f})')
+                    self.get_logger().warn(f'collision at ({self.x:.2f},{self.y:.2f})')
+                self.last_collision = now_c
+                dx = dy = 0.0
+                vx = vy = wz = 0.0
             self.x += dx
             self.y += dy
             self.yaw += wz * self.dt
@@ -306,7 +337,7 @@ class FakeLite3(Node):
             'x': self.x, 'y': self.y, 'yaw_deg': math.degrees(self.yaw),
             'gait': self.gait, 'auto': self.auto, 'fault': self.fault,
             'warnings': self.warnings[-20:], 'gait_log': self.gait_log,
-            'max_edge': self.max_climb})))
+            'max_edge': self.max_climb, 'collisions': self.collisions})))
 
 
 def main():

@@ -26,6 +26,7 @@ import time
 
 import yaml
 
+from . import arena as arena_mod
 from .layout import SHAPES, generate, gt_entries, in_footprint, staging_spot
 
 CROSS_STANDOFF = 0.45
@@ -37,8 +38,91 @@ def wrap_deg(a):
     return (a + 180.0) % 360.0 - 180.0
 
 
+# arena runs: how far off an approach spot may be, per obstacle type
+ARENA_TOL = {'stairs': dict(lateral=0.10, along=0.15, yaw_deg=6.0),
+             'terrain_cell': dict(lateral=0.45, along=0.15, yaw_deg=8.0),
+             'curtain': dict(lateral=0.15, along=0.20, yaw_deg=8.0)}
+
+
+def score_arena(sc, report):
+    """Walled-arena run (explore + exit): every obstacle crossed from a good approach spot in the
+    right gait, no fall, no collision, out through the exit, no false obstacles."""
+    problems, details = [], {'stagings': []}
+    status = report.get('status', {})
+    if not report.get('complete'):
+        problems.append('mission did not complete')
+    if status.get('fault'):
+        problems.append(f'fall: {status["fault"]}')
+    if status.get('collisions'):
+        problems.append(f'{status["collisions"]} collision(s) with walls or posts')
+    moving = [w for w in status.get('warnings', []) if 'while moving' in w]
+    if moving:
+        problems.append(f'gait switched while moving: {moving}')
+    gts = arena_mod.gt_obstacles(sc)
+    crossed = set()
+    for st in report.get('stagings', []):
+        best = None
+        for i, kind, ents in gts:
+            for e in ents:
+                sx, sy, syaw = staging_spot(e, CROSS_STANDOFF)
+                dx, dy = st['x'] - sx, st['y'] - sy
+                d = math.hypot(dx, dy)
+                if best is None or d < best['dist']:
+                    best = dict(obstacle=i, type=kind, gait=st['gait'], dist=d,
+                                along=math.cos(syaw) * dx + math.sin(syaw) * dy,
+                                lateral=-math.sin(syaw) * dx + math.cos(syaw) * dy,
+                                yaw_deg=wrap_deg(st['yaw_deg'] - math.degrees(syaw)))
+        if best is None or best['dist'] > 1.0:
+            problems.append(f'crossing started at ({st["x"]:.2f},{st["y"]:.2f}) in {st["gait"]}, '
+                            'not at any obstacle')
+            continue
+        details['stagings'].append(best)
+        crossed.add(best['obstacle'])
+        tol = ARENA_TOL.get(best['type'], TOL)
+        if abs(best['lateral']) > tol['lateral'] or abs(best['along']) > tol['along'] \
+                or abs(best['yaw_deg']) > tol['yaw_deg']:
+            problems.append(f'{best["type"]}: approach spot off by along {best["along"]:+.2f} m, '
+                            f'lateral {best["lateral"]:+.2f} m, yaw {best["yaw_deg"]:+.1f} deg')
+        want = arena_mod.EXPECT_GAIT.get(best['type'])
+        if want and best['gait'] != want:
+            problems.append(f'{best["type"]} crossed in {best["gait"]}, expected {want}')
+    for i, kind, _ in gts:
+        if i not in crossed:
+            problems.append(f'{kind} {i} was never crossed')
+    info = sc.get('arena_info', {})
+    ex = info.get('exit')
+    if ex and status:
+        top = info['rows'] * info['cell']
+        if not (status.get('y', 0) > top + 0.3 and abs(status.get('x', 0) - ex[0]) < info['cell']):
+            problems.append(f'did not leave through the exit (ended at '
+                            f'({status.get("x", 0):.2f},{status.get("y", 0):.2f}))')
+    # coverage: share of cells the dog stood in
+    if info:
+        c = info['cell']
+        cells = {(int(x // c), int(y // c)) for x, y in report.get('track', [])
+                 if 0 <= x < info['cols'] * c and 0 <= y < info['rows'] * c}
+        details['coverage'] = f'{len(cells)}/{info["cols"] * info["rows"]} cells'
+    false = []
+    for d in report.get('detections', {}).values():
+        if not d['confirmed'] or d['type'] in ('unknown', 'blocked'):
+            continue
+        kind = arena_mod.near_obstacle(sc, d['x'], d['y'])
+        if kind is None:
+            false.append(d)
+        elif kind != d['type'] and not (kind == 'terrain_cell' and d['type'] == 'terrain_box'):
+            problems.append(f'detected {d["type"]} at ({d["x"]:.2f},{d["y"]:.2f}) but it is a '
+                            f'{kind}')
+    if false:
+        problems.append('false detections: ' + ', '.join(
+            f'{d["type"]} at ({d["x"]:.2f},{d["y"]:.2f})' for d in false))
+    details['detections'] = report.get('detections', {})
+    return not problems, problems, details
+
+
 def score(sc, report):
     """Check a run report against the scenario's ground truth. Returns (ok, problems, details)."""
+    if sc.get('expect', {}).get('arena'):
+        return score_arena(sc, report)
     problems, details = [], {'stagings': []}
     status = report.get('status', {})
     if not report.get('complete'):
@@ -105,24 +189,39 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=()):
     from lite3_obstacle_msgs.msg import ObstacleArray
     from std_msgs.msg import String
 
-    report = {'stagings': [], 'detections': {}, 'status': {}, 'complete': False}
+    report = {'stagings': [], 'detections': {}, 'status': {}, 'complete': False, 'track': []}
     started = not rclpy.ok()
     if started:
         rclpy.init()
     node = rclpy.create_node('practice_watcher')
     prev_state = ['']
+    armed = [False]       # between APPROACH and the first crossing step
 
     def on_status(m):
         report['status'] = json.loads(m.data)
+        st, tr = report['status'], report['track']
+        if not tr or math.hypot(st['x'] - tr[-1][0], st['y'] - tr[-1][1]) > 0.2:
+            tr.append((st['x'], st['y']))
+
+    def record(gait):
+        st = report['status']
+        if st:
+            report['stagings'].append({'x': st['x'], 'y': st['y'], 'yaw_deg': st['yaw_deg'],
+                                       'gait': gait, 't': time.monotonic()})
 
     def on_state(m):
         s = m.data
+        if s.startswith('APPROACH'):
+            armed[0] = True
         if s.startswith('SWITCH_GAIT:') and s != prev_state[0]:
             gait = s.split(':', 1)[1]
-            st = report['status']
-            if gait not in FLAT_GAITS and st:
-                report['stagings'].append({'x': st['x'], 'y': st['y'], 'yaw_deg': st['yaw_deg'],
-                                           'gait': gait, 't': time.monotonic()})
+            if gait not in FLAT_GAITS:
+                record(gait)
+                armed[0] = False
+        if s.startswith('CROSS:') and armed[0]:
+            # crossed in the flat gait (a curtain): no gait switch to record it by
+            record(report['status'].get('gait', '?') if report['status'] else '?')
+            armed[0] = False
         prev_state[0] = s
 
     def on_obstacles(m):
@@ -180,6 +279,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description='Practise random challenge-day layouts and score them.')
     ap.add_argument('--scenario', nargs='*', default=[], help='scenario files to run')
     ap.add_argument('--count', type=int, default=0, help='random layouts to generate and run')
+    ap.add_argument('--arenas', type=int, default=0,
+                    help='random walled arenas (explore + exit) to generate and run, Gazebo + nav2')
     ap.add_argument('--seed', type=int, default=None, help='first layout seed')
     ap.add_argument('--headless', action='store_true', help='fast heightfield sim, no Gazebo')
     ap.add_argument('--out-dir', default=tempfile.gettempdir())
@@ -195,6 +296,12 @@ def main(argv=None):
     for k in range(a.count):
         sc = generate(seed + k)
         p = os.path.join(a.out_dir, f'layout_{seed + k}.yaml')
+        with open(p, 'w') as f:
+            yaml.safe_dump(sc, f, sort_keys=False, default_flow_style=None)
+        paths.append(p)
+    for k in range(a.arenas):
+        sc = arena_mod.generate(seed + k)
+        p = os.path.join(a.out_dir, f'arena_{seed + k}.yaml')
         with open(p, 'w') as f:
             yaml.safe_dump(sc, f, sort_keys=False, default_flow_style=None)
         paths.append(p)

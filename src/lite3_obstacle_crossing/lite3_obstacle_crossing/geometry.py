@@ -10,7 +10,9 @@ Pipeline (see ``detect_obstacles``):
   3. sort the raster cells into three kinds:
        low      everything in the cell is below tall_height: treads, ramps, slats, a pipe
        tall     reaches the floor and rises above tall_height: walls, posts, box side walls
-       hanging  nothing below hang_min_height but the floor is visible right there: a curtain
+       hanging  nothing below hang_min_height, and floor seen behind it through the gap under
+                it (on the sensor's line of sight, within hang_floor_behind): a curtain. A wall
+                top whose lower part is hidden shows no floor behind it
      In a walled arena every obstacle touches a wall; splitting by kind keeps the low part of
      an obstacle apart from the walls next to it, and a curtain apart from the posts it hangs on,
   4. split low cells into connected clusters, fit a minimum-area rectangle to each,
@@ -47,6 +49,7 @@ class DetectorParams:
     fixed_floor_z: float = float('nan')  # set to use a known floor height instead
     tall_height: float = 0.40          # a cell reaching higher than this is a wall/post (m)
     hang_min_height: float = 0.25      # a cell with nothing below this is hanging (m)
+    hang_floor_behind: float = 1.5     # ... if floor is seen this close behind it (m)
     attach_margin: float = 0.08        # tall cells this close count towards max_height (m)
     curtain_min_width: float = 0.50    # a hanging panel must be at least this wide (m)
     curtain_max_thickness: float = 0.20
@@ -263,6 +266,29 @@ def _cell_stats(ij, h):
     return cells, inv, hmin, hmax
 
 
+def _floor_behind(cells, floor_cells, sensor_xy, p):
+    """For each cell, is floor seen beyond it on the line from the sensor (within
+    hang_floor_behind, one cell either side)? The camera sees under a curtain (the floor
+    behind it); a wall hides the floor behind it."""
+    ref = set(map(tuple, floor_cells))
+    out = np.zeros(len(cells), dtype=bool)
+    if not ref:
+        return out
+    centres = (cells + 0.5) * p.cell
+    d = centres - np.asarray(sensor_xy, dtype=float)[:2]
+    n = np.linalg.norm(d, axis=1, keepdims=True)
+    u = d / np.maximum(n, 1e-6)
+    steps = np.arange(p.cell, p.hang_floor_behind + 1e-9, p.cell)
+    for k in range(len(cells)):
+        pts = centres[k] + steps[:, None] * u[k]
+        ij = np.floor(pts / p.cell).astype(int)
+        for i, j in ij:
+            if any((i + di, j + dj) in ref for di in (-1, 0, 1) for dj in (-1, 0, 1)):
+                out[k] = True
+                break
+    return out
+
+
 def _near(cells, ref_cells, r):
     """For each cell, is there a ref cell within r cells (Chebyshev)?"""
     ref = set(map(tuple, ref_cells))
@@ -278,6 +304,9 @@ def _near(cells, ref_cells, r):
             if out[n]:
                 break
     return out
+
+
+INNER_SIDE_BAND = 0.15
 
 
 def _step_candidate(cxy, ch, rect, sensor_xy, p):
@@ -298,6 +327,11 @@ def _step_candidate(cxy, ch, rect, sensor_xy, p):
         s, width, step = entry
         facing = (to_sensor @ outward) / dist
         score = (step, -facing)
+        # inside height: leave out a band along both sides (a terrain cell's 40 cm side boards,
+        # whose faces fill a good share of a camera's points)
+        lat = np.abs((cxy - mid) @ along)
+        mid_part = ch[lat < length / 2 - INNER_SIDE_BAND]
+        inner = float(np.percentile(mid_part if mid_part.size >= 10 else ch, 98))
         if best is None or score < best[0]:
             best = (score, Candidate(
                 entry_xy=mid + s * along,
@@ -310,12 +344,18 @@ def _step_candidate(cxy, ch, rect, sensor_xy, p):
                 footprint=rect,
                 num_points=len(ch),
                 profile=[None if math.isnan(x) else round(float(x), 3) for x in heights],
-                inner_height=float(np.percentile(ch, 98))))
+                inner_height=inner))
     return None if best is None else best[1]
 
 
-def _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p):
-    """A thin hanging panel with a post or wall at both ends, seen from the front, or None."""
+def _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p, side_touch=0.0):
+    """A thin hanging panel with a post or wall at both ends, seen from the front, or None.
+
+    side_touch is the share of its cells right next to a tall cell. A curtain only touches
+    its posts, at the ends; a strip of wall top that looked "hanging" touches the wall all
+    along (and would send the dog into the wall)."""
+    if side_touch > 0.35:
+        return None
     k = int(np.argmin(rect.half))
     thick, width = 2 * rect.half[k], 2 * rect.half[1 - k]
     if width < p.curtain_min_width or thick > p.curtain_max_thickness:
@@ -372,12 +412,14 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
     floor_cells = np.unique(np.floor(points[on_floor, :2] / p.cell).astype(int), axis=0)
     hanging = cmin >= p.hang_min_height
     if hanging.any():
-        hanging[hanging] = _near(cells[hanging], floor_cells, 1)
+        # floor seen under it, behind it: not the top of a wall seen from below
+        hanging[hanging] = _floor_behind(cells[hanging], floor_cells, sensor_xy, p)
     tall = ~hanging & (cmax > p.tall_height)
     low = ~hanging & ~tall
     kind = np.where(hanging, 2, np.where(tall, 1, 0))[inv]     # per point
     sensor_xy = np.asarray(sensor_xy, dtype=float)
     tall_xy = pts[kind == 1, :2]
+    tall_cells = cells[tall]
     cands = []
     for k in (0, 2, 1):
         sel = np.nonzero(kind == k)[0]
@@ -398,7 +440,9 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
                     near = np.all(np.abs(rel @ rect.axes.T) <= rect.half + p.attach_margin, axis=1)
                     cand.max_height = max(cand.max_height, float(np.percentile(h[near], 98)))
             elif k == 2:
-                cand = _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p)
+                ucells = np.unique(ij[idx], axis=0)
+                touch = float(np.mean(_near(ucells, tall_cells, 1)))
+                cand = _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p, touch)
                 if cand is None:
                     continue     # a table top, a sign: not ours to cross, Nav2 avoids it
             if cand is not None:
