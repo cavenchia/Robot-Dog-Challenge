@@ -5,7 +5,7 @@
   ros2 launch lite3_navigation navigation.launch.py start_slam:=false     # Nav2 only (map from elsewhere)
 
 Starts:
-  pointcloud_to_laserscan  /livox/lidar -> /scan, a slice 0.2-0.9 m above the floor (walls, props)
+  pointcloud_to_laserscan  /livox/points -> /scan, a slice 0.2-0.9 m above the floor (walls, props)
   slam_toolbox             online async mapping: /map + TF map -> odom
   Nav2                     planner (Smac 2D), controller (MPPI omni), smoother, behaviors,
                            bt_navigator (navigate_to_pose, used by crossing_manager and
@@ -97,7 +97,7 @@ def generate_launch_description():
         DeclareLaunchArgument('start_nav2', default_value='true'),
         DeclareLaunchArgument('params_file', default_value=''),
         DeclareLaunchArgument('slam_params_file', default_value=''),
-        DeclareLaunchArgument('lidar_topic', default_value='/livox/lidar'),
+        DeclareLaunchArgument('lidar_topic', default_value='/livox/points'),
         # z of the floor in the odom frame. 0.0 if odom -> base_link z is the body height (sim);
         # -base_height if the robot's odom keeps base_link at z = 0.
         DeclareLaunchArgument('odom_floor_z', default_value='0.0'),

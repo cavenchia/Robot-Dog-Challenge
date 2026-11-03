@@ -6,7 +6,7 @@ obstacle_detector:
     # that the Mid-360 (-7 deg lower edge) misses. The Mid-360 adds position-only candidates all
     # round and further away (fewer search spins), outside the camera's view. Check both names with `ros2 topic list`. The Livox driver must
     # publish PointCloud2 (xfer_format 0), not livox_ros_driver2/CustomMsg.
-    cloud_topics: ['/camera/depth/points', '/livox/lidar']   # Gemini needs enable_point_cloud:=true
+    cloud_topics: ['/camera/depth/points', '/livox/points']   # Gemini needs enable_point_cloud:=true
     cloud_max_age: 0.5                  # s; a cloud older than this is skipped
     primary_view: [3.0, 40.0]           # Mid-360 candidates inside the camera view (m, deg) are dropped
     self_filter_box: [-0.45, 0.45, -0.28, 0.28]   # drop points on the dog itself (base_link xy)

@@ -4,7 +4,7 @@ The challenge bans a pre-built map, so the dog maps while it explores. This pack
 
 | Node | What it does |
 |---|---|
-| `pointcloud_to_laserscan` (`lidar_to_scan`) | `/livox/lidar` → `/scan`, a 360° slice 0.2–0.9 m above the floor: walls and props, not the floor and not low obstacles |
+| `pointcloud_to_laserscan` (`lidar_to_scan`) | `/livox/points` → `/scan`, a 360° slice 0.2–0.9 m above the floor: walls and props, not the floor and not low obstacles |
 | `slam_toolbox` (online async) | `/map` and TF `map → odom`, from the start of the run |
 | Nav2 planner | Smac 2D on the global costmap (SLAM map + both clouds), unknown space allowed |
 | Nav2 controller | MPPI with the **omni** model (the Lite3 strafes), flat_slow speeds: vx 0.4, vy 0.25, wz 0.8 |
@@ -46,7 +46,7 @@ box rim missing from `/local_costmap/costmap` (too high).
 
 ## First robot session checklist
 
-1. `ros2 topic list`: `/livox/lidar` is `sensor_msgs/PointCloud2` (Livox driver `xfer_format: 0`), and
+1. `ros2 topic list`: `/livox/points` is `sensor_msgs/PointCloud2` (on unit 07 `/livox/lidar` is the Livox CustomMsg, so use `/livox/points`), and
    `/camera/depth/points` exists.
 2. `ros2 launch lite3_navigation navigation.launch.py start_nav2:=false` and drive with the remote. In RViz
    (fixed frame `map`): `/scan` shows walls only, `/map` builds without smearing when turning on the spot.

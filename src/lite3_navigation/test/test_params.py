@@ -54,7 +54,7 @@ def test_voxel_grid_covers_every_marked_height(params):
 def test_both_sensors_feed_both_costmaps(params):
     for cm in ('local_costmap', 'global_costmap'):
         topics = {voxel(params, cm)[s]['topic'] for s in voxel(params, cm)['observation_sources'].split()}
-        assert topics == {'/livox/lidar', '/camera/depth/points'}
+        assert topics == {'/livox/points', '/camera/depth/points'}
 
 
 def test_controller_is_mppi_omni_within_lite3_limits(params):

@@ -9,7 +9,7 @@ and the real detector, crossing manager and mission runner.
 nav:=live (default) plans on the Mid-360 + Gemini clouds; nav:=ground_truth uses fake_nav2.
 nav:=nav2 runs the real stack from lite3_navigation instead: slam_toolbox mapping from scratch
 (map -> odom comes from SLAM, not the sim) and Nav2 with MPPI, Smac 2D and the collision monitor.
-detector_clouds:=/camera/depth/points,/livox/lidar (default) feeds the detector both clouds.
+detector_clouds:=/camera/depth/points,/livox/points (default) feeds the detector both clouds.
 mission:=false starts everything except the mission runner (drive it yourself / send actions).
 """
 
@@ -112,7 +112,7 @@ def generate_launch_description():
         DeclareLaunchArgument('mission', default_value='true'),
         DeclareLaunchArgument('mission_delay', default_value='8.0'),
         DeclareLaunchArgument('nav_dump_dir', default_value=''),
-        DeclareLaunchArgument('detector_clouds', default_value='/camera/depth/points,/livox/lidar'),
+        DeclareLaunchArgument('detector_clouds', default_value='/camera/depth/points,/livox/points'),
         DeclareLaunchArgument('detector_cloud', default_value='',
                               description='one cloud only (old option); overrides detector_clouds'),
         DeclareLaunchArgument('nav_log_level', default_value='warn'),

@@ -1,7 +1,7 @@
 """cloud_relay: turns Gazebo's point clouds into what the real drivers publish.
 
   /lite3/gemini/points  ->  /camera/depth/points  (frame camera_link, like the Orbbec driver's cloud)
-  /lite3/mid360/points  ->  /livox/lidar          (frame livox_frame, like livox_ros_driver2)
+  /lite3/mid360/points  ->  /livox/points          (frame livox_frame, like livox_ros_driver2)
 
 Gazebo stamps clouds with sim time and names frames lite3::base_link::gemini. The rest of the
 stack runs on wall time (as on the robot), so the relay restamps each cloud with the time it
@@ -39,7 +39,7 @@ class CloudRelay(Node):
         self.routes = []
         for src, dst, frame, near in (
                 ('/lite3/gemini/points', '/camera/depth/points', 'camera_link', GEMINI['near']),
-                ('/lite3/mid360/points', '/livox/lidar', 'livox_frame', MID360['near'])):
+                ('/lite3/mid360/points', '/livox/points', 'livox_frame', MID360['near'])):
             pub = self.create_publisher(PointCloud2, dst, qos_profile_sensor_data)
             self.create_subscription(
                 PointCloud2, src,

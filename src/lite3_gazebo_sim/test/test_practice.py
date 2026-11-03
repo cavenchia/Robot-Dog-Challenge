@@ -28,7 +28,7 @@ N_ARENA = int(os.environ.get('LITE3_GZ_ARENAS', '0'))
 ARENA_SEED = int(os.environ.get('LITE3_ARENA_SEED', '0'))
 SEED = int(os.environ.get('LITE3_LAYOUT_SEED', '1000'))
 NAV = os.environ.get('LITE3_NAV', 'live')            # live | ground_truth | nav2 (Gazebo runs)
-CLOUDS = os.environ.get('LITE3_DETECTOR_CLOUDS', '/camera/depth/points,/livox/lidar')
+CLOUDS = os.environ.get('LITE3_DETECTOR_CLOUDS', '/camera/depth/points,/livox/points')
 OUT = os.environ.get('LITE3_PRACTICE_DIR', tempfile.mkdtemp(prefix='lite3_practice_'))
 
 

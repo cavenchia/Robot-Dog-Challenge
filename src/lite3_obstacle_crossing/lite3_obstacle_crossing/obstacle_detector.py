@@ -59,7 +59,7 @@ class ObstacleDetector(Node):
         super().__init__('obstacle_detector')
         d = DetectorParams()
         self.declare_parameter('cloud_topic', '/camera/depth/points')
-        # several clouds: e.g. ['/camera/depth/points', '/livox/lidar']. Empty = [cloud_topic].
+        # several clouds: e.g. ['/camera/depth/points', '/livox/points']. Empty = [cloud_topic].
         self.declare_parameter('cloud_topics', [''])
         self.declare_parameter('cloud_max_age', 0.5)      # s; older clouds are skipped
         # secondary-cloud candidates inside this part of the primary camera's view are dropped:

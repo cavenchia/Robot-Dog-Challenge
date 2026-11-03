@@ -19,7 +19,7 @@ What it checks (PASS / WARN / FAIL, exit code 1 if anything FAILs):
   * who else publishes /cmd_vel (the other group, a teleop left running)
   * TF: map -> odom -> base_link, and base_link -> camera frame (prints the camera mount)
   * Nav2 navigate_to_pose action server, the /map topic, and our own nodes if running
-  * optional sensors worth knowing about: /livox/lidar, /scan, ultrasound, RGB camera
+  * optional sensors worth knowing about: /livox/points, /scan, ultrasound, RGB camera
 """
 
 import argparse
@@ -237,7 +237,7 @@ def main():
         (p['imu_topic'], 'sensor_msgs/msg/Imu', True, 50.0, 'IMU (tilt abort)'),
         ('/leg_odom2', 'nav_msgs/msg/Odometry', False, 10.0, 'leg odometry'),
         ('/map', 'nav_msgs/msg/OccupancyGrid', False, 0.0, 'Nav2 map'),
-        ('/livox/lidar', 'sensor_msgs/msg/PointCloud2', False, 5.0,
+        ('/livox/points', 'sensor_msgs/msg/PointCloud2', False, 5.0,
          'Mid-360 LiDAR (SLAM, costmaps; livox driver xfer_format 0 = PointCloud2)'),
         ('/scan', 'sensor_msgs/msg/LaserScan', False, 5.0, '2D scan'),
         ('/us_publisher/ultrasound_distance', None, False, 1.0, 'ultrasound'),

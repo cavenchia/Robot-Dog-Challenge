@@ -13,7 +13,7 @@ Laptop / group computer only. It is not needed on the robot.
 |---|---|
 | Stairs (15 cm step, 25 cm top, 15 cm down, 80 cm wide, handrail posts) and terrain box (10 cm rim 3 cm deep, 20 cm ledge on the right, 15° ramps on the left, 60 cm side walls) | Gazebo meshes built from the same numbers as the heightfield in `lite3_crossing_sim/world.py`. A test checks that the two agree. |
 | Gemini 335 | Gazebo depth camera: 90 × 65° FOV, 200 × 127 px, 0.26–6 m, 6 mm noise, 10 Hz, on the head at (0.30, 0, 0.12) m tilted 25° down. Published as `/camera/depth/points` in `camera_link`. |
-| Mid-360 | Gazebo GPU LiDAR: 360° × (−7° to +52°), 1° grid (about 21k points), 1 cm noise, 10 Hz, at (0.12, 0, 0.15) m upright. Published as `/livox/lidar` in `livox_frame`. |
+| Mid-360 | Gazebo GPU LiDAR: 360° × (−7° to +52°), 1° grid (about 21k points), 1 cm noise, 10 Hz, at (0.12, 0, 0.15) m upright. Published as `/livox/points` in `livox_frame`. |
 | The Lite3 itself | **Kinematic, not legged.** `gz_lite3` is `fake_lite3` (same `/cmd_vel`, `/simple_cmd`, gait limits, falls, leg-odometry error) moving the Gazebo model. Body height, roll and pitch follow the terrain under the feet. |
 | Nav2 | `live_nav2`: the `fake_nav2` A* planner, but on a map built only from the Mid-360 + Gemini clouds (like a Nav2 costmap with obstacle layers on both). `nav:=ground_truth` uses the true map instead. `nav:=nav2` runs the real SLAM + Nav2 (`practice --nav nav2`). |
 | Course walls | Optional `arena` in the scenario: 60 cm walls round the course. |
@@ -46,11 +46,11 @@ ros2 run lite3_gazebo_sim practice --count 20 --headless   # fast heightfield si
 ros2 run lite3_gazebo_sim practice --scenario my_layout.yaml
 ```
 
-Launch options: `nav:=live|ground_truth|nav2` (`nav2` = the real slam_toolbox + Nav2 stack from `lite3_navigation`, mapping from scratch; needs Nav2 installed), `detector_clouds:=/camera/depth/points,/livox/lidar` (default: both), `mission:=false` (everything but the mission runner, so you can send
-`CrossObstacle` goals or drive with teleop yourself), `detector_cloud:=/livox/lidar` (try the detector on the
+Launch options: `nav:=live|ground_truth|nav2` (`nav2` = the real slam_toolbox + Nav2 stack from `lite3_navigation`, mapping from scratch; needs Nav2 installed), `detector_clouds:=/camera/depth/points,/livox/points` (default: both), `mission:=false` (everything but the mission runner, so you can send
+`CrossObstacle` goals or drive with teleop yourself), `detector_cloud:=/livox/points` (try the detector on the
 LiDAR instead of the camera), `mission_delay:=8.0`.
 
-In RViz (fixed frame `map`): `/camera/depth/points`, `/livox/lidar`, `/obstacles/markers`,
+In RViz (fixed frame `map`): `/camera/depth/points`, `/livox/points`, `/obstacles/markers`,
 `/live_nav2/costmap` (what the planner thinks is blocked).
 
 ## Random layouts

@@ -77,7 +77,7 @@ class LiveNav2(FakeNav2):
                                    f'in {time.monotonic() - t0:.2f} s')
             return path
         fake_nav2.plan_path = timed_plan
-        self.declare_parameter('cloud_topics', ['/livox/lidar', '/camera/depth/points'])
+        self.declare_parameter('cloud_topics', ['/livox/points', '/camera/depth/points'])
         self.declare_parameter('cloud_rate', 2.0)      # Hz per topic folded into the map
         self.world = LiveGrid()
         self.last = {}
