@@ -288,17 +288,20 @@ class MissionRunner(Node):
             last = cur or last
         self.stop()
 
-    def inspect_unknown(self, type_name):
+    def inspect_unknown(self, type_name, skip=None):
         """Drive up to each obstacle whose type isn't known yet (seen from too far away) and
-        look at it from inspect_standoff, nearest first."""
+        look at it from inspect_standoff, nearest first. Ids in skip are left out, and the ones
+        looked at are added to it."""
         if self.obstacles is None:
             return False
+        skip = set() if skip is None else skip
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or (0.0, 0.0, 0.0)
         todo = sorted((o for o in self.obstacles.obstacles
-                       if o.type == 'unknown' and not o.crossed),
+                       if o.type == 'unknown' and not o.crossed and o.id not in skip),
                       key=lambda o: math.hypot(o.entry_pose.position.x - robot[0],
                                                o.entry_pose.position.y - robot[1]))
         for o in todo:
+            skip.add(o.id)
             x, y, yaw = pose_xyyaw(o.entry_pose)
             d = self.inspect_standoff
             self.log(f'inspecting unknown obstacle {o.id} from {d:.1f} m')
@@ -347,7 +350,11 @@ class MissionRunner(Node):
                      f'{o.entry_pose.position.y:.2f}), {o.depth:.1f} x {o.face_width:.1f} m')
             for x, y, yaw_deg in self.explore_viewpoints(o, robot):
                 self.check_pause()
-                if not self.goto(x, y, yaw_deg, timeout=min(self.goto_timeout, 30.0)):  # often unreachable: fail fast
+                # an arena or course wall is a cluster too, and the far side of it can't be
+                # reached: ask the planner first instead of waiting for goto to time out
+                if self.plan_length(x, y) is None:
+                    continue
+                if not self.goto(x, y, yaw_deg, timeout=min(self.goto_timeout, 30.0)):
                     continue
                 end = time.monotonic() + self.search_dwell + 1.0
                 while time.monotonic() < end:
@@ -356,6 +363,54 @@ class MissionRunner(Node):
                         return True
                     time.sleep(0.1)
                 robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        return self.have_obstacle(type_name)
+
+    def search_frontiers(self, type_name, budget):
+        """Go to the edges of the mapped area (nearest reachable first) and look, until an
+        obstacle of the type is confirmed or budget s are up. For an obstacle out of sensor range
+        that the spin and the walk round nearby clusters can't find."""
+        start = time.monotonic()
+        visited, no_plan, inspected = [], [], set()
+        while time.monotonic() - start < budget:
+            self.check_pause()
+            if self.have_obstacle(type_name):
+                return True
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if robot is None or self.map is None:
+                self.sleep(0.5)
+                continue
+            fronts = [f for f in find_frontiers(Grid.from_msg(self.map),
+                                                self.get_parameter('frontier_clearance').value,
+                                                self.get_parameter('frontier_min_size').value)
+                      if f.goal is not None and not near_any(f.goal, visited, 0.7)
+                      and not near_any(f.goal, no_plan, 0.5)]
+            if not fronts:
+                self.log('frontier search: nothing left to look at')
+                break
+            fronts.sort(key=lambda f: math.hypot(f.goal[0] - robot[0], f.goal[1] - robot[1])
+                        - 0.5 * min(f.size, 2.0))
+            target = None
+            for f in fronts[:4]:
+                if self.plan_length(*f.goal) is not None:
+                    target = f
+                    break
+                no_plan.append(f.goal)
+            if target is None:
+                continue
+            visited.append(target.goal)
+            self.log(f'frontier search for {type_name}: ({target.centroid[0]:.1f},'
+                     f'{target.centroid[1]:.1f}), {target.size:.1f} m')
+            self.goto(target.goal[0], target.goal[1], math.degrees(target.facing),
+                      timeout=self.get_parameter('frontier_timeout').value)
+            end = time.monotonic() + self.search_dwell + 1.0
+            while time.monotonic() < end:
+                self.check_pause()
+                if self.have_obstacle(type_name):
+                    return True
+                time.sleep(0.1)
+            # something seen from too far to tell what it is: go and look
+            if self.inspect_unknown(type_name, inspected):
+                return True
         return self.have_obstacle(type_name)
 
     # ---------------------------------------------------------------- steps
@@ -382,6 +437,9 @@ class MissionRunner(Node):
                 found = self.inspect_unknown(type_name)
             if not found and spec.get('explore', True):
                 found = self.explore_unexplored(type_name)
+            if not found and spec.get('frontiers', True):
+                found = self.search_frontiers(type_name,
+                                              float(spec.get('frontier_search_time', 240.0)))
             if not found and not self.have_obstacle(type_name):
                 self.get_logger().error(f'no {type_name} found')
                 return False
