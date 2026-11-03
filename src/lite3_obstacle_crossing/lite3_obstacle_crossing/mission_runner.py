@@ -124,8 +124,11 @@ class MissionRunner(Node):
         # a scan at body height and doesn't show a 10 cm rim, so a frontier at the edge of an
         # unseen box can lie on the box itself (Gazebo: the dog stepped onto the rim in flat_slow).
         self.declare_parameter('costmap_topic', '/global_costmap/costmap')
-        self.declare_parameter('goal_clear_radius', 0.40)   # m round a goal that must be free
-        self.declare_parameter('goal_max_cost', 50)         # costmap value (0-100) allowed there
+        # The goal's own cells only: the dog's centre must not be in collision there (99 is
+        # Nav2's "inscribed", 100 lethal). Frontier goals sit ~0.35 m from walls, so a wider
+        # radius or a lower cost would throw out every one of them (it did in the arenas).
+        self.declare_parameter('goal_clear_radius', 0.10)   # m round a goal that is checked
+        self.declare_parameter('goal_max_cost', 98)         # highest costmap value (0-100) allowed
         self.declare_parameter('planner_action', 'compute_path_to_pose')
         self.declare_parameter('frontier_timeout', 45.0)   # s per frontier goal
         self.declare_parameter('frontier_clearance', 0.35)  # goal this far from walls (m)

@@ -71,6 +71,7 @@ class DetectorParams:
     # the cloth must hang at least this far (top to bottom): a handrail or a bar between two
     # posts (the stairs' rails, seen from the side) is thin and must never be pushed into
     curtain_min_panel_height: float = 0.12
+    curtain_view_top_margin: float = 0.03   # ... unless the panel reaches the top of the view
     curtain_end_gap: float = 0.15      # tall cells (posts, walls) within this of both ends
 
 
@@ -404,7 +405,8 @@ def _step_candidate(cxy, ch, rect, sensor_xy, p):
     return None if best is None else best[1]
 
 
-def _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p, side_touch=0.0):
+def _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p, side_touch=0.0,
+                       view_top=float('inf')):
     """A thin hanging panel with a post or wall at both ends, seen from the front, or None.
 
     side_touch is the share of its cells right next to a tall cell. A curtain only touches
@@ -416,7 +418,11 @@ def _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p, side_touch=0.0):
     thick, width = 2 * rect.half[k], 2 * rect.half[1 - k]
     if width < p.curtain_min_width or thick > p.curtain_max_thickness:
         return None
-    if np.percentile(ch, 95) - np.percentile(ch, 5) < p.curtain_min_panel_height:
+    # A thin band is a rail, unless the camera's view ends at its top (seen from close by,
+    # only the bottom of the cloth is in view: Gazebo arenas, at 1-1.5 m). A rail between
+    # posts has the posts showing above it.
+    if np.percentile(ch, 95) - np.percentile(ch, 5) < p.curtain_min_panel_height and \
+            float(np.max(ch)) < view_top - p.curtain_view_top_margin:
         return None
     n = rect.axes[k].copy()
     to_c = rect.center - sensor_xy
@@ -500,7 +506,13 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
             elif k == 2:
                 ucells = np.unique(ij[idx], axis=0)
                 touch = float(np.mean(_near(ucells, tall_cells, 1)))
-                cand = _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p, touch)
+                # the highest point anything at the panel's range reaches: the top of the
+                # camera's view there, unless something taller (its posts) shows above it
+                rng = np.linalg.norm(cxy - sensor_xy, axis=1)
+                d_all = np.linalg.norm(pts[:, :2] - sensor_xy, axis=1)
+                ring = (d_all >= rng.min() - 0.15) & (d_all <= rng.max() + 0.15)
+                view_top = float(np.max(h[ring])) if np.any(ring) else float('inf')
+                cand = _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p, touch, view_top)
                 if cand is None:
                     continue     # a table top, a sign: not ours to cross, Nav2 avoids it
             if cand is not None:

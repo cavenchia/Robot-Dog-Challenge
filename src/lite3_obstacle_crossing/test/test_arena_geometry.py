@@ -186,3 +186,13 @@ def test_curtain_in_a_gazebo_depth_cloud():
     assert abs(c.entry_xy[0]) < 0.08 and abs(c.entry_xy[1]) < 0.05
     assert abs(abs(c.yaw) - math.pi) < math.radians(5)        # crossing away from the camera
     assert 0.40 < c.clearance < 0.50
+
+
+def test_curtain_seen_from_close_by_only_its_bottom_in_view():
+    """From ~1 m the camera's view ends ~8 cm above the cloth's bottom edge: the posts are cut
+    off at the same height. Still a curtain (a rail would have its posts showing above it)."""
+    pts = doorway(walls=True)
+    pts = pts[pts[:, 2] <= 0.53]          # everything above the view's top edge is missing
+    _, cands = detect_obstacles(pts, np.array([0.5, 0.0]), DetectorParams())
+    cfg = load_config(CONFIG)
+    assert [cfg.classify(c) for c in cands].count('curtain') == 1
