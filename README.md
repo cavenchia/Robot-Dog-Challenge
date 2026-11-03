@@ -2,6 +2,8 @@
 
 Code for the robot dog challenge: the Lite3 finds the stairs and the uneven-terrain box by itself, drives to a spot squarely in front of the entry, stops, switches gait, crosses slowly in a straight line, switches back, and carries on with Nav2. Nothing is marked by hand on the map.
 
+New to the team? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md): access, laptop setup, tests, the GitHub workflow and robot safety.
+
 Status (2026-10-29): it builds and passes all tests headless in the cloud against a simulated Lite3. **It has not run on the real robot yet.** The gait codes, topic names and frame names are still assumptions to check (see "First session on the robot").
 
 ## Packages
