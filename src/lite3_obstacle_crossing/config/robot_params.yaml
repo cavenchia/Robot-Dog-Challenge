@@ -25,7 +25,7 @@ crossing_manager:
     odom_frame: odom
     robot_frame: base_link
     cmd_vel_topic: /cmd_vel
-    cmd_vel_best_effort: true
+    cmd_vel_best_effort: false   # the bridge's /cmd_vel subscriber is RELIABLE (checked 2026-11-03)
     imu_topic: /imu/data
     nav_standoff: 1.1
     cross_standoff: 0.45

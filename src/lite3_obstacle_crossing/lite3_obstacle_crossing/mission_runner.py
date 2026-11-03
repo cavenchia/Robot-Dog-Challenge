@@ -74,7 +74,7 @@ from .explore import (Bounds, Grid, crosses_through_gap, find_frontiers, near_an
                       path_length)
 from .obstacle_types import load_config
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
-from .ros_utils import lookup_xyyaw, make_pose_stamped, pose_xyyaw, velocity_qos
+from .ros_utils import lookup_xyyaw, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
 
 ON_FAIL = ('operator', 'skip', 'stop')
 NEEDS_PERSON = 'needs a person'     # crossing_manager says this when it stopped on the obstacle
@@ -98,7 +98,7 @@ class MissionRunner(Node):
         self.declare_parameter('global_frame', 'map')
         self.declare_parameter('robot_frame', 'base_link')
         self.declare_parameter('cmd_vel_topic', '/cmd_vel')
-        self.declare_parameter('cmd_vel_best_effort', True)
+        self.declare_parameter('cmd_vel_best_effort', False)
         self.declare_parameter('search_spin_speed', 0.3)   # rad/s
         self.declare_parameter('start_delay', 2.0)
         # Wait for Nav2 to report active before the first step (std_srvs/Trigger of the Nav2
@@ -157,7 +157,7 @@ class MissionRunner(Node):
         self.cross = ActionClient(self, CrossObstacle, 'cross_obstacle', callback_group=cb)
         self.cmd_pub = self.create_publisher(Twist, gp('cmd_vel_topic'),
                                              velocity_qos(gp('cmd_vel_best_effort')))
-        self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', 10)
+        self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
         self.state_pub = self.create_publisher(String, MISSION_STATE_TOPIC, latched_qos())
         self.obstacles = None
         self.create_subscription(ObstacleArray, '/obstacles',

@@ -53,7 +53,7 @@ from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
 from .obstacle_types import load_config
 from .ros_utils import (lookup_xyyaw, make_pose_stamped, pose_xyyaw, to_robot_frame,
-                        velocity_qos)
+                        velocity_qos, simple_cmd_qos)
 
 
 NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
@@ -92,7 +92,7 @@ class CrossingManager(Node):
         P('odom_frame', 'odom')
         P('robot_frame', 'base_link')
         P('cmd_vel_topic', '/cmd_vel')
-        P('cmd_vel_best_effort', True)
+        P('cmd_vel_best_effort', False)
         P('imu_topic', '/imu/data')
         P('nav2_action', 'navigate_to_pose')
         P('use_nav2', True)
@@ -157,7 +157,7 @@ class CrossingManager(Node):
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
         self.cmd_pub = self.create_publisher(Twist, self.p['cmd_vel_topic'],
                                              velocity_qos(self.p['cmd_vel_best_effort']))
-        self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', 10)
+        self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
         self.crossed_pub = self.create_publisher(UInt32, '/obstacle_crossed', 10)
         self.state_pub = self.create_publisher(String, '~/state', 10)
         self.create_subscription(ObstacleArray, '/obstacles', self.on_obstacles, 10,

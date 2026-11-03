@@ -53,7 +53,7 @@ class TeleopOverride(Node):
     def __init__(self):
         super().__init__('teleop_override')
         self.declare_parameter('cmd_vel_topic', '/cmd_vel')
-        self.declare_parameter('cmd_vel_best_effort', True)
+        self.declare_parameter('cmd_vel_best_effort', False)
         self.declare_parameter('config_file', '')
         self.declare_parameter('linear_speed', 0.15)
         self.declare_parameter('angular_speed', 0.4)

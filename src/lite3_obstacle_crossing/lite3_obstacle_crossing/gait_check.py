@@ -19,7 +19,7 @@ from transfer_interfaces.msg import MotionSimpleCMD
 
 from . import lite3_commands as cmds
 from .obstacle_types import load_config
-from .ros_utils import lookup_xyyaw, velocity_qos
+from .ros_utils import lookup_xyyaw, velocity_qos, simple_cmd_qos
 
 
 def main():
@@ -43,8 +43,8 @@ def main():
     gait = gp('gait')
     if gait not in cfg.gaits:
         raise SystemExit(f'unknown gait {gait}; known: {list(cfg.gaits)}')
-    cmd = node.create_publisher(Twist, gp('cmd_vel_topic'), velocity_qos(True))
-    simple = node.create_publisher(MotionSimpleCMD, '/simple_cmd', 10)
+    cmd = node.create_publisher(Twist, gp('cmd_vel_topic'), velocity_qos(False))
+    simple = node.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
     buf = tf2_ros.Buffer()
     tf2_ros.TransformListener(buf, node)
     log = node.get_logger()

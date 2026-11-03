@@ -81,7 +81,7 @@ def load_params(path):
     """Merge the ros__parameters of every node in robot_params.yaml into one dict."""
     defaults = {
         'cloud_topic': '/camera/depth/points', 'global_frame': 'map', 'odom_frame': 'odom',
-        'robot_frame': 'base_link', 'cmd_vel_topic': '/cmd_vel', 'cmd_vel_best_effort': True,
+        'robot_frame': 'base_link', 'cmd_vel_topic': '/cmd_vel', 'cmd_vel_best_effort': False,
         'imu_topic': '/imu/data',
     }
     if not path:

@@ -22,7 +22,7 @@ from std_msgs.msg import Bool, String
 from transfer_interfaces.msg import MotionSimpleCMD
 
 from . import lite3_commands as cmds
-from .ros_utils import velocity_qos
+from .ros_utils import velocity_qos, simple_cmd_qos
 
 OVERRIDE_TOPIC = '/manual_override'
 COMMAND_TOPIC = '/mission/command'
@@ -81,7 +81,7 @@ class OverrideController:
     was set, then zero. So the dog stops on its own if the operator lets go of the key.
     """
 
-    def __init__(self, node, cmd_vel_topic='/cmd_vel', best_effort=True, gaits=None,
+    def __init__(self, node, cmd_vel_topic='/cmd_vel', best_effort=False, gaits=None,
                  rate=20.0, hold=0.6):
         self.node = node
         self.gaits = gaits or cmds.GAITS
@@ -94,7 +94,7 @@ class OverrideController:
         self.override_pub = node.create_publisher(Bool, OVERRIDE_TOPIC, latched_qos())
         self.command_pub = node.create_publisher(String, COMMAND_TOPIC, 10)
         self.cmd_pub = node.create_publisher(Twist, cmd_vel_topic, velocity_qos(best_effort))
-        self.simple_pub = node.create_publisher(MotionSimpleCMD, '/simple_cmd', 10)
+        self.simple_pub = node.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
         # pick up the state if another teleop (or an earlier run of this one) left it engaged
         node.create_subscription(Bool, OVERRIDE_TOPIC, self._sync, latched_qos())
         node.create_timer(1.0 / rate, self._tick)

@@ -11,13 +11,25 @@ from sensor_msgs_py import point_cloud2
 from .geometry import quat_to_matrix, quat_to_yaw, yaw_to_quat
 
 
-def velocity_qos(best_effort=True):
-    # The Lite3 transfer node subscribes to /cmd_vel with best-effort, depth 1.
+def velocity_qos(best_effort=False):
+    # On unit 07 /cmd_vel is subscribed by /lite3_domain_bridge_14 with RELIABLE, which ignores a
+    # best-effort publisher. A reliable publisher also matches best-effort subscribers.
     return QoSProfile(
         depth=1,
         history=HistoryPolicy.KEEP_LAST,
         reliability=ReliabilityPolicy.BEST_EFFORT if best_effort else ReliabilityPolicy.RELIABLE,
         durability=DurabilityPolicy.VOLATILE)
+
+
+def simple_cmd_qos():
+    # /lite3_domain_bridge_14 subscribes to /simple_cmd with RELIABLE + TRANSIENT_LOCAL (like
+    # `ros2 topic pub`), so a volatile publisher is ignored. Depth 1: a late joiner only gets the
+    # last command.
+    return QoSProfile(
+        depth=1,
+        history=HistoryPolicy.KEEP_LAST,
+        reliability=ReliabilityPolicy.RELIABLE,
+        durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
 def cloud_to_xyz(msg, max_points=60000):
