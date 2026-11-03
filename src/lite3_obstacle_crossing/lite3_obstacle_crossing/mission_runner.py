@@ -120,6 +120,12 @@ class MissionRunner(Node):
         self.declare_parameter('operator_timeout', 0.0)    # 0 = wait for the operator forever
         self.declare_parameter('release_command_wait', 1.0)
         self.declare_parameter('map_topic', '/map')
+        # Nav2's global costmap: frontier goals are checked against it. The SLAM map comes from
+        # a scan at body height and doesn't show a 10 cm rim, so a frontier at the edge of an
+        # unseen box can lie on the box itself (Gazebo: the dog stepped onto the rim in flat_slow).
+        self.declare_parameter('costmap_topic', '/global_costmap/costmap')
+        self.declare_parameter('goal_clear_radius', 0.40)   # m round a goal that must be free
+        self.declare_parameter('goal_max_cost', 50)         # costmap value (0-100) allowed there
         self.declare_parameter('planner_action', 'compute_path_to_pose')
         self.declare_parameter('frontier_timeout', 45.0)   # s per frontier goal
         self.declare_parameter('frontier_clearance', 0.35)  # goal this far from walls (m)
@@ -170,6 +176,11 @@ class MissionRunner(Node):
         self.map = None
         self.create_subscription(
             OccupancyGrid, gp('map_topic'), lambda m: setattr(self, 'map', m),
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       reliability=ReliabilityPolicy.RELIABLE), callback_group=cb)
+        self.costmap = None
+        self.create_subscription(
+            OccupancyGrid, gp('costmap_topic'), lambda m: setattr(self, 'costmap', m),
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                        reliability=ReliabilityPolicy.RELIABLE), callback_group=cb)
         self.planner = (ActionClient(self, ComputePathToPose, gp('planner_action'),
@@ -383,7 +394,7 @@ class MissionRunner(Node):
                                                 self.get_parameter('frontier_clearance').value,
                                                 self.get_parameter('frontier_min_size').value)
                       if f.goal is not None and not near_any(f.goal, visited, 0.7)
-                      and not near_any(f.goal, no_plan, 0.5)]
+                      and not near_any(f.goal, no_plan, 0.5) and self.goal_clear(*f.goal)]
             if not fronts:
                 self.log('frontier search: nothing left to look at')
                 break
@@ -478,6 +489,24 @@ class MissionRunner(Node):
         poses = [(p.pose.position.x, p.pose.position.y) for p in r.result.path.poses]
         return poses or None
 
+    def goal_clear(self, x, y):
+        """Is the global costmap free round (x, y)? True when there is no costmap yet."""
+        m = self.costmap
+        if m is None or m.info.resolution <= 0:
+            return True
+        res, w, h = m.info.resolution, m.info.width, m.info.height
+        ox, oy = m.info.origin.position.x, m.info.origin.position.y
+        r = int(math.ceil(self.get_parameter('goal_clear_radius').value / res))
+        cx, cy = int((x - ox) / res), int((y - oy) / res)
+        limit = self.get_parameter('goal_max_cost').value
+        for j in range(max(0, cy - r), min(h, cy + r + 1)):
+            for i in range(max(0, cx - r), min(w, cx + r + 1)):
+                if (i - cx) ** 2 + (j - cy) ** 2 > r * r:
+                    continue
+                if m.data[j * w + i] > limit:
+                    return False
+        return True
+
     def plan_length(self, x, y, bounds=None):
         """Length of the plan to (x, y), or None if there is none (or it leaves the arena)."""
         poses = self.plan_path(x, y)
@@ -526,7 +555,8 @@ class MissionRunner(Node):
                         self.exits.append(f.goal)
                     continue
                 if near_any(f.goal, state['failed_goals'], 0.5) or \
-                        sum(near_any(f.goal, [p], 0.5) for p in state['no_plan']) >= 3:
+                        sum(near_any(f.goal, [p], 0.5) for p in state['no_plan']) >= 3 or \
+                        not self.goal_clear(*f.goal):
                     continue
                 d = math.hypot(f.goal[0] - robot[0], f.goal[1] - robot[1])
                 out.append((d - 0.5 * min(f.size, 2.0), 'frontier', f))
