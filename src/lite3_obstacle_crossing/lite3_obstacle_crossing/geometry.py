@@ -24,7 +24,7 @@ Pipeline (see ``detect_obstacles``):
      bottom edge). Tall clusters only go to `rejected` (walls, an obstacle seen side-on).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 
 import numpy as np
@@ -43,10 +43,23 @@ class DetectorParams:
     edge_percentile: float = 90.0      # percentile of heights in a bin used as the edge height
     min_entry_width: float = 0.50      # dog is 0.37 m wide; this includes margin (m)
     max_entry_step: float = 0.16       # highest edge the dog can step onto (m)
+    # ... except an uneven edge (a block field's front row: the tallest of 3-4 blocks across
+    # the entry). A flat 20 cm ledge stays "no entry" so the explorer still walks round it.
+    max_rough_entry_step: float = 0.22
+    rough_entry_min: float = 0.025     # edge_roughness (p90 - p10 across the entry) that counts as uneven
     min_face_support: float = 0.5      # fraction of a side's bins that must have data
     floor_bin: float = 0.02
     floor_min_fraction: float = 0.03   # lowest z bin with at least this share of points is the floor
     fixed_floor_z: float = float('nan')  # set to use a known floor height instead
+    # The floor is taken where the dog is about to put its feet: the nearest floor_near_band of
+    # points ahead of it (within floor_near_max, |v| < floor_near_halfwidth). The course stands
+    # on a base ~10 cm above the lab floor; from the base the lowest floor in view can be the
+    # lab floor past the edge, which would make the whole base look like a 10 cm obstacle.
+    floor_near_max: float = 2.0
+    floor_near_halfwidth: float = 0.5
+    floor_near_band: float = 0.30
+    floor_near_min_points: int = 40
+    floor_near_fraction: float = 0.25
     tall_height: float = 0.40          # a cell reaching higher than this is a wall/post (m)
     hang_min_height: float = 0.25      # a cell with nothing below this is hanging (m)
     hang_floor_behind: float = 1.5     # ... if floor is seen this close behind it (m)
@@ -96,6 +109,7 @@ class Candidate:
     profile: list = field(default_factory=list)   # edge heights along the face (nan = unknown)
     clearance: float = 0.0        # free height under it (0 for anything standing on the floor)
     inner_height: float = 0.0     # 98th percentile height of the low part (no walls or posts)
+    edge_roughness: float = 0.0   # spread (p90 - p10) of the edge heights across the entry
 
     @property
     def yaw(self):
@@ -118,6 +132,20 @@ def estimate_floor_z(z, p: DetectorParams):
             sel = (z >= edges[i]) & (z < edges[i + 1] + p.floor_bin)
             return float(np.median(z[sel]))
     return float(lo)
+
+
+def estimate_floor_near(u, v, z, p: DetectorParams):
+    """Floor height just ahead of the dog's feet. u, v: point offsets in the robot frame
+    (u forward), z: heights. NaN when too few points are in front of the dog."""
+    near = (u > 0.0) & (u < p.floor_near_max) & (np.abs(v) < p.floor_near_halfwidth)
+    if np.count_nonzero(near) < p.floor_near_min_points:
+        return float('nan')
+    un, zn = u[near], z[near]
+    band = un < np.min(un) + p.floor_near_band
+    if np.count_nonzero(band) < p.floor_near_min_points:
+        # sparse first returns: take the nearest floor_near_min_points instead
+        band = np.argsort(un)[:p.floor_near_min_points]
+    return estimate_floor_z(zn[band], replace(p, floor_min_fraction=p.floor_near_fraction))
 
 
 def cluster_cells(ij):
@@ -230,7 +258,7 @@ def find_entry(centres, heights, p: DetectorParams):
         return None
     binw = centres[1] - centres[0]
     need = max(1, int(math.ceil(p.min_entry_width / binw)))
-    ok = ~np.isnan(heights) & (heights <= p.max_entry_step)
+    ok = ~np.isnan(heights) & (heights <= max(p.max_entry_step, p.max_rough_entry_step))
     best = None
     i = 0
     n = len(heights)
@@ -328,6 +356,11 @@ def _step_candidate(cxy, ch, rect, sensor_xy, p):
         if entry is None:
             continue
         s, width, step = entry
+        win = np.abs(centres - s) <= width / 2
+        known = heights[win & ~np.isnan(heights)]
+        rough = float(np.percentile(known, 90) - np.percentile(known, 10)) if known.size else 0.0
+        if step > p.max_entry_step and rough < p.rough_entry_min:
+            continue
         facing = (to_sensor @ outward) / dist
         score = (step, -facing)
         # inside height: leave out a band along both sides (a terrain cell's 40 cm side boards,
@@ -347,7 +380,8 @@ def _step_candidate(cxy, ch, rect, sensor_xy, p):
                 footprint=rect,
                 num_points=len(ch),
                 profile=[None if math.isnan(x) else round(float(x), 3) for x in heights],
-                inner_height=inner))
+                inner_height=inner,
+                edge_roughness=rough))
     return None if best is None else best[1]
 
 

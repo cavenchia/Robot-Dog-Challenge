@@ -20,6 +20,21 @@ robot_length: 0.61
 # for the detected entry: entry_step_height (first edge), face_width, depth (along the crossing
 # direction), max_height. Unlisted ranges always match.
 obstacle_types:
+  block_field:
+    # One cell of ~13 cm square OSB blocks at mixed heights: about 14 cm above the cell floor on
+    # average, neighbours differing by 2.5-10 cm (caven, 2026-11-03). H-Step (rated for 15 cm
+    # steps); RUG General is only rated for 12. Listed before stairs: the uneven front edge
+    # (edge_roughness, p90 - p10 of the edge heights across the entry) is what tells it apart.
+    # Test it on the real field in practice week: the tallest blocks may be near H-Step's limit.
+    entry_step_height: [0.10, 0.22]   # the tallest block of the front row across the entry
+    edge_roughness: [0.025, 1.0]
+    face_width: [0.6, 2.4]
+    depth: [0.0, 3.0]
+    inner_height: [0.12, 0.30]
+    min_depth: 1.1                # one cell
+    exit_margin: 0.35
+    segments:
+      - {gait: rug_h_step, distance: auto, speed: 0.08}
   stairs:
     # Aluminium platform: 15 cm then 10 cm step, narrow top, symmetric down the far side.
     entry_step_height: [0.13, 0.18]
@@ -54,7 +69,10 @@ obstacle_types:
     entry_step_height: [0.03, 0.12]
     face_width: [0.6, 2.4]
     depth: [0.3, 6.0]
-    inner_height: [0.0, 0.19]     # slats ~10 cm, the pipe ~17 cm above the arena floor
+    # slats ~10 cm, the pipe ~17 cm above the arena floor. Trough cell (2026-11-03): rim and slats
+    # ~10 cm above the cell floor, 10 cm deep troughs ~17 cm wide: the feet step down into them
+    # and back up 10 cm, inside RUG General's 12 cm.
+    inner_height: [0.0, 0.19]
     # one cell: 1.04-1.12 m inside floor, wall to wall (2026-11-03). At 1.6 the crossing drove on into the
     # wall or turn after a single cell.
     min_depth: 1.1

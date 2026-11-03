@@ -28,7 +28,7 @@ import yaml
 # Same sizes as World.add_stairs / add_terrain_box.
 SHAPES = {
     'stairs': dict(depth=0.50, width=0.90, entry_v=0.0, gaits=['rug_h_step', 'flat_slow']),
-    'terrain_box': dict(depth=1.60, width=1.60, entry_v=0.385, gaits=['rug_general', 'flat_slow']),
+    'terrain_box': dict(depth=1.10, width=1.60, entry_v=0.385, gaits=['rug_general', 'flat_slow']),
 }
 DEFAULT_ARENA = dict(xmin=-4.0, xmax=6.0, ymin=-4.0, ymax=4.0, height=0.6)
 CORRIDOR_LEN, CORRIDOR_HALF_W = 1.7, 0.6

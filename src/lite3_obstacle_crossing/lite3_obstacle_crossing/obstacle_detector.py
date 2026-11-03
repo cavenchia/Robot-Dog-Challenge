@@ -37,7 +37,7 @@ import tf2_ros
 
 from lite3_obstacle_msgs.msg import Obstacle, ObstacleArray, ObstacleHint
 
-from .geometry import DetectorParams, detect_obstacles, quat_to_yaw
+from .geometry import DetectorParams, detect_obstacles, estimate_floor_near, quat_to_yaw
 from .obstacle_types import Tracker, load_config
 from .ros_utils import cloud_to_xyz, make_pose, pose_xyyaw, transform_points
 from .unexplored import UnexploredTracker
@@ -98,13 +98,16 @@ class ObstacleDetector(Node):
         self.declare_parameter('footprint_robot_clear', [-0.43, 0.43, -0.30, 0.30])
         for name in ('cell', 'min_raise', 'max_consider_height', 'face_band', 'profile_bin',
                      'edge_percentile', 'min_entry_width', 'max_entry_step', 'min_face_support',
+                     'max_rough_entry_step', 'rough_entry_min',
                      'min_cluster_extent', 'fixed_floor_z', 'tall_height', 'hang_min_height',
                      'attach_margin', 'hang_floor_behind', 'curtain_min_width', 'curtain_max_thickness',
                      'curtain_min_panel_height',
-                     'curtain_end_gap'):
+                     'curtain_end_gap', 'floor_near_max', 'floor_near_halfwidth',
+                     'floor_near_band', 'floor_near_fraction'):
             self.declare_parameter(name, float(getattr(d, name)))
         self.declare_parameter('min_cluster_cells', d.min_cluster_cells)
         self.declare_parameter('min_bin_points', d.min_bin_points)
+        self.declare_parameter('floor_near_min_points', d.floor_near_min_points)
 
         gp = self.get_parameter
         self.params = DetectorParams(**{
@@ -261,6 +264,12 @@ class ObstacleDetector(Node):
             keep &= ~((u > bx0) & (u < bx1) & (v > by0) & (v < by1))
             pts = pts[keep]
             params = self.params
+            if primary and math.isnan(params.fixed_floor_z):
+                # the floor the dog stands on, not the lowest one in view (the lab floor past the
+                # edge of the raised course base)
+                fz_near = estimate_floor_near(u[keep], v[keep], pts[:, 2], params)
+                if not math.isnan(fz_near):
+                    params = dataclasses.replace(params, fixed_floor_z=fz_near)
             if not primary and not math.isnan(floor):
                 # the Mid-360 hardly sees the floor near the dog: use the camera's floor height
                 params = dataclasses.replace(params, fixed_floor_z=floor)

@@ -57,7 +57,7 @@ class World:
         self.add_field(fx, fy, yaw, f)
         self.obstacles.append(('stairs', fx, fy, yaw))
 
-    def add_terrain_box(self, fx, fy, yaw, width=1.6, depth=1.6, ramp_deg=15.0):
+    def add_terrain_box(self, fx, fy, yaw, width=1.6, depth=1.1, ramp_deg=15.0):
         """OSB box: 60 cm side walls, 10 cm rim (3 cm deep) all round. Right half is a 20 cm
         ledge (a 20 cm step from outside, too high). Left half is a ramp starting at rim
         height, going up at ramp_deg to the middle and back down."""

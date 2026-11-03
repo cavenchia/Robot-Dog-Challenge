@@ -53,7 +53,7 @@ def stairs_parts(width=0.80):
     return ''.join(p)
 
 
-def terrain_box_parts(width=1.6, depth=1.6, ramp_deg=15.0):
+def terrain_box_parts(width=1.6, depth=1.1, ramp_deg=15.0):
     """OSB box: 10 cm base/rim (3 cm deep), right half a 20 cm ledge, left half a ramp up from rim
     height to the middle and back down, 60 cm side walls. Matches World.add_terrain_box."""
     rim, wall = 0.03, 0.03
