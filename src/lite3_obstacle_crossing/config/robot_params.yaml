@@ -16,7 +16,7 @@ obstacle_detector:
     classify_range: 3.5
     process_rate: 5.0
     max_entry_step: 0.16
-    max_rough_entry_step: 0.22          # uneven edges only (block field front row)
+    max_rough_entry_step: 0.16          # 0.22 lets block fields with tall front blocks in; see geometry.py
     min_entry_width: 0.50
     confirm_count: 5
 

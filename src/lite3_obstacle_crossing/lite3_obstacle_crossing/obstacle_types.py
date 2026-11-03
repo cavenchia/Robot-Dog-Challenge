@@ -38,6 +38,7 @@ class ObstacleType:
     clearance: tuple = (0.0, 0.0)
     inner_height: tuple = (0.0, float('inf'))   # height of the low part, without walls/posts
     edge_roughness: tuple = (0.0, float('inf'))  # spread of the edge heights across the entry
+    edge_steps: tuple = (0.0, float('inf'))      # height changes along the low part of the face
     segments: list = field(default_factory=list)
     exit_margin: float = 0.3
     min_depth: float = 0.0     # measured depth; the camera often sees less (far side hidden)
@@ -55,7 +56,8 @@ class ObstacleType:
                 and inside(c.max_height, self.max_height)
                 and inside(getattr(c, 'clearance', 0.0), self.clearance)
                 and inside(getattr(c, 'inner_height', 0.0), self.inner_height)
-                and inside(getattr(c, 'edge_roughness', 0.0), self.edge_roughness))
+                and inside(getattr(c, 'edge_roughness', 0.0), self.edge_roughness)
+                and inside(getattr(c, 'edge_steps', 0), self.edge_steps))
 
 
 @dataclass
@@ -137,6 +139,7 @@ def load_config(path):
             clearance=_range(d.get('clearance'), (0.0, 0.0)),
             inner_height=_range(d.get('inner_height')),
             edge_roughness=_range(d.get('edge_roughness')),
+            edge_steps=_range(d.get('edge_steps')),
             cross=bool(d.get('cross', True)),
             push_through=bool(d.get('push_through', False))))
     generic = [(float(m), g) for m, g in (raw.get('unknown_obstacles_by_step') or [])]

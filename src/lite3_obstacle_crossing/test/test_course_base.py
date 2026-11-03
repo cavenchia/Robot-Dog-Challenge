@@ -150,7 +150,8 @@ def cell_scene(f, origin=(1.0, 0.0)):
 
 @pytest.mark.parametrize('seed', range(6))
 def test_block_field_is_its_own_type_in_h_step(seed):
-    _, cands = detect_obstacles(cell_scene(blocks(seed)), np.array([0.0, 0.0]), DetectorParams())
+    p = DetectorParams(max_rough_entry_step=0.22)   # the tall front blocks need the higher cap
+    _, cands = detect_obstacles(cell_scene(blocks(seed)), np.array([0.0, 0.0]), p)
     assert len(cands) == 1
     c = cands[0]
     cfg = load_config(CONFIG)
@@ -175,3 +176,18 @@ def test_stairs_edge_is_smooth():
     assert len(cands) == 1
     assert cands[0].edge_roughness < 0.025
     assert load_config(CONFIG).classify(cands[0]) == 'stairs'
+
+
+@pytest.mark.parametrize('yaw_deg', [0, 20, -30, 90, 180])
+def test_ramp_and_ledge_box_is_not_a_block_field(yaw_deg):
+    """Its face changes height once (ramp half, ledge half): an uneven entry, but not blocks."""
+    import math
+    from test_geometry import box, floor
+    yaw, origin = math.radians(yaw_deg), (1.2, 0.3)
+    pts = np.vstack([floor(-3, 4, -3, 3), surface_points(box, np.arange(-0.02, 1.62, 0.015),
+                                                         np.arange(-0.82, 0.82, 0.015), yaw, origin)])
+    sensor = np.array(origin) - 1.5 * np.array([math.cos(yaw), math.sin(yaw)])
+    _, cands = detect_obstacles(pts, sensor, DetectorParams(max_rough_entry_step=0.22))
+    assert len(cands) == 1
+    assert cands[0].edge_steps < 4
+    assert load_config(CONFIG).classify(cands[0]) != 'block_field'

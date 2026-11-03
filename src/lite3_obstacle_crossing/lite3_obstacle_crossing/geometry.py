@@ -44,8 +44,10 @@ class DetectorParams:
     min_entry_width: float = 0.50      # dog is 0.37 m wide; this includes margin (m)
     max_entry_step: float = 0.16       # highest edge the dog can step onto (m)
     # ... except an uneven edge (a block field's front row: the tallest of 3-4 blocks across
-    # the entry). A flat 20 cm ledge stays "no entry" so the explorer still walks round it.
-    max_rough_entry_step: float = 0.22
+    # the entry), tried only when no entry under max_entry_step exists. OFF (= max_entry_step)
+    # until tried on the real block field: 0.22 lets most block fields in, but in Gazebo it also
+    # made the ramp-and-ledge box, seen from some angles, a 20 cm "block field".
+    max_rough_entry_step: float = 0.16
     rough_entry_min: float = 0.025     # edge_roughness (p90 - p10 across the entry) that counts as uneven
     min_face_support: float = 0.5      # fraction of a side's bins that must have data
     floor_bin: float = 0.02
@@ -110,6 +112,7 @@ class Candidate:
     clearance: float = 0.0        # free height under it (0 for anything standing on the floor)
     inner_height: float = 0.0     # 98th percentile height of the low part (no walls or posts)
     edge_roughness: float = 0.0   # spread (p90 - p10) of the edge heights across the entry
+    edge_steps: int = 0           # height changes along the low part of the face (blocks: many)
 
     @property
     def yaw(self):
@@ -247,7 +250,19 @@ def edge_profile(xy, h, mid, along, inward, length, p: DetectorParams):
     return centres, heights
 
 
-def find_entry(centres, heights, p: DetectorParams):
+def count_edge_steps(heights, cap, min_jump=0.015):
+    """Height changes of at least min_jump along the edge profile, over the bins no higher than
+    cap (walls and posts left out). A jump spread over neighbouring bins (an edge that falls
+    inside a bin) counts once. A block field's front row changes height every block; a box
+    with a ramp half and a ledge half changes once."""
+    h = np.asarray([x for x in heights if not np.isnan(x) and x <= cap])
+    if h.size < 2:
+        return 0
+    jump = np.abs(np.diff(h)) >= min_jump
+    return int(np.count_nonzero(jump[1:] & ~jump[:-1]) + (1 if jump[0] else 0))
+
+
+def find_entry(centres, heights, p: DetectorParams, cap=None):
     """Best contiguous run of known, low-enough bins at least min_entry_width wide.
 
     Picks the run with the lowest maximum edge height, then the widest, and
@@ -258,7 +273,7 @@ def find_entry(centres, heights, p: DetectorParams):
         return None
     binw = centres[1] - centres[0]
     need = max(1, int(math.ceil(p.min_entry_width / binw)))
-    ok = ~np.isnan(heights) & (heights <= max(p.max_entry_step, p.max_rough_entry_step))
+    ok = ~np.isnan(heights) & (heights <= (p.max_entry_step if cap is None else cap))
     best = None
     i = 0
     n = len(heights)
@@ -353,6 +368,9 @@ def _step_candidate(cxy, ch, rect, sensor_xy, p):
         if support < p.min_face_support:
             continue
         entry = find_entry(centres, heights, p)
+        if entry is None and p.max_rough_entry_step > p.max_entry_step:
+            # no entry the dog can step onto: an uneven edge (block field) may still have one
+            entry = find_entry(centres, heights, p, p.max_rough_entry_step)
         if entry is None:
             continue
         s, width, step = entry
@@ -381,7 +399,8 @@ def _step_candidate(cxy, ch, rect, sensor_xy, p):
                 num_points=len(ch),
                 profile=[None if math.isnan(x) else round(float(x), 3) for x in heights],
                 inner_height=inner,
-                edge_roughness=rough))
+                edge_roughness=rough,
+                edge_steps=count_edge_steps(heights, p.max_rough_entry_step)))
     return None if best is None else best[1]
 
 

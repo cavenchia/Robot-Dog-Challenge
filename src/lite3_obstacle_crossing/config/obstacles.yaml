@@ -28,8 +28,13 @@ obstacle_types:
     # Test it on the real field in practice week: the tallest blocks may be near H-Step's limit.
     entry_step_height: [0.10, 0.22]   # the tallest block of the front row across the entry
     edge_roughness: [0.025, 1.0]
-    face_width: [0.6, 2.4]
-    depth: [0.0, 3.0]
+    # height changes along the face's low part: 6-7 across a cell of blocks, 1 for a box with a
+    # ramp half and a ledge half (Gazebo took that box for a block field without this)
+    edge_steps: [4, 100]
+    # a whole cell, 7-8 blocks wide and deep. The lower edge of a wall seen in part (Gazebo:
+    # 0.57 m wide, 0.06 deep) is uneven too and must not count.
+    face_width: [0.8, 2.4]
+    depth: [0.4, 3.0]
     inner_height: [0.12, 0.30]
     min_depth: 1.1                # one cell
     exit_margin: 0.35
@@ -54,7 +59,7 @@ obstacle_types:
     # front-left ramp (~10 cm) rather than the 20 cm ledge.
     entry_step_height: [0.05, 0.13]
     face_width: [1.2, 3.0]
-    depth: [0.8, 3.0]
+    depth: [0.4, 3.0]             # a 1.1 m cell shows only ~0.6 m from in front (Gazebo)
     max_height: [0.3, 1.5]        # the tall side walls
     inner_height: [0.19, 0.40]    # ramps and the 20 cm ledge, without the side walls
     min_depth: 1.1                # cells 1.04-1.12 m inside floor, wall to wall (2026-11-03)
