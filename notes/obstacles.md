@@ -59,3 +59,13 @@ What this means for our detector and crossings:
 Measured on unit 07 day (2026-11-03): terrain cells are 1.04-1.12 m inside floor, wall to wall; `min_depth` is now 1.1 for terrain_cell and terrain_box (point 4).
 
 Still to measure: cell width, base height above the lab floor, block heights, trough rim height and width, wedge heights, stairs riser heights and handrail spacing, and where the start and exit are.
+
+## Measured on 2026-11-03 (caven, ruler photos)
+- Course base (the flat wood the cells sit on): **~10 cm above the lab floor** (not 5 cm). A dog starting on the lab floor faces a 10 cm step up onto the course.
+- Cell walls: ~45 cm above the base, so ~55 cm above the lab floor. Still above `tall_height` (40 cm), so walls to the detector.
+- Cell inside length: 1.04-1.12 m wall to wall (min_depth set to 1.1 in aa12f24).
+- Trough cell: trough openings ~17 cm wide between slats (depth not re-measured; notes above say ~25 cm). A Lite3 foot fits in a trough.
+- Block field: blocks ~13 cm square on top, at mixed heights. Heights not measured yet.
+- Joint between neighbouring cells: ~6-8 cm of board edges, roughly flush with the cell floors.
+- Stairs stand flush against the cell row; only a ~1-3 cm slot between the aluminium side and the wooden wall.
+Still to measure: block heights (lowest, highest, biggest neighbour difference), trough depth, stair riser heights.
