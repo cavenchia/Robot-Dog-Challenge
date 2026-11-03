@@ -53,6 +53,9 @@ class DetectorParams:
     attach_margin: float = 0.08        # tall cells this close count towards max_height (m)
     curtain_min_width: float = 0.50    # a hanging panel must be at least this wide (m)
     curtain_max_thickness: float = 0.20
+    # the cloth must hang at least this far (top to bottom): a handrail or a bar between two
+    # posts (the stairs' rails, seen from the side) is thin and must never be pushed into
+    curtain_min_panel_height: float = 0.12
     curtain_end_gap: float = 0.15      # tall cells (posts, walls) within this of both ends
 
 
@@ -359,6 +362,8 @@ def _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p, side_touch=0.0):
     k = int(np.argmin(rect.half))
     thick, width = 2 * rect.half[k], 2 * rect.half[1 - k]
     if width < p.curtain_min_width or thick > p.curtain_max_thickness:
+        return None
+    if np.percentile(ch, 95) - np.percentile(ch, 5) < p.curtain_min_panel_height:
         return None
     n = rect.axes[k].copy()
     to_c = rect.center - sensor_xy

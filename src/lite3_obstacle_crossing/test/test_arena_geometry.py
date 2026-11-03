@@ -78,6 +78,14 @@ def test_panel_without_posts_is_not_a_curtain():
     assert not [c for c in cands if c.clearance > 0]
 
 
+def test_rail_between_posts_is_not_a_curtain():
+    """A handrail (a 4 cm bar at 0.85 m between two posts, like the stairs' side rails seen
+    from the side) hangs over clear floor too, but it is no cloth to push through."""
+    _, cands = detect_obstacles(doorway(walls=False, bottom=0.85, top=0.89), np.array([0.0, 0.1]),
+                                DetectorParams())
+    assert not [c for c in cands if c.clearance > 0]
+
+
 def test_panel_down_to_the_floor_is_a_wall_not_a_curtain():
     _, cands = detect_obstacles(doorway(bottom=0.0), np.array([0.0, 0.1]), DetectorParams())
     assert cands == []

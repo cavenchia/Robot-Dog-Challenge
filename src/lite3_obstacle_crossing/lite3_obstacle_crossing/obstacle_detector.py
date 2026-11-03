@@ -100,6 +100,7 @@ class ObstacleDetector(Node):
                      'edge_percentile', 'min_entry_width', 'max_entry_step', 'min_face_support',
                      'min_cluster_extent', 'fixed_floor_z', 'tall_height', 'hang_min_height',
                      'attach_margin', 'hang_floor_behind', 'curtain_min_width', 'curtain_max_thickness',
+                     'curtain_min_panel_height',
                      'curtain_end_gap'):
             self.declare_parameter(name, float(getattr(d, name)))
         self.declare_parameter('min_cluster_cells', d.min_cluster_cells)

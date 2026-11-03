@@ -33,3 +33,27 @@ See notes/challenge-docs/challenge-summary.md and figures/.
 - Stairs (20 pts) are the same aluminium platform.
 - New: **curtains** (10 each): cloth panels on a rod in doorways, hanging to about the dog's body height with clear floor below. Seen as a wall by LiDAR/depth; the dog must decide it is passable and push through.
 - No pre-mapping allowed: obstacles must be found during autonomous exploration.
+
+## Sample course layout (photos from caven, 2026-11-03)
+Nine photos of a sample layout in the lab. caven says it is not the full size of the course. Sizes below are estimated from the photos: **measure them in practice week**.
+
+What it is built from:
+- **Modular OSB cells about 1.2 m square**, in a grid (here 2 rows x 3 cells, plus the stairs). Each cell has its own OSB floor on a base frame. Walls are OSB panels about 60 cm high with hand-hold slots. Neighbouring cells open into each other where a wall panel is left out. So the course is a walk from cell to cell, and an obstacle cell is entered from one neighbour and left into another. That may be straight on or round a corner, and the far side of a cell may be a wall.
+- **The whole course floor sits on a base about 5 cm above the lab floor.** From the lab floor there is a ~5 cm lip into the course.
+- **Stairs:** the aluminium checker-plate platform with handrails (3 risers, top landing, the same unit as in section 1). The tread width between the handrails looks about 0.9 m. It stands outside the cell grid, next to it.
+- **Block field (new):** about 7 x 8 OSB cubes, roughly 15 cm across, of different heights, filling one cell. The heights look like about 10 to 20 cm. Next to each other the tops differ by a few cm to about 10 cm.
+- **Wedge cell:** two wedges sloping in opposite directions, plus low flat boxes in front. It looks like the ramp box from section 2, rebuilt as a cell.
+- **Trough/slat cell:** a raised frame with 4 sunken troughs about 25 cm wide, with slats about 6 cm wide between them. The rim looks roughly 10 cm above the cell floor.
+- **Flat cell:** an empty OSB floor.
+- **Market room:** a cell walled on three sides, with a toy market stall (about 1 m tall) and a red shopping trolley. Most likely a search or look target, not something to cross.
+
+What this means for our detector and crossings:
+1. **Stairs handrails could have been taken for a curtain (fixed 2026-11-03).** Seen from the side, a side rail is a thin bar at ~0.85 m between two uprights, with floor beyond it. That passed every curtain test, and its height was inside the curtain clearance range. A curtain now has to hang at least 12 cm top to bottom (`curtain_min_panel_height`), with a test for a rail between posts.
+2. **Shiny checker plate.** The Gemini 335 is an active IR stereo camera. Bright reflections off the aluminium under ceiling lights can leave holes or wrong depth on the treads, right where the step heights are measured. Record depth and LiDAR clouds of the stairs from 1-2 m on the first robot day, and check the entry step comes out at 13-18 cm.
+3. **Block field has no type of its own yet.** Depending on the front row it would become `terrain_box` or `unknown`, both crossed in RUG General, which is rated for steps up to 12 cm. Measure the block heights and the largest height difference between neighbours. If neighbours differ by more than ~10 cm, give it its own type with H-Step.
+4. **Crossing length vs cell size.** `terrain_cell` and `terrain_box` use `min_depth: 1.6`, so a crossing drives at least 1.6 m + half the dog + 0.35 m past the entry. A single 1.2 m cell with a wall or a turn behind it would put the dog into that wall. Set `min_depth` from the measured cell length. A crossing also needs to stop in the next cell when the way on turns a corner (not handled yet).
+5. **Floor height at the start.** If the dog starts on the lab floor, the course floor 5 cm higher is above the detector's 4 cm `min_raise`. The first cells could then look like one big low obstacle until the dog is inside. Check where the start area is.
+6. **Troughs:** the Lite3's feet will step down into the 25 cm troughs. RUG General should cope with a ~10 cm rim, but this needs a real test. `terrain_cell` (entry 3-12 cm, inside under 19 cm) should match it.
+7. **Walls:** at 60 cm they are well above `tall_height` (40 cm), so they are walls to the detector. The hand-hold slots only make small gaps in the LiDAR scan.
+
+To measure in practice week: cell inside size, base height above the lab floor, block heights, trough rim height and width, wedge heights, stairs riser heights and handrail spacing, and where the start and exit are.
