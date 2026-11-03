@@ -95,7 +95,7 @@ class World:
         m = (s >= -thick / 2) & (s <= n + thick / 2) & (d <= thick / 2)
         self.h = np.where(m, np.maximum(self.h, height), self.h).astype(np.float32)
 
-    def add_terrain_cell(self, fx, fy, yaw, fill='slats', width=1.9, depth=1.6):
+    def add_terrain_cell(self, fx, fy, yaw, fill='slats', width=1.9, depth=1.1):
         """Booklet uneven-terrain cell (sizes are guesses, MEASURE): OSB floor 6 cm up, 40 cm
         side boards, and on top transverse slats (4.5 cm), a pipe lying across (11 cm across)
         or diagonal slats over a mat."""

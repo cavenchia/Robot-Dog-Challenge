@@ -29,7 +29,7 @@ DOOR_GAP = 1.0
 EXPECT_GAIT = {'stairs': 'rug_h_step', 'terrain_cell': 'rug_general', 'curtain': 'flat_slow',
                'terrain_box': 'rug_general'}
 # along-path size of each obstacle, from its entry face (for the ground-truth entries)
-DEPTH = {'stairs': 0.50, 'terrain_cell': 1.6, 'curtain': 0.0}
+DEPTH = {'stairs': 0.50, 'terrain_cell': 1.1, 'curtain': 0.0}   # cell 1.04-1.12 m (2026-11-03)
 
 
 def _tree(cols, rows, rng):
@@ -188,7 +188,7 @@ def _try(rng, cols, rows, cell, n_terrain, n_curtains, stairs, atrium=3.0):
         o = {'type': kind, 'x': round(fx, 3), 'y': round(fy, 3), 'yaw_deg': DIRS[steps[k]]}
         if kind == 'terrain_cell':
             o.update(fill=rng.choice(['slats', 'pipe', 'diag']), width=round(cell - 0.1, 2),
-                     depth=1.6)
+                     depth=DEPTH['terrain_cell'])
         world.append(o)
         if kind == 'stairs':
             # fillers from the handrail posts to the cell walls, so the stairs are the only way

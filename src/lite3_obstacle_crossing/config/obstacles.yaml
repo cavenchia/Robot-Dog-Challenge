@@ -42,7 +42,7 @@ obstacle_types:
     depth: [0.8, 3.0]
     max_height: [0.3, 1.5]        # the tall side walls
     inner_height: [0.19, 0.40]    # ramps and the 20 cm ledge, without the side walls
-    min_depth: 1.6                # MEASURE the real box
+    min_depth: 1.1                # cells measured 1.04-1.12 m long on 2026-11-03 (inside or outside: check)
     exit_margin: 0.35
     segments:
       - {gait: rug_general, distance: auto, speed: 0.12}
@@ -55,7 +55,9 @@ obstacle_types:
     face_width: [0.6, 2.4]
     depth: [0.3, 6.0]
     inner_height: [0.0, 0.19]     # slats ~10 cm, the pipe ~17 cm above the arena floor
-    min_depth: 1.6
+    # one cell, measured 1.04-1.12 m long on 2026-11-03. At 1.6 the crossing drove on into the
+    # wall or turn after a single cell.
+    min_depth: 1.1
     exit_margin: 0.35
     segments:
       - {gait: rug_general, distance: auto, speed: 0.12}

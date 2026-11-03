@@ -79,7 +79,7 @@ def terrain_box_parts(width=1.6, depth=1.6, ramp_deg=15.0):
     return ''.join(p)
 
 
-def terrain_cell_parts(fill='slats', width=1.9, depth=1.6):
+def terrain_cell_parts(fill='slats', width=1.9, depth=1.1):
     """Booklet uneven-terrain cell. Matches World.add_terrain_cell."""
     base, slat_h, slat_w, side = 0.06, 0.045, 0.09, 0.02
     p = [_box('floor', (depth, width, base), (depth / 2, 0, base / 2, 0, 0, 0), OSB)]
@@ -153,7 +153,7 @@ def obstacle_model(i, o):
     if kind == 'wall':
         return wall_model(i, o)
     if kind == 'terrain_cell':
-        parts = terrain_cell_parts(o.get('fill', 'slats'), o.get('width', 1.9), o.get('depth', 1.6))
+        parts = terrain_cell_parts(o.get('fill', 'slats'), o.get('width', 1.9), o.get('depth', 1.1))
     elif kind == 'curtain':
         parts = curtain_parts(o.get('gap', 1.0))
     else:

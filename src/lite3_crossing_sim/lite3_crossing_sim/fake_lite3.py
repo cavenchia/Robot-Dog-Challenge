@@ -83,7 +83,7 @@ def build_world(spec):
             w.add_terrain_box(args['x'], args['y'], yaw)
         elif kind == 'terrain_cell':
             w.add_terrain_cell(args['x'], args['y'], yaw, args.get('fill', 'slats'),
-                               args.get('width', 1.9), args.get('depth', 1.6))
+                               args.get('width', 1.9), args.get('depth', 1.1))
         elif kind == 'curtain':
             w.add_curtain(args['x'], args['y'], yaw, args.get('gap', 1.0))
         elif kind == 'wall':
