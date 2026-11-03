@@ -56,4 +56,6 @@ What this means for our detector and crossings:
 6. **Troughs:** the Lite3's feet will step down into the 25 cm troughs. RUG General should cope with a ~10 cm rim, but this needs a real test. `terrain_cell` (entry 3-12 cm, inside under 19 cm) should match it.
 7. **Walls:** at 60 cm they are well above `tall_height` (40 cm), so they are walls to the detector. The hand-hold slots only make small gaps in the LiDAR scan.
 
-To measure in practice week: cell inside size, base height above the lab floor, block heights, trough rim height and width, wedge heights, stairs riser heights and handrail spacing, and where the start and exit are.
+Measured on unit 07 day (2026-11-03): terrain cells are 1.04-1.12 m inside floor, wall to wall; `min_depth` is now 1.1 for terrain_cell and terrain_box (point 4).
+
+Still to measure: cell width, base height above the lab floor, block heights, trough rim height and width, wedge heights, stairs riser heights and handrail spacing, and where the start and exit are.
