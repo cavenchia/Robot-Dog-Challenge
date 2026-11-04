@@ -1,5 +1,7 @@
 # Lite3 official docs (DingTalk "Jueying Lite3 Development Guide"): what they say
 
+> **Text version (2026-11-04):** the full guide as searchable Markdown, with figures, is in [`../lite3-development-guide/`](../lite3-development-guide/README.md). It also fills the blank Joint Performance and perception ROS-topic tables mentioned below.
+
 Source: caven's screenshots of the DingTalk guide, saved in this folder (read 2026-11-02). Pages: main page, Motion Development Guide (V2.2.1-0), Perception Development Guide (V2.2.3-1), **Motion Host Communication Interface (V1.1.0-0, 2026-03-09)**, Venture Edition Motion Host SDK Mode (V1.0.0), Venture Edition Education & Research Kit Installation Manual (V0.0.1).
 
 Readability: most pages are dark mode with dark grey text on near-black. After a contrast boost all text was readable. Gaps that are in the screenshots themselves: the Joint Performance table (torque/velocity) is blank, the perception "ROS topics" tables are blank (lazy-loaded), the SDK Mode page stops at "5. SDK Mode Disabled, step 2", and the main page's GitHub link titles are cut off.
