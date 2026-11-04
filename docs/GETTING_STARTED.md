@@ -18,9 +18,9 @@ The repo root is a ROS 2 Humble colcon workspace:
 | `src/lite3_obstacle_msgs` | Messages and the `CrossObstacle` action | shared |
 | `src/lite3_obstacle_crossing` | `obstacle_detector`, `crossing_manager`, `mission_runner`, `teleop_override`, `gait_check`; obstacle sizes in `config/obstacles.yaml` | stairs (Iyaad), terrain (Rithika), curtains and mission (caven) |
 | `src/lite3_navigation` | Online SLAM (slam_toolbox) and Nav2 params; replaces the lab's Nav2 | navigation (caven) |
-| `src/lite3_crossing_sim` | Fast headless test sim (fake dog, fake Nav2) | sim and testing (no owner yet) |
-| `src/lite3_gazebo_sim` | Gazebo Fortress practice worlds, random layouts, scoring | sim and testing (no owner yet) |
-| `test_support/` | Dockerfiles and scripts for the tests. Never build these on the robot. | sim and testing (no owner yet) |
+| `src/lite3_crossing_sim` | Fast headless test sim (fake dog, fake Nav2) | sim and testing (everyone, caven leads) |
+| `src/lite3_gazebo_sim` | Gazebo Fortress practice worlds, random layouts, scoring | sim and testing (everyone, caven leads) |
+| `test_support/` | Dockerfiles and scripts for the tests. Never build these on the robot. | sim and testing (everyone, caven leads) |
 | `tools/` | Laptop setup, `deploy.sh`, `robot_check.py` preflight | caven |
 | `notes/` | Measurements, Lite3 docs, the booklet, lab summaries | everyone |
 
@@ -168,7 +168,7 @@ Other rules:
 - Measurements (obstacle sizes, sensor mounts, gait results) go in `notes/obstacles.md` or the
   relevant config, through a pull request, so there is one place to look.
 - Never commit rosbags, `build/`, `install/`, `log/`, passwords or tokens. Rosbags go in
-  Agnes's OneDrive folder (ask Agnes for the link), linked from the issue.
+  Agnes's OneDrive folder (the link is in the team group chat; keep it out of the repo).
 - After a robot session that went well, tag what you ran, for example
   `git tag robot-ok-2026-11-13 && git push --tags`.
 
@@ -214,5 +214,6 @@ Safety rules, every time:
 
 - The team chat for quick questions and "I'm deploying".
 - A GitHub issue for anything that needs a decision or will take more than a day.
-- The owner of an area: caven (navigation, exploration, curtains, merging), Rithika (uneven
-  terrain), Iyaad (stairs), Agnes (survivor search, scene understanding).
+- The owner of an area: caven (navigation, exploration, curtains, drone, sim and testing,
+  merging), Rithika (uneven terrain), Iyaad (stairs), Agnes (survivor search, scene
+  understanding), Daryl (drone control).
