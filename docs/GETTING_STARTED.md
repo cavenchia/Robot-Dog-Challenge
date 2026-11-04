@@ -13,15 +13,15 @@ LiDAR and an Orbbec Gemini 335 depth camera. The mission and scoring are summari
 
 The repo root is a ROS 2 Humble colcon workspace:
 
-| Folder | What's there | Main workstream |
+| Folder | What's there | Owner |
 |---|---|---|
 | `src/lite3_obstacle_msgs` | Messages and the `CrossObstacle` action | shared |
-| `src/lite3_obstacle_crossing` | `obstacle_detector`, `crossing_manager`, `mission_runner`, `teleop_override`, `gait_check`; obstacle sizes in `config/obstacles.yaml` | crossing, mission |
-| `src/lite3_navigation` | Online SLAM (slam_toolbox) and Nav2 params; replaces the lab's Nav2 | exploration and navigation |
-| `src/lite3_crossing_sim` | Fast headless test sim (fake dog, fake Nav2) | sim and testing |
-| `src/lite3_gazebo_sim` | Gazebo Fortress practice worlds, random layouts, scoring | sim and testing |
-| `test_support/` | Dockerfiles and scripts for the tests. Never build these on the robot. | sim and testing |
-| `tools/` | Laptop setup, `deploy.sh`, `robot_check.py` preflight | mission and integration |
+| `src/lite3_obstacle_crossing` | `obstacle_detector`, `crossing_manager`, `mission_runner`, `teleop_override`, `gait_check`; obstacle sizes in `config/obstacles.yaml` | stairs (Iyaad), terrain (Rithika), curtains and mission (caven) |
+| `src/lite3_navigation` | Online SLAM (slam_toolbox) and Nav2 params; replaces the lab's Nav2 | navigation (caven) |
+| `src/lite3_crossing_sim` | Fast headless test sim (fake dog, fake Nav2) | sim and testing (no owner yet) |
+| `src/lite3_gazebo_sim` | Gazebo Fortress practice worlds, random layouts, scoring | sim and testing (no owner yet) |
+| `test_support/` | Dockerfiles and scripts for the tests. Never build these on the robot. | sim and testing (no owner yet) |
+| `tools/` | Laptop setup, `deploy.sh`, `robot_check.py` preflight | caven |
 | `notes/` | Measurements, Lite3 docs, the booklet, lab summaries | everyone |
 
 Read the top-level [README.md](../README.md) next: it explains how detection, crossing, the
@@ -139,34 +139,43 @@ ros2 run lite3_gazebo_sim practice --count 3 --nav nav2
 `main` must always build and deploy: there is one robot and one group computer for the whole
 team. So nobody pushes straight to `main`.
 
-1. Pick or open an issue and assign yourself. Labels say which workstream it belongs to
-   (`ws:perception`, `ws:nav`, `ws:crossing`, `ws:mission`, `ws:sim`, `ws:drone`), and
+1. Pick or open an issue and assign yourself. Labels say which area it belongs to
+   (`stairs`, `terrain`, `nav`, `curtain`, `perception`, `drone`, `sim`), and
    `robot-needed` marks work that can only be tested on the dog.
 2. Branch from an up-to-date `main`:
 
    ```bash
    git switch main && git pull
-   git switch -c <yourname>/<topic>        # e.g. alex/vlm-client
+   git switch -c <yourname>/<topic>        # e.g. iyaad/stairs-entry
    ```
 
 3. Commit small and push early. Open a **draft** pull request on day one so others can see
    what you're doing.
 4. Before you ask for review: the tests in step 5 pass, and the pull request says how you
    tested it (unit test, sim, rosbag, or robot) and what you saw.
-5. The owner of the code you changed reviews it. Squash-merge, delete the branch, close the
-   issue.
+5. Mark it ready and tell caven. **Only caven merges to `main`.** After a merge, everyone
+   merges `main` into their own branch (`git pull origin main`) so nobody drifts far.
+6. If you use Claude for code, have it push to your branch and open a pull request too,
+   never to `main`.
 
 Other rules:
 
-- Changing a topic name, message or action that another workstream uses? Both owners review.
+- Changing a topic name, message or action that someone else's code uses? Tag them on the
+  pull request.
+- Stairs, terrain and curtains share `obstacle_detector`, `geometry.py`, `crossing_manager`
+  and `config/obstacles.yaml`. Keep changes to the shared parts small, and keep your own
+  numbers in your obstacle's entry in `obstacles.yaml`.
 - Measurements (obstacle sizes, sensor mounts, gait results) go in `notes/obstacles.md` or the
   relevant config, through a pull request, so there is one place to look.
-- Never commit rosbags, `build/`, `install/`, `log/`, passwords or tokens. Rosbags go on the
-  team's shared drive, linked from the issue.
+- Never commit rosbags, `build/`, `install/`, `log/`, passwords or tokens. Rosbags go in
+  Agnes's OneDrive folder (ask Agnes for the link), linked from the issue.
 - After a robot session that went well, tag what you ran, for example
   `git tag robot-ok-2026-11-13 && git push --tags`.
 
 ## 7. Working on the robot
+
+**Your first session:** learn to connect to the dog and to switch between manual and auto
+mode (`lite3_manual` / `lite3_auto`), with caven or someone who has done it before.
 
 Read [tools/README.md](../tools/README.md) first. A normal session, from the laptop on
 RI_network:
@@ -185,10 +194,12 @@ The lab base layer (drivers, FAST-LIO odometry, `twist_mux`) is started with
 
 Safety rules, every time:
 
-- **Book the robot** in the team calendar. One person deploys per session: a second deploy
-  replaces the first one's code on the group computer. Say in the team chat if you deploy
-  anything other than `main`.
-- **Someone holds the Lite3 remote** the whole time. It is the emergency stop (switch to
+- **Book the robot** in the shared Google calendar (shared with the other team on Lite3 07).
+  One person deploys per session: a second deploy replaces the first one's code on the group
+  computer. Say in the team chat if you deploy anything other than `main`.
+- **Two people per slot:** one controls the dog, one manages the laptop (deploy, launch,
+  rosbag, teleop).
+- **The controller holds the Lite3 remote** the whole time. It is the emergency stop (switch to
   manual). The launch runs in tmux on the group computer, so closing your laptop does **not**
   stop the dog.
 - Run `ros2 run lite3_obstacle_crossing teleop_override` in its own terminal. Space takes over
@@ -203,4 +214,5 @@ Safety rules, every time:
 
 - The team chat for quick questions and "I'm deploying".
 - A GitHub issue for anything that needs a decision or will take more than a day.
-- The owner of a workstream for anything in their code (see the team plan for who owns what).
+- The owner of an area: caven (navigation, exploration, curtains, merging), Rithika (uneven
+  terrain), Iyaad (stairs), Agnes (survivor search, scene understanding).
