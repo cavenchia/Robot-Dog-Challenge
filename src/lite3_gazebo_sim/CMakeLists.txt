@@ -22,7 +22,7 @@ ament_python_install_package(${PROJECT_NAME})
 install(PROGRAMS
   scripts/gz_lite3 scripts/cloud_relay scripts/live_nav2 scripts/make_world scripts/random_layout scripts/random_arena scripts/practice
   DESTINATION lib/${PROJECT_NAME})
-install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY launch config rviz DESTINATION share/${PROJECT_NAME})
 
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
 ament_package()

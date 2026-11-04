@@ -4,6 +4,7 @@ and the real detector, crossing manager and mission runner.
   ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py                       # course layout
   ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py scenario:=/tmp/layout_7.yaml
   ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py gui:=true             # with the Gazebo window
+  ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py gui:=true rviz:=true  # and RViz (clouds, costmap)
   ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py nav:=ground_truth     # fake_nav2 on the true map
 
 nav:=live (default) plans on the Mid-360 + Gemini clouds; nav:=ground_truth uses fake_nav2.
@@ -93,6 +94,9 @@ def setup(context):
         Node(package='lite3_obstacle_crossing', executable='crossing_manager', output='screen',
              parameters=[{'config_file': obstacles, **sc.get('crossing_params', {})}]),
     ]
+    if lc('rviz').lower() == 'true':
+        actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='log',
+                            arguments=['-d', os.path.join(share, 'rviz', 'lite3_sim.rviz')]))
     if lc('mission').lower() == 'true':
         # give Gazebo a few seconds to load and start rendering before the dog starts looking
         # real Nav2 needs ~10 s more to configure and activate its lifecycle nodes
@@ -108,6 +112,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('scenario', default_value=''),
         DeclareLaunchArgument('gui', default_value='false'),
+        DeclareLaunchArgument('rviz', default_value='false',
+                              description='also start RViz with rviz/lite3_sim.rviz'),
         DeclareLaunchArgument('nav', default_value='live'),
         DeclareLaunchArgument('mission', default_value='true'),
         DeclareLaunchArgument('mission_delay', default_value='8.0'),
