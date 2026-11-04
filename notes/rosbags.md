@@ -19,3 +19,42 @@ No /odom topic: odometry is only in /tf. Replay with `ros2 bag play <bag> --cloc
   4. Move to the centre of terrain-blocks, stand still ~5 s.
   5. Turn ~95 deg anticlockwise to face the stairs.
 - Use: tune the block (H-Step) detector; steps 2-3 give the approach view, step 4 the on-top view, step 5 a stairs view from the blocks.
+
+## Detector replay results (2026-11-04)
+
+Offline replay of both bags through the obstacle detector (`tools/bag_replay/`, see its README).
+Plots and full logs: `/mnt/project-files/rosbag_replay/`. Extracted .npz files: `bags\_replay\` on the laptop.
+
+**stairs1: works.**
+- Stairs found 2.8 s in from ~2.2 m, confirmed at 4.4 s. Entry spot (2.17, -0.10) in odom, facing -1 deg,
+  face width 0.95 m. Over 110 s of walking around in front of it the distance to the face stays within
+  about 5 cm; the entry slides sideways along the 1 m face by up to 15 cm.
+- First riser measured 14-15 cm from 1.5 m or closer (profile: 15 / 11 / 12 cm risers). Type stairs,
+  gait rug_h_step.
+- From ~2.1 m the first riser reads only 9-11 cm (noisy depth off the checker plate at that range), so
+  it votes "unknown" until the dog is within ~1.5 m. Fine with nav_standoff 1.1 m.
+- 4 extra "unknown" tracks from the LiDAR only, 3-4.5 m away outside the course (lab furniture that
+  looks like a hanging panel ~0.3 m above the floor). The mission would drive over to look at them.
+  Watch for this in the walled arena.
+
+**cells1: the odometry was tilted.**
+- FAST-LIO was started with the dog standing tilted on the triangles cell (IMU: pitch 8.2, roll -8.6 deg),
+  and odom keeps that as level: odom is 11.6 deg off gravity for the whole bag. Uncorrected, the blocks
+  came out as block_field (H-Step), but only because of the tilt.
+- With odom levelled by the IMU: the triangles cell is never seen (the dog starts on it). The blocks
+  seen from the triangles are about level with the triangle tops; only the last ~40 cm before the far
+  wall stand ~10 cm higher, found as terrain_cell (rug_general) at (1.52, -0.03), facing 1 deg. Not
+  block_field: entry 10 cm, inner height 10 cm and 1-4 edge steps are all below its ranges. The near
+  front row of blocks is at the bottom edge of the camera view.
+- Stairs from the blocks (end of the bag): entry (1.25, 0.72), facing 93 deg, width 0.94 m. The first
+  riser is only 11-12 cm above the block tops, so the type is "unknown"; the generic rule still picks
+  rug_h_step.
+- So cells1 can't tell whether the block field / triangles are classified right from the cell floor.
+  Needed: a bag standing 1.1-1.5 m in front of each cell on the flat cell floor (nav_standoff), with
+  FAST-LIO started on flat ground.
+
+**Lab SLAM map frame:** map->odom jumps in 3D (cells1: 17 deg pitch at 40 s, then 7.7 deg; stairs1: z
+-22 to -32 cm). Never feed the lab's map frame to the detector; our slam_toolbox map is 2D.
+
+**To do:** start the lab launch (FAST-LIO) only with the dog on flat floor, and add a preflight check
+that odom roll/pitch match /imu/data within ~2 deg.
