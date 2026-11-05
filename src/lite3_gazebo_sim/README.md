@@ -38,7 +38,7 @@ ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py gui:=true
 
 # a random challenge-day layout
 ros2 run lite3_gazebo_sim random_layout --seed 7 --out /tmp/layout_7.yaml
-ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py scenario:=/tmp/layout_7.yaml gui:=true
+ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py scenario:=/tmp/layout_7.yaml gui:=true rviz:=true
 
 # practise: generate N random layouts, run each, print a scored report
 ros2 run lite3_gazebo_sim practice --count 5               # in Gazebo (about 2-3 min each)
@@ -48,10 +48,31 @@ ros2 run lite3_gazebo_sim practice --scenario my_layout.yaml
 
 Launch options: `nav:=live|ground_truth|nav2` (`nav2` = the real slam_toolbox + Nav2 stack from `lite3_navigation`, mapping from scratch; needs Nav2 installed), `detector_clouds:=/camera/depth/points,/livox/points` (default: both), `mission:=false` (everything but the mission runner, so you can send
 `CrossObstacle` goals or drive with teleop yourself), `detector_cloud:=/livox/points` (try the detector on the
-LiDAR instead of the camera), `mission_delay:=8.0`.
+LiDAR instead of the camera), `mission_delay:=8.0`, `rviz:=true` (RViz with `rviz/lite3_sim.rviz`).
 
 In RViz (fixed frame `map`): `/camera/depth/points`, `/livox/points`, `/obstacles/markers`,
-`/live_nav2/costmap` (what the planner thinks is blocked).
+`/fake_nav2/costmap` (what the `nav:=live` planner thinks is blocked; `live_nav2` reuses the
+`fake_nav2` node name). With `nav:=nav2`, tick the SLAM map, global costmap and plan displays instead.
+
+Preview videos of a run (top-down map + Gazebo cameras, works headless): `tools/sim_preview/`.
+
+### On the WSL2 laptop
+
+The laptop setup script installs `ros-humble-desktop`, which has no Gazebo. Add it once and build
+this package (it compiles a small Gazebo plugin):
+
+```bash
+sudo apt install ros-humble-ros-gz        # Gazebo Fortress + the ROS bridge
+cd ~/lite3_ws && git pull
+source /opt/ros/humble/setup.bash
+colcon build --symlink-install --base-paths src .laptop_src --packages-up-to lite3_gazebo_sim
+source install/setup.bash
+export ROS_DOMAIN_ID=99 ROS_LOCALHOST_ONLY=1   # keep the sim's /cmd_vel away from the robot
+ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py gui:=true rviz:=true
+```
+
+WSLg opens both windows. If the Gazebo window stays black or crashes, try
+`export LIBGL_ALWAYS_SOFTWARE=1` before the launch (slower, but it renders).
 
 ## Random layouts
 
