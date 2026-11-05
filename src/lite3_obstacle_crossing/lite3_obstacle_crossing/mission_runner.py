@@ -568,7 +568,13 @@ class MissionRunner(Node):
     def do_explore(self, spec):
         spec = spec if isinstance(spec, dict) else {}
         if self.start_pose is None:
-            self.start_pose = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            # map -> base_link can be missing for a moment (SLAM's first map -> odom, a TF gap):
+            # wait for it instead of crashing the mission thread on Bounds(None, ...)
+            self.start_pose = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame,
+                                           timeout=15.0)
+            if self.start_pose is None:
+                self.get_logger().error(f'explore: no {self.frame} -> {self.robot_frame} after 15 s')
+                return False
         b = spec.get('bounds', [-15.0, 15.0, -15.0, 15.0])
         bounds = Bounds(self.start_pose, *[float(v) for v in b])
         self.bounds = bounds
