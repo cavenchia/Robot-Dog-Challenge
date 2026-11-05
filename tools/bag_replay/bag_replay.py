@@ -250,8 +250,9 @@ def main():
                 cloud_cache[i] = pts - np.array([0.0, 0.0, fz])   # z = height above floor
             unexplored.update(rejected, now, 0.0 if primary else 0.30)
             if primary:
-                types = [config.classify(cd) if np.hypot(*(cd.entry_xy - sensor_xy)) <
-                         node['classify_range'] else None for cd in cands]
+                dists = [float(np.hypot(*(cd.entry_xy - sensor_xy))) for cd in cands]
+                types = [config.classify(cd, None, dist) if dist < node['classify_range']
+                         else None for cd, dist in zip(cands, dists)]
             else:
                 rng, half = node['primary_view']
 
@@ -273,6 +274,9 @@ def main():
                     depth=round(cd.depth, 2), maxh=round(cd.max_height, 2),
                     inner=round(cd.inner_height, 3), rough=round(cd.edge_roughness, 3),
                     steps=cd.edge_steps, clear=round(cd.clearance, 2),
+                    fill=round(getattr(cd, 'fill', 0.0), 2),
+                    spread=round(getattr(cd, 'top_spread', 0.0), 3),
+                    holes=round(getattr(cd, 'holes', 0.0), 2),
                     dist=round(float(np.hypot(*(cd.entry_xy - robot_xy))), 2),
                     robot=[round(float(robot_xy[0]), 2), round(float(robot_xy[1]), 2),
                            round(math.degrees(robot_yaw))]))

@@ -174,10 +174,10 @@ class ObstacleDetector(Node):
         self.paused = msg.data.split(':')[0] in ('APPROACH', 'SETTLE', 'SWITCH_GAIT', 'CROSS')
 
     def on_crossed(self, msg):
-        def min_depth(name):
+        def extent(name, depth):
             t = self.config.type_by_name(name)
-            return t.min_depth if t is not None else 0.0
-        self.tracker.mark_crossed(int(msg.data), min_depth)
+            return t.extent(depth) if t is not None else depth
+        self.tracker.mark_crossed(int(msg.data), extent)
         self.get_logger().info(f'obstacle {msg.data} marked as crossed')
 
     def hint_for(self, entry_xy, stamp):
@@ -279,9 +279,10 @@ class ObstacleDetector(Node):
                 floor = fz
             self.unexplored.update(rejected, now, 0.0 if primary else 0.30)
             if primary:
-                types = [self.config.classify(cd, self.hint_for(cd.entry_xy, None))
-                         if np.hypot(*(cd.entry_xy - sensor_xy)) < self.classify_range else None
-                         for cd in cands]
+                dists = [float(np.hypot(*(cd.entry_xy - sensor_xy))) for cd in cands]
+                types = [self.config.classify(cd, self.hint_for(cd.entry_xy, None), dist)
+                         if dist < self.classify_range else None
+                         for cd, dist in zip(cands, dists)]
             else:
                 cands = [cd for cd in cands if not self.in_primary_view(cd.entry_xy, robot_xy, robot_yaw)]
                 types = [None] * len(cands)
@@ -349,7 +350,8 @@ class ObstacleDetector(Node):
     def footprint_points(self, obstacles):
         """Points (z = 0.10 in the global frame) filling each confirmed obstacle's outline:
         from the entry face, depth (at least the type's min_depth: the camera often sees only
-        the front) by face_width. Crossed ones as they were when crossed (the region the dog
+        the front; at most its max_depth: a course step is a strip along its edge, not the
+        course behind it) by face_width. Crossed ones as they were when crossed (the region the dog
         drove over); tracks of their far side seen afterwards are left out."""
         rects = []          # (x, y, yaw, depth, width) from the entry face
         for o in obstacles:
@@ -357,7 +359,7 @@ class ObstacleDetector(Node):
                 continue
             t = self.config.type_by_name(o.type)
             x, y, yaw = pose_xyyaw(o.entry_pose)
-            rects.append((x, y, yaw, max(o.depth, t.min_depth if t is not None else 0.0),
+            rects.append((x, y, yaw, max(t.extent(o.depth) if t is not None else o.depth, 0.1),
                           o.face_width))
         for cx, cy, yaw, hd, hw in self.tracker.crossed_regions:
             rects.append((cx - hd * math.cos(yaw), cy - hd * math.sin(yaw), yaw, 2 * hd, 2 * hw))

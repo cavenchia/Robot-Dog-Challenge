@@ -12,7 +12,10 @@ For one obstacle from /obstacles it runs:
   SWITCH_GAIT      Send the crossing gait on /simple_cmd, wait gait_switch_wait.
   CROSS            Drive each segment straight on odometry, holding heading, slowly.
                    Aborts on tilt over max_tilt_deg or timeout.
-  SETTLE, SWITCH_BACK to the flat gait, DONE. Publishes the id on /obstacle_crossed.
+  SETTLE, SWITCH_BACK to the flat gait. Publishes the id on /obstacle_crossed.
+  LOOK             Stand still for look_time in the new cell, SLAM running again: the map
+                   catches up, the legs settle, the detector and scene understanding get a
+                   steady view before the mission moves on. Then DONE.
 
 Every state publishes /cmd_vel continuously (zero when holding) so the dog never sees a gap.
 
@@ -120,6 +123,7 @@ class CrossingManager(Node):
         P('square_max_wz', 0.35)
         P('approach_speed', 0.10)
         P('settle_time', 1.0)
+        P('look_time', 3.0)             # stand still after every crossing (state LOOK)
         P('gait_switch_wait', 1.5)
         P('cmd_rate', 20.0)
         P('heading_kp', 1.0)            # heading hold during straight drives
@@ -668,6 +672,9 @@ class CrossingManager(Node):
 
             for oid in {first_id, o.id}:
                 self.crossed_pub.publish(UInt32(data=oid))
+            if self.p['look_time'] > 0:
+                self.set_state('LOOK', gh, 1.0)
+                self.hold(self.p['look_time'], gh)
             self.set_state('DONE', gh, 1.0)
             result.success = True
             result.message = f'crossed obstacle {o.id} ({o.type})'
