@@ -58,3 +58,22 @@ Plots and full logs: `/mnt/project-files/rosbag_replay/`. Extracted .npz files: 
 
 **Rule:** start the lab launch (FAST-LIO) only with the dog on flat floor. `tools/robot_check.py` now
 checks it: odom vs gravity from /imu/data, WARN at 3 deg, FAIL at 6 (stairs1 reads 0.4-1.3, cells1 11.8).
+
+## samplelayoutfull and samplelayoutfullinside (2026-11-05)
+
+Recorded on the lab sample layout: a flat cell on the ~10 cm course base, open to the lab floor, with a
+trough cell behind it, more cells beside it, and the stairs against the cell row. Both start level
+(odom 0.1-0.6 deg off gravity). IMU now at ~190 Hz. Extracts: `bags\_replay\samplelayoutfull*.npz`,
+camera frames used to check the results: `bags\_replay\frames\`.
+
+- **samplelayoutfull** (107 s, walk round the outside): stairs track at (2.15, 1.73) facing +x, type stairs,
+  rug_h_step, confirmed at 29 s. Riser reads 11.5-12.5 cm from 1.7-1.9 m ("unknown" votes), 13.5-15 cm
+  from 1.5 m or closer ("stairs"). The flat cell's 8-10 cm lip at (2.10, -0.14) is a track too:
+  terrain_cell, rug_general. Two LiDAR-only "unknown" tracks out in the lab again.
+- **samplelayoutfullinside** (52 s, walks in): the lip again at (1.60, -0.04), terrain_cell / rug_general.
+  From the flat cell, the trough cell at (2.72, 0.00) facing +x, step 10 cm, width 1.1 m:
+  terrain_cell (11 votes) / terrain_box (7, all from 0.7 m) / unknown (33). Both types cross in
+  rug_general, which is what troughs should get.
+- **Problem: the course lip is taken for a terrain cell.** The crossing then drives min_depth 1.1 m +
+  0.65 m past the lip in General, which in this layout ends ~0.6 m inside the trough cell without
+  stopping to look. If the next cell were the block field it would enter it in General.
