@@ -59,21 +59,73 @@ Plots and full logs: `/mnt/project-files/rosbag_replay/`. Extracted .npz files: 
 **Rule:** start the lab launch (FAST-LIO) only with the dog on flat floor. `tools/robot_check.py` now
 checks it: odom vs gravity from /imu/data, WARN at 3 deg, FAIL at 6 (stairs1 reads 0.4-1.3, cells1 11.8).
 
-## samplelayoutfull and samplelayoutfullinside (2026-11-05)
+## samplelayout_outside, samplelayout_inside, samplelayout_inside2 (2026-11-05)
 
 Recorded on the lab sample layout: a flat cell on the ~10 cm course base, open to the lab floor, with a
-trough cell behind it, more cells beside it, and the stairs against the cell row. Both start level
-(odom 0.1-0.6 deg off gravity). IMU now at ~190 Hz. Extracts: `bags\_replay\samplelayoutfull*.npz`,
-camera frames used to check the results: `bags\_replay\frames\`.
+trough cell behind it, a triangles cell and a blocks cell beyond, a market (kitchen) scene, and the stairs.
+All start level (odom 0.1-0.6 deg off gravity). IMU ~170-200 Hz. Extracts: `bags\_replay\<name>.npz`,
+camera frames used to check the results: `bags\_replay\frames\`. Positions are in each bag's own odom.
 
-- **samplelayoutfull** (107 s, walk round the outside): stairs track at (2.15, 1.73) facing +x, type stairs,
-  rug_h_step, confirmed at 29 s. Riser reads 11.5-12.5 cm from 1.7-1.9 m ("unknown" votes), 13.5-15 cm
-  from 1.5 m or closer ("stairs"). The flat cell's 8-10 cm lip at (2.10, -0.14) is a track too:
-  terrain_cell, rug_general. Two LiDAR-only "unknown" tracks out in the lab again.
-- **samplelayoutfullinside** (52 s, walks in): the lip again at (1.60, -0.04), terrain_cell / rug_general.
-  From the flat cell, the trough cell at (2.72, 0.00) facing +x, step 10 cm, width 1.1 m:
-  terrain_cell (11 votes) / terrain_box (7, all from 0.7 m) / unknown (33). Both types cross in
-  rug_general, which is what troughs should get.
-- **Problem: the course lip is taken for a terrain cell.** The crossing then drives min_depth 1.1 m +
-  0.65 m past the lip in General, which in this layout ends ~0.6 m inside the trough cell without
-  stopping to look. If the next cell were the block field it would enter it in General.
+The folders were renamed (samplelayoutfull -> samplelayout_outside, samplelayoutfullinside ->
+samplelayout_inside). The db3 files inside keep their old names. The samplelayout_inside folder now holds a
+newer 313 s recording (07:41 file); the 52 s walk-in replayed earlier the same morning survives only as
+the extract `bags\_replay\samplelayout_inside_first52s.npz`.
+
+Replays below are with the course_step type and the stop-and-look (see the end of this section).
+
+- **samplelayout_outside** (107 s, walk round the outside): course edge at (2.10, -0.14) = course_step
+  (46 votes, terrain_cell 19). Stairs at (2.15, 1.73) facing +x, stairs / rug_h_step, confirmed at 29 s
+  (riser 11.5-12.5 cm from 1.7-1.9 m reads "unknown", 13.5-15 cm from 1.5 m or closer).
+- **samplelayout_inside, first 52 s version**: course edge at (1.60, -0.04) = course_step (90 votes).
+  Trough cell at (2.72, 0.00) = terrain_cell (8) / terrain_box (7), both General. Close up, the trough
+  cell's front rim (a 3-5 cm strip with a level top) showed as its own candidate and voted course_step
+  until course_step got a minimum visible depth of 8 cm.
+- **samplelayout_inside** (313 s, a whole run): edge, flat cell, troughs forward, turn left, triangles,
+  look at the blocks, market scene with a full spin, then down the stairs and out.
+  - Course edge at (1.26, -0.10): course_step (75 / terrain_cell 26).
+  - Trough cell at (2.45, -0.09): terrain_cell (67), General.
+  - Triangles cell at (2.97, 0.50) facing +y: terrain_cell (7 of 27), General. Seen little.
+  - Blocks cell at (2.58, 1.47) facing +y: terrain_cell (28), General. **Wrong: it should be block_field
+    (H-Step).** From 0.65 m the blocks show edge_roughness 0.045-0.049 (block_field needs 0.025, OK) but
+    only 2-3 edge_steps (needs 4) and inner_height 0.10 (needs 0.12).
+  - Stairs at (1.87, 1.76) facing -x, stairs / rug_h_step, from the top at 272 s.
+- **samplelayout_inside2** (105 s): edge, flat cell, turn 90 deg left, troughs **sideways**, triangles,
+  blocks seen, ends facing the market (kitchen) scene.
+  - Course edge at (0.69, -0.07): course_step (30 named votes of 40; 37 unknown from far away).
+  - Trough cell at (1.88, -0.10): terrain_box (10) / terrain_cell (6), General. The rim strip in front
+    of it (1.77, depth 0.03) now reads unknown.
+  - Triangles: only 4 views, from 0.45 m, never a confirmed track (the dog ended the trough crossing
+    0.5 m from them; too close for the camera to see their front).
+  - Blocks at (2.05-2.15, 1.2-1.5): terrain_cell (7) / block_field (1) -> terrain_cell. Same problem.
+  - Stairs at (1.65, 2.02) facing -x, stairs / rug_h_step (5 of 8), seen while turning to the market.
+  - A false **curtain** at (2.70, 1.52): one curtain vote on a track of wall views. Open.
+
+### Sideways vs forward over the troughs
+
+| | forward (samplelayout_inside 47-52 s) | sideways (inside2 58.5-64.5 s) |
+|---|---|---|
+| distance, time | 1.1 m in 5 s (0.22 m/s) | 1.0 m in 6 s (0.17 m/s), heading 92-96 deg, strafing |
+| IMU pitch (vs standing) | -7 to +10 deg, rms 3.9 | -4 to +15 deg, rms 5.8 |
+| IMU roll | -5 to +4 deg, rms 1.8 | -4 to +7 deg, rms 2.2 |
+| bumps (\|acc\| std) | 3.3 m/s2 | 3.3 m/s2 |
+| straight after | nose at the far wall, held 9 deg pitch + 9 deg roll for 3 s, then a 90 deg turn with wobble up to 15 deg | stopped level at once, already facing the next cell (triangles) |
+
+The tilt during the crossing itself is about the same (slightly more sideways). What is clearly better
+sideways is the end: no run into the end wall and no turn while the back feet are still on the troughs.
+Costs: the camera faces the side wall during the crossing (LiDAR still sees ahead), and it ends 0.5 m from
+the next cell, too close to classify it. The crossing code only drives straight forward now; a sideways
+option (turn 90 deg on the flat, strafe with vy) is possible but not written.
+
+### Changes from these bags
+
+- New obstacle type `course_step` (config/obstacles.yaml): the course base edge seen from the lab floor.
+  Level (top_spread <= 4.5 cm), even edge (roughness <= 1.5 cm), no gaps (holes <= 0.1), top level with
+  the edge (inner_rise within 3 cm: slat, diagonal-slat and pipe cells rise 4-10 cm), at least 8 cm of
+  top visible (cell rims show 3-6 cm), and only classified from closer than 1.6 m (from 2-2.7 m the trough
+  cell looked the same). It is crossed in General only far enough to get the whole dog onto the base
+  (max_depth 0: 0.45 + 0.305 + 0.25 m), so it no longer drives on into the next cell.
+- New state LOOK in the crossing manager: after every crossing the dog stands still for `look_time`
+  (3 s) before the mission moves on, so SLAM catches up, the legs settle and the detector and scene
+  understanding get a steady view.
+- Open: blocks read as terrain_cell (above); false curtain from wall views; a real slat cell has not
+  been seen yet.
