@@ -70,7 +70,8 @@ read what it starts and set the filter rules by name instead of by guess. If it 
 - Expect **DROP** for slam_toolbox, Nav2 (or `nav2_bringup`), pointcloud_to_laserscan,
   amcl and map_server.
 - Exit code 1 and a "CHECK these kept entries" list means something that looks like SLAM/Nav2
-  survived. Add it with `--launch-args "lab_drop:=<package>"` and re-run.
+  survived. Add it with `--launch-args "lab_drop:=<package>"`, re-run the report, and pass the same
+  `--launch-args` when you launch.
 - A line `event handler NOT FILTERED` means the lab file starts part of its Nav2 from an event.
   Save the output and send it to caven before going on.
 

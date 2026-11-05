@@ -172,9 +172,18 @@ case "$ACTION" in
     exit 0 ;;
   logs) connect; remote 'f=$(ls -t "$WS"/lite3_logs/*.log 2>/dev/null | head -1); [[ -n "$f" ]] && { echo "== $f"; tail -n 80 "$f"; } || echo "no logs yet"'
     exit 0 ;;
-  labreport) connect; remote "
+  labreport) connect
+    # same --launch-args as for the launch: lab_args/lab_drop/lab_keep are what the report needs
+    OPTS=""
+    for a in $LAUNCH_ARGS; do case "$a" in
+      lab_args:=*) OPTS+=" --args '${a#lab_args:=}'" ;;
+      lab_drop:=*) OPTS+=" --drop '${a#lab_drop:=}'" ;;
+      lab_keep:=*) OPTS+=" --keep '${a#lab_keep:=}'" ;;
+      lab_launch:=*) OPTS+=" --launch '${a#lab_launch:=}'" ;;
+    esac; done
+    remote "
     source \"\$WS/install/setup.bash\"
-    ros2 run lite3_navigation lab_launch_report ${LAUNCH_ARGS:+--args '$LAUNCH_ARGS'} || true"
+    ros2 run lite3_navigation lab_launch_report $OPTS || true"
     exit 0 ;;
   fetchlab) connect
     DEST="$WS_LOCAL/notes/lab_launcher"
