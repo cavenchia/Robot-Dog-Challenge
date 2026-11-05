@@ -39,13 +39,30 @@ class ObstacleType:
     inner_height: tuple = (0.0, float('inf'))   # height of the low part, without walls/posts
     edge_roughness: tuple = (0.0, float('inf'))  # spread of the edge heights across the entry
     edge_steps: tuple = (0.0, float('inf'))      # height changes along the low part of the face
+    top_spread: tuple = (0.0, float('inf'))      # p90 - p10 of the heights inside (level top: ~0)
+    holes: tuple = (0.0, float('inf'))           # share of floor cells inside (slat/trough gaps)
+    # inner_height - entry_step_height: how far the inside rises above the front edge (a level
+    # plateau: ~0; slats or a pipe on a raised floor: 4-10 cm)
+    inner_rise: tuple = (-float('inf'), float('inf'))
     segments: list = field(default_factory=list)
     exit_margin: float = 0.3
     min_depth: float = 0.0     # measured depth; the camera often sees less (far side hidden)
+    # crossing depth used at most: 0 for a single step (the course edge), where the dog only
+    # steps up and stops to look again instead of driving through whatever lies beyond
+    max_depth: float = float('inf')
+    # only take this type from closer than this (m); further away the candidate updates the
+    # track's position only. A course step and a trough cell look alike from far off: the gaps
+    # between the troughs only show from close by.
+    classify_range: float = float('inf')
     cross: bool = True
     # walk into it and expect it to give way (a curtain). If the dog stalls it is not what we
     # thought: back out, and the obstacle is not tried again.
     push_through: bool = False
+
+    def extent(self, depth):
+        """How deep the obstacle is taken to be: the measured depth, at least min_depth, at most
+        max_depth. Used for the crossing, the Nav2 footprint and the crossed region."""
+        return min(max(depth, self.min_depth), self.max_depth)
 
     def matches(self, c: Candidate):
         def inside(v, r):
@@ -57,7 +74,10 @@ class ObstacleType:
                 and inside(getattr(c, 'clearance', 0.0), self.clearance)
                 and inside(getattr(c, 'inner_height', 0.0), self.inner_height)
                 and inside(getattr(c, 'edge_roughness', 0.0), self.edge_roughness)
-                and inside(getattr(c, 'edge_steps', 0), self.edge_steps))
+                and inside(getattr(c, 'edge_steps', 0), self.edge_steps)
+                and inside(getattr(c, 'top_spread', 0.0), self.top_spread)
+                and inside(getattr(c, 'holes', 0.0), self.holes)
+                and inside(getattr(c, 'inner_height', 0.0) - c.entry_step_height, self.inner_rise))
 
 
 @dataclass
@@ -74,14 +94,16 @@ class Config:
                 return t
         return None
 
-    def classify(self, c: Candidate, hint=None):
+    def classify(self, c: Candidate, hint=None, dist=0.0):
+        """Type name for a candidate seen from dist metres, or None when the matching type is
+        only trusted from closer (its classify_range)."""
         if hint:
             t = self.type_by_name(hint)
             if t is not None:
                 return t.name
         for t in self.types:
             if t.matches(c):
-                return t.name
+                return t.name if dist <= t.classify_range else None
         # a hanging thing we don't know is never "unknown" (which may be stepped over by height)
         return 'blocked' if getattr(c, 'clearance', 0.0) > 0 else 'unknown'
 
@@ -105,7 +127,7 @@ class Config:
             margin = t.exit_margin if t else 0.3
             return [Segment(gait, start_offset + depth + self.robot_length / 2 + margin, 0.12)]
         out = []
-        depth = max(depth, t.min_depth)
+        depth = t.extent(depth)
         for s in t.segments:
             d = start_offset + depth + self.robot_length / 2 + t.exit_margin if s.auto \
                 else s.distance
@@ -140,6 +162,11 @@ def load_config(path):
             inner_height=_range(d.get('inner_height')),
             edge_roughness=_range(d.get('edge_roughness')),
             edge_steps=_range(d.get('edge_steps')),
+            top_spread=_range(d.get('top_spread')),
+            holes=_range(d.get('holes')),
+            inner_rise=_range(d.get('inner_rise'), (-float('inf'), float('inf'))),
+            max_depth=float(d.get('max_depth', float('inf'))),
+            classify_range=float(d.get('classify_range', float('inf'))),
             cross=bool(d.get('cross', True)),
             push_through=bool(d.get('push_through', False))))
     generic = [(float(m), g) for m, g in (raw.get('unknown_obstacles_by_step') or [])]
@@ -240,13 +267,13 @@ class Tracker:
                 return True
         return False
 
-    def mark_crossed(self, track_id, min_depth=None):
-        """min_depth: callable type name -> the type's real depth (the camera often measures
-        only the front part)."""
+    def mark_crossed(self, track_id, extent=None, min_thickness=0.1):
+        """extent: callable (type name, measured depth) -> the depth to use (the camera often
+        measures only the front part; a course step is only its edge)."""
         for t in self.tracks:
             if t.id == track_id:
                 t.crossed = True
-                hd = max(t.depth, min_depth(t.type) if min_depth else 0.0) / 2
+                hd = max(extent(t.type, t.depth) if extent else t.depth, min_thickness) / 2
                 self.crossed_regions.append((t.x + hd * math.cos(t.yaw), t.y + hd * math.sin(t.yaw),
                                              t.yaw, hd, t.face_width / 2))
         for t in self.tracks:

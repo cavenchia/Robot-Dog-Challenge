@@ -20,6 +20,34 @@ robot_length: 0.61
 # for the detected entry: entry_step_height (first edge), face_width, depth (along the crossing
 # direction), max_height. Unlisted ranges always match.
 obstacle_types:
+  course_step:
+    # The edge of the course base (~10 cm above the lab floor), or any single low step onto a
+    # level floor: a flat cell seen from the lab floor. Replayed bags (2026-11-05): step 8-10 cm,
+    # level top (top_spread 3-4 cm), even edge. It is not a cell to cross: as terrain_cell the
+    # crossing drove 1.75 m on and ended inside the next cell (troughs) without looking. Step
+    # up in General, stop with the whole dog on the base, look again.
+    # Not seen yet on the real course: a cell with low slats. Synthetic ones are kept out by
+    # inner_rise (their slats stand 4 cm above the front edge); check with a bag if one turns up.
+    entry_step_height: [0.05, 0.12]
+    inner_height: [0.0, 0.16]
+    # the top is level with the edge: course base 0-0.02 (100 views); slats or diagonal slats on a
+    # raised floor 0.04, a pipe 0.10 (synthetic cells)
+    inner_rise: [-0.03, 0.03]
+    top_spread: [0.0, 0.045]      # troughs 0.09-0.11, block field 0.05, stairs 0.25
+    edge_roughness: [0.0, 0.015]  # block field 0.025-0.06
+    edge_steps: [0, 1]
+    face_width: [0.5, 10.0]
+    # A cell's front rim (a 3-6 cm wide plank top in front of the troughs) looks like a level
+    # step from close by; the course base always showed 0.10 m or more of top
+    depth: [0.08, 20.0]
+    max_depth: 0.0                # base_link ends robot_length/2 + exit_margin past the edge
+    # From 2-2.7 m the trough cell looked like this too (no gaps visible): trusted from close
+    # by only, where troughs show holes 0.27 and top_spread 0.09 (course base: 0-0.05, 0.03)
+    holes: [0.0, 0.1]
+    classify_range: 1.6
+    exit_margin: 0.25
+    segments:
+      - {gait: rug_general, distance: auto, speed: 0.12}
   block_field:
     # One cell of ~13 cm square OSB blocks at mixed heights: about 14 cm above the cell floor on
     # average, neighbours differing by 2.5-10 cm (caven, 2026-11-03). H-Step (rated for 15 cm

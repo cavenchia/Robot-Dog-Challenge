@@ -114,6 +114,10 @@ def cell(kind):
             for k in range(5):
                 u0 = 0.25 + 0.30 * k
                 out[inside & (u >= u0) & (u < u0 + 0.09)] = 0.105
+        elif kind == 'diag':        # a mat with 45 deg slats (Gazebo arena's third fill)
+            out[inside] = 0.07
+            m = inside & (u > 0.15) & (u < 1.45)
+            out[m & (((u - v) / math.sqrt(2)) % 0.35 < 0.045)] = 0.115
         elif kind == 'pipe':
             r = 0.055
             d = np.abs(u - 0.8)
@@ -135,6 +139,7 @@ def board_faces(origin, step=0.01):
 
 
 @pytest.mark.parametrize('kind,faces', [('slats', False), ('pipe', False), ('flat', False),
+                                        ('diag', False),
                                         ('pipe', True), ('slats', True)])
 def test_terrain_cell_between_walls(kind, faces):
     origin = (1.0, 0.0)
@@ -150,7 +155,8 @@ def test_terrain_cell_between_walls(kind, faces):
     assert 0.04 < c.entry_step_height < 0.09
     assert 1.6 < c.face_width < 1.95            # the low part only, not the arena walls
     assert c.max_height > 0.35                  # the walls count for its height
-    assert load_config(CONFIG).classify(c) == 'terrain_cell'
+    # a flat raised floor is crossed like the course edge: step up, then stop and look again
+    assert load_config(CONFIG).classify(c) == ('course_step' if kind == 'flat' else 'terrain_cell')
 
 
 def test_stairs_with_filler_walls_touching():

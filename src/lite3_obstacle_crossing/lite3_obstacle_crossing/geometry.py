@@ -114,6 +114,14 @@ class Candidate:
     inner_height: float = 0.0     # 98th percentile height of the low part (no walls or posts)
     edge_roughness: float = 0.0   # spread (p90 - p10) of the edge heights across the entry
     edge_steps: int = 0           # height changes along the low part of the face (blocks: many)
+    # share of the footprint rectangle's raster cells with raised points: ~1 for a solid
+    # plateau (the course base, a flat cell seen from the lab floor), low for slats or troughs
+    # (the gaps show the floor below, which is not raised)
+    fill: float = 0.0
+    top_spread: float = 0.0       # p90 - p10 of the heights inside (a level plateau: ~0)
+    # share of the raster cells inside the footprint that show the floor (h < min_raise):
+    # the gaps of slats and troughs. ~0 for a plateau (the course base seen from the lab floor)
+    holes: float = 0.0
 
     @property
     def yaw(self):
@@ -386,7 +394,11 @@ def _step_candidate(cxy, ch, rect, sensor_xy, p):
         # whose faces fill a good share of a camera's points)
         lat = np.abs((cxy - mid) @ along)
         mid_part = ch[lat < length / 2 - INNER_SIDE_BAND]
-        inner = float(np.percentile(mid_part if mid_part.size >= 10 else ch, 98))
+        inner_pts = mid_part if mid_part.size >= 10 else ch
+        inner = float(np.percentile(inner_pts, 98))
+        spread = float(np.percentile(inner_pts, 90) - np.percentile(inner_pts, 10))
+        n_cells = len(np.unique(np.floor(cxy / p.cell).astype(int), axis=0))
+        fill = min(1.0, n_cells * p.cell * p.cell / max(4 * rect.half[0] * rect.half[1], 1e-6))
         if best is None or score < best[0]:
             best = (score, Candidate(
                 entry_xy=mid + s * along,
@@ -401,7 +413,8 @@ def _step_candidate(cxy, ch, rect, sensor_xy, p):
                 profile=[None if math.isnan(x) else round(float(x), 3) for x in heights],
                 inner_height=inner,
                 edge_roughness=rough,
-                edge_steps=count_edge_steps(heights, p.max_rough_entry_step)))
+                edge_steps=count_edge_steps(heights, p.max_rough_entry_step),
+                fill=fill, top_spread=spread))
     return None if best is None else best[1]
 
 
@@ -503,6 +516,13 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
                     rel = pts[:, :2] - rect.center
                     near = np.all(np.abs(rel @ rect.axes.T) <= rect.half + p.attach_margin, axis=1)
                     cand.max_height = max(cand.max_height, float(np.percentile(h[near], 98)))
+                    loc = (points[:, :2] - rect.center) @ rect.axes.T
+                    inside = np.all(np.abs(loc) <= np.maximum(rect.half - p.cell, 0.0), axis=1)
+                    low_in = inside & (np.abs(h_all) < p.min_raise)
+                    n_hole = len(np.unique(np.floor(points[low_in, :2] / p.cell).astype(int),
+                                           axis=0)) if np.any(low_in) else 0
+                    n_raised = len(np.unique(ij[idx], axis=0))
+                    cand.holes = n_hole / max(n_hole + n_raised, 1)
             elif k == 2:
                 ucells = np.unique(ij[idx], axis=0)
                 touch = float(np.mean(_near(ucells, tall_cells, 1)))
@@ -549,3 +569,19 @@ def quat_to_roll_pitch(x, y, z, w):
     roll = math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
     pitch = math.asin(max(-1.0, min(1.0, 2 * (w * y - z * x))))
     return roll, pitch
+
+
+def odom_tilt_error(q_odom_base, up_in_base):
+    """Degrees between gravity's up and the odom frame's z axis.
+
+    q_odom_base: (x, y, z, w) of odom -> base_link. up_in_base: the up direction measured in
+    base_link, e.g. the mean IMU linear acceleration while the dog stands still (it reads +g up).
+    FAST-LIO keeps the attitude the dog had when it started as level: started on a tilted cell,
+    odom stays tilted for the whole run (11.6 deg in the cells1 bag) and every height the
+    detector and the costmaps measure is off by about distance * tan(tilt)."""
+    u = np.asarray(up_in_base, dtype=float)
+    n = np.linalg.norm(u)
+    if n < 1e-9:
+        return float('nan')
+    up_odom = quat_to_matrix(*q_odom_base) @ (u / n)
+    return math.degrees(math.acos(max(-1.0, min(1.0, float(up_odom[2])))))

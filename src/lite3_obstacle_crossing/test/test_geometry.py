@@ -162,3 +162,23 @@ def test_config_plan_auto_distance():
     unknown = cfg.plan('unknown', depth=0.3, entry_step_height=0.08)
     assert unknown[0].gait == 'rug_general'
     assert cfg.plan('unknown', depth=0.3, entry_step_height=0.19) == []
+
+
+def _quat(roll, pitch, yaw):
+    cr, sr = math.cos(roll / 2), math.sin(roll / 2)
+    cp, sp = math.cos(pitch / 2), math.sin(pitch / 2)
+    cy, sy = math.cos(yaw / 2), math.sin(yaw / 2)
+    return (sr * cp * cy - cr * sp * sy, cr * sp * cy + sr * cp * sy,
+            cr * cp * sy - sr * sp * cy, cr * cp * cy + sr * sp * sy)
+
+
+def test_odom_tilt_error():
+    from lite3_obstacle_crossing.geometry import odom_tilt_error, quat_to_matrix
+    r, p = math.radians(-8.6), math.radians(8.2)
+    # gravity's up seen from a body rolled/pitched like the dog on the triangles cell
+    up_body = quat_to_matrix(*_quat(r, p, 0.0)).T @ np.array([0.0, 0.0, 1.0])
+    # odom started there and calls that attitude level: odom -> base_link has no tilt
+    assert odom_tilt_error(_quat(0, 0, 0.3), up_body) == pytest.approx(11.8, abs=0.3)
+    # odom that agrees with gravity, at any yaw
+    assert odom_tilt_error(_quat(r, p, 1.2), up_body * 9.8) == pytest.approx(0.0, abs=1e-6)
+    assert math.isnan(odom_tilt_error(_quat(0, 0, 0), (0, 0, 0)))
