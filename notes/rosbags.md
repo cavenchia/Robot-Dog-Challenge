@@ -56,5 +56,5 @@ Plots and full logs: `/mnt/project-files/rosbag_replay/`. Extracted .npz files: 
 **Lab SLAM map frame:** map->odom jumps in 3D (cells1: 17 deg pitch at 40 s, then 7.7 deg; stairs1: z
 -22 to -32 cm). Never feed the lab's map frame to the detector; our slam_toolbox map is 2D.
 
-**To do:** start the lab launch (FAST-LIO) only with the dog on flat floor, and add a preflight check
-that odom roll/pitch match /imu/data within ~2 deg.
+**Rule:** start the lab launch (FAST-LIO) only with the dog on flat floor. `tools/robot_check.py` now
+checks it: odom vs gravity from /imu/data, WARN at 3 deg, FAIL at 6 (stairs1 reads 0.4-1.3, cells1 11.8).

@@ -10,7 +10,7 @@ Humble, sshd) running the simulated Lite3. **Not yet run against the real robot.
 | `laptop/setup_wsl_humble.sh` | WSL side, once: ROS 2 Humble + tools, workspace copied to `~/lite3_ws` and built, SSH key and `lite3` / `lite3-hotspot` hosts, `~/.bashrc` block with `ROS_DOMAIN_ID=14` and shortcuts. `--copy-key` installs your key on the group computer. Safe to re-run. |
 | `deploy.sh` | Copies the workspace to the group computer (192.168.10.84), builds it there, optionally runs the preflight and launches in tmux. Keeps the last 5 versions for `--rollback`. |
 | `bag_replay/` | Replays a rosbag through the obstacle detector offline, no ROS needed (extract to .npz, then replay; see its README). |
-| `robot_check.py` | Preflight, listen-only: topic names/types/rates, `/cmd_vel` QoS match, who else publishes `/cmd_vel`, TF chain and camera mount, Nav2 action server. `--save report.md`. |
+| `robot_check.py` | Preflight, listen-only: topic names/types/rates, `/cmd_vel` QoS match, who else publishes `/cmd_vel`, TF chain and camera mount, odom level against the IMU (FAIL at 6 deg: restart the lab launch with the dog on flat floor), Nav2 action server. `--save report.md`. |
 
 ## Typical day
 

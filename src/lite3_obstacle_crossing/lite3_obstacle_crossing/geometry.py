@@ -549,3 +549,19 @@ def quat_to_roll_pitch(x, y, z, w):
     roll = math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
     pitch = math.asin(max(-1.0, min(1.0, 2 * (w * y - z * x))))
     return roll, pitch
+
+
+def odom_tilt_error(q_odom_base, up_in_base):
+    """Degrees between gravity's up and the odom frame's z axis.
+
+    q_odom_base: (x, y, z, w) of odom -> base_link. up_in_base: the up direction measured in
+    base_link, e.g. the mean IMU linear acceleration while the dog stands still (it reads +g up).
+    FAST-LIO keeps the attitude the dog had when it started as level: started on a tilted cell,
+    odom stays tilted for the whole run (11.6 deg in the cells1 bag) and every height the
+    detector and the costmaps measure is off by about distance * tan(tilt)."""
+    u = np.asarray(up_in_base, dtype=float)
+    n = np.linalg.norm(u)
+    if n < 1e-9:
+        return float('nan')
+    up_odom = quat_to_matrix(*q_odom_base) @ (u / n)
+    return math.degrees(math.acos(max(-1.0, min(1.0, float(up_odom[2])))))

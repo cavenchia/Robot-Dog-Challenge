@@ -18,6 +18,8 @@ What it checks (PASS / WARN / FAIL, exit code 1 if anything FAILs):
     (a reliable subscriber never hears a best-effort publisher, and the dog would not move)
   * who else publishes /cmd_vel (the other group, a teleop left running)
   * TF: map -> odom -> base_link, and base_link -> camera frame (prints the camera mount)
+  * odom level: FAST-LIO keeps the attitude the dog started in as level. Compares odom's tilt
+    with gravity from the IMU (run it with the dog standing still)
   * Nav2 navigate_to_pose action server, the /map topic, and our own nodes if running
   * optional sensors worth knowing about: /livox/points, /scan, ultrasound, RGB camera
 """
@@ -115,6 +117,8 @@ class Sampler:
         self.first = None
         self.first_wall = None
         self.last_wall = None
+        self.acc_sum = [0.0, 0.0, 0.0]   # sum of linear_acceleration (Imu topics)
+        self.acc_n = 0
         qos = QoSProfile(depth=5, history=HistoryPolicy.KEEP_LAST,
                          reliability=ReliabilityPolicy.BEST_EFFORT,
                          durability=DurabilityPolicy.VOLATILE)
@@ -129,6 +133,10 @@ class Sampler:
             self.first_ros_now = self.node.get_clock().now()
         self.count += 1
         self.last_wall = now
+        a = getattr(msg, 'linear_acceleration', None)
+        if a is not None:
+            self.acc_sum = [self.acc_sum[0] + a.x, self.acc_sum[1] + a.y, self.acc_sum[2] + a.z]
+            self.acc_n += 1
 
     def rate(self):
         if self.count < 2:
@@ -163,6 +171,42 @@ def rotate(q, v):
     tx, ty, tz = 2 * (y * vz - z * vy), 2 * (z * vx - x * vz), 2 * (x * vy - y * vx)
     return (vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz),
             vz + w * tz + (x * ty - y * tx))
+
+
+def check_odom_level(rep, tf_buffer, odom_base, imu, robot_frame, warn_deg=3.0, fail_deg=6.0):
+    """Is odom level? FAST-LIO takes the attitude the dog had at start-up as level. The cells1
+    bag was started with the dog on the triangles cell: odom was 11.6 deg off gravity for the
+    whole run, so every height (obstacle steps, costmap obstacle heights) was off by about
+    distance * tan(tilt)."""
+    what = 'odom level (vs gravity from the IMU)'
+    if imu is None or imu[0].acc_n == 0:
+        rep.add(WARN, what, 'no IMU messages: cannot check')
+        return
+    s = imu[0]
+    acc = [v / s.acc_n for v in s.acc_sum]
+    g = math.sqrt(sum(v * v for v in acc))
+    if not 8.0 < g < 11.6:
+        rep.add(WARN, what, f'mean IMU acceleration {g:.1f} m/s^2, not about 9.8: is the dog moving?')
+        return
+    frame = getattr(s.first.header, 'frame_id', '') or robot_frame
+    if frame != robot_frame:
+        try:   # IMU mounted in its own frame: turn its reading into base_link
+            m = tf_buffer.lookup_transform(robot_frame, frame, Time(), timeout=Duration(seconds=0.5))
+            acc = list(rotate(m.transform.rotation, acc))
+        except Exception:  # noqa: BLE001
+            rep.add(WARN, what, f'no TF {robot_frame} -> {frame} (the IMU frame): cannot check')
+            return
+    from lite3_obstacle_crossing.geometry import odom_tilt_error
+    q = odom_base.transform.rotation
+    err = odom_tilt_error((q.x, q.y, q.z, q.w), acc)
+    ar, ap = math.degrees(math.atan2(acc[1], acc[2])), math.degrees(math.atan2(-acc[0], math.hypot(acc[1], acc[2])))
+    detail = (f'odom is {err:.1f} deg off gravity (the IMU says the dog stands at roll {ar:.0f}, '
+              f'pitch {ap:.0f} deg)')
+    if err >= warn_deg:
+        detail += ('. FAST-LIO started while the dog was tilted: stand it on flat floor and restart '
+                   'the lab launch, or every height the detector and the costmaps see is off '
+                   f'(by {100 * math.tan(math.radians(err)):.0f} cm per metre)')
+    rep.add(FAIL if err >= fail_deg else WARN if err >= warn_deg else PASS, what, detail)
 
 
 def main():
@@ -349,6 +393,8 @@ def main():
                 detail += (f'. For lite3_navigation: odom_floor_z = {t.z:.2f} - base_height '
                            f'(floor to body centre, about 0.30)')
             rep.add(PASS, f'{parent} -> {child}', detail)
+            if (parent, child) == (o, r):
+                check_odom_level(rep, tf_buffer, tf, samplers.get(p['imu_topic']), r)
         except Exception as e:  # noqa: BLE001
             hint = {
                 (g, o): 'no localization: start Nav2/SLAM (lite3_launcher) and set the 2D pose estimate',
