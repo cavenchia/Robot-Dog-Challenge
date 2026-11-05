@@ -121,8 +121,13 @@ def walled_cell(inside):
     return f
 
 
-def blocks(seed):
+def blocks(seed, empty=0.3):
+    """The lab's block cell has empty slots: the floor shows between the blocks (holes 0.29-0.38
+    in the 2026-11-05 sample layout bags)."""
     h = block_heights(seed)
+    gaps = np.random.default_rng(100 + seed).random(h.shape) < empty
+    gaps[0] = False                                  # the front row is whole (as in the bags)
+    h[gaps] = 0.0
     pitch = CELL / h.shape[0]
 
     def inside(u, v):

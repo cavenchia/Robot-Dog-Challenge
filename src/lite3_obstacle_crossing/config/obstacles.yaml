@@ -54,16 +54,21 @@ obstacle_types:
     # steps); RUG General is only rated for 12. Listed before stairs: the uneven front edge
     # (edge_roughness, p90 - p10 of the edge heights across the entry) is what tells it apart.
     # Test it on the real field in practice week: the tallest blocks may be near H-Step's limit.
-    entry_step_height: [0.10, 0.22]   # the tallest block of the front row across the entry
-    edge_roughness: [0.025, 1.0]
-    # height changes along the face's low part: 6-7 across a cell of blocks, 1 for a box with a
-    # ramp half and a ledge half (Gazebo took that box for a block field without this)
-    edge_steps: [4, 100]
+    # Sample layout bags (2026-11-05), blocks seen from 0.5-0.7 m: step 10-12 cm, inner 0.10-0.16,
+    # roughness 0.03-0.05, only 0-6 edge steps, top_spread 0.05-0.06, holes 0.29-0.38 (the gaps
+    # between the blocks), face 0.7-1.5 m. The triangles cell's front edge reads the same way when
+    # its ramps show (roughness 0.04-0.08), so it gets H-Step too.
+    entry_step_height: [0.09, 0.22]   # the tallest block of the front row across the entry
+    edge_roughness: [0.025, 1.0]      # course edge <= 0.013, trough cell <= 0.021
+    # gaps between the blocks: a solid box with a ramp half and a ledge half has none (Gazebo
+    # took that box for a block field before), nor does the course edge (0-0.05)
+    holes: [0.15, 1.0]
+    top_spread: [0.0, 0.12]           # real blocks 0.05-0.06, synthetic 0.09-0.10, stairs 0.13-0.25
     # a whole cell, 7-8 blocks wide and deep. The lower edge of a wall seen in part (Gazebo:
     # 0.57 m wide, 0.06 deep) is uneven too and must not count.
-    face_width: [0.8, 2.4]
+    face_width: [0.65, 2.4]
     depth: [0.4, 3.0]
-    inner_height: [0.12, 0.30]
+    inner_height: [0.09, 0.20]        # stairs 0.25-0.35
     min_depth: 1.1                # one cell
     exit_margin: 0.35
     segments:

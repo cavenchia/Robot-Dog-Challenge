@@ -87,7 +87,7 @@ Replays below are with the course_step type and the stop-and-look (see the end o
   - Triangles cell at (2.97, 0.50) facing +y: terrain_cell (7 of 27), General. Seen little.
   - Blocks cell at (2.58, 1.47) facing +y: terrain_cell (28), General. **Wrong: it should be block_field
     (H-Step).** From 0.65 m the blocks show edge_roughness 0.045-0.049 (block_field needs 0.025, OK) but
-    only 2-3 edge_steps (needs 4) and inner_height 0.10 (needs 0.12).
+    only 2-3 edge_steps (needs 4) and inner_height 0.10 (needs 0.12). Fixed, see "Blocks fix" below.
   - Stairs at (1.87, 1.76) facing -x, stairs / rug_h_step, from the top at 272 s.
 - **samplelayout_inside2** (105 s): edge, flat cell, turn 90 deg left, troughs **sideways**, triangles,
   blocks seen, ends facing the market (kitchen) scene.
@@ -96,7 +96,7 @@ Replays below are with the course_step type and the stop-and-look (see the end o
     of it (1.77, depth 0.03) now reads unknown.
   - Triangles: only 4 views, from 0.45 m, never a confirmed track (the dog ended the trough crossing
     0.5 m from them; too close for the camera to see their front).
-  - Blocks at (2.05-2.15, 1.2-1.5): terrain_cell (7) / block_field (1) -> terrain_cell. Same problem.
+  - Blocks at (2.05-2.15, 1.2-1.5): terrain_cell (7) / block_field (1) -> terrain_cell. Same problem. Fixed.
   - Stairs at (1.65, 2.02) facing -x, stairs / rug_h_step (5 of 8), seen while turning to the market.
   - A false **curtain** at (2.70, 1.52): one curtain vote on a track of wall views. Open.
 
@@ -127,5 +127,24 @@ option (turn 90 deg on the flat, strafe with vy) is possible but not written.
 - New state LOOK in the crossing manager: after every crossing the dog stands still for `look_time`
   (3 s) before the mission moves on, so SLAM catches up, the legs settle and the detector and scene
   understanding get a steady view.
-- Open: blocks read as terrain_cell (above); false curtain from wall views; a real slat cell has not
-  been seen yet.
+- Open: false curtain from wall views; a real slat cell has not been seen yet.
+
+### Blocks fix (2026-11-05)
+
+The block_field rule asked for 4+ height changes along the front edge and 12 cm inner height, which
+the synthetic (solid) block field had but the real cell doesn't show from 0.5-0.7 m. What the real cell
+does show is gaps: empty slots let the floor through (holes 0.29-0.38; the course edge shows 0-0.05
+and the trough cell's front edge is even). New rule: entry step 9-22 cm, uneven edge
+(roughness >= 0.025), holes >= 0.15, top_spread <= 0.12, inner height 0.09-0.20, face >= 0.65 m. The
+unit test's synthetic block field now has empty slots (30 %, front row whole) like the real one.
+
+Replayed with it (same bags):
+- samplelayout_inside blocks (2.58, 1.47): block_field 28 / terrain_cell 2 -> **H-Step** (was General).
+- samplelayout_inside2 blocks (2.05, 1.24): block_field 5 / terrain_cell 3 -> **H-Step**.
+- cells1 blocks strip seen from the triangles (1.52, -0.03): block_field 24 / terrain_cell 23 -> H-Step
+  (narrow).
+- **Triangles** (samplelayout_inside 2.97, 0.50): block_field 6 / terrain_cell 2 -> H-Step too. Their
+  front edge reads like the blocks (step 11-12 cm, roughness 0.04-0.08, holes 0.3-0.4) and can't be told
+  apart in these views. 11-12 cm is at General's 12 cm rating, so H-Step is the safer of the two;
+  check on the robot that H-Step walks the ramps well.
+- Unchanged: course edge course_step, trough cell terrain_cell / terrain_box (General), stairs.
