@@ -29,3 +29,15 @@ What it does like the node, and what not:
 - No crossing_manager (never paused), no camera hints, no footprints.
 - `/imu/data` on unit 07 is stamped with the dog's own clock, not ROS time; the extractor keeps the
   bag receive time too.
+
+## Preview video
+
+Camera on the left, the detector's map, path, candidates and tracks on the right.
+
+1. On the laptop (needs ffmpeg, the raw .db3 is too big to copy):
+   `python3 vidframes.py <bag.db3> <dir>/frames 10`, then
+   `ffmpeg -framerate 10 -i <dir>/frames/f%05d.jpg -c:v libx264 -crf 20 -pix_fmt yuv420p <dir>/camera_10fps.mp4`
+2. `python3 tools/bag_replay/bag_replay.py <npz> --out <prefix> --dump` (also writes
+   `<prefix>_timeline.json` and `<prefix>_clouds.npz`).
+3. `python3 tools/bag_replay/preview_video.py <dir>/camera_10fps.mp4 <dir>/frames/times.txt <prefix> <npz> out.mp4 --speed 2`
+   (needs matplotlib and ffmpeg; about 0.2 s per frame).

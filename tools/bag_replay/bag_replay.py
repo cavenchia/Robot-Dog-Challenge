@@ -152,6 +152,9 @@ def main():
                     'started in as level')
     ap.add_argument('--start', type=float, default=0.0, help='s from bag start')
     ap.add_argument('--end', type=float, default=1e9)
+    ap.add_argument('--dump', action='store_true',
+                    help='also write <out>_timeline.json (tracks every step) and <out>_clouds.npz '
+                    '(the floor-relative depth clouds) for tools/bag_replay/preview_video.py')
     a = ap.parse_args()
 
     # robot_params.yaml values for the real dog
@@ -185,7 +188,7 @@ def main():
 
     tracker = Tracker(alpha=node['alpha'], confirm_count=node['confirm_count'])
     unexplored = UnexploredTracker()
-    log, path, track_hist = [], [], []
+    log, path, track_hist, timeline = [], [], [], []
     latest = {}
     k = 0
     now = t0 + a.start
@@ -281,6 +284,11 @@ def main():
                     robot=[round(float(robot_xy[0]), 2), round(float(robot_xy[1]), 2),
                            round(math.degrees(robot_yaw))]))
         track_hist.append((now - t0, [(t.id, t.type, tracker.confirmed(t)) for t in tracker.tracks]))
+        if a.dump:
+            timeline.append(dict(t=round(now - t0, 2), tracks=[
+                dict(id=t.id, type=t.type, confirmed=tracker.confirmed(t), x=round(float(t.x), 3),
+                     y=round(float(t.y), 3), yaw=round(math.degrees(t.yaw)),
+                     crossed=bool(getattr(t, 'crossed', False))) for t in tracker.tracks]))
         now += node['period']
 
     tracks = []
@@ -324,6 +332,15 @@ def main():
         f.write('\nCANDIDATES\n')
         for c in log:
             f.write(json.dumps(c) + '\n')
+    if a.dump:
+        with open(a.out + '_timeline.json', 'w') as f:
+            json.dump(timeline, f)
+        keys = sorted(cloud_cache)
+        np.savez_compressed(a.out + '_clouds.npz',
+                            t=np.repeat([d['depth_t'][k] - t0 for k in keys],
+                                        [len(cloud_cache[k][::8]) for k in keys]),
+                            pts=np.concatenate([cloud_cache[k][::8] for k in keys]).astype(np.float32)
+                            if keys else np.zeros((0, 3), np.float32))
     plot(a.out + '.png', d, cloud_cache, path, tracks, log, unx, a.frame)
     for t in tracks:
         print(json.dumps(t))
@@ -351,6 +368,7 @@ def plot(png, d, clouds, path, tracks, log, unx, frame):
         ax.plot(pa[:, 1], pa[:, 2], 'k-', lw=1, label='base_link path')
         ax.plot(pa[0, 1], pa[0, 2], 'ko')
     colours = {'stairs': 'red', 'block_field': 'orange', 'terrain_cell': 'magenta',
+               'course_step': 'blue',
                'terrain_box': 'brown', 'curtain': 'cyan', 'unknown': 'grey'}
     for c in log:
         if c['src'] == 'depth' and c['type']:
