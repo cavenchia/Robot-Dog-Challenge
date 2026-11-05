@@ -102,6 +102,15 @@ source install/setup.bash
 Build only what you work on with `--packages-select <pkg>` (or `--packages-up-to`). `build/`,
 `install/` and `log/` are ignored by git.
 
+`lite3_gazebo_sim` builds without Gazebo, but then prints a CMake warning that it skipped its
+Gazebo plugin, and the Gazebo sim won't run. To run the sim, install Gazebo Fortress for ROS
+(`sudo apt install ros-humble-ros-gz`), then rebuild that package with
+`colcon build --symlink-install --packages-select lite3_gazebo_sim --cmake-clean-cache`.
+
+Build in the Ubuntu home folder (`~/lite3_ws`, prompt `caven@caven:~$`), not under
+`/mnt/c/...` (the Windows drive). The Windows drive is reachable from WSL, but it is slow, and
+file permissions and symlinks (`--symlink-install`) don't behave there.
+
 ## 5. Run the tests
 
 Quick check, no ROS needed (about 10 s; the geometry, detector and Nav2-params tests):
@@ -189,8 +198,10 @@ lite3_deploy --attach           # watch it (Ctrl-b d to detach)
 lite3_deploy --stop
 ```
 
-The lab base layer (drivers, FAST-LIO odometry, `twist_mux`) is started with
-`ros2 launch lite3_launcher lite3.launch.py slam:=True` on the robot side. Our code runs on top.
+The lab base layer (drivers, FAST-LIO odometry, `twist_mux`) comes from the lab's
+`lite3_launcher lite3.launch.py`. We start it through `ros2 launch lite3_navigation robot.launch.py`
+(`lite3_deploy --launch nav`), which drops the lab's SLAM and Nav2 and runs ours instead. See
+[ROBOT_BRINGUP.md](ROBOT_BRINGUP.md) for how, and for the test steps.
 
 Safety rules, every time:
 

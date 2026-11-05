@@ -7,8 +7,8 @@
 #   ros2 run tf2_ros tf2_echo odom base_link   -> z of base_link in odom (odom_floor_z = z - base_height)
 #   tape measure floor -> body centre         -> base_height (about 0.30 in the sim)
 #
-# cmd_vel chain: controller_server -> /cmd_vel_nav -> velocity_smoother -> /cmd_vel_smoothed ->
-# collision_monitor -> /cmd_vel. When Nav2 is idle nothing is published on /cmd_vel, so the crossing
+# cmd_vel chain: controller_server -> /lite3_nav/cmd_vel_raw -> velocity_smoother ->
+# /lite3_nav/cmd_vel_smoothed -> collision_monitor -> /cmd_vel (launch arg cmd_vel_out). When Nav2 is idle nothing is published on /cmd_vel, so the crossing
 # manager and the mission's search spin drive the dog directly (and bypass the collision monitor,
 # which would otherwise refuse to step onto stairs or push through a curtain).
 #
@@ -468,7 +468,7 @@ collision_monitor:
     use_sim_time: false
     base_frame_id: "base_link"
     odom_frame_id: "odom"
-    cmd_vel_in_topic: "cmd_vel_smoothed"
+    cmd_vel_in_topic: "/lite3_nav/cmd_vel_smoothed"
     cmd_vel_out_topic: "/cmd_vel"
     transform_tolerance: 0.5
     source_timeout: 2.0

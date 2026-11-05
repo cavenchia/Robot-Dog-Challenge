@@ -1,0 +1,104 @@
+"""The whole robot stack on the group computer: the lab's base layer, our SLAM + Nav2, our crossing.
+
+  ros2 launch lite3_navigation robot.launch.py                       # lab base layer + our SLAM/Nav2
+  ros2 launch lite3_navigation robot.launch.py crossing:=true dry_run:=true
+  ros2 launch lite3_navigation robot.launch.py crossing:=true mission:=$HOME/ros2_ws/missions/m.yaml
+  ros2 launch lite3_navigation robot.launch.py lab_launch:=none      # base layer already running
+
+Replaces `ros2 launch lite3_launcher lite3.launch.py slam:=True` (do not run both). It runs that
+same lab launch file with the same arguments (lab_args), minus everything that belongs to the lab's
+SLAM and Nav2 (see lite3_navigation/lab_filter.py), and adds ours after nav_delay seconds:
+
+  lab base layer   drivers, FAST-LIO odom -> base_link, twist_mux, bridges ... (whatever else the
+                   lab file starts; each node is logged as "lab: keep" or "lab: DROP")
+  flat_base        base_link -> base_flat (level, on odom z = 0) so our map frame doesn't tilt
+  our SLAM         pointcloud_to_laserscan + slam_toolbox (map -> odom)
+  our Nav2         planner, MPPI, smoother, collision monitor -> cmd_vel_topic
+  crossing         (crossing:=true) obstacle detector + crossing manager (+ mission_runner)
+
+Test procedure and arguments: docs/ROBOT_BRINGUP.md. Check the keep/drop list before the first
+run with
+  ros2 run lite3_navigation lab_launch_report
+and adjust with lab_drop:=<regex,...> / lab_keep:=<regex,...>.
+
+cmd_vel_out: where Nav2's last stage and the crossing code publish. /cmd_vel (what the robot
+bridge reads, checked 2026-11-03) unless the lab's twist_mux should arbitrate: then the twist_mux
+input topic for navigation (read it with `ros2 param dump /twist_mux`). Our Nav2's internal topics live under /lite3_nav/ so a mux input
+named /cmd_vel_nav or /cmd_vel_smoothed never picks up an unsmoothed, unchecked command.
+"""
+
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription, LogInfo,
+                            OpaqueFunction, TimerAction)
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+
+from lite3_navigation.lab_filter import Rules, lab_include, parse_args, resolve_launch_file
+
+
+def setup(context):
+    lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
+    actions = []
+
+    lab = lc('lab_launch').strip()
+    if lab and lab.lower() != 'none':
+        path = resolve_launch_file(lab)
+        rules = Rules(Rules.split(lc('lab_drop')), Rules.split(lc('lab_keep')))
+        log = lambda text: print(f'[robot.launch] {text}', flush=True)  # noqa: E731
+        actions += [LogInfo(msg=f'lab base layer: {path} {lc("lab_args")}, without its SLAM/Nav2'),
+                    lab_include(path, parse_args(lc('lab_args')), rules, log)]
+    else:
+        actions.append(LogInfo(msg='lab_launch:=none: expecting the base layer to be running already'))
+
+    nav_share = get_package_share_directory('lite3_navigation')
+    ours = [IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(nav_share, 'launch', 'navigation.launch.py')),
+        launch_arguments={k: lc(k) for k in (
+            'start_slam', 'start_nav2', 'lidar_topic', 'odom_floor_z', 'base_height',
+            'cmd_vel_out', 'log_level')}.items())]
+    if lc('crossing').lower() == 'true':
+        cross_share = get_package_share_directory('lite3_obstacle_crossing')
+        args = {'dry_run': lc('dry_run'), 'mission': lc('mission'),
+                'cmd_vel_topic': lc('cmd_vel_out')}
+        ours.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                os.path.join(cross_share, 'launch', 'obstacle_crossing.launch.py')),
+            launch_arguments=args.items()))
+    delay = float(lc('nav_delay'))
+    actions.append(TimerAction(period=delay, actions=ours) if delay > 0 else ours[0])
+    if delay <= 0:
+        actions += ours[1:]
+    return actions
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('lab_launch', default_value='lite3_launcher/lite3.launch.py',
+                              description='lab launch file (pkg/file or path), or none'),
+        DeclareLaunchArgument('lab_args', default_value='slam:=True',
+                              description='arguments for the lab launch, "a:=1 b:=2"'),
+        DeclareLaunchArgument('lab_drop', default_value='',
+                              description='extra regexes (package/executable/node name) to drop'),
+        DeclareLaunchArgument('lab_keep', default_value='',
+                              description='regexes to keep although a drop rule matches'),
+        DeclareLaunchArgument('nav_delay', default_value='5.0',
+                              description='s to let the drivers and FAST-LIO come up first'),
+        DeclareLaunchArgument('start_slam', default_value='true'),
+        DeclareLaunchArgument('start_nav2', default_value='true'),
+        DeclareLaunchArgument('lidar_topic', default_value='/livox/points'),
+        DeclareLaunchArgument('odom_floor_z', default_value='-0.30',
+                              description='z of the floor in odom (FAST-LIO: about -base_height)'),
+        DeclareLaunchArgument('base_height', default_value='0.30'),
+        DeclareLaunchArgument('cmd_vel_out', default_value='/cmd_vel',
+                              description='topic Nav2 and the crossing code drive the dog on'),
+        DeclareLaunchArgument('crossing', default_value='false',
+                              description='also start the detector and crossing manager'),
+        DeclareLaunchArgument('dry_run', default_value='true',
+                              description='crossing manager without gait switches'),
+        DeclareLaunchArgument('mission', default_value=''),
+        DeclareLaunchArgument('log_level', default_value='info'),
+        OpaqueFunction(function=setup),
+    ])

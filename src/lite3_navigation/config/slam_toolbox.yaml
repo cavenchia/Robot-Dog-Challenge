@@ -15,7 +15,11 @@ slam_toolbox:
 
     odom_frame: odom
     map_frame: map
-    base_frame: base_link
+    # base_flat, not base_link: slam_toolbox pushes its flat pose through the full 3D
+    # odom -> base_frame transform, so with base_link the body's pitch, roll and height at each
+    # scan end up in map -> odom (the lab map frame jumped 17 deg / 30 cm that way). flat_base
+    # publishes base_flat (see lite3_navigation/flat_frame.py).
+    base_frame: base_flat
     scan_topic: /scan
     use_map_saver: false
     mode: mapping

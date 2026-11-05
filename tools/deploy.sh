@@ -9,8 +9,16 @@
 #   tools/deploy.sh --launch dry          # copy + build + launch detector/crossing with dry_run:=true
 #   tools/deploy.sh --launch live         # same, gait switches enabled (no mission: send goals yourself)
 #   tools/deploy.sh --launch mission:src/lite3_obstacle_crossing/config/mission_example.yaml   # copy that mission and run it
+#   tools/deploy.sh --launch nav          # robot.launch.py: lab base layer without its SLAM/Nav2 + our SLAM/Nav2
+#   tools/deploy.sh --robot --launch dry  # the same plus detector/crossing (dry/live/mission all take --robot)
+#   tools/deploy.sh --launch nav --launch-args "cmd_vel_out:=/nav_vel lab_drop:=my_slam"   # extra launch args
+#   tools/deploy.sh --lab-report          # what robot.launch.py would keep/drop from the lab launch (starts nothing)
+#   tools/deploy.sh --fetch-lab           # copy the lab's lite3_launcher (launch + config, no maps) to notes/lab_launcher/
 #   tools/deploy.sh --attach              # watch the running launch (Ctrl-b d to detach)
 #   tools/deploy.sh --stop                # stop the launch (Ctrl-C in tmux, then kill)
+#
+# Without --robot/nav, dry/live/mission start only obstacle_crossing.launch.py and expect the lab
+# launch (or robot.launch.py) to be running already.
 #   tools/deploy.sh --hotspot ...         # robot's own Wi-Fi: 192.168.1.84 instead of 192.168.10.84
 #
 # Settings (flags win over environment variables):
@@ -47,6 +55,8 @@ LAUNCH=none
 ACTION=deploy
 DRY=0
 CLEAN=0
+ROBOT=0
+LAUNCH_ARGS=""
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-0}"; }
 die() { echo "deploy: $*" >&2; exit 1; }
@@ -66,6 +76,10 @@ while [[ $# -gt 0 ]]; do
     --clean) CLEAN=1; shift ;;
     --check) DO_CHECK=1; shift ;;
     --launch) LAUNCH="$2"; shift 2 ;;
+    --launch-args) LAUNCH_ARGS="$2"; shift 2 ;;
+    --robot) ROBOT=1; shift ;;
+    --lab-report) ACTION=labreport; shift ;;
+    --fetch-lab) ACTION=fetchlab; shift ;;
     --attach) ACTION=attach; shift ;;
     --stop) ACTION=stop; shift ;;
     --status) ACTION=status; shift ;;
@@ -81,10 +95,11 @@ done
 
 case "$LAUNCH" in
   none|dry|live) MISSION_LOCAL="" ;;
+  nav) MISSION_LOCAL=""; ROBOT=1 ;;
   mission:*) MISSION_LOCAL="${LAUNCH#mission:}"
     [[ -f "$MISSION_LOCAL" ]] || MISSION_LOCAL="$WS_LOCAL/$MISSION_LOCAL"
     [[ -f "$MISSION_LOCAL" ]] || die "mission file not found: ${LAUNCH#mission:}" ;;
-  *) die "--launch must be none, dry, live or mission:FILE" ;;
+  *) die "--launch must be none, nav, dry, live or mission:FILE" ;;
 esac
 
 # One ssh connection reused for every step: one password prompt at most, and fast.
@@ -156,6 +171,22 @@ case "$ACTION" in
     echo "load: $(cut -d" " -f1-3 /proc/loadavg)   free: $(free -m | awk "/Mem/{print \$7}") MB"'
     exit 0 ;;
   logs) connect; remote 'f=$(ls -t "$WS"/lite3_logs/*.log 2>/dev/null | head -1); [[ -n "$f" ]] && { echo "== $f"; tail -n 80 "$f"; } || echo "no logs yet"'
+    exit 0 ;;
+  labreport) connect; remote "
+    source \"\$WS/install/setup.bash\"
+    ros2 run lite3_navigation lab_launch_report ${LAUNCH_ARGS:+--args '$LAUNCH_ARGS'} || true"
+    exit 0 ;;
+  fetchlab) connect
+    DEST="$WS_LOCAL/notes/lab_launcher"
+    say "copying lite3_launcher (launch, config, params; no maps or builds) to $DEST"
+    mkdir -p "$DEST"
+    run "${SSH[@]}" "$HOST" 'set -e; WS='"$REMOTE_WS"'; WS=${WS/#\~/$HOME}
+      d=$(ls -d "$WS"/src/lite3_launcher "$WS"/src/*/lite3_launcher 2>/dev/null | head -1)
+      [ -n "$d" ] || { echo "lite3_launcher not found under $WS/src" >&2; exit 1; }
+      cd "$d" && tar -czf - --exclude=maps --exclude="*.pgm" --exclude="*.png" --exclude="*.db" \
+        --exclude="*.stl" --exclude="*.dae" --exclude=__pycache__ .' | tar -xzf - -C "$DEST"
+    find "$DEST" -type f | sed "s|$WS_LOCAL/||" | head -50
+    echo "    commit what is useful: git add notes/lab_launcher"
     exit 0 ;;
   rollback) connect; remote '
     b=$(ls -1d "$WS"/.deploy_backup/*/ 2>/dev/null | tail -1); [[ -n "$b" ]] || { echo "no backup to roll back to"; exit 1; }
@@ -258,18 +289,27 @@ fi
 # ---------------------------------------------------------------------- launch
 if [[ "$LAUNCH" != none ]]; then
   case "$LAUNCH" in
+    nav) ARGS="" ;;
     dry) ARGS="dry_run:=true" ;;
-    live) ARGS="" ;;
-    mission:*) ARGS="mission:=\$WS/missions/$(basename "$MISSION_LOCAL")" ;;
+    live) ARGS="dry_run:=false" ;;
+    mission:*) ARGS="dry_run:=false mission:=\$WS/missions/$(basename "$MISSION_LOCAL")" ;;
   esac
-  say "launching obstacle_crossing.launch.py $ARGS in tmux session '$SESSION'"
+  if [[ $ROBOT == 1 ]]; then
+    PKGFILE="lite3_navigation robot.launch.py"
+    [[ $LAUNCH != nav ]] && ARGS="crossing:=true $ARGS"
+  else
+    PKGFILE="lite3_obstacle_crossing obstacle_crossing.launch.py"
+  fi
+  ARGS="$ARGS $LAUNCH_ARGS"
+  say "launching ${PKGFILE#* } $ARGS in tmux session '$SESSION'"
+  [[ $ROBOT == 1 ]] && echo "    this starts the lab base layer itself: stop any lite3_launcher lite3.launch.py first"
   remote "
     command -v tmux >/dev/null || { echo 'tmux is not installed on the robot: sudo apt install tmux, or run the launch over ssh yourself'; exit 1; }
     mkdir -p \"\$WS/lite3_logs\"
     LOG=\"\$WS/lite3_logs/launch_$STAMP.log\"
     tmux kill-session -t \$SESSION 2>/dev/null && echo '    stopped the previous launch' || true
     tmux new-session -d -s \$SESSION -x 200 -y 50
-    tmux send-keys -t \$SESSION \"export ROS_DOMAIN_ID=\$DOMAIN; source \$WS/install/setup.bash; ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py $ARGS 2>&1 | tee \$LOG\" C-m
+    tmux send-keys -t \$SESSION \"export ROS_DOMAIN_ID=\$DOMAIN; source \$WS/install/setup.bash; ros2 launch $PKGFILE $ARGS 2>&1 | tee \$LOG\" C-m
     sleep 4
     if tmux capture-pane -p -t \$SESSION | grep -qiE 'error|exception|traceback'; then
       tmux capture-pane -p -t \$SESSION | tail -n 20; echo 'launch shows errors (above)'; exit 1

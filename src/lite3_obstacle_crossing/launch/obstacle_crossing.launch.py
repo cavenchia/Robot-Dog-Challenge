@@ -3,15 +3,18 @@
   ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py
   ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py mission:=/path/to/mission.yaml
   ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py dry_run:=true
+  ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py cmd_vel_topic:=/some_mux_input
 
-Start Nav2 (lite3_launcher) first.
+Start the base layer and Nav2 first (lite3_navigation robot.launch.py starts both, and this file
+too with crossing:=true). cmd_vel_topic overrides robot_params.yaml for the crossing manager and
+the mission's search spin.
 """
 
 import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
@@ -24,21 +27,29 @@ def generate_launch_description():
     params = LaunchConfiguration('params')
     mission = LaunchConfiguration('mission')
     common = {'config_file': obstacles}
+    sim = {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}
+
+    def driving_nodes(context):
+        topic = LaunchConfiguration('cmd_vel_topic').perform(context).strip()
+        cmd = {'cmd_vel_topic': topic} if topic else {}    # '' keeps robot_params.yaml's
+        return [
+            Node(package='lite3_obstacle_crossing', executable='crossing_manager', output='screen',
+                 parameters=[params, common, cmd, sim,
+                             {'dry_run': ParameterValue(LaunchConfiguration('dry_run'), value_type=bool)}]),
+            Node(package='lite3_obstacle_crossing', executable='mission_runner', output='screen',
+                 condition=IfCondition(PythonExpression(["'", mission, "' != ''"])),
+                 parameters=[params, common, cmd, sim, {'mission_file': mission}]),
+        ]
+
     return LaunchDescription([
         DeclareLaunchArgument('obstacles', default_value=os.path.join(share, 'config', 'obstacles.yaml')),
         DeclareLaunchArgument('params', default_value=os.path.join(share, 'config', 'robot_params.yaml')),
         DeclareLaunchArgument('mission', default_value=''),
         DeclareLaunchArgument('dry_run', default_value='false'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
+        DeclareLaunchArgument('cmd_vel_topic', default_value='',
+                              description="topic that drives the dog ('' = robot_params.yaml)"),
         Node(package='lite3_obstacle_crossing', executable='obstacle_detector', output='screen',
-             parameters=[params, common,
-                         {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}]),
-        Node(package='lite3_obstacle_crossing', executable='crossing_manager', output='screen',
-             parameters=[params, common,
-                         {'dry_run': ParameterValue(LaunchConfiguration('dry_run'), value_type=bool),
-                          'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}]),
-        Node(package='lite3_obstacle_crossing', executable='mission_runner', output='screen',
-             condition=IfCondition(PythonExpression(["'", mission, "' != ''"])),
-             parameters=[params, common, {'mission_file': mission,
-                                          'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}]),
+             parameters=[params, common, sim]),
+        OpaqueFunction(function=driving_nodes),
     ])
