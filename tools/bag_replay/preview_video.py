@@ -18,10 +18,10 @@ import subprocess
 
 import numpy as np
 
-COLOURS = {'stairs': 'red', 'block_field': 'orange', 'terrain_cell': 'magenta',
-           'terrain_box': 'brown', 'curtain': 'cyan', 'course_step': 'blue', 'unknown': 'grey'}
-GAIT = {'stairs': 'H-Step', 'block_field': 'H-Step', 'terrain_cell': 'General',
-        'terrain_box': 'General', 'course_step': 'General', 'curtain': 'flat', 'unknown': '?'}
+COLOURS = {'stairs': 'red', 'terrain_blocks': 'orange', 'terrain_cell': 'magenta',
+           'terrain_triangles': 'brown', 'curtain': 'cyan', 'course_step': 'blue', 'unknown': 'grey'}
+GAIT = {'stairs': 'H-Step', 'terrain_blocks': 'H-Step', 'terrain_cell': 'General',
+        'terrain_triangles': 'General', 'course_step': 'General', 'curtain': 'flat', 'unknown': '?'}
 
 
 def main():

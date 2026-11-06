@@ -1,6 +1,6 @@
 # One climbable obstacle found by obstacle_detector, in the header frame of ObstacleArray.
 uint32 id
-string type                     # name from obstacles.yaml ("stairs", "terrain_box", ...) or "unknown"
+string type                     # name from obstacles.yaml ("stairs", "terrain_triangles", ...) or "unknown"
 # Centre of the chosen entry segment on the obstacle's face, at floor level.
 # The pose's x-axis points INTO the obstacle (the crossing direction).
 geometry_msgs/Pose entry_pose

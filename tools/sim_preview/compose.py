@@ -21,9 +21,23 @@ GAIT_COL = {'flat_slow': '#2a6fdb', 'flat_medium': '#2a6fdb', 'flat_fast': '#2a6
             'rug_h_step': '#e8710a', 'rug_general': '#1e9e5a', 'flat_crawl': '#7a5af5'}
 GAIT_NAME = {'flat_slow': 'flat (walk)', 'rug_h_step': 'H-Step (stairs)',
              'rug_general': 'General (terrain)'}
-TYPE_COL = {'stairs': '#8e44ad', 'terrain_box': '#a0522d', 'terrain_cell': '#a0522d',
+# detections, by detector type (obstacles.yaml)
+TYPE_COL = {'stairs': '#8e44ad', 'terrain_triangles': '#a0522d', 'terrain_cell': '#a0522d',
+            'terrain_blocks': '#e8710a', 'course_step': '#2a6fdb',
             'curtain': '#00897b', 'unknown': '#777777', 'blocked': '#c62828'}
-REAL_FILL = {'stairs': '#cfd3d8', 'terrain_box': '#e3c08f', 'terrain_cell': '#e3c08f'}
+CELL = '#e3c08f'
+REAL_FILL = {'stairs': '#cfd3d8'}
+# world entries are thing names (docs/NAMING.md); files from before 2026-11-06 used these
+OLD_FILLS = {'slats': 'terrain_slats', 'pipe': 'terrain_pipe', 'diag': 'terrain_diagonal'}
+
+
+def thing(o):
+    t = o['type']
+    if t == 'terrain_cell':
+        return OLD_FILLS[o.get('fill', 'slats')]
+    return {'terrain_box': 'terrain_triangles'}.get(t, t)
+
+
 STEP = 0.5          # seconds of run per video frame
 FPS = 10            # -> 5x real time
 
@@ -42,7 +56,7 @@ def draw_world(ax, sc):
                 [ar['ymin'], ar['ymin'], ar['ymax'], ar['ymax'], ar['ymin']], color='#444', lw=3,
                 zorder=3)
     for o in sc['world']:
-        t = o['type']
+        t = thing(o)
         if t == 'wall':
             ax.plot([o['x1'], o['x2']], [o['y1'], o['y2']], color='#444', lw=3,
                     solid_capstyle='butt', zorder=3)
@@ -54,23 +68,39 @@ def draw_world(ax, sc):
                 for pv in (0.43, -0.43):
                     q = rect(o, pu - 0.02, pu + 0.02, pv - 0.02, pv + 0.02)
                     ax.add_patch(Polygon(q, fc='#555', ec='none', zorder=3))
-        elif t in ('terrain_box', 'terrain_cell'):
-            w = o.get('width', 1.6 if t == 'terrain_box' else 1.9)
+        elif t.startswith('terrain_'):
+            w = o.get('width', 1.6 if t == 'terrain_triangles' else
+                      1.9 if t in OLD_FILLS.values() else 1.1)
             d = o.get('depth', 1.1)
-            ax.add_patch(Polygon(rect(o, 0, d, -w / 2, w / 2), fc=REAL_FILL[t], ec='#9c7a4b',
-                                 zorder=2))
-            if t == 'terrain_box':
+            ax.add_patch(Polygon(rect(o, 0, d, -w / 2, w / 2), fc=CELL, ec='#9c7a4b', zorder=2))
+            if t == 'terrain_triangles':
                 ax.add_patch(Polygon(rect(o, 0.03, d - 0.03, -w / 2 + 0.03, 0), fc='#cfa66c',
                                      ec='none', zorder=2))
-            elif o.get('fill', 'slats') == 'slats':
+            elif t == 'terrain_slats':
                 for k in range(int((d - 0.2) / 0.3)):
                     u0 = 0.2 + 0.3 * k
                     ax.add_patch(Polygon(rect(o, u0, u0 + 0.09, -w / 2, w / 2), fc='#c9a470',
                                          ec='none', zorder=2))
-            elif o.get('fill') == 'pipe':
+            elif t == 'terrain_pipe':
                 ax.add_patch(Polygon(rect(o, d / 2 - 0.055, d / 2 + 0.055, -w / 2, w / 2),
                                      fc='#f2f2f2', ec='#999', zorder=2))
-            else:
+            elif t == 'terrain_troughs':
+                pitch = 0.23
+                n = max(1, int((d - 0.06) // pitch))
+                u0 = (d - (n * pitch - 0.06)) / 2
+                for k in range(n):
+                    a = u0 + k * pitch
+                    ax.add_patch(Polygon(rect(o, a, a + 0.17, -w / 2 + 0.05, w / 2 - 0.05),
+                                         fc='#8a6a3f', ec='none', zorder=2))
+            elif t == 'terrain_blocks':
+                n = 8
+                for i in range(n):
+                    for j in range(n):
+                        if (i + j) % 2:
+                            ax.add_patch(Polygon(rect(o, i * d / n, (i + 1) * d / n,
+                                                      -w / 2 + j * w / n, -w / 2 + (j + 1) * w / n),
+                                                 fc='#c9a470', ec='none', zorder=2))
+            elif t == 'terrain_diagonal':
                 for k in range(-6, 7):
                     off = 0.35 * k
                     pts = [(u, u - off) for u in np.linspace(0.15, d - 0.15, 40)

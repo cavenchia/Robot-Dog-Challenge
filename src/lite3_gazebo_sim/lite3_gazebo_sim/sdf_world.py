@@ -9,6 +9,10 @@ the entry face, y = left along the face, the model origin at the centre of the f
 
 import math
 
+from lite3_crossing_sim.world import (CELL_SIDE, TROUGH_TOP, TROUGH_W, block_heights,
+                                      trough_starts)
+from lite3_obstacle_crossing.names import CELL_FILLS, thing_name
+
 # Sensor mounts on base_link (x, y, z, pitch_down_deg). base_link is the body centre, 0.30 m
 # above the feet. Measure these on unit 07 and keep them in step with robot_params.yaml / TF.
 GEMINI_MOUNT = (0.30, 0.0, 0.12, 25.0)     # on the head, looking down at the floor ahead
@@ -53,9 +57,9 @@ def stairs_parts(width=0.80):
     return ''.join(p)
 
 
-def terrain_box_parts(width=1.6, depth=1.1, ramp_deg=15.0):
+def terrain_triangles_parts(width=1.6, depth=1.1, ramp_deg=15.0):
     """OSB box: 10 cm base/rim (3 cm deep), right half a 20 cm ledge, left half a ramp up from rim
-    height to the middle and back down, 60 cm side walls. Matches World.add_terrain_box."""
+    height to the middle and back down, 60 cm side walls. Matches World.add_terrain_triangles."""
     rim, wall = 0.03, 0.03
     t = math.radians(ramp_deg)
     p = [_box('base', (depth, width, 0.10), (depth / 2, 0, 0.05, 0, 0, 0), OSB)]
@@ -119,6 +123,48 @@ def terrain_cell_parts(fill='slats', width=1.9, depth=1.1):
     return ''.join(p)
 
 
+def _cell_walls(width, depth, height=0.45):
+    return ''.join(_box(name, (depth, CELL_SIDE, height),
+                        (depth / 2, sgn * (width / 2 - CELL_SIDE / 2), height / 2, 0, 0, 0), OSB)
+                   for name, sgn in (('side_l', 1.0), ('side_r', -1.0)))
+
+
+def terrain_blocks_parts(width=1.1, depth=1.1, seed=0):
+    """The lab's block cell. Matches World.add_terrain_blocks (same heights for the same seed)."""
+    h, pu, pv = block_heights(seed, width, depth)
+    p = []
+    for i in range(h.shape[0]):
+        for j in range(h.shape[1]):
+            if h[i, j] <= 0.0:
+                continue
+            v = -width / 2 + CELL_SIDE + (j + 0.5) * pv
+            p.append(_box(f'block_{i}_{j}', (pu - 0.004, pv - 0.004, h[i, j]),
+                          ((i + 0.5) * pu, v, h[i, j] / 2, 0, 0, 0), OSB))
+    return ''.join(p) + _cell_walls(width, depth)
+
+
+def terrain_troughs_parts(width=1.1, depth=1.1):
+    """The lab's trough cell. Matches World.add_terrain_troughs: the frame and slats are boxes
+    10 cm high, the troughs are the gaps between them (down to the floor)."""
+    inner = width - 2 * CELL_SIDE
+    trough_len = width - 2 * CELL_SIDE - 0.06            # the frame's sides are 3 cm
+    edges = [0.0]
+    for u0 in trough_starts(depth):
+        edges += [u0, u0 + TROUGH_W]
+    edges.append(depth)
+    p = []
+    for k in range(0, len(edges), 2):                    # solid strips between the troughs
+        u0, u1 = edges[k], edges[k + 1]
+        if u1 - u0 > 1e-3:
+            p.append(_box(f'slat{k // 2}', (u1 - u0, inner, TROUGH_TOP),
+                          ((u0 + u1) / 2, 0, TROUGH_TOP / 2, 0, 0, 0), OSB))
+    side = (inner - trough_len) / 2
+    for name, sgn in (('frame_l', 1.0), ('frame_r', -1.0)):
+        p.append(_box(name, (depth, side, TROUGH_TOP),
+                      (depth / 2, sgn * (inner / 2 - side / 2), TROUGH_TOP / 2, 0, 0, 0), OSB))
+    return ''.join(p) + _cell_walls(width, depth)
+
+
 CLOTH = '0.93 0.88 0.78 1'
 WOOD = '0.85 0.72 0.50 1'
 
@@ -149,15 +195,21 @@ def wall_model(i, o):
 
 
 def obstacle_model(i, o):
-    kind = o['type']
+    """One obstacle as an SDF model named <thing>_<i> (docs/NAMING.md), e.g. terrain_troughs_3."""
+    kind = thing_name(o)
+    fills = {v: k for k, v in CELL_FILLS.items()}
     if kind == 'wall':
         return wall_model(i, o)
-    if kind == 'terrain_cell':
-        parts = terrain_cell_parts(o.get('fill', 'slats'), o.get('width', 1.9), o.get('depth', 1.1))
+    if kind in fills:
+        parts = terrain_cell_parts(fills[kind], o.get('width', 1.9), o.get('depth', 1.1))
+    elif kind == 'terrain_blocks':
+        parts = terrain_blocks_parts(o.get('width', 1.1), o.get('depth', 1.1), o.get('seed', 0))
+    elif kind == 'terrain_troughs':
+        parts = terrain_troughs_parts(o.get('width', 1.1), o.get('depth', 1.1))
     elif kind == 'curtain':
         parts = curtain_parts(o.get('gap', 1.0))
     else:
-        parts = {'stairs': stairs_parts, 'terrain_box': terrain_box_parts}[kind]()
+        parts = {'stairs': stairs_parts, 'terrain_triangles': terrain_triangles_parts}[kind]()
     yaw = math.radians(o.get('yaw_deg', 0.0))
     return (f'<model name="{kind}_{i}"><static>true</static><pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}'
             f'</pose><link name="link">{parts}</link></model>')

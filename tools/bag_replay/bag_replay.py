@@ -367,9 +367,9 @@ def plot(png, d, clouds, path, tracks, log, unx, frame):
     if len(pa):
         ax.plot(pa[:, 1], pa[:, 2], 'k-', lw=1, label='base_link path')
         ax.plot(pa[0, 1], pa[0, 2], 'ko')
-    colours = {'stairs': 'red', 'block_field': 'orange', 'terrain_cell': 'magenta',
+    colours = {'stairs': 'red', 'terrain_blocks': 'orange', 'terrain_cell': 'magenta',
                'course_step': 'blue',
-               'terrain_box': 'brown', 'curtain': 'cyan', 'unknown': 'grey'}
+               'terrain_triangles': 'brown', 'curtain': 'cyan', 'unknown': 'grey'}
     for c in log:
         if c['src'] == 'depth' and c['type']:
             ax.plot(c['x'], c['y'], '.', ms=3, color=colours.get(c['type'], 'grey'), alpha=0.5)

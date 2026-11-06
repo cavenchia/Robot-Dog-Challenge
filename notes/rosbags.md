@@ -1,5 +1,7 @@
 # Rosbag log
 
+> Names (6 Nov 2026): the detector types `block_field` and `terrain_box` below are now `terrain_blocks` and `terrain_triangles`. Name new bags `<MMDD>_<thing>_<what>_<take>`, see [docs/NAMING.md](../docs/NAMING.md).
+
 Bags live on caven's laptop under `C:\Users\caven\Documents\Robot dog challenge\bags\` (not in git: too big).
 All were recorded on the group computer with the explicit topic list (depth image, colour compressed, both camera_info, /livox/points, /imu/data, /tf, /tf_static, /map).
 No /odom topic: odometry is only in /tf. Replay with `ros2 bag play <bag> --clock` and `use_sim_time:=true`.

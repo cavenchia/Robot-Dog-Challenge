@@ -1,6 +1,6 @@
 """Random obstacle layouts for challenge-day practice, and the ground truth to score runs against.
 
-On challenge day the stairs and terrain box are moved to a new layout. A layout here is a normal
+On challenge day the stairs and the triangles cell are moved to a new layout. A layout here is a normal
 scenario file (same format as lite3_crossing_sim/config/scenario_*.yaml) with the obstacles at
 random positions and headings inside an arena, a random start pose, random leg-odometry error and
 a random crossing order. Nothing in it is given to the robot except the mission (which only says
@@ -24,12 +24,22 @@ import random
 
 import yaml
 
+from lite3_obstacle_crossing.names import DETECTED_AS, thing_name
+
 # Footprints in the obstacle frame (x = crossing direction from the entry face, y = left).
-# Same sizes as World.add_stairs / add_terrain_box.
+# Same sizes as World.add_stairs / add_terrain_*. Keys are thing names (docs/NAMING.md); the
+# mission's cross steps name the detector type (cross_type).
 SHAPES = {
     'stairs': dict(depth=0.50, width=0.90, entry_v=0.0, gaits=['rug_h_step', 'flat_slow']),
-    'terrain_box': dict(depth=1.10, width=1.60, entry_v=0.385, gaits=['rug_general', 'flat_slow']),
+    'terrain_triangles': dict(depth=1.10, width=1.60, entry_v=0.385, gaits=['rug_general', 'flat_slow']),
+    'terrain_troughs': dict(depth=1.10, width=1.10, entry_v=0.0, gaits=['rug_general', 'flat_slow']),
+    'terrain_blocks': dict(depth=1.10, width=1.10, entry_v=0.0, gaits=['rug_h_step', 'flat_slow']),
 }
+
+
+def cross_type(thing):
+    """The detector type a mission asks for to cross this thing (terrain_troughs -> terrain_cell)."""
+    return DETECTED_AS.get(thing, (thing,))[0]
 DEFAULT_ARENA = dict(xmin=-4.0, xmax=6.0, ymin=-4.0, ymax=4.0, height=0.6)
 CORRIDOR_LEN, CORRIDOR_HALF_W = 1.7, 0.6
 SEPARATION = 1.2
@@ -52,7 +62,7 @@ def _to_local(o, x, y):
 def gt_entries(o):
     """Ground-truth entry spots for an obstacle: [(x, y, yaw_rad)], one per face it can be
     crossed from (front and back: both obstacles are symmetric front-to-back)."""
-    sh = SHAPES[o['type']]
+    sh = SHAPES[thing_name(o)]
     yaw = math.radians(o['yaw_deg'])
     fx, fy = _to_world(o, 0.0, sh['entry_v'])
     bx, by = _to_world(o, sh['depth'], sh['entry_v'])
@@ -67,7 +77,7 @@ def staging_spot(entry, standoff):
 
 def _rects(o, margin=0.0):
     """Footprint and corridor rectangles in the obstacle frame: (umin, umax, vmin, vmax)."""
-    sh = SHAPES[o['type']]
+    sh = SHAPES[thing_name(o)]
     d, hw, ev = sh['depth'], sh['width'] / 2, sh['entry_v']
     foot = (-margin, d + margin, -hw - margin, hw + margin)
     front = (-CORRIDOR_LEN, 0.0, ev - CORRIDOR_HALF_W, ev + CORRIDOR_HALF_W)
@@ -123,7 +133,7 @@ def check_layout(sc):
         problems.append('start too close to an obstacle')
     # each obstacle in mission order must be within search distance of where the dog will be
     order = [s['cross']['type'] for s in sc['mission']['steps'] if 'cross' in s]
-    by_type = {o['type']: o for o in obs}
+    by_type = {cross_type(thing_name(o)): o for o in obs}
     here = [(sx, sy)]
     for t in order:
         o = by_type.get(t)
@@ -134,12 +144,12 @@ def check_layout(sc):
         if min(math.hypot(e[0] - h[0], e[1] - h[1]) for e in ents for h in here) > MAX_SEARCH_DIST:
             problems.append(f'{t} is out of sight range from the previous spot')
         # after crossing the dog is past either face
-        sh = SHAPES[t]
+        sh = SHAPES[thing_name(o)]
         here = [_to_world(o, -0.6, sh['entry_v']), _to_world(o, sh['depth'] + 0.6, sh['entry_v'])]
     return problems
 
 
-def generate(seed, types=('stairs', 'terrain_box'), arena=None, odom_error=(0.0, 0.05),
+def generate(seed, types=('stairs', 'terrain_triangles'), arena=None, odom_error=(0.0, 0.05),
              max_tries=5000):
     """A random valid scenario dict. Same seed -> same layout."""
     rng = random.Random(seed)
@@ -162,7 +172,8 @@ def generate(seed, types=('stairs', 'terrain_box'), arena=None, odom_error=(0.0,
                                 round(rng.uniform(-20, 20), 1)],
             },
             'mission': {'on_fail': 'stop', 'steps': [{'auto_mode': True}] + [
-                {'cross': {'type': t, 'search_spin': True, 'timeout': 90}} for t in order]},
+                {'cross': {'type': cross_type(t), 'search_spin': True, 'timeout': 90}}
+                for t in order]},
             'expect': {'gait_log': [g for t in order for g in SHAPES[t]['gaits']]},
             'layout_seed': seed,
         }
@@ -177,7 +188,8 @@ def main(argv=None):
     ap.add_argument('--count', type=int, default=1, help='how many layouts (seed, seed+1, ...)')
     ap.add_argument('--out', default=None, help='output file (single layout)')
     ap.add_argument('--out-dir', default=None, help='output folder (layout_<seed>.yaml)')
-    ap.add_argument('--types', nargs='+', default=['stairs', 'terrain_box'])
+    ap.add_argument('--types', nargs='+', default=['stairs', 'terrain_triangles'],
+                    choices=list(SHAPES), help='obstacles (thing names, docs/NAMING.md)')
     a = ap.parse_args(argv)
     seed = a.seed if a.seed is not None else random.randrange(1_000_000)
     for k in range(a.count):

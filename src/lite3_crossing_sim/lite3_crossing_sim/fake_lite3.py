@@ -31,6 +31,7 @@ from std_msgs.msg import Header, String
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 from transfer_interfaces.msg import MotionSimpleCMD
+from lite3_obstacle_crossing.names import CELL_FILLS, thing_name
 
 from .world import DepthCamera, World
 
@@ -71,19 +72,28 @@ def rpy_to_matrix(r, p, y):
 
 
 def build_world(spec):
+    """World from a scenario's obstacle list. Types are the thing names of docs/NAMING.md; the
+    names used before 2026-11-06 (terrain_box, terrain_cell + fill) still load."""
     w = World()
+    fills = {v: k for k, v in CELL_FILLS.items()}
     for o in spec:
-        kind = o['type']
+        kind = thing_name(o)
         args = dict(o)
         del args['type']
         yaw = math.radians(args.pop('yaw_deg', 0.0))
         if kind == 'stairs':
             w.add_stairs(args['x'], args['y'], yaw)
-        elif kind == 'terrain_box':
-            w.add_terrain_box(args['x'], args['y'], yaw)
-        elif kind == 'terrain_cell':
-            w.add_terrain_cell(args['x'], args['y'], yaw, args.get('fill', 'slats'),
+        elif kind == 'terrain_triangles':
+            w.add_terrain_triangles(args['x'], args['y'], yaw)
+        elif kind in fills:
+            w.add_terrain_cell(args['x'], args['y'], yaw, fills[kind],
                                args.get('width', 1.9), args.get('depth', 1.1))
+        elif kind == 'terrain_blocks':
+            w.add_terrain_blocks(args['x'], args['y'], yaw, args.get('width', 1.1),
+                                 args.get('depth', 1.1), args.get('seed', 0))
+        elif kind == 'terrain_troughs':
+            w.add_terrain_troughs(args['x'], args['y'], yaw, args.get('width', 1.1),
+                                  args.get('depth', 1.1))
         elif kind == 'curtain':
             w.add_curtain(args['x'], args['y'], yaw, args.get('gap', 1.0))
         elif kind == 'wall':

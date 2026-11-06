@@ -1,12 +1,51 @@
-"""Heightfield world with the two challenge obstacles, plus a depth-camera raycaster.
+"""Heightfield world with the challenge obstacles, plus a depth-camera raycaster.
 
-Dimensions follow notes/obstacles.md (caven's measurements, 2026-10-29). Each obstacle is
-built in its own frame: x = crossing direction starting at the face, y = left along the face.
+Dimensions follow notes/obstacles.md (caven's measurements, 2026-10-29 and 2026-11-03). Each
+obstacle is built in its own frame: x = crossing direction starting at the face, y = left along
+the face. Obstacles are named as in docs/NAMING.md (lite3_obstacle_crossing.names).
 """
 
 import math
 
 import numpy as np
+
+from lite3_obstacle_crossing.names import CELL_FILLS
+
+CELL_SIDE = 0.02                 # side wall thickness of the lab cells
+BLOCK = 0.1375                   # block pitch: 8 blocks across a 1.1 m cell (~13 cm tops)
+TROUGH_TOP, TROUGH_W, TROUGH_SLAT = 0.10, 0.17, 0.06
+
+
+def block_heights(seed, width=1.1, depth=1.1, empty=0.3):
+    """Heights of a block cell, rows along the crossing direction. Same seed, same cell (Gazebo
+    model and heightfield agree). Returns (heights, pitch along, pitch across)."""
+    rows = max(1, int(round(depth / BLOCK)))
+    cols = max(1, int(round((width - 2 * CELL_SIDE) / BLOCK)))
+    rng = np.random.default_rng(seed)
+    h = np.zeros((rows, cols))
+    for i in range(rows):
+        for j in range(cols):
+            if i == 0 and j == 0:
+                h[i, j] = 0.14
+                continue
+            ref = h[i, j - 1] if j else h[i - 1, j]
+            d = rng.uniform(0.025, 0.10) * rng.choice([-1, 1])
+            if not 0.09 <= ref + d <= 0.19:
+                d = -d
+            h[i, j] = np.clip(ref + d, 0.09, 0.19)
+    gaps = np.random.default_rng(100 + seed).random(h.shape) < empty
+    gaps[0] = False                  # the front row is whole (as in the 2026-11-05 bags)
+    h[gaps] = 0.0
+    return h, depth / rows, (width - 2 * CELL_SIDE) / cols
+
+
+def trough_starts(depth=1.1):
+    """Where each trough starts along the crossing direction: as many 17 cm troughs with 6 cm
+    slats as fit, centred in the cell (4 in a 1.1 m cell)."""
+    pitch = TROUGH_W + TROUGH_SLAT
+    n = max(1, int((depth - TROUGH_SLAT) // pitch))
+    u0 = (depth - (n * pitch - TROUGH_SLAT)) / 2
+    return [u0 + k * pitch for k in range(n)]
 
 
 class World:
@@ -57,7 +96,7 @@ class World:
         self.add_field(fx, fy, yaw, f)
         self.obstacles.append(('stairs', fx, fy, yaw))
 
-    def add_terrain_box(self, fx, fy, yaw, width=1.6, depth=1.1, ramp_deg=15.0):
+    def add_terrain_triangles(self, fx, fy, yaw, width=1.6, depth=1.1, ramp_deg=15.0):
         """OSB box: 60 cm side walls, 10 cm rim (3 cm deep) all round. Right half is a 20 cm
         ledge (a 20 cm step from outside, too high). Left half is a ramp starting at rim
         height, going up at ramp_deg to the middle and back down."""
@@ -78,7 +117,7 @@ class World:
             out[walls] = 0.60
             return out
         self.add_field(fx, fy, yaw, f)
-        self.obstacles.append(('terrain_box', fx, fy, yaw))
+        self.obstacles.append(('terrain_triangles', fx, fy, yaw))
 
 
     # ---- arena parts (booklet layout): walls, terrain cells, curtains -----------------------
@@ -123,7 +162,39 @@ class World:
             out[inside & (np.abs(v) > width / 2 - side)] = 0.40
             return out
         self.add_field(fx, fy, yaw, f)
-        self.obstacles.append(('terrain_cell', fx, fy, yaw))
+        self.obstacles.append((CELL_FILLS[fill], fx, fy, yaw))
+
+    def add_terrain_blocks(self, fx, fy, yaw, width=1.1, depth=1.1, seed=0, empty=0.3):
+        """The lab's block cell: ~13 cm square blocks 9-19 cm high (14 on average), neighbours
+        2.5-10 cm apart, some slots empty (floor shows), the front row whole; 45 cm side walls."""
+        h, pitch_u, pitch_v = block_heights(seed, width, depth, empty)
+
+        def f(u, v):
+            out = np.full(u.shape, np.nan)
+            inside = (u >= 0) & (u <= depth) & (np.abs(v) <= width / 2)
+            i = np.clip((u / pitch_u).astype(int), 0, h.shape[0] - 1)
+            j = np.clip(((v + width / 2 - CELL_SIDE) / pitch_v).astype(int), 0, h.shape[1] - 1)
+            out[inside] = h[i, j][inside]
+            out[inside & (np.abs(v) > width / 2 - CELL_SIDE)] = 0.45
+            return out
+        self.add_field(fx, fy, yaw, f)
+        self.obstacles.append(('terrain_blocks', fx, fy, yaw))
+
+    def add_terrain_troughs(self, fx, fy, yaw, width=1.1, depth=1.1):
+        """The lab's trough cell: a frame 10 cm high with 4 troughs across the way, 17 cm wide
+        and 10 cm deep (down to the floor), 6 cm slats between them; 45 cm side walls."""
+        def f(u, v):
+            out = np.full(u.shape, np.nan)
+            inside = (u >= 0) & (u <= depth) & (np.abs(v) <= width / 2)
+            out[inside] = TROUGH_TOP
+            for u0 in trough_starts(depth):
+                m = inside & (u >= u0) & (u < u0 + TROUGH_W) & \
+                    (np.abs(v) < width / 2 - CELL_SIDE - 0.03)
+                out[m] = 0.0
+            out[inside & (np.abs(v) > width / 2 - CELL_SIDE)] = 0.45
+            return out
+        self.add_field(fx, fy, yaw, f)
+        self.obstacles.append(('terrain_troughs', fx, fy, yaw))
 
     def add_curtain(self, fx, fy, yaw, gap=1.0, post=0.07):
         """Two posts at the sides of a doorway (centre fx, fy; yaw = a crossing direction). The

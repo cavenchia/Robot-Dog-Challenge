@@ -2,7 +2,7 @@
 # crossing manager must notice, back out in H-Step, switch to flat, and cross on attempt 2.
 world:
   - {type: stairs, x: 2.6, y: 0.0, yaw_deg: 15}
-  - {type: terrain_box, x: 4.6, y: -1.4, yaw_deg: -90}
+  - {type: terrain_triangles, x: 4.6, y: -1.4, yaw_deg: -90}
 start: [0.0, 0.0, 0.0]
 sim_params:
   stall_crossings: 1
@@ -13,7 +13,7 @@ mission:
   steps:
     - auto_mode: true
     - cross: {type: stairs, search_spin: true, timeout: 40}
-    - cross: {type: terrain_box, search_spin: true, timeout: 60}
+    - cross: {type: terrain_triangles, search_spin: true, timeout: 60}
 expect:
   gait_log: [rug_h_step, flat_slow, rug_h_step, flat_slow, rug_general, flat_slow]
   log_contains:
