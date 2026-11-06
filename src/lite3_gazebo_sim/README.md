@@ -67,7 +67,7 @@ cd ~/lite3_ws && git pull
 source /opt/ros/humble/setup.bash
 colcon build --symlink-install --base-paths src .laptop_src --packages-up-to lite3_gazebo_sim
 source install/setup.bash
-export ROS_DOMAIN_ID=99 ROS_LOCALHOST_ONLY=1   # keep the sim's /cmd_vel away from the robot
+export ROS_DOMAIN_ID=99   # keep the sim's /cmd_vel away from the robot (on 14)
 ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py gui:=true rviz:=true
 ```
 

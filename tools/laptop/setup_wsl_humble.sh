@@ -19,7 +19,8 @@
 #      `ros2 topic echo /obstacles` and gait_check also work from the laptop
 #   4. ~/.ssh/config entries `lite3` (RI_network, 192.168.10.84) and `lite3-hotspot`
 #      (192.168.1.84) with connection sharing, plus an SSH key
-#   5. a marked block in ~/.bashrc: ROS, ROS_DOMAIN_ID=14, and shortcuts (see the end)
+#   5. a marked block in ~/.bashrc: ROS, ROS_DOMAIN_ID=14, CycloneDDS as the ROS middleware,
+#      and shortcuts (see the end)
 set -euo pipefail
 
 GROUP=14
@@ -85,6 +86,9 @@ $SUDO apt-get install -y -q --no-install-recommends \
 [[ -f /etc/ros/rosdep/sources.list.d/20-default.list ]] || $SUDO rosdep init >/dev/null 2>&1 || true
 rosdep update >/dev/null 2>&1 || echo "    rosdep update failed (offline?); not needed for this workspace"
 fi
+
+[[ -f /opt/ros/humble/lib/librmw_cyclonedds_cpp.so ]] || \
+  echo "    WARNING: CycloneDDS missing; run: sudo apt install ros-humble-rmw-cyclonedds-cpp"
 
 # ------------------------------------------------------------------ 2. workspace on the Linux side
 say "workspace"
@@ -156,6 +160,10 @@ $BEGIN
 source /opt/ros/humble/setup.bash
 [ -f $LAPTOP_WS/install/setup.bash ] && source $LAPTOP_WS/install/setup.bash
 export ROS_DOMAIN_ID=$GROUP
+# CycloneDDS: with the default Fast DDS, programs inside WSL2 (mirrored networking) may not
+# find each other (seen 2026-11-06: a bag played but RViz and 'ros2 topic list' saw nothing).
+# 'unset RMW_IMPLEMENTATION' in a terminal to go back to Fast DDS.
+[ -f /opt/ros/humble/lib/librmw_cyclonedds_cpp.so ] && export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 export LITE3_HOST=lite3
 export LITE3_WS_LOCAL=$LAPTOP_WS
 alias lite3_ssh='ssh lite3'
