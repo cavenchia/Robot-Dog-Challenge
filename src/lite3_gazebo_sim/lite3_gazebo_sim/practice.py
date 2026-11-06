@@ -26,6 +26,8 @@ import time
 
 import yaml
 
+from lite3_obstacle_crossing.names import DETECTED_AS, TERRAIN, thing_name
+
 from . import arena as arena_mod
 from .layout import SHAPES, generate, gt_entries, in_footprint, staging_spot
 
@@ -38,10 +40,15 @@ def wrap_deg(a):
     return (a + 180.0) % 360.0 - 180.0
 
 
-# arena runs: how far off an approach spot may be, per obstacle type
+# arena runs: how far off an approach spot may be, per obstacle (thing name, docs/NAMING.md)
 ARENA_TOL = {'stairs': dict(lateral=0.10, along=0.15, yaw_deg=6.0),
-             'terrain_cell': dict(lateral=0.45, along=0.15, yaw_deg=8.0),
-             'curtain': dict(lateral=0.15, along=0.20, yaw_deg=8.0)}
+             'curtain': dict(lateral=0.15, along=0.20, yaw_deg=8.0),
+             **{t: dict(lateral=0.45, along=0.15, yaw_deg=8.0) for t in TERRAIN}}
+
+
+def right_type(thing, detected):
+    """Is `detected` (a detector type) a right answer for `thing` (a thing name)?"""
+    return detected in DETECTED_AS.get(thing, (thing,))
 
 
 def score_arena(sc, report):
@@ -109,7 +116,7 @@ def score_arena(sc, report):
         kind = arena_mod.near_obstacle(sc, d['x'], d['y'])
         if kind is None:
             false.append(d)
-        elif kind != d['type'] and not (kind == 'terrain_cell' and d['type'] == 'terrain_box'):
+        elif not right_type(kind, d['type']):
             problems.append(f'detected {d["type"]} at ({d["x"]:.2f},{d["y"]:.2f}) but it is a '
                             f'{kind}')
     if false:
@@ -148,7 +155,7 @@ def score(sc, report):
                 yaw_err = wrap_deg(st['yaw_deg'] - math.degrees(syaw))
                 d = math.hypot(dx, dy)
                 if best is None or d < best['dist']:
-                    best = dict(obstacle=i, type=o['type'], gait=st['gait'], dist=d,
+                    best = dict(obstacle=i, type=thing_name(o), gait=st['gait'], dist=d,
                                 along=along, lateral=lateral, yaw_deg=yaw_err)
         details['stagings'].append(best)
         if best is None:
@@ -173,9 +180,9 @@ def score(sc, report):
             # a partial view of a real obstacle the mission never asked to cross: harmless
             details.setdefault('warnings', []).append(
                 f'unknown track on a real obstacle at ({d["x"]:.2f},{d["y"]:.2f})')
-        elif d['type'] not in [o['type'] for o in match]:
+        elif not any(right_type(thing_name(o), d['type']) for o in match):
             problems.append(f'detected {d["type"]} at ({d["x"]:.2f},{d["y"]:.2f}) but it is a '
-                            f'{match[0]["type"]}')
+                            f'{thing_name(match[0])}')
     if false:
         problems.append('false detections: ' + ', '.join(
             f'{d["type"]} at ({d["x"]:.2f},{d["y"]:.2f})' for d in false))

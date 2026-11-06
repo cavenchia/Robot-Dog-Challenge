@@ -16,6 +16,13 @@ flat_gait: flat_slow        # gait switched back to after every crossing
 robot_length: 0.61
 
 # depth ranges use the depth the camera sees from in front (often shorter than the real one).
+# Type names follow docs/NAMING.md: a type tuned for one cell carries that cell's name
+# (terrain_blocks, terrain_triangles, stairs, curtain); terrain_cell is the general low cell
+# crossed in General (terrain_troughs and the booklet's slats / pipe / diagonal cells land
+# there); course_step is the edge of the course base. The detector reports these types, which
+# say how to cross, not always which cell it is: the real triangles cell reads as terrain_blocks
+# from the front (2026-11-05 bags).
+#
 # Classification is first match in this order. A type matches when every listed range holds
 # for the detected entry: entry_step_height (first edge), face_width, depth (along the crossing
 # direction), max_height. Unlisted ranges always match.
@@ -48,7 +55,8 @@ obstacle_types:
     exit_margin: 0.25
     segments:
       - {gait: rug_general, distance: auto, speed: 0.12}
-  block_field:
+  terrain_blocks:
+    # Was called block_field until 2026-11-06.
     # One cell of ~13 cm square OSB blocks at mixed heights: about 14 cm above the cell floor on
     # average, neighbours differing by 2.5-10 cm (caven, 2026-11-03). H-Step (rated for 15 cm
     # steps); RUG General is only rated for 12. Listed before stairs: the uneven front edge
@@ -87,9 +95,11 @@ obstacle_types:
     segments:
       # one straight pass up and over in H-Step (<= 15 cm)
       - {gait: rug_h_step, distance: auto, speed: 0.10}
-  terrain_box:
-    # OSB box. The detector picks the lowest entry along the face, which should be the
-    # front-left ramp (~10 cm) rather than the 20 cm ledge.
+  terrain_triangles:
+    # The ramp ("triangles") cell, modelled as the OSB box from 2026-10-29: ramps on one half, a
+    # 20 cm ledge on the other (Gazebo's terrain_triangles model). The detector picks the lowest
+    # entry along the face, which should be the ramp (~10 cm) rather than the 20 cm ledge.
+    # Was called terrain_box until 2026-11-06.
     entry_step_height: [0.05, 0.13]
     face_width: [1.2, 3.0]
     depth: [0.4, 3.0]             # a 1.1 m cell shows only ~0.6 m from in front (Gazebo)
@@ -100,8 +110,9 @@ obstacle_types:
     segments:
       - {gait: rug_general, distance: auto, speed: 0.12}
   terrain_cell:
-    # Booklet "uneven terrain" cells: OSB floor with transverse slats, a pipe lying across, or
-    # diagonal slats over a mat. Lower inside than the ramp box. Several cells in a row are one
+    # General low terrain cell: terrain_troughs, and the booklet "uneven terrain" cells
+    # (terrain_slats, terrain_pipe, terrain_diagonal): OSB floor with transverse slats, a pipe
+    # lying across, or diagonal slats over a mat. Lower inside than the ramp box. Several cells in a row are one
     # obstacle (the depth covers them all). Sizes are guesses from the booklet photo: MEASURE
     # the cell floor height, slat and pipe heights and the cell length in practice week.
     entry_step_height: [0.03, 0.12]

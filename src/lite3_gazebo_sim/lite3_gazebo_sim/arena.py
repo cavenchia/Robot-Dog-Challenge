@@ -23,13 +23,22 @@ import random
 
 import yaml
 
+from lite3_obstacle_crossing.names import TERRAIN, thing_name
+
 DIRS = {(0, 1): 90.0, (0, -1): -90.0, (1, 0): 0.0, (-1, 0): 180.0}
 WALL_H = 0.6
 DOOR_GAP = 1.0
-EXPECT_GAIT = {'stairs': 'rug_h_step', 'terrain_cell': 'rug_general', 'curtain': 'flat_slow',
-               'terrain_box': 'rug_general'}
+# Obstacles are named by what they are (docs/NAMING.md); names.DETECTED_AS says which detector
+# types count as right for each.
+EXPECT_GAIT = {'stairs': 'rug_h_step', 'curtain': 'flat_slow', 'terrain_blocks': 'rug_h_step',
+               **{t: 'rug_general' for t in TERRAIN if t != 'terrain_blocks'}}
 # along-path size of each obstacle, from its entry face (for the ground-truth entries)
-DEPTH = {'stairs': 0.50, 'terrain_cell': 1.1, 'curtain': 0.0}   # cell 1.04-1.12 m (2026-11-03)
+DEPTH = {'stairs': 0.50, 'curtain': 0.0,
+         **{t: 1.1 for t in TERRAIN}}                # cell 1.04-1.12 m (2026-11-03)
+# terrain cells a random arena draws from (--terrain-kinds). The default is the booklet's three:
+# the detector finds those reliably in Gazebo. terrain_blocks and terrain_troughs are the lab's
+# real cells; the blocks need max_rough_entry_step 0.22 to be crossed at all (notes/obstacles.md).
+BOOKLET_CELLS = ('terrain_slats', 'terrain_pipe', 'terrain_diagonal')
 
 
 def _tree(cols, rows, rng):
@@ -77,17 +86,18 @@ def _centre(c, cell):
 
 
 def generate(seed, cols=3, rows=4, cell=2.0, n_terrain=1, n_curtains=1, stairs=True,
-             atrium=3.0, max_tries=500):
+             atrium=3.0, max_tries=500, terrain_kinds=BOOKLET_CELLS):
     rng = random.Random(seed)
     for _ in range(max_tries):
-        sc = _try(rng, cols, rows, cell, n_terrain, n_curtains, stairs, atrium)
+        sc = _try(rng, cols, rows, cell, n_terrain, n_curtains, stairs, atrium, terrain_kinds)
         if sc is not None:
             sc['layout_seed'] = seed
             return sc
     raise RuntimeError(f'no arena for seed {seed}')
 
 
-def _try(rng, cols, rows, cell, n_terrain, n_curtains, stairs, atrium=3.0):
+def _try(rng, cols, rows, cell, n_terrain, n_curtains, stairs, atrium=3.0,
+         terrain_kinds=BOOKLET_CELLS):
     edges = _tree(cols, rows, rng)
     start = (0, 0)
     exit_cell = (rng.randrange(cols), rows - 1)
@@ -112,7 +122,7 @@ def _try(rng, cols, rows, cell, n_terrain, n_curtains, stairs, atrium=3.0):
         if k - 1 in taken or k + 1 in taken:
             return None
         taken.add(k)
-    kinds = (['stairs'] if stairs else []) + ['terrain_cell'] * n_terrain
+    kinds = (['stairs'] if stairs else []) + ['terrain'] * n_terrain
     rng.shuffle(kinds)
     obstacle_cells = dict(zip(picks, kinds))
     # curtains: doorways on the route between two plain cells, not next to obstacle cells
@@ -183,12 +193,14 @@ def _try(rng, cols, rows, cell, n_terrain, n_curtains, stairs, atrium=3.0):
         yaw = math.radians(DIRS[steps[k]])
         ux, uy = math.cos(yaw), math.sin(yaw)
         cx, cy = _centre(c, cell)
-        half = DEPTH[kind] / 2
+        half = (DEPTH['stairs'] if kind == 'stairs' else 1.1) / 2
         fx, fy = cx - half * ux, cy - half * uy
         o = {'type': kind, 'x': round(fx, 3), 'y': round(fy, 3), 'yaw_deg': DIRS[steps[k]]}
-        if kind == 'terrain_cell':
-            o.update(fill=rng.choice(['slats', 'pipe', 'diag']), width=round(cell - 0.1, 2),
-                     depth=DEPTH['terrain_cell'])
+        if kind == 'terrain':
+            # the cell fills the corridor (cell - 0.1 wide), so the dog has to cross it
+            o.update(type=rng.choice(list(terrain_kinds)), width=round(cell - 0.1, 2), depth=1.1)
+            if o['type'] == 'terrain_blocks':
+                o['seed'] = rng.randrange(1000)
         world.append(o)
         if kind == 'stairs':
             # fillers from the handrail posts to the cell walls, so the stairs are the only way
@@ -228,14 +240,15 @@ def gt_obstacles(sc):
     """The obstacles to score: [(index, type, [(entry_x, entry_y, yaw_rad), ...])]: both faces."""
     out = []
     for i, o in enumerate(sc['world']):
-        if o['type'] not in DEPTH:
+        kind = thing_name(o)
+        if kind not in DEPTH:
             continue
         yaw = math.radians(o['yaw_deg'])
-        d = DEPTH[o['type']]
+        d = o.get('depth', DEPTH[kind]) if kind in TERRAIN else DEPTH[kind]
         fx, fy = o['x'], o['y']
         bx, by = fx + d * math.cos(yaw), fy + d * math.sin(yaw)
         back = math.atan2(math.sin(yaw + math.pi), math.cos(yaw + math.pi))
-        out.append((i, o['type'], [(fx, fy, yaw), (bx, by, back)]))
+        out.append((i, kind, [(fx, fy, yaw), (bx, by, back)]))
     return out
 
 
@@ -262,10 +275,13 @@ def main(argv=None):
     ap.add_argument('--cell', type=float, default=2.0)
     ap.add_argument('--terrain', type=int, default=1)
     ap.add_argument('--curtains', type=int, default=1)
+    ap.add_argument('--terrain-kinds', nargs='+', default=list(BOOKLET_CELLS),
+                    choices=list(TERRAIN), help='terrain cells to draw from (thing names)')
     ap.add_argument('--atrium', type=float, default=3.0, help='hall walls this far out (0: none)')
     a = ap.parse_args(argv)
     seed = a.seed if a.seed is not None else random.randrange(1_000_000)
-    sc = generate(seed, a.cols, a.rows, a.cell, a.terrain, a.curtains, atrium=a.atrium)
+    sc = generate(seed, a.cols, a.rows, a.cell, a.terrain, a.curtains, atrium=a.atrium,
+                  terrain_kinds=a.terrain_kinds)
     text = yaml.safe_dump(sc, sort_keys=False, default_flow_style=None)
     if a.out:
         with open(a.out, 'w') as f:

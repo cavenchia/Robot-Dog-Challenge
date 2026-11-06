@@ -80,7 +80,7 @@ def test_cell_walls_above_the_base_are_still_tall():
     p = DetectorParams()
     assert 0.45 > p.tall_height
     cfg = load_config(CONFIG)
-    lo, hi = cfg.type_by_name('terrain_box').max_height
+    lo, hi = cfg.type_by_name('terrain_triangles').max_height
     assert lo <= 0.45 <= hi and lo <= 0.55 <= hi
 
 
@@ -154,14 +154,14 @@ def cell_scene(f, origin=(1.0, 0.0)):
 
 
 @pytest.mark.parametrize('seed', range(6))
-def test_block_field_is_its_own_type_in_h_step(seed):
+def test_blocks_cell_is_terrain_blocks_in_h_step(seed):
     p = DetectorParams(max_rough_entry_step=0.22)   # the tall front blocks need the higher cap
     _, cands = detect_obstacles(cell_scene(blocks(seed)), np.array([0.0, 0.0]), p)
     assert len(cands) == 1
     c = cands[0]
     cfg = load_config(CONFIG)
-    assert cfg.classify(c) == 'block_field', (c.entry_step_height, c.edge_roughness, c.inner_height)
-    assert [s.gait for s in cfg.plan('block_field', c.depth, c.entry_step_height)] == ['rug_h_step']
+    assert cfg.classify(c) == 'terrain_blocks', (c.entry_step_height, c.edge_roughness, c.inner_height)
+    assert [s.gait for s in cfg.plan('terrain_blocks', c.depth, c.entry_step_height)] == ['rug_h_step']
 
 
 def test_trough_cell_is_a_terrain_cell():
@@ -184,7 +184,7 @@ def test_stairs_edge_is_smooth():
 
 
 @pytest.mark.parametrize('yaw_deg', [0, 20, -30, 90, 180])
-def test_ramp_and_ledge_box_is_not_a_block_field(yaw_deg):
+def test_ramp_and_ledge_box_is_not_terrain_blocks(yaw_deg):
     """Its face changes height once (ramp half, ledge half): an uneven entry, but not blocks."""
     import math
     from test_geometry import box, floor
@@ -195,4 +195,4 @@ def test_ramp_and_ledge_box_is_not_a_block_field(yaw_deg):
     _, cands = detect_obstacles(pts, sensor, DetectorParams(max_rough_entry_step=0.22))
     assert len(cands) == 1
     assert cands[0].edge_steps < 4
-    assert load_config(CONFIG).classify(cands[0]) != 'block_field'
+    assert load_config(CONFIG).classify(cands[0]) != 'terrain_blocks'

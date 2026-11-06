@@ -3,7 +3,7 @@
 # pose) aborts. The mission and the crossing manager must retry their way through.
 world:
   - {type: stairs, x: 2.6, y: 0.0, yaw_deg: 15}
-  - {type: terrain_box, x: 4.6, y: -1.4, yaw_deg: -90}
+  - {type: terrain_triangles, x: 4.6, y: -1.4, yaw_deg: -90}
 start: [0.0, 0.0, 0.0]
 nav_params:
   fail_goals: [1, 4]
@@ -15,7 +15,7 @@ mission:
     - auto_mode: true
     - goto: [0.3, 0.0, 0.0]
     - cross: {type: stairs, search_spin: true, timeout: 40}
-    - cross: {type: terrain_box, search_spin: true, timeout: 60}
+    - cross: {type: terrain_triangles, search_spin: true, timeout: 60}
 expect:
   log_contains:
     - "step 2 (goto) failed, retry 1/2"

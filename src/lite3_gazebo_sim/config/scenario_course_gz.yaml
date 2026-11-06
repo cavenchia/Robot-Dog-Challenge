@@ -2,7 +2,7 @@
 # inside an arena with 60 cm walls, for the Gazebo sim.
 world:
   - {type: stairs, x: 2.6, y: 0.0, yaw_deg: 15}
-  - {type: terrain_box, x: 4.6, y: -1.4, yaw_deg: -90}
+  - {type: terrain_triangles, x: 4.6, y: -1.4, yaw_deg: -90}
 arena: {xmin: -2.0, xmax: 7.0, ymin: -4.5, ymax: 3.0, height: 0.6}
 start: [0.0, 0.0, 0.0]
 mission:
@@ -10,6 +10,6 @@ mission:
   steps:
     - auto_mode: true
     - cross: {type: stairs, search_spin: true, timeout: 60}
-    - cross: {type: terrain_box, search_spin: true, timeout: 90}
+    - cross: {type: terrain_triangles, search_spin: true, timeout: 90}
 expect:
   gait_log: [rug_h_step, flat_slow, rug_general, flat_slow]

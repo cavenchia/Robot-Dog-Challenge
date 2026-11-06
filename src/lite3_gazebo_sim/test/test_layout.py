@@ -18,7 +18,7 @@ def test_layouts_valid(seed):
     sc = layout.generate(seed)
     assert layout.check_layout(sc) == []
     assert sc == layout.generate(seed)
-    assert {o['type'] for o in sc['world']} == {'stairs', 'terrain_box'}
+    assert {o['type'] for o in sc['world']} == {'stairs', 'terrain_triangles'}
 
 
 def test_layouts_vary():
@@ -57,10 +57,13 @@ def _sdf_heights(sdf_text, model_name, res=0.01):
     return pts
 
 
-@pytest.mark.parametrize('kind', ['stairs', 'terrain_box'])
+@pytest.mark.parametrize('kind', ['stairs', 'terrain_triangles', 'terrain_blocks',
+                                  'terrain_troughs', 'terrain_slats', 'terrain_diagonal'])
 def test_gazebo_geometry_matches_heightfield(kind):
     """What the Gazebo sensors see must be what the kinematic feet step on."""
     o = {'type': kind, 'x': 0.0, 'y': 0.0, 'yaw_deg': 0.0}
+    if kind == 'terrain_blocks':
+        o['seed'] = 3
     sdf = build_world_sdf({'world': [o], 'start': [-3, 0, 0]})
     pts = _sdf_heights(sdf, f'{kind}_0')
     world = build_world([o])

@@ -1,7 +1,7 @@
 # lite3_gazebo_sim: Gazebo practice for the obstacle crossings
 
 Runs the real obstacle-crossing code (`obstacle_detector`, `crossing_manager`, `mission_runner`) against a
-Gazebo Fortress world with the stairs and the uneven terrain box, using **rendered** Livox Mid-360 and
+Gazebo Fortress world with the stairs and the uneven terrain cells (named as in docs/NAMING.md), using **rendered** Livox Mid-360 and
 Orbbec Gemini 335 point clouds instead of the raycast ones in `lite3_crossing_sim`. It also makes random
 "challenge day" layouts and scores each run against ground truth that the robot never sees.
 
@@ -11,7 +11,8 @@ Laptop / group computer only. It is not needed on the robot.
 
 | Part | How |
 |---|---|
-| Stairs (15 cm step, 25 cm top, 15 cm down, 80 cm wide, handrail posts) and terrain box (10 cm rim 3 cm deep, 20 cm ledge on the right, 15° ramps on the left, 60 cm side walls) | Gazebo meshes built from the same numbers as the heightfield in `lite3_crossing_sim/world.py`. A test checks that the two agree. |
+| Stairs (15 cm step, 25 cm top, 15 cm down, 80 cm wide, handrail posts) and the triangles cell, `terrain_triangles` (10 cm rim 3 cm deep, 20 cm ledge on the right, 15° ramps on the left, 60 cm side walls) | Gazebo meshes built from the same numbers as the heightfield in `lite3_crossing_sim/world.py`. A test checks that the two agree. |
+| Terrain cells | The lab's cells, `terrain_blocks` (8 × 8 blocks 9–19 cm, some slots empty, seeded) and `terrain_troughs` (four 17 cm troughs, 10 cm deep), and the booklet's `terrain_slats`, `terrain_pipe` and `terrain_diagonal`. Random arenas use the booklet cells; add `--terrain-kinds terrain_blocks terrain_troughs` for the lab ones. Models are named `<thing>_<index>`. |
 | Gemini 335 | Gazebo depth camera: 90 × 65° FOV, 200 × 127 px, 0.26–6 m, 6 mm noise, 10 Hz, on the head at (0.30, 0, 0.12) m tilted 25° down. Published as `/camera/depth/points` in `camera_link`. |
 | Mid-360 | Gazebo GPU LiDAR: 360° × (−7° to +52°), 1° grid (about 21k points), 1 cm noise, 10 Hz, at (0.12, 0, 0.15) m upright. Published as `/livox/points` in `livox_frame`. |
 | The Lite3 itself | **Kinematic, not legged.** `gz_lite3` is `fake_lite3` (same `/cmd_vel`, `/simple_cmd`, gait limits, falls, leg-odometry error) moving the Gazebo model. Body height, roll and pitch follow the terrain under the feet. |

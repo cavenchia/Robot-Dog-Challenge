@@ -6,13 +6,13 @@
 # Nothing autonomous may publish /cmd_vel while the operator has control.
 world:
   - {type: stairs, x: 2.6, y: 0.0, yaw_deg: 15}
-  - {type: terrain_box, x: 4.6, y: -1.4, yaw_deg: -90}
+  - {type: terrain_triangles, x: 4.6, y: -1.4, yaw_deg: -90}
 start: [0.0, 0.0, 0.0]
 mission:
   steps:
     - auto_mode: true
     - cross: {type: stairs, search_spin: true, timeout: 40}
-    - cross: {type: terrain_box, search_spin: true, timeout: 60}
+    - cross: {type: terrain_triangles, search_spin: true, timeout: 60}
     - cross: {type: stairs, search_spin: false, inspect_unknown: false, retries: 0}
 override_script:
   - {wait_state: SQUARE_UP, source: crossing, occurrence: 1}

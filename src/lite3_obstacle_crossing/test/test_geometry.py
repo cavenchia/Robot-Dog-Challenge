@@ -101,7 +101,7 @@ def test_box_picks_low_left_entry():
     assert c.entry_xy[0] > origin[0] + 0.15
     assert abs(c.entry_xy[1] - origin[1]) < 0.06
     assert c.entry_step_height < 0.14
-    assert load_config(CONFIG).classify(c) == 'terrain_box'
+    assert load_config(CONFIG).classify(c) == 'terrain_triangles'
 
 
 def test_twenty_cm_ledge_is_not_an_entry():

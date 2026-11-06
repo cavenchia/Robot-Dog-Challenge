@@ -1,5 +1,7 @@
 # Challenge obstacles (photos from caven, 2026-10-29)
 
+> Names (6 Nov 2026): this file uses older names. The wedge/ramp box is now `terrain_triangles`, the block field `terrain_blocks`, the trough cell `terrain_troughs` and the market room `room_kitchen`. See [docs/NAMING.md](../docs/NAMING.md).
+
 Gait limits (see lite3-capabilities.md): RUG General <=12 cm steps / 30 deg, H-Step <=15 cm, Grip <=40 deg slopes, AI gait 18 cm (probably locked). Lite3 is ~61 cm long, 37 cm wide.
 
 ## 1. Aluminium stair platform (on locking casters)
