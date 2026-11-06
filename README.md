@@ -147,3 +147,10 @@ If `transfer_interfaces` is missing on the VC, copy `test_support/transfer_inter
 - The teleop's `m` key relies on the community-documented lite3_manual / lite3_auto codes, like the gaits. Check them in the first session. Leg odometry decides how far to back out, so a back-out on real stairs is only as good as the odometry.
 - Curtains are found from geometry only (a hanging panel with clear floor under it between two posts). The camera vote that should confirm "cloth" is not written yet. The curtain bottom height (25–90 cm allowed) and the terrain cell heights in `obstacles.yaml` are guesses from the booklet pictures: measure them in practice week.
 - `ObstacleHint` (camera/YOLO labels) is supported by the detector, but no YOLO node publishes it yet. Geometry alone classifies the two obstacles in the sim.
+
+## References
+
+- [DeepRoboticsLab on GitHub](https://github.com/DeepRoboticsLab): DEEP Robotics' official repos for the Lite3.
+  - [deep_robotics_model](https://github.com/DeepRoboticsLab/deep_robotics_model): official Lite3 URDF and meshes.
+  - [Lite3_ROS](https://github.com/DeepRoboticsLab/Lite3_ROS): DEEP's ROS packages for the Lite3.
+  - [fast-livo2-deep-robotics](https://github.com/DeepRoboticsLab/fast-livo2-deep-robotics): FAST-LIVO2 on the Lite3. Its README powers a Livox Mid-360 from the dog's 24 V XT30 port and links 3D-printable mounts for the top-cover holes.
