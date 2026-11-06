@@ -5,6 +5,9 @@
 Bags live on caven's laptop under `C:\Users\caven\Documents\Robot dog challenge\bags\` (not in git: too big).
 All were recorded on the group computer with the explicit topic list (depth image, colour compressed, both camera_info, /livox/points, /imu/data, /tf, /tf_static, /map).
 No /odom topic: odometry is only in /tf. Replay with `ros2 bag play <bag> --clock` and `use_sim_time:=true`.
+In RViz (`rviz2 --ros-args -p use_sim_time:=true`, start it before the bag): Fixed Frame `odom`, and set
+Reliability Policy to Best Effort on `/livox/points` (Reliable gets 0 messages). Play the bag folder, not
+the .db3: renamed folders keep the old file names.
 
 ## stairs1 (2026-11-03)
 

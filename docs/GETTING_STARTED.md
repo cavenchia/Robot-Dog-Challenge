@@ -75,11 +75,15 @@ You need Ubuntu 22.04 with ROS 2 Humble. Pick the row that fits you:
 
    The script installs ROS 2 Humble and the tools, builds the workspace, sets up the SSH aliases
    `lite3` (192.168.10.84) and `lite3-hotspot` (192.168.1.84), and adds a block to `~/.bashrc`
-   with `ROS_DOMAIN_ID=14` and shortcuts (`lite3_deploy`, `lite3_check`, `lite3_teleop`, ...).
+   with `ROS_DOMAIN_ID=14`, CycloneDDS as the ROS middleware, and shortcuts (`lite3_deploy`, `lite3_check`, `lite3_teleop`, ...).
    It's safe to re-run. `--copy-key` also installs your SSH key on the group computer, so you
    aren't asked for the password every time.
 
-3. Open a new terminal and check: `ros2 --help` works and `echo $ROS_DOMAIN_ID` prints 14.
+3. Open a new terminal and check: `ros2 --help` works, `echo $ROS_DOMAIN_ID` prints 14 and
+   `echo $RMW_IMPLEMENTATION` prints `rmw_cyclonedds_cpp`. With the default Fast DDS, programs
+   inside WSL may not see each other's topics (a bag plays but RViz shows nothing). The robot
+   probably runs Fast DDS; the two normally talk fine, but if robot topics misbehave from your
+   laptop, run `unset RMW_IMPLEMENTATION` in that terminal.
 
 ### Important: simulations and the real dog
 
@@ -88,10 +92,11 @@ the real dog. A simulator publishing `/cmd_vel` could make it move. For any sim 
 first run:
 
 ```bash
-export ROS_LOCALHOST_ONLY=1
+export ROS_DOMAIN_ID=99
 ```
 
-or use another domain id. Only drop it when you mean to talk to the robot.
+Only go back to 14 when you mean to talk to the robot. (`ROS_LOCALHOST_ONLY=1` is meant to do
+the same, but on caven's WSL it also stopped local programs from seeing each other.)
 
 ## 4. Build
 
@@ -140,7 +145,7 @@ Gazebo practice with the real SLAM + Nav2 stack: see
 `sudo apt install ros-humble-navigation2 ros-humble-slam-toolbox ros-humble-pointcloud-to-laserscan`. Then:
 
 ```bash
-export ROS_LOCALHOST_ONLY=1
+export ROS_DOMAIN_ID=99
 ros2 launch lite3_gazebo_sim gazebo_scenario.launch.py gui:=true
 ros2 run lite3_gazebo_sim practice --count 3 --nav nav2
 ```
