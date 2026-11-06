@@ -3,6 +3,7 @@
 Code for the robot dog challenge: the Lite3 finds the stairs and the uneven-terrain box by itself, drives to a spot squarely in front of the entry, stops, switches gait, crosses slowly in a straight line, switches back, and carries on with Nav2. Nothing is marked by hand on the map.
 
 New to the team? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md): access, laptop setup, tests, the GitHub workflow and robot safety.
+On the robot, start everything with `ros2 launch lite3_navigation robot.launch.py`: see [docs/ROBOT_BRINGUP.md](docs/ROBOT_BRINGUP.md).
 
 Status (2026-10-29): it builds and passes all tests headless in the cloud against a simulated Lite3. **It has not run on the real robot yet.** The gait codes, topic names and frame names are still assumptions to check (see "First session on the robot").
 
@@ -12,7 +13,7 @@ Status (2026-10-29): it builds and passes all tests headless in the cloud agains
 |---|---|---|
 | `src/lite3_obstacle_msgs` | `Obstacle`, `ObstacleArray`, `ObstacleHint` messages and the `CrossObstacle` action | yes |
 | `src/lite3_obstacle_crossing` | the nodes: `obstacle_detector`, `crossing_manager`, `mission_runner`, `gait_check` | yes |
-| `src/lite3_navigation` | online SLAM (slam_toolbox on a Mid-360 slice, no pre-built map) and Nav2: costmaps from both clouds, MPPI omni, Smac 2D, collision monitor (see its README) | yes (replaces lite3_launcher's Nav2/SLAM) |
+| `src/lite3_navigation` | online SLAM (slam_toolbox on a Mid-360 slice, no pre-built map) and Nav2: costmaps from both clouds, MPPI omni, Smac 2D, collision monitor (see its README) | yes (`robot.launch.py` runs the lab's lite3.launch.py without its Nav2/SLAM, then ours) |
 | `src/lite3_crossing_sim` | headless test sim: fake Lite3 (gait limits, falls), fake Nav2 (A* planner), depth camera raycast | optional |
 | `src/lite3_gazebo_sim` | Gazebo Fortress practice: stairs + terrain box worlds, rendered Mid-360 and Gemini 335 clouds, planner on live clouds, random challenge-day layouts scored against ground truth (see its README) | no (laptop) |
 | `test_support/` | Dockerfile and scripts for the cloud tests, a stand-in `nav2_msgs`, and a copy of DEEP's `transfer_interfaces` | **no** (the robot has the real ones) |

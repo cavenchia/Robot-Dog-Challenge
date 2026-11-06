@@ -54,7 +54,11 @@ Plots and full logs: `/mnt/project-files/rosbag_replay/`. Extracted .npz files: 
   FAST-LIO started on flat ground.
 
 **Lab SLAM map frame:** map->odom jumps in 3D (cells1: 17 deg pitch at 40 s, then 7.7 deg; stairs1: z
--22 to -32 cm). Never feed the lab's map frame to the detector; our slam_toolbox map is 2D.
+-22 to -32 cm). Never feed the lab's map frame to the detector. Cause (2026-11-05): slam_toolbox
+pushes its 2D pose through the full 3D odom -> base_link, so the body's tilt and height at each scan
+go into map -> odom. Our slam_toolbox would do the same; it now tracks base_flat (level, on odom
+z = 0) instead, see docs/ROBOT_BRINGUP.md. odom -> base_link is a direct /tf transform at 10 Hz and
+starts at z = 0 (stairs1 -0.02, samplelayout_inside2 -0.00).
 
 **Rule:** start the lab launch (FAST-LIO) only with the dog on flat floor. `tools/robot_check.py` now
 checks it: odom vs gravity from /imu/data, WARN at 3 deg, FAIL at 6 (stairs1 reads 0.4-1.3, cells1 11.8).

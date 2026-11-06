@@ -1,8 +1,9 @@
 """Turn nav2_params.yaml (heights above the floor) into the frames Nav2 works in.
 
 The costmap voxel layers take z in their global frame (odom for the local costmap, map for the
-global one; both share odom's z here), the collision monitor takes z in base_link, and
-pointcloud_to_laserscan takes z in its target frame (base_link). Writing every height "above the
+global one; both share odom's z because slam_toolbox tracks base_flat, see flat_frame.py), the
+collision monitor takes z in base_link, and pointcloud_to_laserscan takes z in its target frame
+(base_flat, which lies on odom's z = 0 plane). Writing every height "above the
 floor" in the YAML and shifting them here means only two numbers change between the sim and the
 robot: odom_floor_z (z of the floor in odom) and base_height (base_link above the floor).
 
@@ -60,16 +61,29 @@ def set_use_sim_time(params, value):
     return params
 
 
-def rewrite(path_in, path_out, odom_floor_z=0.0, base_height=0.30, use_sim_time=False):
+def set_cmd_vel_out(params, topic):
+    """The topic at the end of the chain (collision_monitor output): what drives the dog."""
+    if topic:
+        params['collision_monitor']['ros__parameters']['cmd_vel_out_topic'] = topic
+    return params
+
+
+def rewrite(path_in, path_out, odom_floor_z=0.0, base_height=0.30, use_sim_time=False,
+            cmd_vel_out=None):
     with open(path_in) as f:
         params = yaml.safe_load(f)
     params = set_use_sim_time(shift_heights(params, odom_floor_z, base_height), use_sim_time)
+    params = set_cmd_vel_out(params, cmd_vel_out)
     with open(path_out, 'w') as f:
         yaml.safe_dump(params, f, sort_keys=False)
     return params
 
 
-def scan_slice(base_height, floor_min=0.20, floor_max=0.90):
-    """pointcloud_to_laserscan min/max height in base_link for a slice floor_min..floor_max above
-    the floor: walls and props, not the floor, not the low obstacles (those are the costmap's job)."""
-    return floor_min - base_height, floor_max - base_height
+def scan_slice(odom_floor_z, floor_min=0.20, floor_max=0.90):
+    """pointcloud_to_laserscan min/max height in base_flat for a slice floor_min..floor_max above
+    the floor: walls and props, not the floor, not the low obstacles (those are the costmap's job).
+
+    base_flat is level and on odom's z = 0 plane, so the slice stays level when the body pitches
+    (in base_link a 5 deg pitch moves the slice edge 26 cm at 3 m, into the floor or over the
+    walls), and the floor is at odom_floor_z in it."""
+    return floor_min + odom_floor_z, floor_max + odom_floor_z

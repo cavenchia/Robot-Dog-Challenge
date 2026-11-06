@@ -365,7 +365,8 @@ def main():
                         + ('. More than one: make sure the other group and teleop are stopped' if len(pubs) > 1 else ''))
     for t in ('/cmd_vel_corrected', '/cmd_vel_nav', '/cmd_vel_smoothed'):
         if t in topics:
-            rep.add(INFO, f'{t} exists', 'if Nav2 drives through a smoother/mux, point cmd_vel_topic at what the driver reads')
+            rep.add(INFO, f'{t} exists', 'not ours (our Nav2 uses /lite3_nav/*): a lab smoother/mux topic. '
+                    'If twist_mux reads it, nothing of ours should publish there')
 
     rep.section('TF')
     g, o, r = p['global_frame'], p['odom_frame'], p['robot_frame']
@@ -393,11 +394,21 @@ def main():
                 detail += (f'. For lite3_navigation: odom_floor_z = {t.z:.2f} - base_height '
                            f'(floor to body centre, about 0.30)')
             rep.add(PASS, f'{parent} -> {child}', detail)
+            if (parent, child) == (g, o):
+                # our slam_toolbox tracks base_flat, so map -> odom must stay level with no z.
+                # Tilt or z here means the lab SLAM is (also) running, or flat_base isn't.
+                tilt = max(abs(rr), abs(pp))
+                st = PASS if tilt < 1.0 and abs(t.z) < 0.03 else (WARN if tilt < 3.0 else FAIL)
+                rep.add(st, f'{g} -> {o} level',
+                        f'tilt {tilt:.1f} deg, z {t.z:.2f} m' + ('' if st == PASS else
+                        ': only our SLAM (on base_flat) may publish map -> odom. Check '
+                        '`ros2 run tf2_ros tf2_monitor map odom` for the publisher and that '
+                        'flat_base runs'))
             if (parent, child) == (o, r):
                 check_odom_level(rep, tf_buffer, tf, samplers.get(p['imu_topic']), r)
         except Exception as e:  # noqa: BLE001
             hint = {
-                (g, o): 'no localization: start Nav2/SLAM (lite3_launcher) and set the 2D pose estimate',
+                (g, o): 'no map -> odom: start our SLAM (lite3_navigation robot.launch.py)',
                 (o, r): 'no odometry TF: robot driver down?',
             }.get((parent, child), type(e).__name__)
             rep.add(FAIL if required else WARN, f'{parent} -> {child}', hint)
@@ -414,7 +425,7 @@ def main():
         ac = ActionClient(node, NavigateToPose, 'navigate_to_pose')
         ok = ac.wait_for_server(timeout_sec=2.0)
         rep.add(PASS if ok else FAIL, 'navigate_to_pose action server',
-                '' if ok else 'not found: launch lite3_launcher with map:=... first')
+                '' if ok else 'not found: start lite3_navigation robot.launch.py first')
     except Exception as e:  # noqa: BLE001
         rep.add(FAIL, 'navigate_to_pose', f'cannot check ({e})')
     try:
@@ -429,6 +440,20 @@ def main():
         rep.add(INFO, '/obstacles', f'{node.count_publishers("/obstacles")} publisher(s): obstacle_detector running')
     nodes = sorted(n for n, _ in node.get_node_names_and_namespaces() if n != 'robot_check')
     rep.add(INFO, f'{len(nodes)} nodes', ', '.join(nodes[:30]) + (' ...' if len(nodes) > 30 else ''))
+    # robot.launch.py: one SLAM, one Nav2, ours. Two of these = the lab's Nav2/SLAM still runs.
+    for name in ('slam_toolbox', 'bt_navigator', 'controller_server', 'planner_server',
+                 'pointcloud_to_laserscan', 'lidar_to_scan', 'amcl', 'map_server'):
+        n = nodes.count(name)
+        if n > 1 or (name in ('amcl', 'map_server', 'pointcloud_to_laserscan') and n):
+            rep.add(FAIL, f'node {name}', f'{n} running: the lab launch still starts its SLAM/Nav2. '
+                    'Use robot.launch.py instead of lite3.launch.py (lab_launch_report shows what it drops)')
+    if 'slam_toolbox' in nodes:
+        rep.add(PASS if 'flat_base' in nodes else WARN, 'flat_base',
+                'running' if 'flat_base' in nodes else
+                'not running: slam_toolbox needs base_flat (start lite3_navigation navigation.launch.py)')
+    if 'twist_mux' in nodes:
+        rep.add(INFO, 'twist_mux', 'running: `ros2 param dump /twist_mux` lists its inputs, priorities and '
+                'output. robot.launch.py cmd_vel_out:=<input> routes Nav2 + crossing through it')
 
     print(f'\n{rep.failed} FAIL, {rep.warned} WARN')
     if args.save:

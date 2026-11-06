@@ -20,4 +20,10 @@ setup(
     description='Online SLAM + Nav2 for the Lite3 (Mid-360 + Gemini 335).',
     license='MIT',
     tests_require=['pytest'],
+    entry_points={
+        'console_scripts': [
+            'flat_base = lite3_navigation.flat_base:main',
+            'lab_launch_report = lite3_navigation.lab_launch_report:main',
+        ],
+    },
 )

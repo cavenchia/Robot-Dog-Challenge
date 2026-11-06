@@ -5,15 +5,22 @@
   ros2 launch lite3_navigation navigation.launch.py start_slam:=false     # Nav2 only (map from elsewhere)
 
 Starts:
-  pointcloud_to_laserscan  /livox/points -> /scan, a slice 0.2-0.9 m above the floor (walls, props)
-  slam_toolbox             online async mapping: /map + TF map -> odom
+  flat_base                TF base_link -> base_flat: base_link levelled onto odom's z = 0 plane
+  pointcloud_to_laserscan  /livox/points -> /scan in base_flat, a level slice 0.2-0.9 m above the
+                           floor (walls, props)
+  slam_toolbox             online async mapping on base_flat: /map + a level TF map -> odom
   Nav2                     planner (Smac 2D), controller (MPPI omni), smoother, behaviors,
                            bt_navigator (navigate_to_pose, used by crossing_manager and
                            mission_runner), waypoint_follower, velocity_smoother, collision_monitor
 
 Run this instead of the course's lite3_launcher Nav2, not next to it (two map -> odom publishers
 and two Nav2 stacks fight). The robot drivers (odom -> base_link TF, /leg_odom2, the clouds) must
-already be up.
+already be up. On the robot, robot.launch.py does both: the lab base layer without its SLAM/Nav2,
+then this file.
+
+cmd_vel: controller/behaviors -> /lite3_nav/cmd_vel_raw -> velocity_smoother ->
+/lite3_nav/cmd_vel_smoothed -> collision_monitor -> cmd_vel_out (/cmd_vel). The internal topics have
+their own names so a lab twist_mux listening on /cmd_vel_nav can't pick up an unchecked command.
 """
 
 import os
@@ -27,6 +34,8 @@ from launch_ros.actions import Node
 
 from lite3_navigation.params import rewrite, scan_slice
 
+RAW_CMD = '/lite3_nav/cmd_vel_raw'
+SMOOTH_CMD = '/lite3_nav/cmd_vel_smoothed'
 NAV2_NODES = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server',
               'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor']
 
@@ -39,20 +48,22 @@ def setup(context):
     base_h = float(lc('base_height'))
     params_in = lc('params_file') or os.path.join(share, 'config', 'nav2_params.yaml')
     params = os.path.join(tempfile.mkdtemp(prefix='lite3_nav_'), 'nav2_params.yaml')
-    rewrite(params_in, params, floor_z, base_h, sim)
     slam_params = lc('slam_params_file') or os.path.join(share, 'config', 'slam_toolbox.yaml')
     log = lc('log_level')
-    zmin, zmax = scan_slice(base_h)
+    rewrite(params_in, params, floor_z, base_h, sim, lc('cmd_vel_out'))
+    zmin, zmax = scan_slice(floor_z)
     common = {'use_sim_time': sim}
-    remap_cmd = [('cmd_vel', 'cmd_vel_nav')]
+    remap_cmd = [('cmd_vel', RAW_CMD)]
 
     actions = []
     if lc('start_slam').lower() == 'true':
         actions += [
+            Node(package='lite3_navigation', executable='flat_base', name='flat_base',
+                 output='screen', parameters=[common]),
             Node(package='pointcloud_to_laserscan', executable='pointcloud_to_laserscan_node',
                  name='lidar_to_scan', output='screen',
                  remappings=[('cloud_in', lc('lidar_topic')), ('scan', '/scan')],
-                 parameters=[{**common, 'target_frame': 'base_link', 'transform_tolerance': 0.05,
+                 parameters=[{**common, 'target_frame': 'base_flat', 'transform_tolerance': 0.05,
                               'min_height': zmin, 'max_height': zmax,
                               'angle_min': -3.14159, 'angle_max': 3.14159,
                               'angle_increment': 0.00873,       # 0.5 deg
@@ -79,7 +90,7 @@ def setup(context):
                  name='waypoint_follower', output='screen', parameters=[params], arguments=args),
             Node(package='nav2_velocity_smoother', executable='velocity_smoother',
                  name='velocity_smoother', output='screen', parameters=[params], arguments=args,
-                 remappings=[('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel_smoothed')]),
+                 remappings=[('cmd_vel', RAW_CMD), ('cmd_vel_smoothed', SMOOTH_CMD)]),
             Node(package='nav2_collision_monitor', executable='collision_monitor',
                  name='collision_monitor', output='screen', parameters=[params], arguments=args),
             Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
@@ -102,6 +113,8 @@ def generate_launch_description():
         # -base_height if the robot's odom keeps base_link at z = 0.
         DeclareLaunchArgument('odom_floor_z', default_value='0.0'),
         DeclareLaunchArgument('base_height', default_value='0.30'),
+        DeclareLaunchArgument('cmd_vel_out', default_value='/cmd_vel',
+                              description='where Nav2 (collision_monitor) sends the final command'),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])
