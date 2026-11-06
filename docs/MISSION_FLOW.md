@@ -169,7 +169,7 @@ Type entries and owners in `config/obstacles.yaml`:
 | Type | Gait | Owner |
 |---|---|---|
 | `stairs` | `rug_h_step` | Iyaad |
-| `terrain_cell`, `terrain_box`, `block_field` | `rug_general` / `rug_h_step` | Rithika |
+| `terrain_cell`, `terrain_triangles`, `terrain_blocks` | `rug_general` / `rug_h_step` | Rithika |
 | `curtain` | `flat_slow`, push through | caven |
 | `course_step` (the course base edge) | `rug_general` | caven |
 
