@@ -72,3 +72,83 @@ def test_exit_only_through_a_seen_gap():
     assert not crosses_through_gap(over, b, g)
     # never leaves the bounds
     assert not crosses_through_gap([(1.0, 1.0), (2.0, 2.0)], b, g)
+
+
+# ---------------------------------------------------------------- walls never faced (curtains)
+from lite3_obstacle_crossing.explore import line_of_sight, unseen_barriers  # noqa: E402
+
+
+def closed_room(res=0.05):
+    """room() with the doorway closed (a curtain is a wall on the SLAM map): no frontier is
+    left, the space right of x = 4 is unknown."""
+    g = room(res)
+    g.data[:, int(4 / res) - 1] = 100
+    return g
+
+
+def arena(g):
+    return Bounds((0.0, 0.0, 0.0), 0.0, 6.0, 0.0, 4.0)
+
+
+def test_closed_doorway_leaves_no_frontier_but_a_barrier():
+    g = closed_room()
+    assert find_frontiers(g) == []
+    bs = unseen_barriers(g, arena(g), [])
+    assert bs
+    for b in bs:
+        assert abs(b.centroid[0] - 3.97) < 0.1
+        assert b.normal[0] < -0.9          # free side is to the left (-x)
+    covered = sum(b.size for b in bs)
+    assert covered > 2.0                   # most of the 4 m wall (the ends are near the outline)
+
+
+def test_barrier_faced_square_on_is_done():
+    g = closed_room()
+    seen = unseen_barriers(g, arena(g), [(2.5, 2.0, 0.0)])
+    assert not any(abs(b.centroid[1] - 2.0) < 0.5 for b in seen)
+    assert len(seen) < len(unseen_barriers(g, arena(g), []))
+
+
+def test_passing_side_on_does_not_count():
+    """Arena 3: the dog walked along beside the curtain and never faced it."""
+    g = closed_room()
+    views = [(3.4, y, math.pi / 2) for y in np.arange(0.5, 3.6, 0.2)]
+    assert len(unseen_barriers(g, arena(g), views)) == len(unseen_barriers(g, arena(g), []))
+
+
+def test_view_through_a_wall_does_not_count():
+    g = closed_room()
+    g.data[:, int(3.0 / g.res)] = 100      # another wall between the dog and the barrier
+    assert not line_of_sight(g, (2.5, 2.0), (3.97, 2.0))
+    near_wall = [b for b in unseen_barriers(g, arena(g), [(2.5, 2.0, 0.0)])
+                 if abs(b.centroid[0] - 3.97) < 0.1 and abs(b.centroid[1] - 2.0) < 0.5]
+    assert near_wall
+
+
+def test_outline_and_open_rooms_are_not_barriers():
+    """The arena outline has unknown behind it (outside), and the open doorway room has a
+    frontier instead: neither gives a barrier."""
+    g = room()
+    bounds = Bounds((0.0, 0.0, 0.0), 0.0, 4.0, 0.0, 4.0)   # the room is the whole arena
+    assert unseen_barriers(g, bounds, []) == []
+
+
+def test_curtain_seen_through_by_slam_is_a_phantom_wall():
+    """Arena 3 on the real Nav2 stack: the scan slice goes under the curtain, so SLAM maps the
+    room behind it as free; the costmap (3D clouds) has it lethal. That strip is the thing to
+    look at, from either side."""
+    from lite3_obstacle_crossing.explore import phantom_walls
+    g = room()
+    g.data[:, :int(4 / g.res)] = 0
+    g.data[0, :] = 100
+    g.data[-1, :] = 100
+    cost = Grid(np.zeros_like(g.data), g.res, 0.0, 0.0)
+    cost.data[int(1.5 / g.res):int(2.5 / g.res), int(2.0 / g.res)] = 100     # 1 m curtain at x = 2
+    bounds = Bounds((0.0, 0.0, 0.0), 0.0, 4.0, 0.0, 4.0)
+    ph = phantom_walls(g, cost, bounds, [])
+    assert len(ph) == 1 and ph[0].two_sided
+    assert abs(ph[0].centroid[0] - 2.0) < 0.1 and abs(ph[0].centroid[1] - 2.0) < 0.1
+    assert abs(ph[0].normal[0]) > 0.9                     # across the curtain
+    assert 0.8 < ph[0].size < 1.2
+    assert phantom_walls(g, cost, bounds, [(3.5, 2.0, math.pi)]) == []        # faced from behind
+    assert len(phantom_walls(g, cost, bounds, [(2.5, 0.5, math.pi / 2)])) == 1  # side-on

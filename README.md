@@ -4,7 +4,7 @@ Code for the robot dog challenge: the Lite3 finds the stairs and the uneven-terr
 
 New to the team? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md): access, laptop setup, tests, the GitHub workflow and robot safety.
 Names for the cells, scenes, Gazebo models and rosbags: [docs/NAMING.md](docs/NAMING.md).
-On the robot, start everything with `ros2 launch lite3_navigation robot.launch.py`: see [docs/ROBOT_BRINGUP.md](docs/ROBOT_BRINGUP.md).
+On the robot, start everything with `ros2 launch lite3_navigation robot.launch.py`: see [docs/ROBOT_BRINGUP.md](docs/ROBOT_BRINGUP.md). For a full autonomous run (explore, cross, exit), see [docs/AUTO_RUN.md](docs/AUTO_RUN.md).
 
 Status (2026-10-29): it builds and passes all tests headless in the cloud against a simulated Lite3. **It has not run on the real robot yet.** The gait codes, topic names and frame names are still assumptions to check (see "First session on the robot").
 
@@ -46,6 +46,7 @@ Status (2026-10-29): it builds and passes all tests headless in the cloud agains
    Two more steps explore an unknown arena (booklet layout, no pre-built map):
    - `explore: {bounds: [xmin, xmax, ymin, ymax], timeout: 900}`: bounds are the arena outline in the frame of the dog's start pose (x ahead, y left), measured on the day. The mission keeps picking the cheapest of three kinds of target, ranked by Nav2's real plan length: a **frontier** (edge of the known map inside the bounds), a **gateway** (a confirmed obstacle it can cross, which opens the space behind it: crossed with the normal `CrossObstacle` action) and an **inspect** target (something seen too far away to classify). A curtain that doesn't give way is marked blocked; so is a gateway that fails twice. It ends when nothing is left inside the bounds.
    If no target is left but some frontiers had no plan, it first drives to a spot 1.3–2.4 m from the nearest one and looks at it (a curtain behind a corner is often seen only from there), then tries those frontiers again.
+   Before it ends, it also faces every stretch of wall inside the bounds that has unknown space right behind it and that the camera never looked at squarely (from about 1.5 m, at most `wall_look_max` = 10 of them). A curtain is a wall to SLAM, so it closes its doorway on the map and leaves no frontier; if the dog only walked past it side-on, the detector never labelled it (Gazebo walled arena 3).
    - `exit: {timeout: 120}`: leaves through the open space seen outside the bounds. Only a way out whose plan passes through floor the dog has actually seen in a gap counts (a map leak over a wall while the dog was tilted was once taken for the exit).
 4. **teleop_override** is a keyboard manual override for a running mission (see below).
 
@@ -73,6 +74,7 @@ ros2 run lite3_obstacle_crossing teleop_override
 
 | Key | |
 |---|---|
+| g | go: start a mission that waits for it (`wait_for_start: true`, as in `config/mission_auto.yaml`) |
 | space | take over and stop. The mission and crossing manager stop sending `/cmd_vel` at once, cancel Nav2 and pause |
 | w s / a d / q e | forward-back / strafe / turn (any of them also takes over). The dog stops 0.6 s after you let go |
 | x, + / - | stop, faster / slower |

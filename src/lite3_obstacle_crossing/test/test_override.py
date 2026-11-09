@@ -80,6 +80,12 @@ def test_engage_drive_release(ros):
     spin_for(ex, 0.3)
     assert not vels                           # released: the teleop is silent
 
+    t = time.monotonic()                      # the teleop's g key: start a waiting mission
+    ctl.send_command('start')
+    spin_for(ex, 0.3)
+    assert listener.command_since(t) == 'start'
+    assert not listener.engaged
+
 
 def test_late_joiner_sees_override(ros):
     """The override is latched: a node started after the takeover still sees it."""

@@ -28,7 +28,10 @@ Steps (see config/mission_example.yaml):
   - gait: flat_medium                     send a gait from obstacles.yaml
   - auto_mode: true                       send lite3_auto
 
-Top level, next to `steps:`, `on_fail:` sets the default for every step.
+Top level, next to `steps:`, `on_fail:` sets the default for every step, and
+`wait_for_start: true` holds the mission (state WAITING_START, the dog not moving) until "start"
+comes on /mission/command (the teleop's g key), after Nav2 is up. So the whole stack can be
+launched and checked first, and the dog only walks off when the operator says so.
 
 Failures. A failed step is retried `retries` times (goto default goto_retries, cross default
 cross_retries). When the retries are used up, `on_fail` decides:
@@ -71,7 +74,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
 from .explore import (Bounds, Grid, crosses_through_gap, find_frontiers, near_any, path_inside,
-                      path_length)
+                      path_length, phantom_walls, unseen_barriers)
 from .obstacle_types import load_config
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .ros_utils import lookup_xyyaw, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
@@ -136,6 +139,11 @@ class MissionRunner(Node):
         self.declare_parameter('gateway_bonus', 2.0)        # prefer crossing over a frontier (m)
         self.declare_parameter('inspect_bonus', 1.0)
         self.declare_parameter('gateway_standoff', 1.1)     # where the crossing starts lining up
+        # Before ending explore: look squarely at walls with unknown space behind them that the
+        # camera never faced (a curtain is a wall to SLAM; see explore.unseen_barriers).
+        self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
+        self.declare_parameter('wall_look_dist', 1.5)       # m in front of the wall
+        self.declare_parameter('wall_look_dwell', 2.5)      # s looking
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         with open(gp('mission_file')) as f:
             mission = yaml.safe_load(f)
@@ -155,6 +163,7 @@ class MissionRunner(Node):
         self.cross_timeout = gp('cross_timeout')
         self.cross_retries = gp('cross_retries')
         self.on_fail = mission.get('on_fail', gp('on_fail'))
+        self.wait_for_start = bool(mission.get('wait_for_start', False))
         self.operator_timeout = gp('operator_timeout')
         self.release_command_wait = gp('release_command_wait')
         if self.on_fail not in ON_FAIL:
@@ -188,6 +197,8 @@ class MissionRunner(Node):
                        reliability=ReliabilityPolicy.RELIABLE), callback_group=cb)
         self.planner = (ActionClient(self, ComputePathToPose, gp('planner_action'),
                                      callback_group=cb) if ComputePathToPose else None)
+        self.views = []            # (x, y, yaw) the dog has been at: what the camera has faced
+        self.create_timer(0.5, self.record_view, callback_group=cb)
         self.start_pose = None
         self.exits = []            # frontier goals outside the arena bounds (the way out)
         self.bounds = None
@@ -197,6 +208,17 @@ class MissionRunner(Node):
 
     def log(self, s):
         self.get_logger().info(s)
+
+    def record_view(self):
+        p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if p is None:
+            return
+        if self.views:
+            x, y, yaw = self.views[-1]
+            dyaw = abs(math.atan2(math.sin(p[2] - yaw), math.cos(p[2] - yaw)))
+            if math.hypot(p[0] - x, p[1] - y) < 0.15 and dyaw < math.radians(10.0):
+                return
+        self.views.append(p)
 
     def set_state(self, s):
         self.state_pub.publish(String(data=s))
@@ -583,7 +605,7 @@ class MissionRunner(Node):
         # no_plan: frontier goals Nav2 found no path to (dropped after 3; a busy planner or a
         # costmap still filling in fails now and then). failed_goals: visited or timed out.
         state = {'blocked': set(), 'inspected': set(), 'crossed': set(), 'failed_goals': [],
-                 'no_plan': [], 'cross_fail': {}, 'looked': []}
+                 'no_plan': [], 'cross_fail': {}, 'looked': [], 'walls_looked': []}
         retries = 0
         self.set_state('EXPLORE')
         self.log(f'exploring inside {b} (start frame), for up to {timeout:.0f} s')
@@ -594,7 +616,8 @@ class MissionRunner(Node):
                 self.sleep(0.5)
                 continue
             targets = self.explore_targets(bounds, spec, robot, state)
-            if not targets and self.look_at_blocked(bounds, robot, state):
+            if not targets and (self.look_at_walls(bounds, robot, state)
+                                or self.look_at_blocked(bounds, robot, state)):
                 continue
             if not targets and state['no_plan'] and retries < 2:
                 retries += 1
@@ -689,25 +712,91 @@ class MissionRunner(Node):
         metre behind the blocker; in Gazebo, looking from closer put the camera 20 cm from a
         curtain, too close to see its width and posts.) True if it went."""
         todo = [g for g in state['no_plan'] if not near_any(g, state['looked'], 0.8)]
+        todo.sort(key=lambda g: math.hypot(g[0] - robot[0], g[1] - robot[1]))
+        # nearest first, but don't stop at the first one with no reachable spot to look from
+        for gx, gy in todo[:4]:
+            state['looked'].append((gx, gy))
+            d = math.hypot(robot[0] - gx, robot[1] - gy)
+            if d < 1e-3:
+                continue
+            ux, uy = (robot[0] - gx) / d, (robot[1] - gy) / d
+            for k in (2.0, 1.7, 2.4, 1.3):
+                vx, vy = gx + k * ux, gy + k * uy
+                if not bounds.inside(vx, vy, 0.3) or self.plan_length(vx, vy, bounds) is None:
+                    continue
+                yaw = math.degrees(math.atan2(gy - vy, gx - vx))
+                self.log(f'explore: no way to ({gx:.1f},{gy:.1f}); looking at it from '
+                         f'({vx:.1f},{vy:.1f})')
+                self.set_state('EXPLORE:LOOK')
+                if self.goto(vx, vy, yaw, timeout=40.0):
+                    self.sleep(2.5)
+                return True
+        return False
+
+    def on_known_obstacle(self, x, y, margin=0.4):
+        """Is (x, y) on or next to an obstacle the detector has already typed? Its outline has
+        unknown space inside, but there is nothing behind it to look for."""
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            if o.type == 'unknown' or not o.confirmed:
+                continue
+            ex, ey, yaw = pose_xyyaw(o.entry_pose)
+            c, s = math.cos(yaw), math.sin(yaw)
+            u = c * (x - ex) + s * (y - ey)           # into the obstacle
+            v = -s * (x - ex) + c * (y - ey)
+            if -margin <= u <= o.depth + margin and abs(v) <= o.face_width / 2 + margin:
+                return True
+        return False
+
+    def look_at_walls(self, bounds, robot, state):
+        """Nothing left to explore. Before ending, face every stretch of wall inside the arena
+        that the camera never faced (from 1.2-2.3 m, square on) and that has unknown space right
+        behind it, or that the costmap blocks while SLAM sees through it (explore.phantom_walls). A curtain the dog only passed side-on is closed on the SLAM map, so it leaves
+        no frontier; seen from the front, the detector labels it and explore crosses it as a
+        gateway. True if it went to look at one."""
+        if len(state['walls_looked']) >= self.get_parameter('wall_look_max').value \
+                or self.map is None:
+            return False
+        grid = Grid.from_msg(self.map)
+        views = list(self.views)
+        found = unseen_barriers(grid, bounds, views)
+        if self.costmap is not None:
+            found += phantom_walls(grid, Grid.from_msg(self.costmap), bounds, views)
+        todo = [b for b in found if not near_any(b.centroid, state['walls_looked'], 0.8)
+                and not self.on_known_obstacle(*b.centroid)]
+        self.log(f'explore: {len(found)} walls the camera never faced (unknown space behind, or '
+                 f'blocked for Nav2 but not for SLAM), {len(todo)} still to look at')
         if not todo:
             return False
-        gx, gy = min(todo, key=lambda g: math.hypot(g[0] - robot[0], g[1] - robot[1]))
-        state['looked'].append((gx, gy))
-        d = math.hypot(robot[0] - gx, robot[1] - gy)
-        if d < 1e-3:
-            return False
-        ux, uy = (robot[0] - gx) / d, (robot[1] - gy) / d
-        for k in (2.0, 1.7, 2.4, 1.3):
-            vx, vy = gx + k * ux, gy + k * uy
-            if not bounds.inside(vx, vy, 0.3) or self.plan_length(vx, vy, bounds) is None:
-                continue
-            yaw = math.degrees(math.atan2(gy - vy, gx - vx))
-            self.log(f'explore: no way to ({gx:.1f},{gy:.1f}); looking at it from '
-                     f'({vx:.1f},{vy:.1f})')
-            self.set_state('EXPLORE:LOOK')
-            if self.goto(vx, vy, yaw, timeout=40.0):
-                self.sleep(2.5)
-            return True
+        todo.sort(key=lambda b: math.hypot(b.centroid[0] - robot[0], b.centroid[1] - robot[1]))
+        d0 = self.get_parameter('wall_look_dist').value
+        for b in todo[:3]:
+            state['walls_looked'].append(b.centroid)
+            (cx, cy), (nx, ny) = b.centroid, b.normal
+            sides = [(nx, ny)]
+            if b.two_sided:       # the robot's side first
+                sides.append((-nx, -ny))
+                if (robot[0] - cx) * nx + (robot[1] - cy) * ny < 0:
+                    sides.reverse()
+            why = []
+            for (nx, ny), k in ((sd, k) for sd in sides for k in (d0, d0 - 0.3, d0 + 0.4, d0 + 0.8)):
+                vx, vy = cx + k * nx, cy + k * ny
+                if not bounds.inside(vx, vy, 0.3):
+                    why.append('out')
+                    continue
+                if not self.goal_clear(vx, vy):
+                    why.append('cost')
+                    continue
+                if self.plan_length(vx, vy, bounds) is None:
+                    why.append('plan')
+                    continue
+                yaw = math.degrees(math.atan2(-ny, -nx))
+                self.log(f'explore: wall at ({cx:.1f},{cy:.1f}) has unknown space behind it and '
+                         f'was never faced; looking from ({vx:.1f},{vy:.1f})')
+                self.set_state('EXPLORE:LOOK_WALL')
+                if self.goto(vx, vy, yaw, timeout=40.0):
+                    self.sleep(self.get_parameter('wall_look_dwell').value)
+                return True
+            self.log(f'explore: no spot to look at the wall at ({cx:.1f},{cy:.1f}) from: {why}')
         return False
 
     def do_exit(self, spec):
@@ -878,9 +967,27 @@ class MissionRunner(Node):
             '(check the lifecycle_manager_navigation log; restart lite3_navigation)')
         return False
 
+    def wait_for_go(self):
+        """Hold until the operator sends "start" (teleop g). An "abort" ends the mission."""
+        self.set_state('WAITING_START')
+        asked = time.monotonic()
+        self.get_logger().warn(
+            'READY. Waiting for the operator: teleop g = start (or: ros2 topic pub --once '
+            '/mission/command std_msgs/String "{data: start}")')
+        while rclpy.ok():
+            cmd = self.override.command_since(asked)
+            if cmd == 'start':
+                self.log('operator says start')
+                return True
+            if cmd == 'abort':
+                return False
+            self.get_logger().info('waiting for start (teleop g)', throttle_duration_sec=15.0)
+            time.sleep(0.1)
+        return False
+
     def run(self):
         time.sleep(self.start_delay)
-        if not self.wait_for_nav2():
+        if not self.wait_for_nav2() or (self.wait_for_start and not self.wait_for_go()):
             self.set_state('FAILED')
             self.done = True
             return
