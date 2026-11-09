@@ -362,3 +362,21 @@ def phantom_walls(g: Grid, cost: Grid, bounds: Bounds, views, inner_margin=0.4, 
             continue
         out.append(Barrier((cx, cy), (nx, ny), size, two_sided=True))
     return sorted(out, key=lambda b: -b.size)
+
+
+def free_distance(g: Grid, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15):
+    """How far the map is clear straight ahead of (x, y, yaw): distance to the first occupied
+    cell in a strip half_width either side of the line, ignoring the first `skip` m (the dog
+    itself). max_range if nothing is hit. Unknown cells count as clear."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    H, W = g.data.shape
+    step = g.res * 0.5
+    d = skip
+    while d <= max_range:
+        for off in (-half_width, 0.0, half_width):
+            px, py = x + d * c - off * s, y + d * s + off * c
+            i, j = g.cell(px, py)
+            if 0 <= i < H and 0 <= j < W and g.data[i, j] >= OCC_MIN:
+                return d
+        d += step
+    return max_range

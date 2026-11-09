@@ -152,3 +152,19 @@ def test_curtain_seen_through_by_slam_is_a_phantom_wall():
     assert 0.8 < ph[0].size < 1.2
     assert phantom_walls(g, cost, bounds, [(3.5, 2.0, math.pi)]) == []        # faced from behind
     assert len(phantom_walls(g, cost, bounds, [(2.5, 0.5, math.pi / 2)])) == 1  # side-on
+
+
+def test_free_distance_to_the_wall_ahead():
+    from lite3_obstacle_crossing.explore import free_distance
+    g = room()                                   # walls at x = 0 and x ~ 4 (door at y 1.5-2.5)
+    assert abs(free_distance(g, 1.0, 0.8, 0.0) - 2.95) < 0.1
+    assert abs(free_distance(g, 3.0, 0.8, math.pi) - 3.0) < 0.1
+    assert free_distance(g, 1.0, 2.0, 0.0, max_range=2.5) == 2.5    # out through the doorway
+
+
+def test_cap_plan_shortens_from_the_end():
+    from lite3_obstacle_crossing.obstacle_types import Segment, cap_plan
+    plan = [Segment('rug_h_step', 1.0, 0.1), Segment('flat_slow', 1.0, 0.1)]
+    assert [round(s.distance, 2) for s in cap_plan(plan, 1.4)] == [1.0, 0.4]
+    assert [round(s.distance, 2) for s in cap_plan(plan, 0.8)] == [0.8]
+    assert [round(s.distance, 2) for s in cap_plan(plan, 5.0)] == [1.0, 1.0]
