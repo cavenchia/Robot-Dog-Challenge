@@ -169,6 +169,7 @@ class MissionRunner(Node):
         self.declare_parameter('scan_look_max', 40)
         self.declare_parameter('exit_speed', 0.25)          # m/s, walking out (time budget)
         self.declare_parameter('exit_margin', 30.0)         # s kept back on top of the walk
+        self.declare_parameter('clock_cross_max', 90.0)     # s per crossing on the clock
         self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
         self.declare_parameter('wall_look_dist', 1.5)       # m in front of the wall
@@ -185,6 +186,7 @@ class MissionRunner(Node):
         # back enough of it to walk out, the clock starts at the first step
         self.time_limit = mission.get('time_limit')
         self.mission_t0 = None
+        self._clock_state = {}          # exit_reserve's cache outside explore
         self.config = load_config(gp('config_file'))
         self.floor_z = None             # base_link height on the floor (first look)
         self.frame = gp('global_frame')
@@ -586,7 +588,7 @@ class MissionRunner(Node):
         g = CrossObstacle.Goal()
         g.obstacle_id = o.id
         g.obstacle_type = o.type
-        r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_timeout)
+        r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time())
         ok = r is not None and r.result.success
         self.log(f'route: cross {o.type} {o.id}: {ok} '
                  f'{r.result.message if r is not None else "no result"}')
@@ -954,6 +956,17 @@ class MissionRunner(Node):
             return None
         return path_length(poses)
 
+    def cross_time(self):
+        """Timeout for one crossing: cross_timeout, or on the clock at most
+        clock_cross_max s and never past the time kept back for the walk out (round 2: one
+        cell's Nav2 retries ate the last 200 s of challenge course 4)."""
+        left = self.time_left()
+        if left is None:
+            return self.cross_timeout
+        cap = self.get_parameter('clock_cross_max').value
+        keep = self.exit_reserve(self._clock_state) if self.exits else 0.0
+        return max(30.0, min(self.cross_timeout, cap, left - keep))
+
     def time_left(self):
         """Seconds left of the mission's time limit, or None without one."""
         if not self.time_limit or self.mission_t0 is None:
@@ -1122,6 +1135,21 @@ class MissionRunner(Node):
             if not targets and self.walk_through(bounds, robot, state):
                 retries = 0
                 continue
+            if not targets and left is not None and not self.exits and \
+                    state.setdefault('looks', 0) < 3 and left > reserve + 30.0 and \
+                    self.track_under(robot) is None and not self.raised():
+                # on the clock with no way out seen yet: never stop early. Look round from this
+                # floor cell (a turn on a flat platform is safe; challenge course 9 stopped at
+                # 40 s just past the stairs, SLAM paused on them had left the map blank there)
+                state['looks'] += 1
+                self.log(f'explore: nothing left and no exit seen with {left:.0f} s to go: '
+                         'looking round from this floor cell')
+                self.clear_global_costmap()
+                self.look_around(self.get_parameter('explore_look_dwell').value)
+                state['no_plan'].clear()
+                state['failed_goals'].clear()
+                retries = 0
+                continue
             if not targets:
                 self.log(f'exploration done in {time.monotonic() - start:.0f} s: no frontier, '
                          f'obstacle or unknown left inside the bounds; exits seen: '
@@ -1179,7 +1207,7 @@ class MissionRunner(Node):
                 g = CrossObstacle.Goal()
                 g.obstacle_id = o.id
                 g.obstacle_type = o.type
-                r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_timeout)
+                r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time())
                 ok = r is not None and r.result.success
                 msg = r.result.message if r is not None else 'no result'
                 self.log(f'explore: cross {o.type} {o.id}: {ok} {msg}')

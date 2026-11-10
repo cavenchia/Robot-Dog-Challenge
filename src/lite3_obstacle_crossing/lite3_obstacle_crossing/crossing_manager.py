@@ -886,6 +886,14 @@ class CrossingManager(Node):
                                     timeout, True)
             except Retryable as e:
                 went_in = done + self.last_along
+                if i == len(plan) - 1 and went_in >= total - 0.35:
+                    # stalled with the last 35 cm or less to go (a wall or the next cell's edge just
+                    # past the end): the body is over it. Done, not a call for a person
+                    # (challenge course 1 waited out the clock 12 cm short of the end)
+                    self.get_logger().warn(f'{e}: {total - went_in:.2f} m short of the end, '
+                                           'taking it as crossed')
+                    done = total
+                    break
                 t = self.config.type_by_name(o.type)
                 if t is not None and t.push_through:
                     # it should have given way (a curtain) and didn't: a wall, a prop, or a
