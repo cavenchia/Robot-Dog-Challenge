@@ -16,23 +16,24 @@ BLOCK = 0.1375                   # block pitch: 8 blocks across a 1.1 m cell (~1
 TROUGH_TOP, TROUGH_W, TROUGH_SLAT = 0.10, 0.17, 0.06
 
 
-def block_heights(seed, width=1.1, depth=1.1, empty=0.3):
+def block_heights(seed, width=1.1, depth=1.1, empty=0.3, heights=(0.09, 0.19)):
     """Heights of a block cell, rows along the crossing direction. Same seed, same cell (Gazebo
     model and heightfield agree). Returns (heights, pitch along, pitch across)."""
     rows = max(1, int(round(depth / BLOCK)))
     cols = max(1, int(round((width - 2 * CELL_SIDE) / BLOCK)))
     rng = np.random.default_rng(seed)
+    lo, hi = heights
     h = np.zeros((rows, cols))
     for i in range(rows):
         for j in range(cols):
             if i == 0 and j == 0:
-                h[i, j] = 0.14
+                h[i, j] = float(np.clip(0.14, lo, hi))
                 continue
             ref = h[i, j - 1] if j else h[i - 1, j]
-            d = rng.uniform(0.025, 0.10) * rng.choice([-1, 1])
-            if not 0.09 <= ref + d <= 0.19:
+            d = rng.uniform(0.025, min(0.10, hi - lo)) * rng.choice([-1, 1])
+            if not lo <= ref + d <= hi:
                 d = -d
-            h[i, j] = np.clip(ref + d, 0.09, 0.19)
+            h[i, j] = np.clip(ref + d, lo, hi)
     gaps = np.random.default_rng(100 + seed).random(h.shape) < empty
     gaps[0] = False                  # the front row is whole (as in the 2026-11-05 bags)
     h[gaps] = 0.0
@@ -164,10 +165,11 @@ class World:
         self.add_field(fx, fy, yaw, f)
         self.obstacles.append((CELL_FILLS[fill], fx, fy, yaw))
 
-    def add_terrain_blocks(self, fx, fy, yaw, width=1.1, depth=1.1, seed=0, empty=0.3):
+    def add_terrain_blocks(self, fx, fy, yaw, width=1.1, depth=1.1, seed=0, empty=0.3,
+                           heights=(0.09, 0.19)):
         """The lab's block cell: ~13 cm square blocks 9-19 cm high (14 on average), neighbours
         2.5-10 cm apart, some slots empty (floor shows), the front row whole; 45 cm side walls."""
-        h, pitch_u, pitch_v = block_heights(seed, width, depth, empty)
+        h, pitch_u, pitch_v = block_heights(seed, width, depth, empty, heights)
 
         def f(u, v):
             out = np.full(u.shape, np.nan)

@@ -129,9 +129,9 @@ def _cell_walls(width, depth, height=0.45):
                    for name, sgn in (('side_l', 1.0), ('side_r', -1.0)))
 
 
-def terrain_blocks_parts(width=1.1, depth=1.1, seed=0):
+def terrain_blocks_parts(width=1.1, depth=1.1, seed=0, empty=0.3, heights=(0.09, 0.19)):
     """The lab's block cell. Matches World.add_terrain_blocks (same heights for the same seed)."""
-    h, pu, pv = block_heights(seed, width, depth)
+    h, pu, pv = block_heights(seed, width, depth, empty, heights)
     p = []
     for i in range(h.shape[0]):
         for j in range(h.shape[1]):
@@ -203,13 +203,16 @@ def obstacle_model(i, o):
     if kind in fills:
         parts = terrain_cell_parts(fills[kind], o.get('width', 1.9), o.get('depth', 1.1))
     elif kind == 'terrain_blocks':
-        parts = terrain_blocks_parts(o.get('width', 1.1), o.get('depth', 1.1), o.get('seed', 0))
+        parts = terrain_blocks_parts(o.get('width', 1.1), o.get('depth', 1.1), o.get('seed', 0),
+                                     o.get('empty', 0.3), tuple(o.get('heights', (0.09, 0.19))))
     elif kind == 'terrain_troughs':
         parts = terrain_troughs_parts(o.get('width', 1.1), o.get('depth', 1.1))
     elif kind == 'curtain':
         parts = curtain_parts(o.get('gap', 1.0))
+    elif kind == 'terrain_triangles':
+        parts = terrain_triangles_parts(o.get('width', 1.6), o.get('depth', 1.1))
     else:
-        parts = {'stairs': stairs_parts, 'terrain_triangles': terrain_triangles_parts}[kind]()
+        parts = stairs_parts()
     yaw = math.radians(o.get('yaw_deg', 0.0))
     return (f'<model name="{kind}_{i}"><static>true</static><pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}'
             f'</pose><link name="link">{parts}</link></model>')

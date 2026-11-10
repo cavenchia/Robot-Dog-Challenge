@@ -84,13 +84,15 @@ def build_world(spec):
         if kind == 'stairs':
             w.add_stairs(args['x'], args['y'], yaw)
         elif kind == 'terrain_triangles':
-            w.add_terrain_triangles(args['x'], args['y'], yaw)
+            w.add_terrain_triangles(args['x'], args['y'], yaw, args.get('width', 1.6),
+                                    args.get('depth', 1.1))
         elif kind in fills:
             w.add_terrain_cell(args['x'], args['y'], yaw, fills[kind],
                                args.get('width', 1.9), args.get('depth', 1.1))
         elif kind == 'terrain_blocks':
             w.add_terrain_blocks(args['x'], args['y'], yaw, args.get('width', 1.1),
-                                 args.get('depth', 1.1), args.get('seed', 0))
+                                 args.get('depth', 1.1), args.get('seed', 0),
+                                 args.get('empty', 0.3), tuple(args.get('heights', (0.09, 0.19))))
         elif kind == 'terrain_troughs':
             w.add_terrain_troughs(args['x'], args['y'], yaw, args.get('width', 1.1),
                                   args.get('depth', 1.1))

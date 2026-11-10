@@ -17,7 +17,9 @@ obstacle_detector:
     process_rate: 5.0
     max_entry_step: 0.16
     max_rough_entry_step: 0.16          # 0.22 lets block fields with tall front blocks in; see geometry.py
-    min_entry_width: 0.50
+    # dog 0.37 m wide; a 1.1 m triangles cell has a ~0.5 m ramp half, which 0.50 found only now
+    # and then (grid course sims, 2026-11-10)
+    min_entry_width: 0.45
     confirm_count: 5
 
 crossing_manager:
@@ -28,7 +30,7 @@ crossing_manager:
     cmd_vel_topic: /cmd_vel
     cmd_vel_best_effort: false   # the bridge's /cmd_vel subscriber is RELIABLE (checked 2026-11-03)
     imu_topic: /imu/data
-    nav_standoff: 1.1
+    nav_standoff: 0.85
     cross_standoff: 0.45
     approach_speed: 0.10
     settle_time: 1.0
@@ -38,7 +40,7 @@ crossing_manager:
     dry_run: false
     # failure recovery
     nav_retries: 2            # Nav2 tries per attempt, backing the pre-stage pose off 0.3 m each
-    nav_timeout: 120.0
+    nav_timeout: 60.0             # per Nav2 try to the pre-stage pose (3 tries)
     cross_attempts: 3         # whole attempts per obstacle (Nav2 .. cross)
     stall_time: 8.0           # no 2 cm of progress for this long = stalled
     backout_max_dist: 0.35    # back out on its own only if no further onto the obstacle than this

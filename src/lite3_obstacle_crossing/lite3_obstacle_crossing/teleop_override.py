@@ -24,6 +24,7 @@ from .override import MISSION_STATE_TOPIC, OVERRIDE_TOPIC, OverrideController, l
 
 HELP = """
   LITE3 MANUAL OVERRIDE
+  g        GO: start a mission that waits for it (wait_for_start: true)
   space    TAKE OVER and stop (the mission pauses)
   w / s    forward / back          a / d   strafe left / right
   q / e    turn left / right       x       stop
@@ -121,6 +122,12 @@ class TeleopOverride(Node):
             else:
                 self.ctl.send_command(cmd)
                 self.say(f'sent "{cmd}" to the mission')
+        elif key == 'g':
+            if self.ctl.engaged:
+                self.say('you have control: hand back with r first')
+                return
+            self.ctl.send_command('start')
+            self.say('sent "start" to the mission')
         elif key == 'k':
             self.ctl.engage()
             self.ctl.send_command('abort')

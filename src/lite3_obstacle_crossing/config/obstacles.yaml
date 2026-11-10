@@ -85,7 +85,9 @@ obstacle_types:
     # Aluminium platform: 15 cm then 10 cm step, narrow top, symmetric down the far side.
     entry_step_height: [0.13, 0.18]
     face_width: [0.45, 1.2]
-    depth: [0.0, 1.1]             # from far away only the first tread is visible
+    # from far away only the first tread is visible. At least 10 cm: the foot of a wall seen
+    # close and side-on read as 15 cm "stairs" 5-6 cm deep (grid course seed 2, 2026-11-10)
+    depth: [0.10, 1.1]
     max_height: [0.13, 1.3]       # up to the handrail uprights
     # The camera can't see the far side from the front, so the measured depth is a lower bound.
     # Set min_depth to the real tread-to-tread length: the crossing drives at least
@@ -101,7 +103,9 @@ obstacle_types:
     # entry along the face, which should be the ramp (~10 cm) rather than the 20 cm ledge.
     # Was called terrain_box until 2026-11-06.
     entry_step_height: [0.05, 0.13]
-    face_width: [1.2, 3.0]
+    # the real cell is 1.04-1.12 m wide (2026-11-03); 1.2 was the old 1.6 m box and left a 1.1 m
+    # triangles cell `unknown` for good (grid course seeds 2 and 3, 2026-11-10)
+    face_width: [0.9, 3.0]
     depth: [0.4, 3.0]             # a 1.1 m cell shows only ~0.6 m from in front (Gazebo)
     max_height: [0.3, 1.5]        # the tall side walls
     inner_height: [0.19, 0.40]    # ramps and the 20 cm ledge, without the side walls

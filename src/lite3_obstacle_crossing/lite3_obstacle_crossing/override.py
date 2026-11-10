@@ -7,6 +7,7 @@ Topics
                      if the teleop is closed, so the dog never drives off on its own.
   /mission/command   std_msgs/String: "retry", "skip" or "abort". Sent when handing back
                      control, or to answer a mission that is waiting for the operator.
+                     "start" lets a mission with `wait_for_start: true` begin.
   /mission/state     std_msgs/String, latched, from mission_runner: what it is doing.
 
 The Lite3's own remote is still the real emergency stop. This is for nudging the dog and
@@ -27,7 +28,7 @@ from .ros_utils import velocity_qos, simple_cmd_qos
 OVERRIDE_TOPIC = '/manual_override'
 COMMAND_TOPIC = '/mission/command'
 MISSION_STATE_TOPIC = '/mission/state'
-COMMANDS = ('retry', 'skip', 'abort')
+COMMANDS = ('retry', 'skip', 'abort', 'start')
 
 
 def latched_qos():

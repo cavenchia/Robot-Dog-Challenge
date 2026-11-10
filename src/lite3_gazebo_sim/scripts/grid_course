@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+from lite3_gazebo_sim.grid_course import main
+
+if __name__ == "__main__":
+    main()

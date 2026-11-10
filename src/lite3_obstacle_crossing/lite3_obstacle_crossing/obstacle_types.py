@@ -135,6 +135,19 @@ class Config:
         return out
 
 
+def cap_plan(plan, max_total):
+    """Shorten a crossing plan from its end so the whole of it is at most max_total metres.
+    Segments cut to nothing are dropped (at least the first one is kept)."""
+    out, left = [], max_total
+    for seg in plan:
+        if left <= 1e-3 and out:
+            break
+        d = min(seg.distance, max(left, 0.0))
+        out.append(Segment(seg.gait, d, seg.speed, seg.auto))
+        left -= d
+    return out
+
+
 def load_config(path):
     with open(path) as f:
         raw = yaml.safe_load(f)

@@ -218,3 +218,165 @@ def crosses_through_gap(poses, bounds: Bounds, g: Grid, band=0.3):
 
 def near_any(xy, points, r):
     return any(math.hypot(xy[0] - p[0], xy[1] - p[1]) < r for p in points)
+
+
+# ---------------------------------------------------------------- barriers the camera never faced
+# A curtain is a wall to the LiDAR scan, so SLAM closes the doorway and leaves no frontier: the
+# room behind it is unknown, but nothing on the map says "go here". The detector only calls it a
+# curtain once the camera has seen it from the front (its width and the floor behind it). When
+# the dog only ever passed it side-on (Gazebo walled arena 3: walked up the corridor beside the
+# curtain, then exploration ended with nothing left), it is never crossed and the exit behind it
+# is never found. So before giving up, look squarely at every bit of wall that has unknown space
+# right behind it and that the camera has not faced yet.
+
+@dataclass
+class Barrier:
+    centroid: tuple          # (x, y) world, on the wall
+    normal: tuple            # unit (x, y) from the wall towards the known free side
+    size: float              # length (m)
+    two_sided: bool = False  # either side may be the one to look from (a phantom wall)
+
+
+def unseen_barriers(g: Grid, bounds: Bounds, views, inner_margin=0.4, band=0.3, min_size=0.4,
+                    max_len=1.2, fov_deg=70.0, rng=(0.9, 2.8)):
+    """Wall cells inside the arena with free space on one side and unknown on the other, that
+    no pose in `views` [(x, y, yaw)] looked at squarely (within fov_deg/2 of the heading, at a
+    range in rng, with a clear line of sight). Closer than about 0.9 m doesn't count: the camera
+    then sees too little of a curtain (its width, the posts) for the detector to label it; in
+    Gazebo arena 3 the dog stood at a frontier right next to the curtain, facing it, and the
+    detector never called it a curtain. The outline itself (within inner_margin of the
+    bounds) is left out: unknown behind it is outside the arena. Returns [Barrier], longest first.
+    """
+    free = (g.data >= 0) & (g.data < FREE_MAX)
+    unknown = g.data < 0
+    occ = g.data >= OCC_MIN
+    r = max(1, int(round(band / g.res)))
+    cand = occ & dilate(free, r) & dilate(unknown, r)
+    if not cand.any():
+        return []
+    rows, cols = np.nonzero(cand)
+    xs, ys = g.xy(rows, cols)
+    inside = np.array([bounds.inside(x, y, inner_margin) for x, y in zip(xs, ys)], dtype=bool)
+    keep = np.zeros_like(cand)
+    keep[rows[inside], cols[inside]] = True
+    out = []
+    pieces = [p for rr, cc in _clusters(keep) for p in _split(rr, cc, g, max_len)]
+    for rr, cc in pieces:
+        size = len(rr) * g.res
+        if size < min_size:
+            continue
+        px, py = g.xy(rr, cc)
+        cx, cy = float(np.mean(px)), float(np.mean(py))
+        # normal: towards the free cells near the wall piece
+        k = int(math.ceil(0.6 / g.res))
+        ci, cj = g.cell(cx, cy)
+        i0, i1 = max(0, ci - k), min(g.data.shape[0], ci + k + 1)
+        j0, j1 = max(0, cj - k), min(g.data.shape[1], cj + k + 1)
+        fi, fj = np.nonzero(free[i0:i1, j0:j1])
+        if len(fi) == 0:
+            continue
+        fx, fy = g.xy(fi + i0, fj + j0)
+        nx, ny = float(np.mean(fx)) - cx, float(np.mean(fy)) - cy
+        n = math.hypot(nx, ny)
+        if n < 1e-6:
+            continue
+        nx, ny = nx / n, ny / n
+        if faced(g, (cx, cy), (nx, ny), views, fov_deg, rng):
+            continue
+        out.append(Barrier((cx, cy), (nx, ny), size))
+    return sorted(out, key=lambda b: -b.size)
+
+
+def faced(g: Grid, point, normal, views, fov_deg=70.0, rng=(0.9, 2.8), max_incidence_deg=60.0):
+    """Has any view [(x, y, yaw)] looked at `point` from its free side (along `normal`), roughly
+    head-on, in range, with nothing on the map in between?"""
+    if not views:
+        return False
+    v = np.asarray(views, dtype=float)
+    dx, dy = point[0] - v[:, 0], point[1] - v[:, 1]
+    d = np.hypot(dx, dy)
+    bearing = np.arctan2(dy, dx) - v[:, 2]
+    bearing = np.abs(np.arctan2(np.sin(bearing), np.cos(bearing)))
+    # from the free side, and not at a grazing angle to the wall
+    cos_inc = -(dx * normal[0] + dy * normal[1]) / np.maximum(d, 1e-6)
+    ok = ((d >= rng[0]) & (d <= rng[1]) & (bearing <= math.radians(fov_deg / 2))
+          & (cos_inc >= math.cos(math.radians(max_incidence_deg))))
+    for i in np.nonzero(ok)[0]:
+        if line_of_sight(g, (v[i, 0], v[i, 1]), point, stop_short=0.15):
+            return True
+    return False
+
+
+def line_of_sight(g: Grid, a, b, stop_short=0.15):
+    """No occupied cell on the segment a -> b, except within stop_short of b."""
+    d = math.hypot(b[0] - a[0], b[1] - a[1])
+    n = int(d / (g.res * 0.5)) + 1
+    H, W = g.data.shape
+    for t in np.linspace(0.0, max(0.0, d - stop_short) / max(d, 1e-9), n):
+        i, j = g.cell(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+        if 0 <= i < H and 0 <= j < W and g.data[i, j] >= OCC_MIN:
+            return False
+    return True
+
+
+def phantom_walls(g: Grid, cost: Grid, bounds: Bounds, views, inner_margin=0.4, wall_gap=0.15,
+                  min_size=0.3, max_len=1.2, lethal=100, fov_deg=70.0, rng=(0.9, 2.8)):
+    """Things the costmap calls lethal where the SLAM map is free: the scan slice (body height)
+    went under or over them, the 3D clouds did not. A hanging curtain is exactly this (Gazebo
+    walled arena 3: the scan saw the room behind the curtain, Nav2 had no path into it, and the
+    dog only ever saw the curtain side-on, so the detector never labelled it). Low obstacles are
+    too; the caller drops the ones already typed. Pieces that no view in `views` faced squarely
+    from either side, as [Barrier] with two_sided=True and the normal across the piece."""
+    H, W = g.data.shape
+    rows, cols = np.nonzero((g.data >= 0) & (g.data < FREE_MAX))
+    if len(rows) == 0:
+        return []
+    xs, ys = g.xy(rows, cols)
+    ci = np.floor((ys - cost.oy) / cost.res).astype(int)
+    cj = np.floor((xs - cost.ox) / cost.res).astype(int)
+    ok = (ci >= 0) & (ci < cost.data.shape[0]) & (cj >= 0) & (cj < cost.data.shape[1])
+    hit = np.zeros(len(rows), dtype=bool)
+    hit[ok] = cost.data[ci[ok], cj[ok]] >= lethal
+    mask = np.zeros((H, W), dtype=bool)
+    mask[rows[hit], cols[hit]] = True
+    # next to a real wall it is only the two maps not lining up
+    mask &= ~dilate(g.data >= OCC_MIN, max(1, int(round(wall_gap / g.res))))
+    out = []
+    for rr, cc in (p for r_, c_ in _clusters(mask) for p in _split(r_, c_, g, max_len)):
+        px, py = g.xy(rr, cc)
+        size = float(math.hypot(np.ptp(px), np.ptp(py))) + g.res     # across the piece
+        if size < min_size:
+            continue
+        px, py = g.xy(rr, cc)
+        cx, cy = float(np.mean(px)), float(np.mean(py))
+        if not bounds.inside(cx, cy, inner_margin):
+            continue
+        if len(rr) >= 3:
+            w, v = np.linalg.eigh(np.cov(np.vstack([px - cx, py - cy])))
+            ax, ay = float(v[0, 1]), float(v[1, 1])       # major axis
+        else:
+            ax, ay = 1.0, 0.0
+        nx, ny = -ay, ax
+        if faced(g, (cx, cy), (nx, ny), views, fov_deg, rng) or \
+                faced(g, (cx, cy), (-nx, -ny), views, fov_deg, rng):
+            continue
+        out.append(Barrier((cx, cy), (nx, ny), size, two_sided=True))
+    return sorted(out, key=lambda b: -b.size)
+
+
+def free_distance(g: Grid, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15):
+    """How far the map is clear straight ahead of (x, y, yaw): distance to the first occupied
+    cell in a strip half_width either side of the line, ignoring the first `skip` m (the dog
+    itself). max_range if nothing is hit. Unknown cells count as clear."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    H, W = g.data.shape
+    step = g.res * 0.5
+    d = skip
+    while d <= max_range:
+        for off in (-half_width, 0.0, half_width):
+            px, py = x + d * c - off * s, y + d * s + off * c
+            i, j = g.cell(px, py)
+            if 0 <= i < H and 0 <= j < W and g.data[i, j] >= OCC_MIN:
+                return d
+        d += step
+    return max_range

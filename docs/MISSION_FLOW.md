@@ -80,10 +80,14 @@ through them. Each person's own numbers live in **their entry in
 
 ```yaml
 on_fail: operator
+wait_for_start: true          # stand still until the teleop's g key
 steps:
+  - auto_mode: true
   - explore: {bounds: [-1.0, 12.0, -6.0, 6.0], timeout: 900}   # measured on the day
   - exit: {timeout: 120}
 ```
+
+That file is `config/mission_auto.yaml`; [AUTO_RUN.md](AUTO_RUN.md) says how to start it.
 
 Inside `explore`, every loop picks the cheapest target (frontier, obstacle to cross, unknown
 thing to look at) by Nav2 plan length and goes there. The state names below are the exact
@@ -93,7 +97,8 @@ strings on `/mission/state`.
 flowchart TD
   START([start]) --> WAIT["wait for Nav2 active"]
   WAIT -- "not active" --> FAILED([FAILED])
-  WAIT --> STEP["STEP:i/n:kind<br/>next step from the YAML"]
+  WAIT --> GO["WAITING_START<br/>(wait_for_start: teleop g)"]
+  GO --> STEP["STEP:i/n:kind<br/>next step from the YAML"]
   STEP -- explore --> EXPLORE
   STEP -- exit --> EXIT["EXIT<br/>leave through a gap seen while exploring"]
   STEP -- "cross / goto / gait / wait" --> OTHER["single step<br/>(testing missions)"]
@@ -104,6 +109,8 @@ flowchart TD
     PICK -- "unknown obstacle" --> INSPECT["EXPLORE:INSPECT<br/>drive up, look 1.5 s"]
     PICK -- "open frontier" --> FRONT["EXPLORE:FRONTIER<br/>drive there, look 1 s"]
     PICK -- "frontier Nav2 can't reach" --> LOOK["EXPLORE:LOOK<br/>look at it from 1.3-2.4 m<br/>(finds curtains)"]
+    PICK -- "nothing else: wall with unknown<br/>behind, never faced" --> WALL["EXPLORE:LOOK_WALL<br/>face it from 1.5 m<br/>(finds curtains passed side-on)"]
+    WALL --> PICK
     XCROSS --> PICK
     INSPECT --> PICK
     FRONT --> PICK
@@ -117,7 +124,7 @@ flowchart TD
 
   classDef caven fill:#cfe2ff,stroke:#0d6efd,color:#000
   classDef shared fill:#fff,stroke:#333,color:#000
-  class WAIT,STEP,EXIT,OTHER,PICK,INSPECT,FRONT,LOOK caven
+  class WAIT,GO,STEP,EXIT,OTHER,PICK,INSPECT,FRONT,LOOK,WALL caven
   class XCROSS shared
 ```
 

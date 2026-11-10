@@ -42,6 +42,8 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.time import Time
 from geometry_msgs.msg import Twist
+from nav_msgs.msg import OccupancyGrid
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Imu
 from std_msgs.msg import String, UInt32
 import tf2_ros
@@ -54,7 +56,8 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 from . import lite3_commands as cmds
 from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
-from .obstacle_types import load_config
+from .explore import Grid, free_distance
+from .obstacle_types import cap_plan, load_config
 from .ros_utils import (lookup_xyyaw, make_pose_stamped, pose_xyyaw, to_robot_frame,
                         velocity_qos, simple_cmd_qos)
 
@@ -100,10 +103,20 @@ class CrossingManager(Node):
         P('nav2_action', 'navigate_to_pose')
         P('use_nav2', True)
         P('nav_retries', 2)
-        P('nav_retry_backoff', 0.3)     # move the pre-stage pose back this much per retry
-        P('nav_timeout', 120.0)
-        P('nav_standoff', 1.1)          # base_link to face when squaring up (m)
+        # move the pre-stage pose this much further back per retry. Negative: nearer. In a 1.2 m
+        # corner cell the pose is tight against the wall behind, and backing off made it worse
+        # (grid course seed 2, 2026-11-10); 0.85 / 0.70 / 0.55 m all stay beyond cross_standoff
+        P('nav_retry_backoff', -0.15)
+        P('nav_timeout', 60.0)
+        P('nav_standoff', 0.85)         # base_link to face when squaring up (m); 1.1 put the
+        # tail in the wall of a 1.2 m corner cell before the obstacle (grid course, 2026-11-10)
         P('cross_standoff', 0.45)       # base_link to face when the crossing starts (m)
+        # Stop a crossing short of a wall the SLAM map shows straight ahead: the nose stays this
+        # far from it. A terrain cell often has a wall or a corner right behind it (the lab sample
+        # layout); the planned crossing (depth + half the dog + exit_margin) drove into it.
+        # Negative turns it off. Never for push-through obstacles (a curtain is in the scan).
+        P('wall_clearance', 0.15)
+        P('map_topic', '/map')
         P('square_tol_lateral', 0.03)
         P('square_tol_dist', 0.05)
         P('square_tol_yaw_deg', 2.5)
@@ -113,6 +126,9 @@ class CrossingManager(Node):
         P('square_settle_dist', 0.02)
         P('square_settle_yaw_deg', 1.0)
         P('square_timeout', 25.0)
+        # give up sooner when the track is never seen from the pre-stage pose at all: a false
+        # track (a wall foot read as a stair) cost 3 x 25 s per try in the grid course sims
+        P('square_lost_timeout', 8.0)
         P('track_fresh_time', 1.5)      # track must have been seen this recently to servo on it
         P('retarget_dist', 1.0)         # switch to a fresh track this close if ours goes stale
         P('square_kx', 0.8)
@@ -168,6 +184,11 @@ class CrossingManager(Node):
                                  callback_group=self.cb)
         self.create_subscription(Imu, self.p['imu_topic'], self.on_imu, 50,
                                  callback_group=self.cb)
+        self.map = None
+        self.create_subscription(
+            OccupancyGrid, self.p['map_topic'], lambda m: setattr(self, 'map', m),
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       reliability=ReliabilityPolicy.RELIABLE), callback_group=self.cb)
         self.nav = ActionClient(self, NavigateToPose, self.p['nav2_action'],
                                 callback_group=self.cb)
         self.obstacles = None
@@ -394,14 +415,25 @@ class CrossingManager(Node):
         period = 1.0 / p['cmd_rate']
         start = time.monotonic()
         inside_since, hold_target = None, None
+        seen = blind = False
         tol_yaw = math.radians(p['square_tol_yaw_deg'])
         while True:
             self.check_cancel(gh)
             if time.monotonic() - start > p['square_timeout']:
                 raise Retryable('square-up timed out')
+            if not seen and not blind and time.monotonic() - start > p['square_lost_timeout']:
+                o = self.track_by_id(obstacle_id)
+                if o is None or not o.confirmed:
+                    raise Retryable('square-up: obstacle not in view from the pre-stage pose')
+                # Confirmed earlier but not seen from here (grid course seed 3: a 1.1 m
+                # triangles cell 0.6 m in front of the camera gave no detection at all). Line
+                # up on where it was seen; SLAM is paused, so the map pose holds still.
+                self.get_logger().warn(f'obstacle {o.id} not in view from the pre-stage pose: '
+                                       'squaring up on where it was last seen')
+                blind = True
             o = self.track_by_id(obstacle_id)
             robot = self.robot(p['global_frame'])
-            fresh = o is not None and self.is_fresh(o)
+            fresh = o is not None and (blind or self.is_fresh(o))
             if o is not None and not fresh:
                 # Seen from closer, the entry can move enough to start a new track. Switch to a
                 # fresh track of the same obstacle if there is one.
@@ -410,17 +442,18 @@ class CrossingManager(Node):
                     self.get_logger().info(f'obstacle {o.id} re-detected as {alt.id}, switching')
                     obstacle_id, o, fresh = alt.id, alt, True
             if o is not None and robot is not None:
-                ex, ey, eyaw = to_robot_frame(robot, self.staging_pose(o, p['nav_standoff']))
+                ex, ey, eyaw = to_robot_frame(robot, self.staging_pose(o, self.standoff))
                 self.get_logger().info(
                     f'square-up error x {ex:+.3f} y {ey:+.3f} m yaw {math.degrees(eyaw):+.1f} deg'
                     f'{"" if fresh else " (obstacle not in view, waiting)"}',
                     throttle_duration_sec=1.0)
+            seen = seen or fresh
             if o is None or robot is None or not fresh:
                 self.send_vel()       # wait still until the obstacle is seen again
                 inside_since = None
                 time.sleep(period)
                 continue
-            target = self.staging_pose(o, p['nav_standoff'])
+            target = self.staging_pose(o, self.standoff)
             ex, ey, eyaw = to_robot_frame(robot, target)
             if abs(ex) < p['square_tol_dist'] and abs(ey) < p['square_tol_lateral'] \
                     and abs(eyaw) < tol_yaw:
@@ -541,16 +574,47 @@ class CrossingManager(Node):
         else:
             self.get_logger().warn('SLAM pause service did not answer')
 
+    def cap_at_wall(self, o, plan):
+        """Shorten the plan so the nose stops wall_clearance short of a wall straight ahead on
+        the SLAM map, but never so short that base_link doesn't reach the far side."""
+        p = self.p
+        t = self.config.type_by_name(o.type)
+        if p['wall_clearance'] < 0 or self.map is None or (t is not None and t.push_through):
+            return plan
+        robot = self.robot(p['global_frame'])
+        if robot is None:
+            return plan
+        # Only look beyond the obstacle: the scan slice sees the obstacle's own high parts (the
+        # triangles' ramps and ledge), and stopping on them left the dog on a 19 deg ramp in
+        # Gazebo when it switched back to the flat gait.
+        far = p['cross_standoff'] + (t.extent(o.depth) if t is not None else o.depth)
+        free = free_distance(Grid.from_msg(self.map), *robot, skip=far + 0.05)
+        allowed = free - self.config.robot_length / 2 - p['wall_clearance']
+        total = sum(seg.distance for seg in plan)
+        if allowed >= total:
+            return plan
+        if allowed < far:
+            self.get_logger().warn(f'wall {free:.2f} m ahead, too close behind the {o.type}: '
+                                   f'crossing {far:.2f} m so the dog is off it')
+            allowed = far
+        if allowed >= total:
+            return plan
+        self.get_logger().info(f'wall {free:.2f} m ahead on the map: crossing {allowed:.2f} m '
+                               f'instead of {total:.2f} m')
+        return cap_plan(plan, allowed)
+
     def attempt(self, o, gh, attempt):
         """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
         p = self.p
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
+        self.standoff = p['nav_standoff']
         ok = False
         for i in range(p['nav_retries'] + 1):
             standoff = p['nav_standoff'] + i * p['nav_retry_backoff']
             ok = self.navigate(self.staging_pose(o, standoff), gh)
             if ok:
+                self.standoff = standoff      # square up and approach from where Nav2 got to
                 break
             self.get_logger().warn(f'Nav2 failed (try {i + 1}/{p["nav_retries"] + 1}), '
                                    'backing off')
@@ -572,12 +636,13 @@ class CrossingManager(Node):
                             f'(step {o.entry_step_height:.2f} m)')
 
         # 3. Straight in to the crossing start.
-        approach = p['nav_standoff'] - p['cross_standoff']
+        approach = self.standoff - p['cross_standoff']
         if approach > 0.01:
             self.drive_straight(approach, p['approach_speed'], gh, 'APPROACH',
                                 approach / p['approach_speed'] * 3 + 5, False)
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
+        plan = self.cap_at_wall(o, plan)
 
         # 4. Cross, one segment per gait.
         total = sum(seg.distance for seg in plan)

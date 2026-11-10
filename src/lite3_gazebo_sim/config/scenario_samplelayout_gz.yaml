@@ -1,0 +1,57 @@
+# The lab sample layout (photos 2026-11-03, bags samplelayout_inside*) as a Gazebo arena, no curtain.
+# Same order as the real one: flat start cell, troughs, turn, triangles, blocks, turn, stairs and out,
+# with the kitchen room as a dead end. Turned so the exit is at the top (the scorer wants that).
+# Terrain cells are the real 1.1 m wide, with walls beside them so they are the only way on.
+# Differences: 3 m cells instead of ~1.1 m (Nav2 needs room to line up after a corner), no 10 cm
+# course base, the start is inside the first cell, no props in the kitchen. Block seed 72: its front
+# row is 9-15 cm (most seeds have 19 cm front blocks, which max_rough_entry_step 0.16 refuses).
+#   ros2 run lite3_gazebo_sim practice --nav nav2 --scenario <this file>
+world:
+- {type: wall, x1: 0, y1: 0, x2: 9.0, y2: 0, height: 0.6}
+- {type: wall, x1: 0, y1: 0, x2: 0, y2: 6.0, height: 0.6}
+- {type: wall, x1: 9.0, y1: 0, x2: 9.0, y2: 6.0, height: 0.6}
+- {type: wall, x1: 0, y1: 6.0, x2: 6.0, y2: 6.0, height: 0.6}
+- {type: wall, x1: -3.0, y1: -3.0, x2: 12.0, y2: -3.0, height: 0.6}
+- {type: wall, x1: -3.0, y1: 9.0, x2: 12.0, y2: 9.0, height: 0.6}
+- {type: wall, x1: -3.0, y1: -3.0, x2: -3.0, y2: 9.0, height: 0.6}
+- {type: wall, x1: 12.0, y1: -3.0, x2: 12.0, y2: 9.0, height: 0.6}
+- {type: wall, x1: 3.0, y1: 3.0, x2: 3.0, y2: 6.0, height: 0.6}
+- {type: wall, x1: 6.0, y1: 3.0, x2: 6.0, y2: 6.0, height: 0.6}
+- {type: wall, x1: 3.0, y1: 3.0, x2: 5.0, y2: 3.0, height: 0.6}
+- {type: wall, x1: 6.0, y1: 3.0, x2: 7.8, y2: 3.0, height: 0.6}
+- {type: wall, x1: 8.8, y1: 3.0, x2: 9.0, y2: 3.0, height: 0.6}
+- {type: terrain_troughs, x: 1.5, y: 2.7, yaw_deg: -90.0, width: 1.1, depth: 1.1}
+- {type: terrain_triangles, x: 3.3, y: 0.8, yaw_deg: 0.0}
+- {type: wall, x1: 3.85, y1: 1.6, x2: 3.85, y2: 3.0, height: 0.6}
+- {type: terrain_blocks, x: 6.3, y: 0.8, yaw_deg: 0.0, width: 1.1, depth: 1.1, seed: 72}
+- {type: stairs, x: 8.3, y: 4.6, yaw_deg: 90.0}
+- {type: wall, x1: 6.0, y1: 4.85, x2: 7.83, y2: 4.85, height: 0.6}
+- {type: wall, x1: 8.77, y1: 4.85, x2: 9.0, y2: 4.85, height: 0.6}
+- {type: wall, x1: 0.0, y1: 2.15, x2: 0.95, y2: 2.15, height: 0.6}
+- {type: wall, x1: 2.05, y1: 2.15, x2: 3.0, y2: 2.15, height: 0.6}
+- {type: wall, x1: 6.85, y1: 0.0, x2: 6.85, y2: 0.25, height: 0.6}
+- {type: wall, x1: 6.85, y1: 1.35, x2: 6.85, y2: 3.0, height: 0.6}
+start: [1.5, 4.8, -90.0]
+sim_params:
+  odom_scale_error: 0.02
+  map_to_odom: [0.0, 0.0, 0.0]
+mission:
+  on_fail: stop
+  steps:
+  - {auto_mode: true}
+  - explore:
+      bounds: [-1.2, 4.8, -1.5, 7.5]
+      timeout: 1500
+  - exit: {timeout: 120}
+arena_info:
+  cols: 3
+  rows: 2
+  cell: 3.0
+  exit: [7.5, 7.5]
+  route:
+  - [0, 1]
+  - [0, 0]
+  - [1, 0]
+  - [2, 0]
+  - [2, 1]
+expect: {arena: true}
