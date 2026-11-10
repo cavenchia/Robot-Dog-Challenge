@@ -199,6 +199,33 @@ def path_inside(poses, bounds: Bounds, margin=-0.3):
     return all(bounds.inside(x, y, margin) for x, y in poses)
 
 
+def gap_share(poses, bounds: Bounds, g: Grid, band=0.3):
+    """Where a path first leaves the bounds: (share of map cells within band of that point
+    and outside the bounds that are known free, any cell within band occupied). The cells
+    inside are left out of the share: the dog has seen its own side of the wall anyway.
+    None if it never leaves."""
+    k = next((i for i, (x, y) in enumerate(poses) if not bounds.inside(x, y)), None)
+    if k is None:
+        return None
+    cx, cy = poses[k]
+    H, W = g.data.shape
+    n = free = 0
+    occ = False
+    for x, y in poses:
+        if math.hypot(x - cx, y - cy) > band:
+            continue
+        i, j = g.cell(x, y)
+        n += not bounds.inside(x, y)
+        if not (0 <= i < H and 0 <= j < W):
+            continue
+        v = g.data[i, j]
+        if v >= OCC_MIN:
+            occ = True
+        elif 0 <= v < FREE_MAX and not bounds.inside(x, y):
+            free += 1
+    return (free / n if n else 0.0), occ
+
+
 def crosses_through_gap(poses, bounds: Bounds, g: Grid, band=0.3):
     """Does a planned path leave the arena through a seen opening? Where the path first leaves
     the bounds, every map cell along it within `band` of that point must be known free. Through

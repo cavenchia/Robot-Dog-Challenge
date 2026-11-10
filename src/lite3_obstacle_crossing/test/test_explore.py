@@ -5,6 +5,7 @@ import math
 import numpy as np
 
 from lite3_obstacle_crossing.explore import (Bounds, Grid, crosses_through_gap, find_frontiers,
+                                              gap_share,
                                              path_inside, path_length)
 
 
@@ -76,6 +77,11 @@ def test_exit_only_through_a_seen_gap():
     assert not crosses_through_gap(over, b, g)
     # never leaves the bounds
     assert not crosses_through_gap([(1.0, 1.0), (2.0, 2.0)], b, g)
+    share, occ = gap_share(through, b, g)
+    assert share == 1.0 and not occ
+    sh, oc = gap_share(over, b, g)
+    assert oc or sh < 0.5                    # a wall, or nothing seen there
+    assert gap_share([(1.0, 1.0), (2.0, 2.0)], b, g) is None
 
 
 # ---------------------------------------------------------------- walls never faced (curtains)

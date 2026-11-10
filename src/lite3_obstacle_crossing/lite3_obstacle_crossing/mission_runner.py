@@ -74,7 +74,8 @@ from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
-from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers, grid_route,
+from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers, gap_share,
+                      grid_route,
                       fit_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers)
@@ -536,7 +537,9 @@ class MissionRunner(Node):
             return False
         free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2], skip=0.35,
                              max_range=rest + 0.6, half_width=0.2)
-        if free < rest + self.config.robot_length / 2 - 0.15:
+        # the nose stops short of the wall: 0.15 m into it walked a cornered dog back into the
+        # wall after every back-off (round 7 seed 5)
+        if free < rest + self.config.robot_length / 2 + 0.05:
             self.get_logger().info(f'on {t.type} {t.id}: {rest:.2f} m to its end but the map '
                                    f'is blocked {free:.2f} m ahead', throttle_duration_sec=5.0)
             return False
@@ -1642,10 +1645,18 @@ class MissionRunner(Node):
                 length += seg
                 prev = (wx, wy)
             if crosses_through_gap(pts, self.bounds, grid):
-                out.append((length, x, y))
+                out.append((0, length, x, y))
+                continue
+            share = gap_share(pts, self.bounds, grid)
+            if share is not None and not share[1] and share[0] >= 0.5:
+                # mostly seen free and no wall where it leaves: the real exit seen at a
+                # glance from far off (round 7 seeds 8, 9: every route out rejected)
+                out.append((1, length, x, y))
+                self.log(f'exit: the SLAM route to ({x:.1f},{y:.1f}) leaves through a gap '
+                         f'{share[0]:.0%} seen free')
             else:
                 self.log(f'exit: the SLAM route to ({x:.1f},{y:.1f}) leaves through no seen gap')
-        return [(x, y) for _, x, y in sorted(out)]
+        return [(x, y) for _, _, x, y in sorted(out)]
 
     def walk_out(self, grid):
         """No Nav2 way out: walk straight out through the nearest seen gap whose line is
