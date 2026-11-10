@@ -734,13 +734,21 @@ class CrossingManager(Node):
         """A track deeper than multi_cell_depth is cells back to back that the detector saw as
         one: cross it all in multi_cell_gait, whatever the first cell needed."""
         t = self.config.type_by_name(o.type)
-        if t is not None and t.push_through:
-            return plan
         gait = self.p['multi_cell_gait']
+        tight = self.p['walk_gait'] == gait
+        if t is not None and t.push_through:
+            if not tight or all(seg.gait == gait for seg in plan):
+                return plan
+            # the challenge course: the curtain hangs mid-cell, so the front feet reach the
+            # next cell (often terrain, 4-10 cm up) before the tail clears the cloth. Three of
+            # 20 fresh seeds fell there in flat_slow (round 4 check): cross it in the walk gait
+            total = sum(seg.distance for seg in plan)
+            self.get_logger().info(f'{o.type} {o.id}: walking terrain on both sides, crossing '
+                                   f'{total:.2f} m in {gait}')
+            return [Segment(gait, total, min(seg.speed for seg in plan))]
         # walking in that gait anyway (a course that is mostly terrain): cross in it too. The
         # crossing runs ~0.6 m past the cell, onto whatever is next; in General gait that was
         # 15 cm blocks behind hurdles (Gazebo batch E, seed 5000: fell).
-        tight = self.p['walk_gait'] == gait
         if o.type == 'stairs' or (o.depth < self.p['multi_cell_depth'] and not tight):
             return plan
         if all(seg.gait == gait for seg in plan):
