@@ -422,7 +422,7 @@ class MissionRunner(Node):
             # last resort on the way out (challenge round 4, seed 7: stuck 70 s on the last
             # cell of a row, facing the outer wall with its tail still on the cell): turn in
             # small steps with a pause between, never one big turn
-            self.log(f'stuck on a terrain cell on the way out: turning {math.degrees(err):.0f} '
+            self.log(f'stuck on a terrain cell: turning {math.degrees(err):.0f} '
                      f'deg in {math.degrees(step):.0f} deg steps')
             while abs(err) > math.radians(min_deg):
                 part = max(-step, min(step, err))
@@ -439,6 +439,27 @@ class MissionRunner(Node):
             return
         self.turn(err)
         self.sleep(dwell)
+
+    def face_to_walk(self, x, y, min_deg, dwell, force=False):
+        """Face (x, y) before a straight walk. Where the dog won't turn on a terrain cell, turn
+        in small steps anyway on the way out (force) or when the map is blocked right in front
+        of it (nothing else gets it out of a corner). The pose if it now faces within 35 deg of
+        (x, y), else None."""
+        def off(p):
+            e = math.atan2(y - p[1], x - p[0]) - p[2]
+            return abs(math.atan2(math.sin(e), math.cos(e)))
+        self.face(x, y, min_deg=min_deg, dwell=dwell)
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if now is None:
+            return None
+        if off(now) > math.radians(35) and not force and self.map is not None:
+            ahead = free_distance(Grid.from_msg(self.map), now[0], now[1], now[2], skip=0.2,
+                                  max_range=1.0, half_width=0.2)
+            force = ahead < self.config.robot_length / 2 + 0.25
+        if off(now) > math.radians(35) and force:
+            self.face(x, y, min_deg=min_deg, dwell=dwell, force=True)
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or now
+        return now if off(now) <= math.radians(35) else None
 
     def track_under(self, robot):
         """(track, how far past its far edge the dog's tail still is short of) if the dog's
@@ -575,7 +596,12 @@ class MissionRunner(Node):
             self.log(f'explore: no plan to ({gx:.1f},{gy:.1f}); walking {dist:.2f} m straight '
                      f'at it in {gait} (the SLAM map is clear that way)')
             self.set_state('EXPLORE:WALK')
-            self.face(gx, gy, min_deg=5.0, dwell=1.5)
+            if self.face_to_walk(gx, gy, 5.0, 1.5) is None:
+                # still facing elsewhere (on a cell it won't turn on): walking now goes
+                # straight into whatever it faces (round 5 seed 3: 7 wall hits, 1 deg turned)
+                self.log(f'explore: could not turn towards ({gx:.1f},{gy:.1f})')
+                stuck.append((robot[0], robot[1], yaw))
+                return True
             if (self.walk_straight(dist, gait) or 0.0) < 0.05:
                 stuck.append((robot[0], robot[1], yaw))
             return True
@@ -675,15 +701,8 @@ class MissionRunner(Node):
             self.log(f'{label}: leg of {d:.2f} m to ({wx:.1f},{wy:.1f}), {len(route)} left '
                      f'on the route to ({gx:.1f},{gy:.1f})')
             self.set_state('ROUTE')
-            self.face(wx, wy, min_deg=8.0, dwell=0.5)
-            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
-            err = math.atan2(wy - now[1], wx - now[0]) - now[2]
-            if abs(math.atan2(math.sin(err), math.cos(err))) > math.radians(35) and \
-                    label == 'exit':
-                self.face(wx, wy, min_deg=8.0, dwell=0.5, force=True)
-                now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or now
-                err = math.atan2(wy - now[1], wx - now[0]) - now[2]
-            if abs(math.atan2(math.sin(err), math.cos(err))) > math.radians(35):
+            now = self.face_to_walk(wx, wy, 8.0, 0.5, force=label == 'exit')
+            if now is None:
                 self.log(f'{label}: could not turn towards the route here')
                 return False
             before = now
