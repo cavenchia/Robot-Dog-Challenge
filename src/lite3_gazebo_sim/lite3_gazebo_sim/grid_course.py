@@ -16,7 +16,7 @@ left out, so the floor is mostly open between cells, not a maze of corridors wit
   * no curtains (not delivered yet), rooms are just dead-end cells.
 
 The block cell uses the heights measured on 2026-11-03 (about 14 cm, neighbours 2.5-10 cm apart,
-no empty slots): `heights: [0.10, 0.16]`, `empty: 0`.
+with empty slots like the sample-layout bags): `heights: [0.10, 0.15]`, `empty: 0.3`.
 
   ros2 run lite3_gazebo_sim grid_course --seed 5 --out /tmp/grid_5.yaml
   ros2 run lite3_gazebo_sim practice --nav nav2 --scenario /tmp/grid_5.yaml
@@ -32,7 +32,12 @@ from .arena import DIRS, _centre, _path, _tree
 
 WALL_H = 0.6
 LAB_CELLS = ('terrain_troughs', 'terrain_triangles', 'terrain_blocks')
-BLOCK_HEIGHTS = [0.10, 0.16]
+# measured about 14 cm (2026-11-03); the sample-layout bags read 10-16 cm. 15 cm top: at 16 cm the
+# sim's H-Step limit (16 cm, a guess) made every tall block a coin toss
+BLOCK_HEIGHTS = [0.10, 0.15]
+# empty slots: the sample-layout bags show the floor between blocks (holes 0.29-0.38), which is
+# what the detector tells blocks apart by; with none the cell stayed `unknown` (seed 3)
+BLOCK_EMPTY = 0.3
 
 
 def generate(seed, cols=3, rows=5, cell=1.2, n_terrain=3, stairs=True, open_share=1.0,
@@ -161,7 +166,7 @@ def _try(rng, cols, rows, cell, n_terrain, stairs, open_share, terrain_kinds, at
         if kind != 'stairs':
             o.update(width=width, depth=depth)
         if kind == 'terrain_blocks':
-            o.update(seed=rng.randrange(1000), heights=BLOCK_HEIGHTS, empty=0.0)
+            o.update(seed=rng.randrange(1000), heights=BLOCK_HEIGHTS, empty=BLOCK_EMPTY)
         world.append(o)
         if kind == 'stairs':
             # panels from the handrail posts to the cell sides: the stairs are the only way on

@@ -142,6 +142,7 @@ class MissionRunner(Node):
         # dog's tail in the wall of a 1.2 m corner cell before an obstacle (grid course seed 2)
         self.declare_parameter('gateway_standoff', 0.85)
         self.declare_parameter('explore_look_around', True)  # full turn before the first goal
+        self.declare_parameter('guard_ahead', 0.9)  # stop a frontier goal at a new track this close
         self.declare_parameter('explore_look_dwell', 1.5)
         # Before ending explore: look squarely at walls with unknown space behind them that the
         # camera never faced (a curtain is a wall to SLAM; see explore.unseen_barriers).
@@ -243,7 +244,7 @@ class MissionRunner(Node):
             self.check_pause()
             time.sleep(0.05)
 
-    def wait_future(self, fut, timeout=None, on_pause=None):
+    def wait_future(self, fut, timeout=None, on_pause=None, stop_if=None):
         start = time.monotonic()
         while not fut.done():
             if self.override.engaged:
@@ -252,10 +253,12 @@ class MissionRunner(Node):
                 raise Paused()
             if timeout and time.monotonic() - start > timeout:
                 return None
+            if stop_if is not None and stop_if():
+                return None
             time.sleep(0.05)
         return fut.result()
 
-    def run_action(self, client, goal, name, timeout):
+    def run_action(self, client, goal, name, timeout, stop_if=None):
         """Send a goal and wait for the result. Cancels it on timeout or manual override.
         Returns the result wrapper or None."""
         if not client.wait_for_server(timeout_sec=10.0):
@@ -270,19 +273,55 @@ class MissionRunner(Node):
             self.get_logger().warn(f'cancelling {name}')
             handle.cancel_goal_async()
 
-        r = self.wait_future(handle.get_result_async(), timeout, on_pause=cancel)
+        stopped = []
+        guard = None
+        if stop_if is not None:
+            def guard():
+                why = stop_if()
+                if why:
+                    stopped.append(why)
+                return bool(why)
+        r = self.wait_future(handle.get_result_async(), timeout, on_pause=cancel, stop_if=guard)
         if r is None:
-            self.get_logger().error(f'{name} timed out after {timeout:.0f} s')
+            if stopped:
+                self.log(f'{name} stopped: {stopped[0]}')
+            else:
+                self.get_logger().error(f'{name} timed out after {timeout:.0f} s')
             cancel()
+            self.stop()
             self.sleep(0.5)
         return r
 
-    def goto(self, x, y, yaw_deg, timeout=None):
+    def goto(self, x, y, yaw_deg, timeout=None, stop_if=None):
         g = NavigateToPose.Goal()
         g.pose = make_pose_stamped(self.frame, self.get_clock().now().to_msg(), x, y,
                                    math.radians(yaw_deg))
-        r = self.run_action(self.nav, g, 'navigate_to_pose', timeout or self.goto_timeout)
+        r = self.run_action(self.nav, g, 'navigate_to_pose', timeout or self.goto_timeout,
+                            stop_if=stop_if)
         return r is not None and r.status == GoalStatus.STATUS_SUCCEEDED
+
+    def obstacle_ahead(self, ignore):
+        """A guard for exploring goals: the reason to stop if a track the dog hasn't crossed
+        (any type, even one not confirmed yet) has its entry just ahead, else None. A frontier
+        goal is often on a terrain cell the camera hasn't seen yet, and Nav2 drove onto it in
+        the flat gait (grid course seeds 1 and 2, 2026-11-10). Each track stops the dog once."""
+        if self.obstacles is None:
+            return None
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is None:
+            return None
+        ahead = self.get_parameter('guard_ahead').value
+        c, s = math.cos(robot[2]), math.sin(robot[2])
+        for o in self.obstacles.obstacles:
+            if o.crossed or o.id in ignore:
+                continue
+            dx = o.entry_pose.position.x - robot[0]
+            dy = o.entry_pose.position.y - robot[1]
+            along, lateral = c * dx + s * dy, -s * dx + c * dy
+            if 0.0 < along < ahead and abs(lateral) < 0.5:
+                ignore.add(o.id)
+                return f'{o.type} {o.id} {along:.2f} m ahead'
+        return None
 
     def have_obstacle(self, type_name):
         if self.obstacles is None:
@@ -603,8 +642,11 @@ class MissionRunner(Node):
                 d = math.hypot(sx - robot[0], sy - robot[1])
                 out.append((d - gw_bonus, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id not in state['inspected']:
-                d0 = self.inspect_standoff
-                vx, vy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
+                # 1.6 m back is often inside a wall in 1.2 m cells: the nearest clear spot
+                for d0 in (self.inspect_standoff, 1.2, 0.9):
+                    vx, vy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
+                    if self.goal_clear(vx, vy):
+                        break
                 d = math.hypot(vx - robot[0], vy - robot[1])
                 out.append((d - in_bonus, 'inspect', (o, vx, vy, yaw)))
         if self.map is not None:
@@ -647,7 +689,8 @@ class MissionRunner(Node):
         # no_plan: frontier goals Nav2 found no path to (dropped after 3; a busy planner or a
         # costmap still filling in fails now and then). failed_goals: visited or timed out.
         state = {'blocked': set(), 'inspected': set(), 'crossed': set(), 'failed_goals': [],
-                 'no_plan': [], 'cross_fail': {}, 'looked': [], 'walls_looked': []}
+                 'no_plan': [], 'cross_fail': {}, 'looked': [], 'walls_looked': [],
+                 'guarded': set()}
         retries = 0
         self.set_state('EXPLORE')
         self.log(f'exploring inside {b} (start frame), for up to {timeout:.0f} s')
@@ -741,7 +784,8 @@ class MissionRunner(Node):
                          f'{f.size:.1f} m')
                 self.face(*self.first_leg(*f.goal))
                 ok = self.goto(f.goal[0], f.goal[1], math.degrees(f.facing),
-                               timeout=self.get_parameter('frontier_timeout').value)
+                               timeout=self.get_parameter('frontier_timeout').value,
+                               stop_if=lambda: self.obstacle_ahead(state['guarded']))
                 if ok:
                     self.sleep(1.0)          # let the camera see what is ahead
                 # reached or not, don't come back to the same spot

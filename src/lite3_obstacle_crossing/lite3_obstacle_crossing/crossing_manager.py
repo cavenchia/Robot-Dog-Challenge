@@ -123,6 +123,9 @@ class CrossingManager(Node):
         P('square_settle_dist', 0.02)
         P('square_settle_yaw_deg', 1.0)
         P('square_timeout', 25.0)
+        # give up sooner when the track is never seen from the pre-stage pose at all: a false
+        # track (a wall foot read as a stair) cost 3 x 25 s per try in the grid course sims
+        P('square_lost_timeout', 8.0)
         P('track_fresh_time', 1.5)      # track must have been seen this recently to servo on it
         P('retarget_dist', 1.0)         # switch to a fresh track this close if ours goes stale
         P('square_kx', 0.8)
@@ -409,11 +412,14 @@ class CrossingManager(Node):
         period = 1.0 / p['cmd_rate']
         start = time.monotonic()
         inside_since, hold_target = None, None
+        seen = False
         tol_yaw = math.radians(p['square_tol_yaw_deg'])
         while True:
             self.check_cancel(gh)
             if time.monotonic() - start > p['square_timeout']:
                 raise Retryable('square-up timed out')
+            if not seen and time.monotonic() - start > p['square_lost_timeout']:
+                raise Retryable('square-up: obstacle not in view from the pre-stage pose')
             o = self.track_by_id(obstacle_id)
             robot = self.robot(p['global_frame'])
             fresh = o is not None and self.is_fresh(o)
@@ -430,6 +436,7 @@ class CrossingManager(Node):
                     f'square-up error x {ex:+.3f} y {ey:+.3f} m yaw {math.degrees(eyaw):+.1f} deg'
                     f'{"" if fresh else " (obstacle not in view, waiting)"}',
                     throttle_duration_sec=1.0)
+            seen = seen or fresh
             if o is None or robot is None or not fresh:
                 self.send_vel()       # wait still until the obstacle is seen again
                 inside_since = None
