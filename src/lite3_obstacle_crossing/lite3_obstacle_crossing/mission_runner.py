@@ -406,19 +406,26 @@ class MissionRunner(Node):
                 len(state['walked']) >= self.get_parameter('explore_walk_max').value:
             return False
         grid = Grid.from_msg(self.map)
-        goals = [f.goal for f in find_frontiers(grid) if f.goal is not None]
-        goals = [g for g in goals + state['no_plan_seen']
-                 if bounds.inside(g[0], g[1], 0.2) and not near_any(g, state['walked'], 0.6)]
+        # (x, y, how far past it to go): frontiers and goals Nav2 had no plan to, and low things
+        # the costmap blocks where the SLAM map is free (cells never typed: walk over them)
+        goals = [(*f.goal, 0.0) for f in find_frontiers(grid) if f.goal is not None]
+        goals += [(*g, 0.0) for g in state['no_plan_seen']]
+        if self.costmap is not None:
+            goals += [(*b.centroid, 0.8) for b in phantom_walls(
+                grid, Grid.from_msg(self.costmap), bounds, []) if
+                not self.on_known_obstacle(*b.centroid, margin=0.2, min_depth=1.1)]
+        goals = [g for g in goals if bounds.inside(g[0], g[1], 0.2)
+                 and not near_any(g[:2], state['walked'], 0.6)]
         goals.sort(key=lambda g: math.hypot(g[0] - robot[0], g[1] - robot[1]))
         half = 0.33
-        for gx, gy in goals[:8]:
+        for gx, gy, past in goals[:10]:
             d = math.hypot(gx - robot[0], gy - robot[1])
             if d < 0.5:
                 continue
             yaw = math.atan2(gy - robot[1], gx - robot[0])
-            free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35, max_range=d + 1.0,
-                                 half_width=0.22)
-            dist = min(d, free - half - 0.15)
+            free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35,
+                                 max_range=d + past + 1.0, half_width=0.22)
+            dist = min(d + past, free - half - 0.15)
             if dist < 0.5:
                 continue
             state['walked'].append((gx, gy))
@@ -1014,9 +1021,10 @@ class MissionRunner(Node):
                 return True
         return False
 
-    def on_known_obstacle(self, x, y, margin=0.4):
+    def on_known_obstacle(self, x, y, margin=0.4, min_depth=0.0):
         """Is (x, y) on or next to an obstacle the detector has already typed? Its outline has
-        unknown space inside, but there is nothing behind it to look for."""
+        unknown space inside, but there is nothing behind it to look for. min_depth: count a
+        track at least this deep (the detector often sees only the front of a cell)."""
         for o in (self.obstacles.obstacles if self.obstacles else []):
             if o.type == 'unknown' or not o.confirmed:
                 continue
@@ -1024,7 +1032,8 @@ class MissionRunner(Node):
             c, s = math.cos(yaw), math.sin(yaw)
             u = c * (x - ex) + s * (y - ey)           # into the obstacle
             v = -s * (x - ex) + c * (y - ey)
-            if -margin <= u <= o.depth + margin and abs(v) <= o.face_width / 2 + margin:
+            depth = o.depth if o.type == 'stairs' else max(o.depth, min_depth)
+            if -margin <= u <= depth + margin and abs(v) <= o.face_width / 2 + margin:
                 return True
         return False
 
@@ -1099,25 +1108,59 @@ class MissionRunner(Node):
         # an exit is good when the plan to it leaves the arena through a gap the dog has seen
         # (explore.crosses_through_gap); shortest first. Others only if none passes.
         grid = Grid.from_msg(self.map) if self.map is not None else None
-        good, other = [], []
-        for x, y in self.exits:
-            poses = self.plan_path(x, y)
-            if poses is None:
-                continue
-            ok = grid is not None and crosses_through_gap(poses, self.bounds, grid)
-            (good if ok else other).append((path_length(poses), x, y))
-        self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
-                 f'(of {len(self.exits)} open areas seen outside the bounds)')
+        for attempt in range(2):
+            good, other = [], []
+            for x, y in self.exits:
+                poses = self.plan_path(x, y)
+                if poses is None:
+                    continue
+                ok = grid is not None and crosses_through_gap(poses, self.bounds, grid)
+                (good if ok else other).append((path_length(poses), x, y))
+            self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
+                     f'(of {len(self.exits)} open areas seen outside the bounds)')
+            if good or other or attempt:
+                break
+            # ghosts on the costmap block the gap more often than real walls do
+            self.clear_global_costmap()
+            self.sleep(2.0)
         ranked = sorted(good) + sorted(other)
-        if not ranked:
-            self.get_logger().error('no plan to any open area outside the arena')
-            return False
         for _, x, y in ranked[:3]:
             ox, oy = self.bounds.outward(x, y)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
             self.set_state('EXIT')
             if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout):
+                return True
+        if self.walk_out(grid):
+            return True
+        self.get_logger().error('no plan to any open area outside the arena')
+        return False
+
+    def walk_out(self, grid):
+        """No Nav2 way out: walk straight out through the nearest seen gap whose line is
+        clear on the SLAM map (Gazebo, tight grid round 7: every cell crossed, the exit 1.3 m
+        ahead, no plan through it)."""
+        gait = self.get_parameter('explore_walk_gait').value
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if not gait or grid is None or robot is None:
+            return False
+        for x, y in sorted(self.exits, key=lambda e: math.hypot(e[0] - robot[0],
+                                                                 e[1] - robot[1]))[:5]:
+            ox, oy = self.bounds.outward(x, y)
+            tx, ty = x + 1.0 * ox, y + 1.0 * oy
+            d = math.hypot(tx - robot[0], ty - robot[1])
+            yaw = math.atan2(ty - robot[1], tx - robot[0])
+            free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35, max_range=d + 0.5,
+                                 half_width=0.22)
+            if free < d:
+                continue
+            self.log(f'exit: no Nav2 plan out; walking {d:.2f} m straight out at '
+                     f'({x:.1f},{y:.1f}) in {gait}')
+            self.set_state('EXIT:WALK')
+            self.face(tx, ty, min_deg=5.0, dwell=1.0)
+            self.walk_straight(d, gait)
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if now is not None and not self.bounds.inside(now[0], now[1], 0.0):
                 return True
         return False
 
