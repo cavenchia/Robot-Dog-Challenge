@@ -714,7 +714,8 @@ class CrossingManager(Node):
         total = sum(seg.distance for seg in plan)
         if allowed >= total:
             return plan
-        if free - self.config.robot_length / 2 < far - 0.25:
+        if free - self.config.robot_length / 2 < far - 0.25 and \
+                not self.curtain_at(robot, free):
             # the wall is right at its far edge (the last cell of a row against the outer
             # wall): the nose hits it with the dog still on the cell, and there is no floor
             # past it to turn on (challenge round 5, seed 3: pinned there for 200 s)
@@ -729,6 +730,22 @@ class CrossingManager(Node):
         self.get_logger().info(f'wall {free:.2f} m ahead on the map: crossing {allowed:.2f} m '
                                f'instead of {total:.2f} m')
         return cap_plan(plan, allowed)
+
+    def curtain_at(self, robot, dist, tol=0.4):
+        """Is the 'wall' dist m straight ahead a curtain track (its cloth is a wall to the
+        scan; round 6 seed 1 refused the first cell for the curtain one cell on)?"""
+        if self.obstacles is None:
+            return False
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        for t in self.obstacles.obstacles:
+            if t.type != 'curtain':
+                continue
+            tx, ty, _ = pose_xyyaw(t.entry_pose)
+            along = c * (tx - robot[0]) + s_ * (ty - robot[1])
+            lat = -s_ * (tx - robot[0]) + c * (ty - robot[1])
+            if abs(along - dist) < tol + t.depth and abs(lat) < 0.5:
+                return True
+        return False
 
     def multi_cell(self, o, plan):
         """A track deeper than multi_cell_depth is cells back to back that the detector saw as

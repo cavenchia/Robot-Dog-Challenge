@@ -169,7 +169,7 @@ class MissionRunner(Node):
         self.declare_parameter('scan_look_max', 40)
         self.declare_parameter('exit_speed', 0.20)          # m/s, walking out (time budget)
         self.declare_parameter('exit_margin', 45.0)         # s kept back on top of the walk
-        self.declare_parameter('clock_cross_max', 90.0)     # s per crossing on the clock
+        self.declare_parameter('clock_cross_max', 60.0)     # s per crossing on the clock (a good one takes 25-45 s; round 6 seed 9 lost 2 x 90 s)
         self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
         self.declare_parameter('wall_look_dist', 1.5)       # m in front of the wall
@@ -784,12 +784,37 @@ class MissionRunner(Node):
                                    max_range=dist + half + 0.1, half_width=0.15)
             dist = min(dist, behind - half - 0.03)
         if dist < 0.08:
-            self.log(f'no room to back off ({dist:.2f} m behind)')
+            self.log(f'no room to back off ({dist:.2f} m behind): side-stepping instead')
+            self.side_step(robot, 0.15, speed)
             return
         self.log(f'backing off {dist:.2f} m from what stopped the walk')
         t = Twist()
         t.linear.x = -speed
         t_end = time.monotonic() + dist / speed
+        while time.monotonic() < t_end:
+            self.check_pause()
+            self.cmd_pub.publish(t)
+            time.sleep(0.05)
+        self.stop()
+        self.sleep(0.5)
+
+    def side_step(self, robot, dist, speed=0.1):
+        """Step sideways towards the side with more room on the SLAM map: wedged in a corner
+        with no room behind either (round 6 seed 6: ended its run there)."""
+        if self.map is None:
+            return
+        g = Grid.from_msg(self.map)
+        room = {sgn: free_distance(g, robot[0], robot[1], robot[2] + sgn * math.pi / 2,
+                                   skip=0.1, max_range=1.0, half_width=0.25)
+                for sgn in (1, -1)}
+        sgn = max(room, key=room.get)
+        d = min(dist, room[sgn] - 0.17 - 0.05)
+        if d < 0.05:
+            return
+        self.log(f'side-stepping {d:.2f} m to the {"left" if sgn > 0 else "right"}')
+        t = Twist()
+        t.linear.y = sgn * speed
+        t_end = time.monotonic() + d / speed
         while time.monotonic() < t_end:
             self.check_pause()
             self.cmd_pub.publish(t)
