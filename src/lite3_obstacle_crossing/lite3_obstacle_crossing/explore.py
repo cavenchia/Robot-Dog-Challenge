@@ -384,3 +384,15 @@ def free_distance(g: Grid, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15)
                 return d
         d += step
     return max_range
+
+
+def fit_standoff(g: Grid, x, y, yaw, want, least, robot_length, margin=0.05):
+    """Line-up distance in front of an entry (x, y, yaw facing in) that keeps the dog's tail off
+    the wall behind: want if there is room, less down to `least`, None if not even that fits.
+    0.85 m put the tail in the wall of a 1.0 m cell entered round a corner (mixed course 4)."""
+    behind = free_distance(g, x, y, yaw + math.pi, skip=0.05, max_range=want + robot_length,
+                           half_width=0.2)
+    fit = behind - robot_length / 2 - margin
+    if fit < least - 1e-6:
+        return None
+    return min(want, fit)

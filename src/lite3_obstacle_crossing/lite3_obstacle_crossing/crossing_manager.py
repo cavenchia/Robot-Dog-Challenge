@@ -56,7 +56,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 from . import lite3_commands as cmds
 from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
-from .explore import Grid, free_distance
+from .explore import Grid, fit_standoff, free_distance
 from .obstacle_types import Segment, cap_plan, load_config
 from .ros_utils import (lookup_xyyaw, make_pose_stamped, pose_xyyaw, to_robot_frame,
                         velocity_qos, simple_cmd_qos)
@@ -399,7 +399,23 @@ class CrossingManager(Node):
             time.sleep(period)
         self.send_vel()
 
-    def direct_approach(self, o, gh):
+    def fitted_standoff(self, o):
+        """nav_standoff, or less when the wall behind the line-up spot is nearer than the dog's
+        length (1.0 m cells entered round a corner)."""
+        want = self.p['nav_standoff']
+        if self.map is None:
+            return want
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        fit = fit_standoff(Grid.from_msg(self.map), x, y, yaw, want,
+                           self.p['cross_standoff'] + 0.10, self.config.robot_length)
+        if fit is None:
+            return want
+        if fit < want - 0.01:
+            self.get_logger().info(f'wall {fit + self.config.robot_length / 2 + 0.05:.2f} m '
+                                   f'behind the line-up spot: lining up {fit:.2f} m out')
+        return fit
+
+    def direct_approach(self, o, gh, standoff=None):
         """Nav2 can't get to the pre-stage pose (inflation in a tight cell): drive there
         ourselves when it is close and the straight line is clear of walls on the SLAM map.
         Square-up turns the dog onto the obstacle afterwards. The cell was dropped and the rest of
@@ -407,7 +423,7 @@ class CrossingManager(Node):
         robot = self.robot(self.p['global_frame'])
         if robot is None or self.map is None:
             return False
-        sx, sy, _ = self.staging_pose(o, self.p['nav_standoff'])
+        sx, sy, _ = self.staging_pose(o, standoff or self.p['nav_standoff'])
         d = math.hypot(sx - robot[0], sy - robot[1])
         if d > self.p['direct_max']:
             return False
@@ -796,12 +812,13 @@ class CrossingManager(Node):
         p = self.p
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
-        self.standoff = p['nav_standoff']
+        first = self.fitted_standoff(o)
+        self.standoff = first
         ok = False
         for i in range(p['nav_retries'] + 1):
             if i and time.monotonic() - self.t_goal > p['cross_budget']:
                 break
-            standoff = p['nav_standoff'] + i * p['nav_retry_backoff']
+            standoff = max(first + i * p['nav_retry_backoff'], p['cross_standoff'] + 0.05)
             ok = self.navigate(self.staging_pose(o, standoff), gh)
             if ok:
                 self.standoff = standoff      # square up and approach from where Nav2 got to
@@ -809,9 +826,9 @@ class CrossingManager(Node):
             self.get_logger().warn(f'Nav2 failed (try {i + 1}/{p["nav_retries"] + 1}), '
                                    'backing off')
             o = self.track_by_id(o.id) or o
-        if not ok and self.direct_approach(o, gh):
+        if not ok and self.direct_approach(o, gh, first):
             ok = True
-            self.standoff = p['nav_standoff']
+            self.standoff = first
         if not ok:
             raise Retryable('Nav2 could not reach the pre-stage pose')
         self.to_flat(gh)        # left in a rough gait on a cell earlier; now on the floor?

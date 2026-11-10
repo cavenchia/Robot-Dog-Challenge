@@ -75,6 +75,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
 from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers,
+                      fit_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers)
 from .obstacle_types import load_config
@@ -775,14 +776,24 @@ class MissionRunner(Node):
                 continue
             t = self.config.type_by_name(o.type)
             if t is not None and t.cross and cross_ok:
-                sx, sy = x - standoff * math.cos(yaw), y - standoff * math.sin(yaw)
+                st = standoff
+                if self.map is not None:
+                    # nearer in when the wall behind is close (1.0 m cells, mixed course 4)
+                    st = fit_standoff(Grid.from_msg(self.map), x, y, yaw, standoff, 0.55,
+                                      self.config.robot_length) or standoff
+                sx, sy = x - st * math.cos(yaw), y - st * math.sin(yaw)
                 if not self.known_free(sx, sy):
                     # the line-up spot is in a wall or outside the arena: the track's entry is
                     # off (blocks seen side-on put it 0.6 m out, grid seed 2). Wait for a better
                     # view instead of three 120 s Nav2 tries at a spot nobody can reach.
                     self.get_logger().info(
                         f'explore: {o.type} {o.id} line-up spot ({sx:.1f},{sy:.1f}) is not free '
-                        'floor; not crossing it yet', throttle_duration_sec=10.0)
+                        'floor; last resort only', throttle_duration_sec=10.0)
+                    # still a target, after everything else: exploring stopped with 27 of 30
+                    # cells unseen behind a track whose spot was in the wall (mixed course 4).
+                    # The crossing manager fits the spot to the cell or drives there itself.
+                    d = math.hypot(sx - robot[0], sy - robot[1])
+                    out.append((d + 5.0, 'gateway', (o, sx, sy)))
                     continue
                 d = math.hypot(sx - robot[0], sy - robot[1])
                 out.append((d - gw_bonus, 'gateway', (o, sx, sy)))
