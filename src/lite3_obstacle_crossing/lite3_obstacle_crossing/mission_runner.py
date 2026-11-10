@@ -545,12 +545,18 @@ class MissionRunner(Node):
         goals.sort(key=lambda g: math.hypot(g[0] - robot[0], g[1] - robot[1]))
         half = 0.33
         why = []
+        stuck = state.setdefault('stuck_dirs', [])
         for gx, gy, past in goals[:10]:
             d = math.hypot(gx - robot[0], gy - robot[1])
             if d < 0.5:
                 why.append(f'({gx:.1f},{gy:.1f}) here')
                 continue
             yaw = math.atan2(gy - robot[1], gx - robot[0])
+            if any(math.hypot(sx - robot[0], sy - robot[1]) < 0.3 and
+                   abs(math.atan2(math.sin(yaw - syaw), math.cos(yaw - syaw))) < math.radians(30)
+                   for sx, sy, syaw in stuck):
+                why.append(f'({gx:.1f},{gy:.1f}) stuck that way')
+                continue
             free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35,
                                  max_range=d + past + 1.0, half_width=0.22)
             dist = min(d + past, free - half - 0.15)
@@ -570,7 +576,8 @@ class MissionRunner(Node):
                      f'at it in {gait} (the SLAM map is clear that way)')
             self.set_state('EXPLORE:WALK')
             self.face(gx, gy, min_deg=5.0, dwell=1.5)
-            self.walk_straight(dist, gait)
+            if (self.walk_straight(dist, gait) or 0.0) < 0.05:
+                stuck.append((robot[0], robot[1], yaw))
             return True
         self.log(f'explore: nothing to walk to ({len(goals)} goals): {why}')
         return False
@@ -716,7 +723,9 @@ class MissionRunner(Node):
                 break
             if along > best + 0.03:
                 best, best_t = along, time.monotonic()
-            if time.monotonic() - best_t > 6.0:
+            # never got going: up against a wall the SLAM map didn't show beside the dog (each
+            # 3 s pushing is another collision; round 4 seed 3 had 11)
+            if time.monotonic() - best_t > (2.5 if best < 0.05 else 6.0):
                 self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m')
                 break
             o = self.typed_ahead(cur, ignore)
@@ -732,6 +741,7 @@ class MissionRunner(Node):
             time.sleep(0.05)
         self.stop()
         self.sleep(1.0)
+        return best
 
     def typed_ahead(self, robot, ignore):
         """A confirmed, typed, uncrossed track with its entry within guard_ahead in front."""
