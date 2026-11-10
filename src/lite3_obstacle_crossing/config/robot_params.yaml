@@ -17,7 +17,9 @@ obstacle_detector:
     process_rate: 5.0
     max_entry_step: 0.16
     max_rough_entry_step: 0.16          # 0.22 lets block fields with tall front blocks in; see geometry.py
-    min_entry_width: 0.50
+    # dog 0.37 m wide; a 1.1 m triangles cell has a ~0.5 m ramp half, which 0.50 found only now
+    # and then (grid course sims, 2026-11-10)
+    min_entry_width: 0.45
     confirm_count: 5
 
 crossing_manager:

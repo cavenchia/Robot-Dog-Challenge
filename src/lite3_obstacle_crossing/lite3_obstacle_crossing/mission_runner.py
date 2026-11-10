@@ -314,7 +314,7 @@ class MissionRunner(Node):
         ahead = self.get_parameter('guard_ahead').value
         c, s = math.cos(robot[2]), math.sin(robot[2])
         for o in self.obstacles.obstacles:
-            if o.crossed or o.id in ignore:
+            if o.crossed or o.id in ignore or o.depth < 0.10:
                 continue
             dx = o.entry_pose.position.x - robot[0]
             dy = o.entry_pose.position.y - robot[1]
@@ -663,6 +663,9 @@ class MissionRunner(Node):
                     continue
                 d = math.hypot(sx - robot[0], sy - robot[1])
                 out.append((d - gw_bonus, 'gateway', (o, sx, sy)))
+            elif o.type == 'unknown' and o.depth < 0.10:
+                # a 5-6 cm deep "step" at the foot of a wall (grid sims): nothing to look at
+                continue
             elif o.type == 'unknown' and o.id not in state['inspected']:
                 # 1.6 m back is often inside a wall or outside the arena in 1.2 m cells: the
                 # farthest spot that is free floor on the SLAM map, else look from where it is
