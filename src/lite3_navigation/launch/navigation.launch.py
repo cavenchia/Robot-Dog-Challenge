@@ -6,7 +6,7 @@
 
 Starts:
   flat_base                TF base_link -> base_flat: base_link levelled onto odom's z = 0 plane
-  pointcloud_to_laserscan  /livox/points -> /scan in base_flat, a level slice 0.2-0.9 m above the
+  pointcloud_to_laserscan  /livox/points -> /scan in base_flat, a level slice 0.3-0.9 m above the
                            floor (walls, props)
   slam_toolbox             online async mapping on base_flat: /map + a level TF map -> odom
   Nav2                     planner (Smac 2D), controller (MPPI omni), smoother, behaviors,

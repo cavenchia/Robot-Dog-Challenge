@@ -79,9 +79,11 @@ def rewrite(path_in, path_out, odom_floor_z=0.0, base_height=0.30, use_sim_time=
     return params
 
 
-def scan_slice(odom_floor_z, floor_min=0.20, floor_max=0.90):
+def scan_slice(odom_floor_z, floor_min=0.30, floor_max=0.90):
     """pointcloud_to_laserscan min/max height in base_flat for a slice floor_min..floor_max above
     the floor: walls and props, not the floor, not the low obstacles (those are the costmap's job).
+    0.30, not 0.20: the triangles' 22 cm ridge drew a wall across a run of cells on the SLAM map
+    and the dog stopped on it (Gazebo mixed course 18); walls are 45-55 cm.
 
     base_flat is level and on odom's z = 0 plane, so the slice stays level when the body pitches
     (in base_link a 5 deg pitch moves the slice edge 26 cm at 3 m, into the floor or over the
