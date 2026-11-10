@@ -65,6 +65,7 @@ class DetectorParams:
     tall_height: float = 0.40          # a cell reaching higher than this is a wall/post (m)
     hang_min_height: float = 0.25      # a cell with nothing below this is hanging (m)
     hang_floor_behind: float = 1.5     # ... if floor is seen this close behind it (m)
+    hang_occluder_dist: float = 1.2    # ... and nothing raised this close in front of it (m)
     attach_margin: float = 0.08        # tall cells this close count towards max_height (m)
     curtain_min_width: float = 0.50    # a hanging panel must be at least this wide (m)
     curtain_max_thickness: float = 0.20
@@ -344,6 +345,30 @@ def _floor_behind(cells, floor_cells, sensor_xy, p):
     return out
 
 
+def _hidden_below(cells, raised_cells, sensor_xy, p):
+    """For each cell, is there something raised on the line back to the sensor, within
+    hang_occluder_dist? Then the gap under it may only be hidden, not open: a wall seen over a
+    terrain cell's 45 cm side board looked like a panel hanging at 36 cm (Gazebo, tight grid
+    round 5). A curtain hangs in a doorway with clear floor in front."""
+    ref = set(map(tuple, raised_cells))
+    out = np.zeros(len(cells), dtype=bool)
+    if not ref or p.hang_occluder_dist <= 0:
+        return out
+    centres = (cells + 0.5) * p.cell
+    d = np.asarray(sensor_xy, dtype=float)[:2] - centres
+    n = np.linalg.norm(d, axis=1, keepdims=True)
+    u = d / np.maximum(n, 1e-6)
+    for k in range(len(cells)):
+        reach = min(p.hang_occluder_dist, float(n[k, 0]) - 0.3)
+        steps = np.arange(3 * p.cell, reach + 1e-9, p.cell)
+        if not len(steps):
+            continue
+        ij = np.floor((centres[k] + steps[:, None] * u[k]) / p.cell).astype(int)
+        if any((i, j) in ref for i, j in ij):
+            out[k] = True
+    return out
+
+
 def _near(cells, ref_cells, r):
     """For each cell, is there a ref cell within r cells (Chebyshev)?"""
     ref = set(map(tuple, ref_cells))
@@ -491,6 +516,9 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
     if hanging.any():
         # floor seen under it, behind it: not the top of a wall seen from below
         hanging[hanging] = _floor_behind(cells[hanging], floor_cells, sensor_xy, p)
+    if hanging.any():
+        # and nothing raised in front that could hide its lower part
+        hanging[hanging] = ~_hidden_below(cells[hanging], cells[~hanging], sensor_xy, p)
     tall = ~hanging & (cmax > p.tall_height)
     low = ~hanging & ~tall
     kind = np.where(hanging, 2, np.where(tall, 1, 0))[inv]     # per point

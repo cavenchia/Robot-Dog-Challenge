@@ -202,3 +202,16 @@ def test_curtain_seen_from_close_by_only_its_bottom_in_view():
     _, cands = detect_obstacles(pts, np.array([0.5, 0.0]), DetectorParams())
     cfg = load_config(CONFIG)
     assert [cfg.classify(c) for c in cands].count('curtain') == 1
+
+
+def test_wall_seen_over_a_cell_board_is_not_a_curtain():
+    """A wall seen over a terrain cell's 45 cm side board shows only its top: no curtain."""
+    pts = np.vstack([floor(-1.0, 1.0, -2.0, 2.0, 0.02), floor(2.1, 3.0, -2.0, 2.0, 0.02),
+                     sheet(1.0, -0.55, 0.55, 0.0, 0.45),        # the cell's side board
+                     sheet(2.0, -0.55, 0.55, 0.36, 0.6),        # the wall's top above it
+                     sheet(2.0, -2.0, -0.55, 0.0, 0.6),         # and all of it either side
+                     sheet(2.0, 0.55, 2.0, 0.0, 0.6)])
+    _, cands = detect_obstacles(pts, np.array([0.0, 0.0]), DetectorParams(hang_occluder_dist=0))
+    assert [c for c in cands if c.clearance > 0]                # looked like one before
+    _, cands = detect_obstacles(pts, np.array([0.0, 0.0]), DetectorParams())
+    assert not [c for c in cands if c.clearance > 0]
