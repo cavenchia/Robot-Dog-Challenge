@@ -15,3 +15,22 @@ real Nav2 stack. Two runs at a time in the cloud container (4 cores). Scored by 
 | 7 | 233fb3f | 2, 3 | 0/2 | 3: blocks crossed and the triangles now classified, but from the pre-stage pose 0.85 m in front the detector gave no detection at all, so square-up gave up (2 x 3 tries). 2: stairs, troughs and blocks crossed again; the triangles beside the last corner cell were never seen square-on: the frontier goal on them timed out and the dog moved on. 2 wall touches. | Square-up on a confirmed track that isn't in view lines up on where it was last seen (SLAM is paused); after a frontier goal stops short, face the frontier and look 2 s. |
 | 8 | fb1da39 | 2, 3 | 0/2 | 2: 3 of 4 again; a 6 cm deep wall-foot "unknown" at the left wall drew an inspection and stopped a frontier goal, and the triangles were never detected even from 0.4 m. 3: blocks crossed; the triangles were not detected at all this time. The sim triangles cell is a ramp half and a 20 cm ledge half, so in a 1.1 m cell the ramp entry is ~0.5 m wide, right at min_entry_width 0.50: found only now and then. | min_entry_width 0.45 (dog 0.37 m); unknown tracks under 10 cm deep are ignored by inspections and the frontier guard. |
 | 9 | 68132e3 | 2, 3 | 0/2 | 2: the triangles are now classified (terrain_triangles, step 12-13 cm), but the line-up spot was tight against the wall of the corner cell before them: Nav2 couldn't get there, and each retry moved the spot 30 cm further back into the wall (2 x 400 s). 3: the blocks beside the start stayed `unknown` after the inspection and explore ended: an unknown is never crossed. | Nav2 retries line up 15 cm nearer (0.85 / 0.70 / 0.55 m), and square-up and approach use the distance Nav2 reached; an inspected unknown at least 40 cm deep with a gait for its step height (unknown_obstacles_by_step) is crossed as a last resort. |
+| 10 | 658845a | 2, 3 | 0/2 | 3: the blocks stayed `unknown` again, and this time the last-resort crossing took them in H-Step from the right spot. Then Nav2 made no progress in the 1.2 m column beside the triangles (three 40-45 s timeouts) and 2 wall touches. 2: stairs, troughs and blocks crossed, then the dog didn't get to the triangles' line-up spot in the corner cell. | Open, see below. |
+
+## Where it stands after 10 rounds
+
+Per obstacle: the stairs, troughs and blocks are now crossed reliably from the right spot in the
+right gait (seed 2 three runs in a row, the blocks on seed 3 twice). No falls since round 3. The
+course itself is not finished yet: every failure in rounds 7-10 is the dog not getting to, or
+lining up in front of, the last cell after a corner.
+
+Open, in order:
+1. **Nav2 in 1.2 m cells.** Corner cells and 1.2 m corridors give many 40-45 s "no progress"
+   timeouts. The costmaps inflate 0.40 m round a 0.66 x 0.40 m footprint, which leaves almost
+   nothing free in a 1.2 m cell. Next: try inflation 0.25-0.30, a footprint check on the line-up
+   spot, and an in-place turn before Nav2 when the goal is behind the dog.
+2. **Triangles from close up.** In a 1.1 m cell the ramp half is ~0.5 m wide. The detector
+   now finds it (min_entry_width 0.45), but not from every pose.
+3. **Troughs are labelled course_step / stairs** at times by the scorer's matching (crossed in the
+   right gait, so harmless here).
+4. The cloud sim runs two at a time on 4 cores ("Control loop missed", Nav2 cold-start flakes).
