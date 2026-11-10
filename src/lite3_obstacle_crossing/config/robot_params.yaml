@@ -38,7 +38,7 @@ crossing_manager:
     dry_run: false
     # failure recovery
     nav_retries: 2            # Nav2 tries per attempt, backing the pre-stage pose off 0.3 m each
-    nav_timeout: 120.0
+    nav_timeout: 60.0             # per Nav2 try to the pre-stage pose (3 tries)
     cross_attempts: 3         # whole attempts per obstacle (Nav2 .. cross)
     stall_time: 8.0           # no 2 cm of progress for this long = stalled
     backout_max_dist: 0.35    # back out on its own only if no further onto the obstacle than this

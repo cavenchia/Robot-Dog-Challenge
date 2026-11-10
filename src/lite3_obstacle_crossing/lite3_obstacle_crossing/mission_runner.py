@@ -49,6 +49,7 @@ The dog finds obstacles itself: nothing in the mission says where an obstacle is
 
 import math
 import time
+import numpy as np
 
 import rclpy
 import yaml
@@ -73,8 +74,8 @@ from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
-from .explore import (Bounds, Grid, crosses_through_gap, find_frontiers, near_any, path_inside,
-                      path_length, phantom_walls, unseen_barriers)
+from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers, near_any,
+                      path_inside, path_length, phantom_walls, unseen_barriers)
 from .obstacle_types import load_config
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .ros_utils import lookup_xyyaw, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
@@ -595,6 +596,19 @@ class MissionRunner(Node):
                 return b
         return path[-1]
 
+    def known_free(self, x, y, r=0.15):
+        """Is (x, y) free floor SLAM has seen (unknown or a wall within r m is not)? True when
+        there is no map yet."""
+        if self.map is None:
+            return True
+        g = Grid.from_msg(self.map)
+        i, j = g.cell(x, y)
+        k = max(1, int(round(r / g.res)))
+        if i - k < 0 or j - k < 0 or i + k >= g.data.shape[0] or j + k >= g.data.shape[1]:
+            return False
+        patch = g.data[i - k:i + k + 1, j - k:j + k + 1]
+        return bool(np.all((patch >= 0) & (patch < FREE_MAX)))
+
     def goal_clear(self, x, y):
         """Is the global costmap free round (x, y)? True when there is no costmap yet."""
         m = self.costmap
@@ -639,6 +653,14 @@ class MissionRunner(Node):
             t = self.config.type_by_name(o.type)
             if t is not None and t.cross and cross_ok:
                 sx, sy = x - standoff * math.cos(yaw), y - standoff * math.sin(yaw)
+                if not self.known_free(sx, sy):
+                    # the line-up spot is in a wall or outside the arena: the track's entry is
+                    # off (blocks seen side-on put it 0.6 m out, grid seed 2). Wait for a better
+                    # view instead of three 120 s Nav2 tries at a spot nobody can reach.
+                    self.get_logger().info(
+                        f'explore: {o.type} {o.id} line-up spot ({sx:.1f},{sy:.1f}) is not free '
+                        'floor; not crossing it yet', throttle_duration_sec=10.0)
+                    continue
                 d = math.hypot(sx - robot[0], sy - robot[1])
                 out.append((d - gw_bonus, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id not in state['inspected']:
@@ -733,6 +755,22 @@ class MissionRunner(Node):
                 else:
                     xy = data.goal
                 L = self.plan_length(*xy, bounds=bounds)
+                if L is None and kind == 'frontier':
+                    # often the goal is in the inflation of a wall or an obstacle face in a
+                    # 1.2 m cell: try spots nearer the dog (grid seed 3 ended explore here)
+                    dx, dy = robot[0] - xy[0], robot[1] - xy[1]
+                    n = math.hypot(dx, dy)
+                    for back in (0.3, 0.6):
+                        if n <= back + 0.2:
+                            break
+                        alt = (xy[0] + dx / n * back, xy[1] + dy / n * back)
+                        if not self.goal_clear(*alt):
+                            continue
+                        L = self.plan_length(*alt, bounds=bounds)
+                        if L is not None:
+                            data.goal = alt
+                            xy = alt
+                            break
                 if L is None:
                     if kind == 'frontier':
                         state['no_plan'].append(xy)
@@ -760,6 +798,10 @@ class MissionRunner(Node):
                 if ok:
                     # /obstacles says so only on its next message: don't go back for it
                     state['crossed'].add(o.id)
+                    # a crossing ends facing the next wall more often than not in 1.2 m cells:
+                    # look round the new cell before choosing where to go
+                    if spec.get('look_around', self.get_parameter('explore_look_around').value):
+                        self.look_around(self.get_parameter('explore_look_dwell').value)
                 if not ok:
                     if self.override.engaged:
                         raise Paused()

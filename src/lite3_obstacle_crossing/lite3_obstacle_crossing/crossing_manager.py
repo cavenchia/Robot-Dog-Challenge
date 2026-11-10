@@ -104,7 +104,7 @@ class CrossingManager(Node):
         P('use_nav2', True)
         P('nav_retries', 2)
         P('nav_retry_backoff', 0.3)     # move the pre-stage pose back this much per retry
-        P('nav_timeout', 120.0)
+        P('nav_timeout', 60.0)
         P('nav_standoff', 0.85)         # base_link to face when squaring up (m); 1.1 put the
         # tail in the wall of a 1.2 m corner cell before the obstacle (grid course, 2026-11-10)
         P('cross_standoff', 0.45)       # base_link to face when the crossing starts (m)
