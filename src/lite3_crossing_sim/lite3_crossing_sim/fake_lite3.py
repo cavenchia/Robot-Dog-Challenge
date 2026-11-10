@@ -153,7 +153,7 @@ class FakeLite3(Node):
         self.last_collision = -10.0
         self.foot_h = self._feet_heights()
         self.roll = self.pitch = 0.0
-        self.z = BODY_HEIGHT
+        self.z = float(np.mean(self.foot_h)) + BODY_HEIGHT   # on a 10 cm start platform too
         self.dt = 0.02
         self.last_step = None
         self.stall_crossings = gp('stall_crossings')
@@ -289,7 +289,8 @@ class FakeLite3(Node):
             self.yaw += wz * self.dt
             turned = abs(math.degrees(wz * self.dt))
             self.turn_deg += turned
-            if float(np.max(self.foot_h)) > 0.02:
+            fh = self.foot_h          # a flat 10 cm platform is floor, not terrain
+            if float(np.max(fh) - np.min(fh)) > 0.02 or float(np.max(fh)) > 0.12:
                 self.turn_on_terrain_deg += turned
             # leg odometry: integrates body velocity, optionally under-reading
             oc, osn = math.cos(self.odom_pose[2]), math.sin(self.odom_pose[2])

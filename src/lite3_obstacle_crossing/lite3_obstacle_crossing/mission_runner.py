@@ -74,7 +74,7 @@ from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
-from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers,
+from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers, grid_route,
                       fit_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers)
@@ -457,7 +457,11 @@ class MissionRunner(Node):
         if self.floor_z is None:
             self.floor_z = zt[0]
             return False
-        return abs(zt[0] - self.floor_z) > 0.04 or zt[1] > math.radians(6.0)
+        up = abs(zt[0] - self.floor_z) > 0.04 or zt[1] > math.radians(6.0)
+        if up:
+            self.get_logger().info(f'raised: z {zt[0] - self.floor_z:+.3f} m from the start floor, '
+                                   f'tilt {math.degrees(zt[1]):.1f} deg', throttle_duration_sec=5.0)
+        return up
 
     def step_off_terrain(self, robot):
         """On a track: walk straight on off its far side in explore_walk_gait when the dog
@@ -536,6 +540,14 @@ class MissionRunner(Node):
                                  max_range=d + past + 1.0, half_width=0.22)
             dist = min(d + past, free - half - 0.15)
             if dist < 0.5:
+                # not in a straight line: round the walls on the SLAM map, crossing the cells
+                # on the way (challenge course: Nav2 has no plan through terrain cells)
+                if grid_route(grid, robot[:2], (gx, gy)):
+                    state['walked'].append((gx, gy))
+                    self.log(f'explore: no plan to ({gx:.1f},{gy:.1f}); taking the route '
+                             'on the SLAM map')
+                    self.route_walk(gx, gy, 'explore', max_legs=6)
+                    return True
                 why.append(f'({gx:.1f},{gy:.1f}) wall {free:.2f} m')
                 continue
             state['walked'].append((gx, gy))
@@ -546,6 +558,88 @@ class MissionRunner(Node):
             self.walk_straight(dist, gait)
             return True
         self.log(f'explore: nothing to walk to ({len(goals)} goals): {why}')
+        return False
+
+    def track_ahead(self, robot, reach=1.6):
+        """The nearest confirmed, typed, uncrossed track with its entry up to `reach` m in front
+        and roughly facing the same way, or None."""
+        if self.obstacles is None:
+            return None
+        c, s = math.cos(robot[2]), math.sin(robot[2])
+        best = None
+        for o in self.obstacles.obstacles:
+            if o.crossed or not o.confirmed or o.type == 'unknown':
+                continue
+            x, y, yaw = pose_xyyaw(o.entry_pose)
+            along, lateral = c * (x - robot[0]) + s * (y - robot[1]), \
+                -s * (x - robot[0]) + c * (y - robot[1])
+            off = abs(math.atan2(math.sin(yaw - robot[2]), math.cos(yaw - robot[2])))
+            if 0.0 < along < reach and abs(lateral) < 0.5 and off < math.radians(50) and \
+                    (best is None or along < best[0]):
+                best = (along, o)
+        return None if best is None else best[1]
+
+    def cross_track(self, o):
+        """Cross track o with the crossing manager. True if crossed."""
+        self.log(f'route: crossing {o.type} {o.id}')
+        self.set_state(f'ROUTE:CROSS:{o.type}')
+        g = CrossObstacle.Goal()
+        g.obstacle_id = o.id
+        g.obstacle_type = o.type
+        r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_timeout)
+        ok = r is not None and r.result.success
+        self.log(f'route: cross {o.type} {o.id}: {ok} '
+                 f'{r.result.message if r is not None else "no result"}')
+        if not ok and r is not None and NEEDS_PERSON in r.result.message:
+            raise NeedsOperator(r.result.message)
+        return ok
+
+    def route_walk(self, gx, gy, label, max_legs=14, tol=0.4, stop_if=None):
+        """Get to (gx, gy) where Nav2 has no plan: A* on the SLAM map (explore.grid_route),
+        then leg by leg: face the next waypoint (on a floor cell), walk straight at it in
+        explore_walk_gait, and cross a typed track that stops the walk with the crossing
+        manager. Re-plans after every leg. True when within tol of the goal."""
+        gait = self.get_parameter('explore_walk_gait').value or 'rug_h_step'
+        failed_cross = set()
+        for _ in range(max_legs):
+            self.check_pause()
+            if stop_if is not None and stop_if():
+                return False
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if robot is None or self.map is None:
+                self.sleep(0.5)
+                continue
+            if math.hypot(gx - robot[0], gy - robot[1]) < tol:
+                return True
+            o = self.track_ahead(robot, reach=0.9)
+            if o is not None and o.id not in failed_cross:
+                if not self.cross_track(o):
+                    failed_cross.add(o.id)
+                continue
+            route = grid_route(Grid.from_msg(self.map), robot[:2], (gx, gy))
+            if not route:
+                self.log(f'{label}: no route on the SLAM map to ({gx:.1f},{gy:.1f})')
+                return False
+            wx, wy = route[0]
+            if math.hypot(wx - robot[0], wy - robot[1]) < 0.2 and len(route) > 1:
+                wx, wy = route[1]
+            d = math.hypot(wx - robot[0], wy - robot[1])
+            self.log(f'{label}: leg of {d:.2f} m to ({wx:.1f},{wy:.1f}), {len(route)} left '
+                     f'on the route to ({gx:.1f},{gy:.1f})')
+            self.set_state('ROUTE')
+            self.face(wx, wy, min_deg=8.0, dwell=0.5)
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            err = math.atan2(wy - now[1], wx - now[0]) - now[2]
+            if abs(math.atan2(math.sin(err), math.cos(err))) > math.radians(35):
+                self.log(f'{label}: could not turn towards the route here')
+                return False
+            before = now
+            self.walk_straight(d, gait)
+            after = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or before
+            if math.hypot(after[0] - before[0], after[1] - before[1]) < 0.05 and \
+                    self.track_ahead(after, reach=0.9) is None:
+                self.log(f'{label}: no progress on the leg')
+                return False
         return False
 
     def walk_straight(self, dist, gait):
@@ -945,7 +1039,9 @@ class MissionRunner(Node):
                         vx, vy = cx, cy
                         break
                 d = math.hypot(vx - robot[0], vy - robot[1])
-                out.append((d - in_bonus, 'inspect', (o, vx, vy, yaw)))
+                # on the clock, a look at an unknown is a detour behind everything else
+                late = 2.0 if spec.get('depth_first') else 0.0
+                out.append((d - in_bonus + late, 'inspect', (o, vx, vy, yaw)))
         if self.map is not None:
             grid = Grid.from_msg(self.map)
             for f in find_frontiers(grid, self.get_parameter('frontier_clearance').value,
@@ -1112,7 +1208,8 @@ class MissionRunner(Node):
                 if math.hypot(vx - robot[0], vy - robot[1]) < 0.2:
                     ox, oy, _ = pose_xyyaw(o.entry_pose)
                     self.face(ox, oy, min_deg=10.0, dwell=2.5)
-                elif self.goto(vx, vy, math.degrees(yaw), timeout=40.0):
+                elif self.goto(vx, vy, math.degrees(yaw),
+                               timeout=20.0 if spec.get('depth_first') else 40.0):
                     self.sleep(2.5)
             else:
                 f = data
@@ -1329,6 +1426,20 @@ class MissionRunner(Node):
             self.clear_global_costmap()
             self.sleep(2.0)
         ranked = sorted(good) + sorted(other)
+        if not good:
+            # an exit Nav2 plans to without a seen gap is a gap in the costmap along the outer
+            # wall more often than the way out (challenge course 0 walked into the start wall)
+            # no Nav2 plan out (terrain cells on the way are blocked on its costmap): the
+            # route on the SLAM map, crossing the cells on the way, nearest exit first
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or \
+                self.start_pose
+            for x, y in sorted(self.exits, key=lambda p: math.hypot(p[0] - robot[0],
+                                                                    p[1] - robot[1]))[:3]:
+                self.log(f'exit: no Nav2 plan; taking the route on the SLAM map to ({x:.1f},'
+                         f'{y:.1f})')
+                self.set_state('EXIT')
+                if self.route_walk(x, y, 'exit', max_legs=20):
+                    return True
         for _, x, y in ranked[:3]:
             ox, oy = self.bounds.outward(x, y)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy

@@ -116,7 +116,8 @@ def _try(rng, cols, rows, cell, n_obstacles, open_share):
     stairs = rng.choice(route_cand)
     k = route.index(stairs)
     flat = {route[k - 1], route[k + 1], start, exit_cell}
-    curtain_opts = [c for c in route_cand if c != stairs and c not in flat]
+    # not straight after the start: the dog sees the cloth first from a cell away
+    curtain_opts = [c for c in route_cand if c != stairs and c not in flat and route.index(c) >= 2]
     if not curtain_opts:
         return None
     curtain = rng.choice(curtain_opts)

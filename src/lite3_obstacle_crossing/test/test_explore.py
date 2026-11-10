@@ -172,3 +172,15 @@ def test_cap_plan_shortens_from_the_end():
     assert [round(s.distance, 2) for s in cap_plan(plan, 1.4)] == [1.0, 0.4]
     assert [round(s.distance, 2) for s in cap_plan(plan, 0.8)] == [0.8]
     assert [round(s.distance, 2) for s in cap_plan(plan, 5.0)] == [1.0, 1.0]
+
+
+def test_grid_route_goes_round_a_wall():
+    from lite3_obstacle_crossing.explore import grid_route
+    d = np.zeros((60, 60), np.int16)
+    d[30, 0:45] = 100                       # a wall from the left, open on the right
+    g = Grid(d, 0.05, 0.0, 0.0)
+    route = grid_route(g, (0.5, 0.5), (0.5, 2.5))
+    assert route is not None and math.hypot(route[-1][0] - 0.5, route[-1][1] - 2.5) < 0.35
+    assert max(x for x, _ in route) > 2.25  # round the end of the wall
+    d[30, :] = 100                          # closed
+    assert grid_route(g, (0.5, 0.5), (0.5, 2.5)) is None

@@ -87,3 +87,21 @@ spot on logs/hurdles (the first log is taken as the entry), an occasional wall t
 every cell type crossed, 29/30 cells, out through the exit in 791 s
 (/mnt/project-files/sim_previews/mixed/mixed4_5x6.mp4; record_run.py does not log views, so its
 objective count reads 0). Full report: https://claude.ai/artifact/NVkH3o29TCtEcEEtFMMbDx
+
+## Five-minute challenge courses (2026-11-10)
+
+`challenge_course --seed N`: 5x6 cells of 1.0 m, about 20 obstacles (terrain cells, one stairs,
+one curtain with its top bar at 0.90 m), every other cell a 10 cm wooden platform, the cells
+before and after the stairs and the curtain cell flat, 3 QR codes + 3 survivor scenes, 5 minutes.
+Scored with the booklet points (TBC: survivor 10, QR 5, terrain 5, stairs 20, curtain 10,
+collision -10). A run passes on the must-dos: stairs, curtain, out through the exit in 300 s, no
+fall. A QR code or scene counts only after a 3 s held view (decode on the dog / VLM photo).
+Protocol (caven): the same 10 seeds each round over 5 sims, 20 fresh seeds every 3-4 rounds.
+
+| Round | Commit | Seeds | Pass | Out | Falls | Avg points | Main fix after it |
+|---|---|---|---|---|---|---|---|
+| 1 | dfad1e1 | 0-9 | 0/10 | 0/10 | 1 (8) | 12 | A* route on the SLAM map when Nav2 has none (terrain cells block its costmap), curtain not next to the start |
+
+Before round 1: terrain cells flush with the platforms were invisible (the floor estimate took the
+next cell's ledge, 10 cm up, as the floor), fixed in e750aba; unknown tracks (wall feet) froze
+turns in corner cells, fixed in dfad1e1.

@@ -107,7 +107,7 @@ class CrossingManager(Node):
         # corner cell the pose is tight against the wall behind, and backing off made it worse
         # (grid course seed 2, 2026-11-10); 0.85 / 0.70 / 0.55 m all stay beyond cross_standoff
         P('nav_retry_backoff', -0.15)
-        P('nav_timeout', 60.0)
+        P('nav_timeout', 35.0)        # s; a stuck goal costs the 5-minute clock
         P('nav_standoff', 0.85)         # base_link to face when squaring up (m); 1.1 put the
         # tail in the wall of a 1.2 m corner cell before the obstacle (grid course, 2026-11-10)
         P('cross_standoff', 0.45)       # base_link to face when the crossing starts (m)
@@ -815,7 +815,22 @@ class CrossingManager(Node):
         first = self.fitted_standoff(o)
         self.standoff = first
         ok = False
-        for i in range(p['nav_retries'] + 1):
+        # already in line in front of it (the next cell of a run, just stepped off the last
+        # one): no Nav2. Its goal behind the dog sits on the cell just crossed, which the
+        # costmap blocks: 60 s timeouts and a back-off per cell (challenge course 0, 2026-11-10)
+        robot = self.robot(p['global_frame'])
+        ex, ey, eyaw = self.staging_pose(o, 0.0)
+        if robot is not None:
+            c, s_ = math.cos(eyaw), math.sin(eyaw)
+            along = c * (ex - robot[0]) + s_ * (ey - robot[1])
+            lat = -s_ * (ex - robot[0]) + c * (ey - robot[1])
+            off = abs(math.atan2(math.sin(eyaw - robot[2]), math.cos(eyaw - robot[2])))
+            if p['cross_standoff'] - 0.05 <= along <= first + 0.6 and abs(lat) < 0.25 and \
+                    off < math.radians(30):
+                self.get_logger().info(f'already in line {along:.2f} m in front of it: no Nav2')
+                self.standoff = max(along, p['cross_standoff'])
+                ok = True
+        for i in range(0 if ok else p['nav_retries'] + 1):
             if i and time.monotonic() - self.t_goal > p['cross_budget']:
                 break
             standoff = max(first + i * p['nav_retry_backoff'], p['cross_standoff'] + 0.05)

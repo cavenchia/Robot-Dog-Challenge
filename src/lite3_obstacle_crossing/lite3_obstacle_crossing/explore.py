@@ -399,3 +399,84 @@ def fit_standoff(g: Grid, x, y, yaw, want, least, robot_length, margin=0.05):
     if fit < least - 1e-6:
         return None
     return min(want, fit)
+
+
+def grid_route(g: Grid, start, goal, clearance=0.27, step=0.10, unknown_cost=4.0,
+               goal_tol=0.3):
+    """A route on the SLAM map from start to goal (x, y), for where Nav2 has none: terrain
+    cells are free on the SLAM map (its slice starts 30 cm up) but blocked on Nav2's costmap.
+    A* on a `step` m grid over cells with no wall within `clearance`; unknown cells cost
+    `unknown_cost` times as much. Returns waypoints [(x, y), ...] (straight runs merged, the
+    goal last; the start left out), or None."""
+    import heapq
+    k = max(1, int(round(step / g.res)))
+    H, W = g.data.shape
+    h2, w2 = H // k, W // k
+    if h2 < 2 or w2 < 2:
+        return None
+    blk = g.data[:h2 * k, :w2 * k].reshape(h2, k, w2, k)
+    occ = (blk >= OCC_MIN).any(axis=(1, 3))
+    unk = (blk < 0).all(axis=(1, 3))
+    r = int(math.ceil(clearance / (g.res * k)))
+    blocked = dilate(occ, r)
+    res = g.res * k
+
+    def cell(x, y):
+        return int(math.floor((y - g.oy) / res)), int(math.floor((x - g.ox) / res))
+
+    def xy(i, j):
+        return g.ox + (j + 0.5) * res, g.oy + (i + 0.5) * res
+
+    s, t = cell(*start), cell(*goal)
+    if not (0 <= s[0] < h2 and 0 <= s[1] < w2 and 0 <= t[0] < h2 and 0 <= t[1] < w2):
+        return None
+    # the dog may stand within clearance of a wall (after a crossing): free its own spot
+    blocked[s] = False
+    tol = max(1, int(goal_tol / res))
+    moves = [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
+             (1, 1, 1.414), (1, -1, 1.414), (-1, 1, 1.414), (-1, -1, 1.414)]
+    best = {s: 0.0}
+    came = {}
+    q = [(0.0, s)]
+    end = None
+    while q:
+        f, c = heapq.heappop(q)
+        if abs(c[0] - t[0]) <= tol and abs(c[1] - t[1]) <= tol and not blocked[c]:
+            end = c
+            break
+        gc = best[c]
+        for di, dj, w in moves:
+            n = (c[0] + di, c[1] + dj)
+            if not (0 <= n[0] < h2 and 0 <= n[1] < w2) or blocked[n]:
+                continue
+            ng = gc + w * (unknown_cost if unk[n] else 1.0)
+            if ng < best.get(n, 1e18):
+                best[n] = ng
+                came[n] = c
+                heapq.heappush(q, (ng + math.hypot(n[0] - t[0], n[1] - t[1]), n))
+    if end is None:
+        return None
+    cells = [end]
+    while cells[-1] != s:
+        cells.append(came[cells[-1]])
+    cells.reverse()
+
+    # straight legs may shave the inflation by a cell (the A* steps hug it)
+    near = dilate(occ, max(0, r - 1))
+
+    def clear(a, b):
+        n = max(abs(b[0] - a[0]), abs(b[1] - a[1])) * 2 + 1
+        for u in np.linspace(0.0, 1.0, n):
+            i, j = int(round(a[0] + u * (b[0] - a[0]))), int(round(a[1] + u * (b[1] - a[1])))
+            if near[i, j] and (i, j) != s:
+                return False
+        return True
+    # string pulling: from each kept cell, on to the farthest cell in plain line of sight
+    keep, k0 = [], 0
+    while k0 < len(cells) - 1:
+        k1 = len(cells) - 1
+        while k1 > k0 + 1 and not clear(cells[k0], cells[k1]):
+            k1 -= 1
+        keep.append(cells[k1])
+        k0 = k1
+    return [xy(*c) for c in keep]
