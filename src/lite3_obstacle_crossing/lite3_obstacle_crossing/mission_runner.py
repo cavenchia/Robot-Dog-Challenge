@@ -414,19 +414,25 @@ class MissionRunner(Node):
             goals += [(*b.centroid, 0.8) for b in phantom_walls(
                 grid, Grid.from_msg(self.costmap), bounds, []) if
                 not self.on_known_obstacle(*b.centroid, margin=0.2, min_depth=1.1)]
+        # not back where the dog has already been (it walked back over crossed cells to an
+        # old goal, tight grid round 8)
+        been = [v[:2] for v in self.views]
         goals = [g for g in goals if bounds.inside(g[0], g[1], 0.2)
-                 and not near_any(g[:2], state['walked'], 0.6)]
+                 and not near_any(g[:2], state['walked'], 0.6) and not near_any(g[:2], been, 0.7)]
         goals.sort(key=lambda g: math.hypot(g[0] - robot[0], g[1] - robot[1]))
         half = 0.33
+        why = []
         for gx, gy, past in goals[:10]:
             d = math.hypot(gx - robot[0], gy - robot[1])
             if d < 0.5:
+                why.append(f'({gx:.1f},{gy:.1f}) here')
                 continue
             yaw = math.atan2(gy - robot[1], gx - robot[0])
             free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35,
                                  max_range=d + past + 1.0, half_width=0.22)
             dist = min(d + past, free - half - 0.15)
             if dist < 0.5:
+                why.append(f'({gx:.1f},{gy:.1f}) wall {free:.2f} m')
                 continue
             state['walked'].append((gx, gy))
             self.log(f'explore: no plan to ({gx:.1f},{gy:.1f}); walking {dist:.2f} m straight '
@@ -435,6 +441,7 @@ class MissionRunner(Node):
             self.face(gx, gy, min_deg=5.0, dwell=1.5)
             self.walk_straight(dist, gait)
             return True
+        self.log(f'explore: nothing to walk to ({len(goals)} goals): {why}')
         return False
 
     def walk_straight(self, dist, gait):
@@ -1144,18 +1151,28 @@ class MissionRunner(Node):
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if not gait or grid is None or robot is None:
             return False
+        targets = []
+        # straight out through the nearest side first: the line to an exit point at an angle
+        # clipped the wall end of the gap (tight grid round 8)
+        ox, oy = self.bounds.outward(robot[0], robot[1])
+        for k in range(1, 20):
+            if not self.bounds.inside(robot[0] + 0.25 * k * ox, robot[1] + 0.25 * k * oy):
+                targets.append((robot[0] + (0.25 * k + 1.0) * ox,
+                                robot[1] + (0.25 * k + 1.0) * oy))
+                break
         for x, y in sorted(self.exits, key=lambda e: math.hypot(e[0] - robot[0],
                                                                  e[1] - robot[1]))[:5]:
             ox, oy = self.bounds.outward(x, y)
-            tx, ty = x + 1.0 * ox, y + 1.0 * oy
+            targets.append((x + 1.0 * ox, y + 1.0 * oy))
+        for tx, ty in targets:
             d = math.hypot(tx - robot[0], ty - robot[1])
             yaw = math.atan2(ty - robot[1], tx - robot[0])
             free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35, max_range=d + 0.5,
                                  half_width=0.22)
             if free < d:
                 continue
-            self.log(f'exit: no Nav2 plan out; walking {d:.2f} m straight out at '
-                     f'({x:.1f},{y:.1f}) in {gait}')
+            self.log(f'exit: no Nav2 way out; walking {d:.2f} m straight out towards '
+                     f'({tx:.1f},{ty:.1f}) in {gait}')
             self.set_state('EXIT:WALK')
             self.face(tx, ty, min_deg=5.0, dwell=1.0)
             self.walk_straight(d, gait)

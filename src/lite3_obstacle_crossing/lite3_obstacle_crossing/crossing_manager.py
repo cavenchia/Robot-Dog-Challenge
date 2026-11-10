@@ -664,9 +664,13 @@ class CrossingManager(Node):
         t = self.config.type_by_name(o.type)
         if t is not None and t.push_through:
             return plan
-        if o.depth < self.p['multi_cell_depth'] or o.type == 'stairs':
-            return plan
         gait = self.p['multi_cell_gait']
+        # walking in that gait anyway (a course that is mostly terrain): cross in it too. The
+        # crossing runs ~0.6 m past the cell, onto whatever is next; in General gait that was
+        # 15 cm blocks behind hurdles (Gazebo batch E, seed 5000: fell).
+        tight = self.p['walk_gait'] == gait
+        if o.type == 'stairs' or (o.depth < self.p['multi_cell_depth'] and not tight):
+            return plan
         if all(seg.gait == gait for seg in plan):
             return plan
         total = sum(seg.distance for seg in plan)
@@ -706,7 +710,8 @@ class CrossingManager(Node):
                 (ty.exit_margin if ty is not None else 0.3) - done
             plan = self.config.plan(t.type, t.depth, t.entry_step_height, 0.0)
             gait = plan[0].gait if plan else self.p['multi_cell_gait']
-            if gait == self.config.flat_gait or not plan:
+            if gait == self.config.flat_gait or not plan or \
+                    self.p['walk_gait'] == self.p['multi_cell_gait']:
                 gait = self.p['multi_cell_gait']
             if more <= 0.05:
                 continue
