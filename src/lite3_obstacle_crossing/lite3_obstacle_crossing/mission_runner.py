@@ -138,7 +138,11 @@ class MissionRunner(Node):
         self.declare_parameter('frontier_min_size', 0.3)    # ignore frontiers shorter than this (m)
         self.declare_parameter('gateway_bonus', 2.0)        # prefer crossing over a frontier (m)
         self.declare_parameter('inspect_bonus', 1.0)
-        self.declare_parameter('gateway_standoff', 1.1)     # where the crossing starts lining up
+        # where the crossing starts lining up: crossing_manager nav_standoff. 1.1 m left the
+        # dog's tail in the wall of a 1.2 m corner cell before an obstacle (grid course seed 2)
+        self.declare_parameter('gateway_standoff', 0.85)
+        self.declare_parameter('explore_look_around', True)  # full turn before the first goal
+        self.declare_parameter('explore_look_dwell', 1.5)
         # Before ending explore: look squarely at walls with unknown space behind them that the
         # camera never faced (a curtain is a wall to SLAM; see explore.unseen_barriers).
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
@@ -308,21 +312,46 @@ class MissionRunner(Node):
         return self.have_obstacle(type_name)
 
     def turn(self, angle):
-        """Turn left by angle (rad) on the spot using TF."""
+        """Turn by angle (rad, left positive) on the spot using TF."""
         last = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         turned = 0.0
-        t_end = time.monotonic() + abs(angle) / self.spin_speed * 2 + 3
+        sign = 1.0 if angle >= 0 else -1.0
+        angle = abs(angle)
+        t_end = time.monotonic() + angle / self.spin_speed * 2 + 3
         while turned < angle and time.monotonic() < t_end:
             self.check_pause()
             t = Twist()
-            t.angular.z = self.spin_speed
+            t.angular.z = sign * self.spin_speed
             self.cmd_pub.publish(t)
             time.sleep(0.05)
             cur = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             if cur and last:
-                turned += math.atan2(math.sin(cur[2] - last[2]), math.cos(cur[2] - last[2]))
+                turned += sign * math.atan2(math.sin(cur[2] - last[2]),
+                                            math.cos(cur[2] - last[2]))
             last = cur or last
         self.stop()
+
+    def face(self, x, y, min_deg=35.0, dwell=1.0):
+        """Turn on the spot to face (x, y) and look for dwell s before driving there, so the
+        camera has seen the floor on the way. Nav2 turns while it drives, and the camera
+        (20 deg down, about 0.3 m blind in front) saw a terrain cell right beside the start
+        cell only once the dog was on it (grid course seed 1, 2026-11-10)."""
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is None:
+            return
+        err = math.atan2(y - robot[1], x - robot[0]) - robot[2]
+        err = math.atan2(math.sin(err), math.cos(err))
+        if abs(err) < math.radians(min_deg):
+            return
+        self.turn(err)
+        self.sleep(dwell)
+
+    def look_around(self, dwell):
+        """One full turn on the spot in 90 deg steps, dwell s at each: the camera sees every
+        side of the start cell before the first goal."""
+        for _ in range(4):
+            self.sleep(dwell)
+            self.turn(math.pi / 2)
 
     def inspect_unknown(self, type_name, skip=None):
         """Drive up to each obstacle whose type isn't known yet (seen from too far away) and
@@ -514,6 +543,19 @@ class MissionRunner(Node):
         poses = [(p.pose.position.x, p.pose.position.y) for p in r.result.path.poses]
         return poses or None
 
+    def first_leg(self, x, y, ahead=0.8):
+        """Where Nav2's plan to (x, y) is ahead m along (the goal itself without a plan): the
+        way the dog sets off, which is what the camera has to see first."""
+        path = self.plan_path(x, y)
+        if not path:
+            return x, y
+        walked = 0.0
+        for a, b in zip(path, path[1:]):
+            walked += math.hypot(b[0] - a[0], b[1] - a[1])
+            if walked >= ahead:
+                return b
+        return path[-1]
+
     def goal_clear(self, x, y):
         """Is the global costmap free round (x, y)? True when there is no costmap yet."""
         m = self.costmap
@@ -609,6 +651,8 @@ class MissionRunner(Node):
         retries = 0
         self.set_state('EXPLORE')
         self.log(f'exploring inside {b} (start frame), for up to {timeout:.0f} s')
+        if spec.get('look_around', self.get_parameter('explore_look_around').value):
+            self.look_around(self.get_parameter('explore_look_dwell').value)
         while time.monotonic() - start < timeout:
             self.check_pause()
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
@@ -695,6 +739,7 @@ class MissionRunner(Node):
                 self.set_state('EXPLORE:FRONTIER')
                 self.log(f'explore: frontier at ({f.centroid[0]:.1f},{f.centroid[1]:.1f}), '
                          f'{f.size:.1f} m')
+                self.face(*self.first_leg(*f.goal))
                 ok = self.goto(f.goal[0], f.goal[1], math.degrees(f.facing),
                                timeout=self.get_parameter('frontier_timeout').value)
                 if ok:
