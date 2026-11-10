@@ -51,6 +51,10 @@ def test_bounds_in_start_frame():
     assert not b.inside(-0.5, 1.0)       # 1.5 m to the left
     ox, oy = b.outward(1.0, 7.9)
     assert abs(ox) < 1e-9 and oy > 0.99
+    # just past the far wall, near the left corner: still out through the far wall
+    # (nearest by distance was the left side, 0.05 m inside it)
+    ox, oy = b.outward(0.05, 8.3)
+    assert abs(ox) < 1e-9 and oy > 0.99
     assert path_inside([(1.0, 1.0), (2.0, 4.0)], b)
     assert not path_inside([(1.0, 1.0), (1.0, 9.0)], b)
 

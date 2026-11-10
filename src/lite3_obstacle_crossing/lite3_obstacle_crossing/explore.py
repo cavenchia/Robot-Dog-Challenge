@@ -77,7 +77,10 @@ class Bounds:
         u, v = self.local(x, y)
         d = [(u - self.xmin, (-1.0, 0.0)), (self.xmax - u, (1.0, 0.0)),
              (v - self.ymin, (0.0, -1.0)), (self.ymax - v, (0.0, 1.0))]
-        _, (lu, lv) = min(d, key=lambda t: abs(t[0]))
+        # outside: the side it is furthest out of. Nearest by abs() sent the dog sideways along
+        # the outline from a point just past the top corner (mixed course 17)
+        _, (lu, lv) = min(d, key=lambda t: t[0]) if min(t[0] for t in d) < 0 else \
+            min(d, key=lambda t: abs(t[0]))
         c, s = math.cos(self.start[2]), math.sin(self.start[2])
         return c * lu - s * lv, s * lu + c * lv
 

@@ -144,10 +144,24 @@ def place_objectives(sc, rng, n_qr=2, n_scene=2):
                    and min(w['x1'], w['x2']) <= x0 + 0.05
                    and max(w['x1'], w['x2']) >= x0 + cell - 0.05 for w in walls)
 
+    # floor cells the dog can walk to without stepping sideways off a terrain cell: the route's
+    # floor cells and what opens off them (mixed course 26 hid a survivor in a dead end opening
+    # off the side of a ramp cell)
+    route = [tuple(c) for c in info.get('route', [])]
+    reach = {c for c in route if c not in taken} or {(0, 0)}
+    todo = list(reach)
+    while todo:
+        c = todo.pop()
+        for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (c[0] + d[0], c[1] + d[1])
+            if 0 <= n[0] < cols and 0 <= n[1] < rows and n not in taken and n not in reach \
+                    and not walled(c, d):
+                reach.add(n)
+                todo.append(n)
     spots = []
     for cx in range(cols):
         for cy in range(rows):
-            if (cx, cy) in taken:
+            if (cx, cy) in taken or (cx, cy) not in reach:
                 continue
             for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 if walled((cx, cy), d):

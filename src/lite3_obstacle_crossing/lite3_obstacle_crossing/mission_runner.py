@@ -155,6 +155,8 @@ class MissionRunner(Node):
         self.declare_parameter('explore_walk_gait', 'rug_h_step')
         self.declare_parameter('explore_walk_speed', 0.10)
         self.declare_parameter('explore_walk_max', 6)        # walks per explore step
+        # most a turn on the spot may be while the dog stands on a terrain cell (deg)
+        self.declare_parameter('terrain_turn_max_deg', 30.0)
         self.declare_parameter('guard_ahead', 0.9)  # stop a frontier goal at a new track this close
         self.declare_parameter('explore_look_dwell', 1.5)
         # Before ending explore: look squarely at walls with unknown space behind them that the
@@ -398,8 +400,57 @@ class MissionRunner(Node):
         err = math.atan2(math.sin(err), math.cos(err))
         if abs(err) < math.radians(min_deg):
             return
+        if abs(err) > math.radians(self.get_parameter('terrain_turn_max_deg').value) and \
+                not self.step_off_terrain(robot):
+            # still on a cell: a turn there is where a foot slips (caven, 2026-11-10). Mixed
+            # course 4 turned 556 deg on a tilted cell looking at walls from it
+            self.get_logger().info(f'on a terrain cell: not turning {math.degrees(err):.0f} deg '
+                                   'here', throttle_duration_sec=5.0)
+            return
         self.turn(err)
         self.sleep(dwell)
+
+    def track_under(self, robot):
+        """(track, how far past its far edge the dog's tail still is short of) if the dog's
+        body is on a track's footprint, else None."""
+        if self.obstacles is None:
+            return None
+        half = self.config.robot_length / 2
+        for t in self.obstacles.obstacles:
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            along = c * (robot[0] - tx) + s_ * (robot[1] - ty)
+            lat = -s_ * (robot[0] - tx) + c * (robot[1] - ty)
+            depth = max(t.depth, 0.3)
+            if -half + 0.05 < along < depth + half - 0.05 and \
+                    abs(lat) < max(t.face_width, t.entry_width) / 2 + 0.10:
+                return t, depth + half + 0.05 - along
+        return None
+
+    def step_off_terrain(self, robot):
+        """On a track: walk straight on off its far side in explore_walk_gait when the dog
+        faces along it and the SLAM map is clear that far (back-to-back cells lie in line).
+        True if the dog is not on a track (any more)."""
+        hit = self.track_under(robot)
+        if hit is None:
+            return True
+        t, rest = hit
+        gait = self.get_parameter('explore_walk_gait').value
+        _, _, tyaw = pose_xyyaw(t.entry_pose)
+        off = abs(math.atan2(math.sin(robot[2] - tyaw), math.cos(robot[2] - tyaw)))
+        if not gait or self.map is None or off > math.radians(25) or rest > 1.5:
+            return False
+        free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2], skip=0.35,
+                             max_range=rest + 0.6, half_width=0.2)
+        if free < rest + self.config.robot_length / 2 - 0.15:
+            self.get_logger().info(f'on {t.type} {t.id}: {rest:.2f} m to its end but the map '
+                                   f'is blocked {free:.2f} m ahead', throttle_duration_sec=5.0)
+            return False
+        self.log(f'on {t.type} {t.id}: walking the {rest:.2f} m off its end before turning')
+        self.set_state('EXPLORE:STEP_OFF')
+        self.walk_straight(rest, gait)
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        return now is not None and self.track_under(now) is None
 
     def walk_through(self, bounds, robot, state):
         """Walk straight at the nearest unreached goal (a frontier, or one Nav2 had no plan to)
