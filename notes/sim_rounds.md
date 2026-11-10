@@ -58,3 +58,32 @@ dog turned in total and while a foot was on terrain.
 | 7 | 32af11d | 1, 2 | 0/2 | 2: **every obstacle crossed** (gravel+logs, stones+hurdles+ramp, stairs, troughs+rubble, approach spots within 10 cm), then the exit failed: the gap was 1.3 m ahead but Nav2 had no plan through it. 1: stairs, troughs, tilted crossed, 1 wall touch; then explore ended: the cells left were already free on the SLAM map (the LiDAR sees over them), so no frontier or goal pointed at them and the walk never started. Scorer labels: troughs read as course_step, some cells as stairs (crossed in the right gait anyway). | Walk-through also aims at low things the costmap blocks where the SLAM map is free (untyped cells), walking 0.8 m past them, skipping cells already crossed. Exit: clear the global costmap and replan, then walk straight out through the nearest seen gap. |
 | 8 | 0cd2d43 | 2, 1 | 0/2 | **Both crossed every obstacle on the course** (2: 8 cells in 5 crossings; 1: all 7 incl. stairs, the walk-through got it past the cells nothing pointed at), then both failed at the exit. 1: Nav2 found plans out, but MPPI failed every time ("Optimizer fail to compute path"): the dog stood at the far edge of the last cell, inside its inflation. 2: no plan out, and the straight walk to the exit points clipped the wall end of the gap. 2 also walked 2.5 m back over crossed cells to an old goal, and 1 crossed the triangles 4 times from the far side. Batch E seed 5000: General gait fell on 15 cm blocks right behind hurdles (the crossing runs 0.6 m past a cell). | Exit: walk straight out through the nearest side first, then at the exit points. Walk-through skips goals where the dog has already been. Tight courses cross in H-Step too (the run-on past a cell lands on whatever is next), and chains go in H-Step. |
 | 9 | 02ac69e | 1, 2, 4004 | 1/3 (2 counts as a pass under the label rule below) | 4004 (batch D: explore used to end at 142 s): **PASS**, all 6 obstacles in H-Step, walked out through the exit. 2: mission complete, all crossed, out through the exit; failed only on a label (troughs read as `course_step`). 1: 4 of 7 crossed, then pinned against a wall (4 collisions) with every walk goal behind it. Batch threads: 6002, 5003 also mission complete (label-only fails); 6000/6003: the pre-stage spot of a cell unreachable for Nav2, cell dropped, course stuck behind it; 5002/3001: the straight walks "stalled at 0.00": the sim dog, once touching a side board, refused every move, even away from it. | Crossing manager drives to the pre-stage spot itself when Nav2 can't and the line is clear (up to 2.5 m). Sim: a move that gets out of a touch is allowed. Scorer: on H-Step courses a wrong label is a note, not a failure (it doesn't change the gait). Mixed course set added (sizes up to 5 x 6 cells, objectives). |
+| 10 | 119f324 -> 41a853a | mixed 4 (5x6), 18, 26 + workers | see below | 5x6 course stopped at 97 s: the 0.85 m line-up spot was in the wall of a 1.0 m cell entered round a corner | see the mixed-course section |
+
+# Mixed courses (2026-11-10, 30 seeds over 6 workers, then reruns)
+
+`grid_course --mixed --seed N`: 3x4 (1.2 m cells) up to 5x6 (1.0 m cells, 30 cells), unique /
+repeated / mixed terrain, exactly one stairs, QR codes and survivor scenes on walls (the scorer
+wants each faced from within 2 m, inside 35 deg of the heading). One sim at a time per box.
+
+First pass (seeds 0-29, mostly 119f324): 3 PASS (2, 15, 25), 14/30 finished the mission, 1 fall
+(seed 18, 33 deg roll turning half on a cell). Main failures: explore stopped early on 5x5/5x6
+(line-up spot in the wall), left through the side past the exit corner, missed wall objectives,
+turning on cells.
+
+| Fix | Commit | Seeds |
+|---|---|---|
+| Line-up distance fitted to the wall behind (down to 0.55 m); such a cell stays a last-resort target | 5baadf0 | 4, 8, 14, 28 |
+| No turn over 30 deg while on a tracked cell; walk off its end first | 4140bd9 | 4 |
+| Bounds.outward: the side a point is furthest past; objectives only in cells reachable without stepping off a cell | 4140bd9 | 5, 17, 19, 26 |
+| Same turn guard when the body is raised > 4 cm or leans > 6 deg on a cell nobody tracked | 08a31a4 | 18, 14 |
+| SLAM laser slice from 0.30 m (was 0.20): the triangles' ridge drew a wall across a run of cells | 08b5119 | 0, 18 |
+| Exit from where the plan crosses the outline; walls scanned in 0.6 m pieces | 41a853a | 27, 28, 16, 30 |
+
+After the fixes (08a31a4 and later, reruns plus fresh seeds 30-43): most courses finish the
+mission with no falls; what is left is mostly a missed wall objective, a 0.2-0.3 m long approach
+spot on logs/hurdles (the first log is taken as the entry), an occasional wall touch, and a few
+5x5 courses where every goal left is 0.4-0.65 m from a wall. Mixed course 4 (5x6) on 41a853a:
+every cell type crossed, 29/30 cells, out through the exit in 791 s
+(/mnt/project-files/sim_previews/mixed/mixed4_5x6.mp4; record_run.py does not log views, so its
+objective count reads 0). Full report: https://claude.ai/artifact/NVkH3o29TCtEcEEtFMMbDx
