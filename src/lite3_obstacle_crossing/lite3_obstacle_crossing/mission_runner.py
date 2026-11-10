@@ -432,6 +432,11 @@ class MissionRunner(Node):
             return None
         half = self.config.robot_length / 2
         for t in self.obstacles.obstacles:
+            if t.type == 'unknown':
+                # wall feet and cell side boards beside a platform cell (challenge course
+                # 2026-11-10: a 1.7 m "unknown" along the wall froze every turn in a corner).
+                # A real untracked cell under the feet still shows in raised().
+                continue
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
             c, s_ = math.cos(tyaw), math.sin(tyaw)
             along = c * (robot[0] - tx) + s_ * (robot[1] - ty)
