@@ -61,6 +61,21 @@ def lookup_xyyaw(buffer, target, source, time=None, timeout=0.0):
     return t.x, t.y, quat_to_yaw(q.x, q.y, q.z, q.w)
 
 
+def lookup_z_tilt(buffer, target, source):
+    """(z, tilt in rad) of `source` in `target`: height and how far the body leans from level
+    (the bigger of pitch and roll), or None."""
+    try:
+        tf = buffer.lookup_transform(target, source, Time())
+    except Exception:
+        return None
+    q = tf.transform.rotation
+    # the body z axis in the target frame; its angle from vertical is the lean
+    zx = 2 * (q.x * q.z + q.w * q.y)
+    zy = 2 * (q.y * q.z - q.w * q.x)
+    zz = 1 - 2 * (q.x * q.x + q.y * q.y)
+    return tf.transform.translation.z, math.atan2(math.hypot(zx, zy), zz)
+
+
 def make_pose(x, y, yaw, z=0.0):
     p = Pose()
     p.position.x, p.position.y, p.position.z = float(x), float(y), float(z)

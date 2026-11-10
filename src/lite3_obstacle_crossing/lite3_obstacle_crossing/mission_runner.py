@@ -80,7 +80,7 @@ from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontier
                       unseen_barriers)
 from .obstacle_types import load_config
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
-from .ros_utils import lookup_xyyaw, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
+from .ros_utils import lookup_xyyaw, lookup_z_tilt, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
 
 ON_FAIL = ('operator', 'skip', 'stop')
 NEEDS_PERSON = 'needs a person'     # crossing_manager says this when it stopped on the obstacle
@@ -172,6 +172,7 @@ class MissionRunner(Node):
             mission = yaml.safe_load(f)
         self.steps = mission['steps']
         self.config = load_config(gp('config_file'))
+        self.floor_z = None             # base_link height on the floor (first look)
         self.frame = gp('global_frame')
         self.robot_frame = gp('robot_frame')
         self.spin_speed = gp('search_spin_speed')
@@ -427,13 +428,40 @@ class MissionRunner(Node):
                 return t, depth + half + 0.05 - along
         return None
 
+    def raised(self):
+        """Is the body higher than on the floor at the start, or leaning? A cell the detector
+        never tracked (the next of three back to back): mixed course 18 turned on one, half on
+        and half off its side, and fell (33 deg roll)."""
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if zt is None:
+            return False
+        if self.floor_z is None:
+            self.floor_z = zt[0]
+            return False
+        return abs(zt[0] - self.floor_z) > 0.04 or zt[1] > math.radians(6.0)
+
     def step_off_terrain(self, robot):
         """On a track: walk straight on off its far side in explore_walk_gait when the dog
         faces along it and the SLAM map is clear that far (back-to-back cells lie in line).
-        True if the dog is not on a track (any more)."""
+        Raised with no track under it: walk on up to 0.6 m while the map is clear.
+        True if the dog is not on a track or raised (any more)."""
         hit = self.track_under(robot)
         if hit is None:
-            return True
+            if not self.raised():
+                return True
+            gait = self.get_parameter('explore_walk_gait').value
+            if not gait or self.map is None:
+                return False
+            free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
+                                 skip=0.35, max_range=1.5, half_width=0.2)
+            d = min(0.6, free - self.config.robot_length / 2 - 0.05)
+            if d < 0.2:
+                return False
+            self.log(f'raised off the floor on an untracked cell: walking {d:.2f} m on '
+                     'before turning')
+            self.set_state('EXPLORE:STEP_OFF')
+            self.walk_straight(d, gait)
+            return not self.raised()
         t, rest = hit
         gait = self.get_parameter('explore_walk_gait').value
         _, _, tyaw = pose_xyyaw(t.entry_pose)
@@ -450,7 +478,7 @@ class MissionRunner(Node):
         self.set_state('EXPLORE:STEP_OFF')
         self.walk_straight(rest, gait)
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-        return now is not None and self.track_under(now) is None
+        return now is not None and self.track_under(now) is None and not self.raised()
 
     def walk_through(self, bounds, robot, state):
         """Walk straight at the nearest unreached goal (a frontier, or one Nav2 had no plan to)
@@ -904,6 +932,7 @@ class MissionRunner(Node):
             if self.start_pose is None:
                 self.get_logger().error(f'explore: no {self.frame} -> {self.robot_frame} after 15 s')
                 return False
+        self.raised()                   # the floor height, from the start on flat floor
         b = spec.get('bounds', [-15.0, 15.0, -15.0, 15.0])
         bounds = Bounds(self.start_pose, *[float(v) for v in b])
         self.bounds = bounds
