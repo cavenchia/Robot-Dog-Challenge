@@ -750,7 +750,8 @@ class MissionRunner(Node):
             if not targets and state['no_plan'] and retries < 2:
                 retries += 1
                 self.log(f'explore: nothing left but {len(state["no_plan"])} goals with no plan; '
-                         f'looking again')
+                         f'clearing the global costmap and looking again')
+                self.clear_global_costmap()
                 state['no_plan'].clear()
                 self.sleep(2.0)
                 continue
@@ -1105,6 +1106,24 @@ class MissionRunner(Node):
                 return False
             failures = 0          # retry: a fresh set of retries
         return False
+
+    def clear_global_costmap(self):
+        """Best effort: ghost obstacles drawn from tilted clouds on a cell can box the dog in.
+        Real obstacles come back from the next clouds."""
+        try:
+            from nav2_msgs.srv import ClearEntireCostmap
+        except ImportError:
+            return
+        if not hasattr(self, '_clear_global'):
+            self._clear_global = self.create_client(
+                ClearEntireCostmap, '/global_costmap/clear_entirely_global_costmap',
+                callback_group=ReentrantCallbackGroup())
+        if not self._clear_global.service_is_ready():
+            return
+        fut = self._clear_global.call_async(ClearEntireCostmap.Request())
+        t0 = time.monotonic()
+        while not fut.done() and time.monotonic() - t0 < 1.0:
+            time.sleep(0.05)
 
     def wait_for_nav2(self):
         """Hold the mission until Nav2 is up. A Nav2 lifecycle manager can hang in bringup (seen

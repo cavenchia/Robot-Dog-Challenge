@@ -176,7 +176,10 @@ class CrossingManager(Node):
         # Optionally clear Nav2's local costmap after each crossing (ghosts the camera marks while
         # the body pitches). Off: in Gazebo a clear also wiped the detector's known_layer for
         # 10-20 s, and the stairs just crossed were missing from the local costmap.
-        P('clear_costmap_service', '')
+        # Nav2 costmaps cleared after each crossing (comma separated, '' = none): tilted clouds
+        # while on a cell draw ghost obstacles that boxed the dog in (Gazebo, tight grid round 3)
+        P('clear_costmap_service', '/local_costmap/clear_entirely_local_costmap,'
+                                   '/global_costmap/clear_entirely_global_costmap')
 
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         self.p = {n: gp(n) for n in self._parameters}
@@ -222,12 +225,13 @@ class CrossingManager(Node):
                 self._pause_req = Pause.Request
             except ImportError:
                 self.get_logger().info('slam_toolbox not installed: SLAM is not paused while crossing')
-        self.clear_client = None
-        if self.p['clear_costmap_service']:
+        self.clear_clients = []
+        names = [n.strip() for n in self.p['clear_costmap_service'].split(',') if n.strip()]
+        if names:
             try:
                 from nav2_msgs.srv import ClearEntireCostmap
-                self.clear_client = self.create_client(
-                    ClearEntireCostmap, self.p['clear_costmap_service'], callback_group=self.cb)
+                self.clear_clients = [self.create_client(ClearEntireCostmap, n,
+                                                         callback_group=self.cb) for n in names]
                 self._clear_req = ClearEntireCostmap.Request
             except ImportError:
                 pass
@@ -595,15 +599,16 @@ class CrossingManager(Node):
 
     # ---------------------------------------------------------------- action
     def clear_local_costmap(self):
-        """Best effort, waits at most 1 s."""
-        if self.clear_client is None or not self.clear_client.service_is_ready():
-            return
-        fut = self.clear_client.call_async(self._clear_req())
-        end = time.monotonic() + 1.0
-        while not fut.done() and time.monotonic() < end:
-            time.sleep(0.02)
-        self.get_logger().info('local costmap cleared' if fut.done() else
-                               'local costmap clear did not answer')
+        """Clear the Nav2 costmaps. Best effort, waits at most 1 s for each."""
+        for client in self.clear_clients:
+            if not client.service_is_ready():
+                continue
+            fut = client.call_async(self._clear_req())
+            end = time.monotonic() + 1.0
+            while not fut.done() and time.monotonic() < end:
+                time.sleep(0.02)
+            self.get_logger().info(f'{client.srv_name}: ' + ('cleared' if fut.done() else
+                                                              'did not answer'))
 
     def slam_pause(self, pause):
         """Pause or resume SLAM. The service toggles, so only call it when the state changes."""
