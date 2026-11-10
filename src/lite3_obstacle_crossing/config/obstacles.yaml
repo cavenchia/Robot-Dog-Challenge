@@ -103,7 +103,9 @@ obstacle_types:
     # entry along the face, which should be the ramp (~10 cm) rather than the 20 cm ledge.
     # Was called terrain_box until 2026-11-06.
     entry_step_height: [0.05, 0.13]
-    face_width: [1.2, 3.0]
+    # the real cell is 1.04-1.12 m wide (2026-11-03); 1.2 was the old 1.6 m box and left a 1.1 m
+    # triangles cell `unknown` for good (grid course seeds 2 and 3, 2026-11-10)
+    face_width: [0.9, 3.0]
     depth: [0.4, 3.0]             # a 1.1 m cell shows only ~0.6 m from in front (Gazebo)
     max_height: [0.3, 1.5]        # the tall side walls
     inner_height: [0.19, 0.40]    # ramps and the 20 cm ledge, without the side walls

@@ -851,7 +851,7 @@ class MissionRunner(Node):
             if d < 1e-3:
                 continue
             ux, uy = (robot[0] - gx) / d, (robot[1] - gy) / d
-            for k in (2.0, 1.7, 2.4, 1.3):
+            for k in (2.0, 1.7, 2.4, 1.3, 1.0):   # 1.0: 1.2 m cells
                 vx, vy = gx + k * ux, gy + k * uy
                 if not bounds.inside(vx, vy, 0.3) or self.plan_length(vx, vy, bounds) is None:
                     continue
@@ -909,7 +909,7 @@ class MissionRunner(Node):
                 if (robot[0] - cx) * nx + (robot[1] - cy) * ny < 0:
                     sides.reverse()
             why = []
-            for (nx, ny), k in ((sd, k) for sd in sides for k in (d0, d0 - 0.3, d0 + 0.4, d0 + 0.8)):
+            for (nx, ny), k in ((sd, k) for sd in sides for k in (d0, d0 - 0.3, d0 - 0.6, d0 + 0.4, d0 + 0.8)):
                 vx, vy = cx + k * nx, cy + k * ny
                 if not bounds.inside(vx, vy, 0.3):
                     why.append('out')
