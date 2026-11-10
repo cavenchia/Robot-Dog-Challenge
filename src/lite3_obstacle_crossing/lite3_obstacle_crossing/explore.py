@@ -220,7 +220,8 @@ def gap_share(poses, bounds: Bounds, g: Grid, band=0.3):
             continue
         v = g.data[i, j]
         if v >= OCC_MIN:
-            occ = True
+            # the gap's own edges are within band of a route that leaves near one side
+            occ = occ or math.hypot(x - cx, y - cy) < 0.15
         elif 0 <= v < FREE_MAX and not bounds.inside(x, y):
             free += 1
     return (free / n if n else 0.0), occ

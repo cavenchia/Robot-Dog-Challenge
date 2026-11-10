@@ -682,7 +682,9 @@ class MissionRunner(Node):
         explore_walk_gait, and cross a typed track that stops the walk with the crossing
         manager. Re-plans after every leg. True when within tol of the goal."""
         gait = self.get_parameter('explore_walk_gait').value or 'rug_h_step'
-        failed_cross = set()
+        # not the ones explore gave up on (round 9 seed 3 took the stairs it had just timed
+        # out on twice, again, from a route)
+        failed_cross = set(getattr(self, 'gave_up', ()))
         for _ in range(max_legs):
             self.check_pause()
             if stop_if is not None and stop_if():
@@ -1383,6 +1385,7 @@ class MissionRunner(Node):
                             (self.time_limit and r is None):
                         self.get_logger().warn(f'explore: giving up on {o.type} {o.id}')
                         state['blocked'].add(o.id)
+                        self.gave_up = getattr(self, 'gave_up', set()) | {o.id}
             elif kind == 'inspect':
                 o, vx, vy, yaw = data
                 state['inspected'].add(o.id)
