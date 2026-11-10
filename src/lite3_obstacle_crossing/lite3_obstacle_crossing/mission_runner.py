@@ -836,6 +836,11 @@ class MissionRunner(Node):
                                stop_if=lambda: self.obstacle_ahead(state['guarded']))
                 if ok:
                     self.sleep(1.0)          # let the camera see what is ahead
+                else:
+                    # stopped short (no progress, a new track ahead, timed out): what blocked
+                    # it is usually between here and the frontier, often a cell the camera only
+                    # saw side-on (grid seed 2: the triangles beside a corner cell)
+                    self.face(*f.centroid, min_deg=10.0, dwell=2.0)
                 # reached or not, don't come back to the same spot
                 state['failed_goals'].append(f.goal)
         self.get_logger().warn(f'exploration stopped at the {timeout:.0f} s timeout')

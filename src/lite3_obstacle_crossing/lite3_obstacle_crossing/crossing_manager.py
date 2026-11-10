@@ -412,17 +412,25 @@ class CrossingManager(Node):
         period = 1.0 / p['cmd_rate']
         start = time.monotonic()
         inside_since, hold_target = None, None
-        seen = False
+        seen = blind = False
         tol_yaw = math.radians(p['square_tol_yaw_deg'])
         while True:
             self.check_cancel(gh)
             if time.monotonic() - start > p['square_timeout']:
                 raise Retryable('square-up timed out')
-            if not seen and time.monotonic() - start > p['square_lost_timeout']:
-                raise Retryable('square-up: obstacle not in view from the pre-stage pose')
+            if not seen and not blind and time.monotonic() - start > p['square_lost_timeout']:
+                o = self.track_by_id(obstacle_id)
+                if o is None or not o.confirmed:
+                    raise Retryable('square-up: obstacle not in view from the pre-stage pose')
+                # Confirmed earlier but not seen from here (grid course seed 3: a 1.1 m
+                # triangles cell 0.6 m in front of the camera gave no detection at all). Line
+                # up on where it was seen; SLAM is paused, so the map pose holds still.
+                self.get_logger().warn(f'obstacle {o.id} not in view from the pre-stage pose: '
+                                       'squaring up on where it was last seen')
+                blind = True
             o = self.track_by_id(obstacle_id)
             robot = self.robot(p['global_frame'])
-            fresh = o is not None and self.is_fresh(o)
+            fresh = o is not None and (blind or self.is_fresh(o))
             if o is not None and not fresh:
                 # Seen from closer, the entry can move enough to start a new track. Switch to a
                 # fresh track of the same obstacle if there is one.
