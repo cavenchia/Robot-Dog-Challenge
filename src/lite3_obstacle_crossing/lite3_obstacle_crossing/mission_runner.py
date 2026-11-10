@@ -74,8 +74,9 @@ from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
-from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers, near_any,
-                      path_inside, path_length, phantom_walls, unseen_barriers)
+from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers,
+                      free_distance, near_any, path_inside, path_length, phantom_walls,
+                      unseen_barriers)
 from .obstacle_types import load_config
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .ros_utils import lookup_xyyaw, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
@@ -146,6 +147,13 @@ class MissionRunner(Node):
         # a chance of a misstep, more so on or next to uneven terrain. The dog turns only as far
         # as it needs to: to face where it is going (face) or what it looks at.
         self.declare_parameter('explore_look_around', False)
+        # Last resort before explore ends with goals Nav2 has no plan to: walk straight towards
+        # the nearest one in this gait, over whatever low terrain is in the way (the SLAM map
+        # only has walls). In a tight grid the way on is often a cell the detector never typed,
+        # which Nav2 treats as a wall (Gazebo, tight grid rounds 2-6). '' turns it off.
+        self.declare_parameter('explore_walk_gait', 'rug_h_step')
+        self.declare_parameter('explore_walk_speed', 0.10)
+        self.declare_parameter('explore_walk_max', 6)        # walks per explore step
         self.declare_parameter('guard_ahead', 0.9)  # stop a frontier goal at a new track this close
         self.declare_parameter('explore_look_dwell', 1.5)
         # Before ending explore: look squarely at walls with unknown space behind them that the
@@ -388,6 +396,101 @@ class MissionRunner(Node):
             return
         self.turn(err)
         self.sleep(dwell)
+
+    def walk_through(self, bounds, robot, state):
+        """Walk straight at the nearest unreached goal (a frontier, or one Nav2 had no plan to)
+        whose straight line is clear of walls on the SLAM map, in explore_walk_gait. Turns only
+        as far as needed, on the floor before it sets off. True if it walked."""
+        gait = self.get_parameter('explore_walk_gait').value
+        if not gait or self.map is None or \
+                len(state['walked']) >= self.get_parameter('explore_walk_max').value:
+            return False
+        grid = Grid.from_msg(self.map)
+        goals = [f.goal for f in find_frontiers(grid) if f.goal is not None]
+        goals = [g for g in goals + state['no_plan_seen']
+                 if bounds.inside(g[0], g[1], 0.2) and not near_any(g, state['walked'], 0.6)]
+        goals.sort(key=lambda g: math.hypot(g[0] - robot[0], g[1] - robot[1]))
+        half = 0.33
+        for gx, gy in goals[:8]:
+            d = math.hypot(gx - robot[0], gy - robot[1])
+            if d < 0.5:
+                continue
+            yaw = math.atan2(gy - robot[1], gx - robot[0])
+            free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35, max_range=d + 1.0,
+                                 half_width=0.22)
+            dist = min(d, free - half - 0.15)
+            if dist < 0.5:
+                continue
+            state['walked'].append((gx, gy))
+            self.log(f'explore: no plan to ({gx:.1f},{gy:.1f}); walking {dist:.2f} m straight '
+                     f'at it in {gait} (the SLAM map is clear that way)')
+            self.set_state('EXPLORE:WALK')
+            self.face(gx, gy, min_deg=5.0, dwell=1.5)
+            self.walk_straight(dist, gait)
+            return True
+        return False
+
+    def walk_straight(self, dist, gait):
+        """Drive dist m straight ahead on TF in `gait`, holding the heading. Stops on no
+        progress for 6 s, or at a typed obstacle the detector finds just ahead (explore then
+        crosses it the proper way)."""
+        if gait in self.config.gaits:
+            cmds.wait_for_subscriber(self.simple_pub, 5.0, self.get_logger(), self)
+            self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, self.config.gaits[gait]))
+            self.sleep(1.5)
+        start = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if start is None:
+            return
+        speed = self.get_parameter('explore_walk_speed').value
+        c, s = math.cos(start[2]), math.sin(start[2])
+        best, best_t = 0.0, time.monotonic()
+        t_end = time.monotonic() + dist / speed * 3 + 10
+        ignore = set()
+        while time.monotonic() < t_end:
+            self.check_pause()
+            cur = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if cur is None:
+                self.sleep(0.05)
+                continue
+            along = c * (cur[0] - start[0]) + s * (cur[1] - start[1])
+            lateral = -s * (cur[0] - start[0]) + c * (cur[1] - start[1])
+            if along >= dist:
+                break
+            if along > best + 0.03:
+                best, best_t = along, time.monotonic()
+            if time.monotonic() - best_t > 6.0:
+                self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m')
+                break
+            o = self.typed_ahead(cur, ignore)
+            if o is not None:
+                self.log(f'explore: walk stopped at {along:.2f} m: {o}')
+                break
+            t = Twist()
+            t.linear.x = speed if dist - along > 0.1 else max(0.04, speed * (dist - along) / 0.1)
+            t.linear.y = max(-0.1, min(0.1, -1.0 * lateral))
+            err = math.atan2(math.sin(start[2] - cur[2]), math.cos(start[2] - cur[2]))
+            t.angular.z = max(-0.3, min(0.3, 1.5 * err))
+            self.cmd_pub.publish(t)
+            time.sleep(0.05)
+        self.stop()
+        self.sleep(1.0)
+
+    def typed_ahead(self, robot, ignore):
+        """A confirmed, typed, uncrossed track with its entry within guard_ahead in front."""
+        if self.obstacles is None:
+            return None
+        ahead = self.get_parameter('guard_ahead').value
+        c, s = math.cos(robot[2]), math.sin(robot[2])
+        for o in self.obstacles.obstacles:
+            if o.crossed or not o.confirmed or o.type == 'unknown' or o.id in ignore:
+                continue
+            dx = o.entry_pose.position.x - robot[0]
+            dy = o.entry_pose.position.y - robot[1]
+            along, lateral = c * dx + s * dy, -s * dx + c * dy
+            if 0.3 < along < ahead and abs(lateral) < 0.5:
+                ignore.add(o.id)
+                return f'{o.type} {o.id} {along:.2f} m ahead'
+        return None
 
     def look_around(self, dwell):
         """One full turn on the spot in 90 deg steps, dwell s at each: the camera sees every
@@ -731,7 +834,7 @@ class MissionRunner(Node):
         # costmap still filling in fails now and then). failed_goals: visited or timed out.
         state = {'blocked': set(), 'inspected': set(), 'crossed': set(), 'failed_goals': [],
                  'no_plan': [], 'cross_fail': {}, 'looked': [], 'walls_looked': [],
-                 'guarded': set()}
+                 'guarded': set(), 'no_plan_seen': [], 'walked': []}
         retries = 0
         self.set_state('EXPLORE')
         self.log(f'exploring inside {b} (start frame), for up to {timeout:.0f} s')
@@ -754,6 +857,9 @@ class MissionRunner(Node):
                 self.clear_global_costmap()
                 state['no_plan'].clear()
                 self.sleep(2.0)
+                continue
+            if not targets and self.walk_through(bounds, robot, state):
+                retries = 0
                 continue
             if not targets:
                 self.log(f'exploration done in {time.monotonic() - start:.0f} s: no frontier, '
@@ -794,6 +900,7 @@ class MissionRunner(Node):
                 if L is None:
                     if kind == 'frontier':
                         state['no_plan'].append(xy)
+                        state['no_plan_seen'].append(xy)
                     continue
                 cost = est + (L - math.hypot(xy[0] - robot[0], xy[1] - robot[1]))
                 if best is None or cost < best_cost:
