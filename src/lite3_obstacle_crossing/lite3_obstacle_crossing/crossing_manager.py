@@ -714,7 +714,10 @@ class CrossingManager(Node):
         total = sum(seg.distance for seg in plan)
         if allowed >= total:
             return plan
-        if free - self.config.robot_length / 2 < far - 0.25 and \
+        # only for a track the detector couldn't type: a typed cell's depth often runs on into
+        # the next cell, and the 'wall' was the curtain cloth one cell on (round 8 seed 1
+        # refused its first cell twice and never moved)
+        if o.type == 'unknown' and free - self.config.robot_length / 2 < far - 0.25 and \
                 not self.curtain_at(robot, free):
             # the wall is right at its far edge (the last cell of a row against the outer
             # wall): the nose hits it with the dog still on the cell, and there is no floor

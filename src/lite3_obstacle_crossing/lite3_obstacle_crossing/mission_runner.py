@@ -425,6 +425,7 @@ class MissionRunner(Node):
             # small steps with a pause between, never one big turn
             self.log(f'stuck on a terrain cell: turning {math.degrees(err):.0f} '
                      f'deg in {math.degrees(step):.0f} deg steps')
+            self.forced_deg = getattr(self, 'forced_deg', 0.0) + math.degrees(abs(err))
             while abs(err) > math.radians(min_deg):
                 part = max(-step, min(step, err))
                 self.turn(part)
@@ -456,7 +457,10 @@ class MissionRunner(Node):
         if off(now) > math.radians(35) and self.map is not None:
             ahead = free_distance(Grid.from_msg(self.map), now[0], now[1], now[2], skip=0.2,
                                   max_range=1.0, half_width=0.2)
-            if ahead < self.config.robot_length / 2 + 0.25:
+            # cornered: turn anyway, but not without end (round 8: 855-945 deg turned on
+            # terrain in two runs). The way out always may.
+            if ahead < self.config.robot_length / 2 + 0.25 and \
+                    getattr(self, 'forced_deg', 0.0) < 360.0:
                 force = True
                 # nose at the wall: its corners hit it as it turns (round 5 seed 3: pinned
                 # 2 cm off the top wall, every turn refused)
@@ -657,8 +661,12 @@ class MissionRunner(Node):
         to help in time (round 3, seed 3 waited 200 s at 1.29 of 2.18 m on a chain of cells).
         Walk off its end if that is clear, mark it failed and go on. Stairs still wait for a
         person: part-way up a flight is no place to turn round on its own."""
-        if not self.time_limit or o is None or o.type == 'stairs':
+        if not self.time_limit or o is None:
             return False
+        if o.type == 'stairs' and self.raised():
+            return False
+        # 'stairs' with the body still level is a platform or cell read as stairs (round 8
+        # seed 9 waited 200 s for a person 0.62 m onto one)
         self.get_logger().warn(f'{o.type} {o.id}: {msg}; the clock is running, carrying on')
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if robot is not None:
@@ -1281,7 +1289,9 @@ class MissionRunner(Node):
                 self.log(f'explore: nothing left and no exit seen with {left:.0f} s to go: '
                          f'looking round from this {"terrain" if up else "floor"} cell')
                 self.clear_global_costmap()
-                if up:
+                if up and state['looks'] > 1:
+                    pass        # one full turn on a cell is enough
+                elif up:
                     # on a cell (round 5 seed 3 ended explore at 95 s facing a wall from one):
                     # step back off the wall, then round in 30 deg steps with a pause each
                     self.back_off(0.2)
