@@ -102,6 +102,7 @@ Protocol (caven): the same 10 seeds each round over 5 sims, 20 fresh seeds every
 |---|---|---|---|---|---|---|---|
 | 1 | dfad1e1 | 0-9 | 0/10 | 0/10 | 1 (8) | 12 | A* route on the SLAM map when Nav2 has none (terrain cells block its costmap), curtain not next to the start |
 | 2 | 17f918f | 0-9 | 0/10 | 0/10 | 0 | 20 | a stall in the last 35 cm of a cell counts as crossed (3 runs waited out the clock for a person), 90 s cap per crossing, look round instead of ending explore with no exit seen |
+| 3 | d9f63ef | 0-9 | 0/10 | 0/10 | 0 | 6 | map edge counts as a frontier (explore ended with cells unseen), route legs ≤1.2 m and checked against the map (one run: 12 wall hits, -105), exit sooner, curtain cloth raised to 55 cm (it merged with the side boards) |
 
 Before round 1: terrain cells flush with the platforms were invisible (the floor estimate took the
 next cell's ledge, 10 cm up, as the floor), fixed in e750aba; unknown tracks (wall feet) froze

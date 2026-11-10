@@ -405,7 +405,7 @@ class MissionRunner(Node):
             last = cur or last
         self.stop()
 
-    def face(self, x, y, min_deg=35.0, dwell=1.0):
+    def face(self, x, y, min_deg=35.0, dwell=1.0, force=False):
         """Turn on the spot to face (x, y) and look for dwell s before driving there, so the
         camera has seen the floor on the way. Nav2 turns while it drives, and the camera
         (20 deg down, about 0.3 m blind in front) saw a terrain cell right beside the start
@@ -417,8 +417,21 @@ class MissionRunner(Node):
         err = math.atan2(math.sin(err), math.cos(err))
         if abs(err) < math.radians(min_deg):
             return
-        if abs(err) > math.radians(self.get_parameter('terrain_turn_max_deg').value) and \
-                not self.step_off_terrain(robot):
+        step = math.radians(self.get_parameter('terrain_turn_max_deg').value)
+        if force and abs(err) > step and not self.step_off_terrain(robot):
+            # last resort on the way out (challenge round 4, seed 7: stuck 70 s on the last
+            # cell of a row, facing the outer wall with its tail still on the cell): turn in
+            # small steps with a pause between, never one big turn
+            self.log(f'stuck on a terrain cell on the way out: turning {math.degrees(err):.0f} '
+                     f'deg in {math.degrees(step):.0f} deg steps')
+            while abs(err) > math.radians(min_deg):
+                part = max(-step, min(step, err))
+                self.turn(part)
+                self.sleep(0.6)
+                err -= part
+            self.sleep(dwell)
+            return
+        if abs(err) > step and not self.step_off_terrain(robot):
             # still on a cell: a turn there is where a foot slips (caven, 2026-11-10). Mixed
             # course 4 turned 556 deg on a tilted cell looking at walls from it
             self.get_logger().info(f'on a terrain cell: not turning {math.degrees(err):.0f} deg '
@@ -592,9 +605,26 @@ class MissionRunner(Node):
         ok = r is not None and r.result.success
         self.log(f'route: cross {o.type} {o.id}: {ok} '
                  f'{r.result.message if r is not None else "no result"}')
-        if not ok and r is not None and NEEDS_PERSON in r.result.message:
+        if not ok and r is not None and NEEDS_PERSON in r.result.message and \
+                not self.carry_on_after_stall(o, r.result.message):
             raise NeedsOperator(r.result.message)
         return ok
+
+    def carry_on_after_stall(self, o, msg):
+        """Stopped part-way over a terrain cell with the mission clock running: no one comes
+        to help in time (round 3, seed 3 waited 200 s at 1.29 of 2.18 m on a chain of cells).
+        Walk off its end if that is clear, mark it failed and go on. Stairs still wait for a
+        person: part-way up a flight is no place to turn round on its own."""
+        if not self.time_limit or o is None or o.type == 'stairs':
+            return False
+        self.get_logger().warn(f'{o.type} {o.id}: {msg}; the clock is running, carrying on')
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is not None:
+            try:
+                self.step_off_terrain(robot)
+            except Exception as e:          # noqa: BLE001 - best effort, the explore loop goes on
+                self.get_logger().warn(f'step off after the stall: {e}')
+        return True
 
     def route_walk(self, gx, gy, label, max_legs=14, tol=0.4, stop_if=None):
         """Get to (gx, gy) where Nav2 has no plan: A* on the SLAM map (explore.grid_route),
@@ -641,6 +671,11 @@ class MissionRunner(Node):
             self.face(wx, wy, min_deg=8.0, dwell=0.5)
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             err = math.atan2(wy - now[1], wx - now[0]) - now[2]
+            if abs(math.atan2(math.sin(err), math.cos(err))) > math.radians(35) and \
+                    label == 'exit':
+                self.face(wx, wy, min_deg=8.0, dwell=0.5, force=True)
+                now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or now
+                err = math.atan2(wy - now[1], wx - now[0]) - now[2]
             if abs(math.atan2(math.sin(err), math.cos(err))) > math.radians(35):
                 self.log(f'{label}: could not turn towards the route here')
                 return False
@@ -1230,11 +1265,14 @@ class MissionRunner(Node):
                 if not ok:
                     if self.override.engaged:
                         raise Paused()
-                    if NEEDS_PERSON in msg:
+                    if NEEDS_PERSON in msg and not self.carry_on_after_stall(o, msg):
                         raise NeedsOperator(msg)
                     n = state['cross_fail'].get(o.id, 0) + 1
                     state['cross_fail'][o.id] = n
-                    if NOT_PASSABLE in msg or n >= 2:
+                    # under the clock a crossing that timed out once costs too much to retry
+                    # (round 4 seed 1: 90 s + 56 s on the same cell)
+                    if NOT_PASSABLE in msg or NEEDS_PERSON in msg or n >= 2 or \
+                            (self.time_limit and r is None):
                         self.get_logger().warn(f'explore: giving up on {o.type} {o.id}')
                         state['blocked'].add(o.id)
             elif kind == 'inspect':
@@ -1470,8 +1508,7 @@ class MissionRunner(Node):
             # route on the SLAM map, crossing the cells on the way, nearest exit first
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or \
                 self.start_pose
-            for x, y in sorted(self.exits, key=lambda p: math.hypot(p[0] - robot[0],
-                                                                    p[1] - robot[1]))[:3]:
+            for x, y in self.gap_routes(grid, robot)[:3]:
                 self.log(f'exit: no Nav2 plan; taking the route on the SLAM map to ({x:.1f},'
                          f'{y:.1f})')
                 self.set_state('EXIT')
@@ -1488,6 +1525,32 @@ class MissionRunner(Node):
             return True
         self.get_logger().error('no plan to any open area outside the arena')
         return False
+
+    def gap_routes(self, grid, robot):
+        """Exits whose route on the SLAM map leaves the arena through a gap the LiDAR has seen
+        free, shortest route first. The others go out over a wall or through one it never saw
+        (challenge round 4: three runs set off for open floor past the side wall, x < 0, and
+        stuck on a cell turning towards it)."""
+        if grid is None:
+            return []
+        out = []
+        for x, y in self.exits:
+            route = grid_route(grid, robot[:2], (x, y))
+            if not route:
+                continue
+            pts, length, prev = [], 0.0, robot[:2]
+            for wx, wy in route:
+                seg = math.hypot(wx - prev[0], wy - prev[1])
+                n = max(1, int(seg / 0.05))
+                pts += [(prev[0] + (wx - prev[0]) * k / n, prev[1] + (wy - prev[1]) * k / n)
+                        for k in range(1, n + 1)]
+                length += seg
+                prev = (wx, wy)
+            if crosses_through_gap(pts, self.bounds, grid):
+                out.append((length, x, y))
+            else:
+                self.log(f'exit: the SLAM route to ({x:.1f},{y:.1f}) leaves through no seen gap')
+        return [(x, y) for _, x, y in sorted(out)]
 
     def walk_out(self, grid):
         """No Nav2 way out: walk straight out through the nearest seen gap whose line is
