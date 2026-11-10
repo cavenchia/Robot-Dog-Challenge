@@ -887,8 +887,14 @@ class MissionRunner(Node):
                 self.log(f'explore: no way to ({gx:.1f},{gy:.1f}); looking at it from '
                          f'({vx:.1f},{vy:.1f})')
                 self.set_state('EXPLORE:LOOK')
-                if self.goto(vx, vy, yaw, timeout=40.0):
+                if math.hypot(vx - robot[0], vy - robot[1]) < 0.5:
+                    # nearly there: just turn. Nav2 timed out turning the dog on the spot in a
+                    # tight cell (tight grid round 4), and never got the camera onto the cell.
+                    self.face(gx, gy, min_deg=20.0, dwell=2.5)
+                elif self.goto(vx, vy, yaw, timeout=40.0):
                     self.sleep(2.5)
+                else:
+                    self.face(gx, gy, min_deg=20.0, dwell=2.5)
                 return True
             if d < 3.0:
                 # no spot to drive to: turn (the short way) to face it from here and look. In a
@@ -961,10 +967,19 @@ class MissionRunner(Node):
                 self.log(f'explore: wall at ({cx:.1f},{cy:.1f}) has unknown space behind it and '
                          f'was never faced; looking from ({vx:.1f},{vy:.1f})')
                 self.set_state('EXPLORE:LOOK_WALL')
-                if self.goto(vx, vy, yaw, timeout=40.0):
+                if math.hypot(vx - robot[0], vy - robot[1]) < 0.5:
+                    self.face(cx, cy, min_deg=20.0, dwell=self.get_parameter('wall_look_dwell').value)
+                elif self.goto(vx, vy, yaw, timeout=40.0):
                     self.sleep(self.get_parameter('wall_look_dwell').value)
+                else:
+                    self.face(cx, cy, min_deg=20.0, dwell=self.get_parameter('wall_look_dwell').value)
                 return True
             self.log(f'explore: no spot to look at the wall at ({cx:.1f},{cy:.1f}) from: {why}')
+            if math.hypot(cx - robot[0], cy - robot[1]) < 2.5:
+                # in a tight cell every spot is in the inflation: look from where the dog is
+                self.set_state('EXPLORE:LOOK_WALL')
+                self.face(cx, cy, min_deg=20.0, dwell=self.get_parameter('wall_look_dwell').value)
+                return True
         return False
 
     def do_exit(self, spec):
