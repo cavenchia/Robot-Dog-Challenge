@@ -604,6 +604,7 @@ class MissionRunner(Node):
                 return True
             if (self.walk_straight(dist, gait) or 0.0) < 0.05:
                 stuck.append((robot[0], robot[1], yaw))
+                self.back_off(0.25)
             return True
         self.log(f'explore: nothing to walk to ({len(goals)} goals): {why}')
         return False
@@ -761,6 +762,31 @@ class MissionRunner(Node):
         self.stop()
         self.sleep(1.0)
         return best
+
+    def back_off(self, dist, speed=0.1):
+        """Step straight back dist m if the SLAM map is clear behind: pressed against a wall
+        the dog can neither turn nor walk on (round 5 seed 3: pinned 0.3 m from the top wall,
+        every scan and walk another collision). Moving out of a touch is always allowed."""
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is None:
+            return
+        if self.map is not None:
+            behind = free_distance(Grid.from_msg(self.map), robot[0], robot[1],
+                                   robot[2] + math.pi, skip=0.05,
+                                   max_range=dist + self.config.robot_length, half_width=0.2)
+            dist = min(dist, behind - self.config.robot_length / 2 - 0.05)
+        if dist < 0.08:
+            return
+        self.log(f'backing off {dist:.2f} m from what stopped the walk')
+        t = Twist()
+        t.linear.x = -speed
+        t_end = time.monotonic() + dist / speed
+        while time.monotonic() < t_end:
+            self.check_pause()
+            self.cmd_pub.publish(t)
+            time.sleep(0.05)
+        self.stop()
+        self.sleep(0.5)
 
     def typed_ahead(self, robot, ignore):
         """A confirmed, typed, uncrossed track with its entry within guard_ahead in front."""
