@@ -452,9 +452,11 @@ class MissionRunner(Node):
             gait = self.get_parameter('explore_walk_gait').value
             if not gait or self.map is None:
                 return False
+            # 0.27 m either side: the legs are wider than the body (0.2 ran into a wall,
+            # mixed course 18, 7 collisions)
             free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
-                                 skip=0.35, max_range=1.5, half_width=0.2)
-            d = min(0.6, free - self.config.robot_length / 2 - 0.05)
+                                 skip=0.35, max_range=1.5, half_width=0.27)
+            d = min(0.6, free - self.config.robot_length / 2 - 0.10)
             if d < 0.2:
                 return False
             self.log(f'raised off the floor on an untracked cell: walking {d:.2f} m on '
@@ -1150,7 +1152,11 @@ class MissionRunner(Node):
             return False
         grid = Grid.from_msg(self.map)
         found = unseen_barriers(grid, bounds, list(self.views), inner_margin=-0.3,
-                                rng=(0.4, 2.0), unknown_behind=False, min_size=0.3)
+                                rng=(0.4, 2.0), unknown_behind=False, min_size=0.3,
+                                # 0.6 m pieces: a 1.2 m piece of a long outer wall counted as seen
+                                # from its middle while the QR code at its end was outside the
+                                # view (mixed courses 16, 30)
+                                max_len=0.6)
         todo = [b for b in found if not near_any(b.centroid, looked, 0.6)
                 and not self.on_known_obstacle(*b.centroid, margin=0.2, min_depth=1.1)]
         if not todo:
@@ -1257,7 +1263,12 @@ class MissionRunner(Node):
                 if poses is None:
                     continue
                 ok = grid is not None and crosses_through_gap(poses, self.bounds, grid)
-                (good if ok else other).append((path_length(poses), x, y))
+                # leave from where the plan crosses the outline, not from the open area at its
+                # end: that is often past a corner, and "out" from there is sideways along the
+                # outer wall (mixed courses 17, 27, 28)
+                cross = next(((px, py) for px, py in poses
+                              if not self.bounds.inside(px, py, 0.0)), (x, y))
+                (good if ok else other).append((path_length(poses), *cross))
             self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
                      f'(of {len(self.exits)} open areas seen outside the bounds)')
             if good or other or attempt:
