@@ -141,7 +141,8 @@ class CrossingManager(Node):
         # (12 cm) on courses that are mostly terrain: Nav2 can drive onto a low cell the
         # detector hasn't typed yet, and the flat gait falls off a 4 cm edge.
         P('walk_gait', '')
-        P('cross_budget', 360.0)        # stop retrying one goal after this (s); mission gives 400
+        P('cross_budget', 360.0)
+        P('direct_max', 2.5)           # drive to the pre-stage pose ourselves if Nav2 can't, this close        # stop retrying one goal after this (s); mission gives 400
         P('track_fresh_time', 1.5)      # track must have been seen this recently to servo on it
         P('retarget_dist', 1.0)         # switch to a fresh track this close if ours goes stale
         P('square_kx', 0.8)
@@ -380,6 +381,55 @@ class CrossingManager(Node):
     def staging_pose(self, o, standoff):
         x, y, yaw = pose_xyyaw(o.entry_pose)
         return x - standoff * math.cos(yaw), y - standoff * math.sin(yaw), yaw
+
+    def turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
+        """Turn on the spot to a map heading, the short way."""
+        period = 1.0 / self.p['cmd_rate']
+        end = time.monotonic() + 20.0
+        while time.monotonic() < end:
+            self.check_cancel(gh)
+            r = self.robot(self.p['global_frame'])
+            if r is None:
+                time.sleep(period)
+                continue
+            err = wrap_angle(yaw - r[2])
+            if abs(err) < tol:
+                break
+            self.send_vel(0.0, 0.0, math.copysign(max(0.15, min(speed, 1.2 * abs(err))), err))
+            time.sleep(period)
+        self.send_vel()
+
+    def direct_approach(self, o, gh):
+        """Nav2 can't get to the pre-stage pose (inflation in a tight cell): drive there
+        ourselves when it is close and the straight line is clear of walls on the SLAM map.
+        Square-up turns the dog onto the obstacle afterwards. The cell was dropped and the rest of
+        the course left behind it (Gazebo batch F, seeds 6000 and 6003)."""
+        robot = self.robot(self.p['global_frame'])
+        if robot is None or self.map is None:
+            return False
+        sx, sy, _ = self.staging_pose(o, self.p['nav_standoff'])
+        d = math.hypot(sx - robot[0], sy - robot[1])
+        if d > self.p['direct_max']:
+            return False
+        if d < 0.05:
+            return True
+        heading = math.atan2(sy - robot[1], sx - robot[0])
+        free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], heading, skip=0.3,
+                             max_range=d + 0.6, half_width=0.2)
+        if free < d + self.config.robot_length / 2:
+            self.get_logger().info(f'no direct way to the pre-stage pose either (wall {free:.2f} m '
+                                   f'ahead, {d:.2f} m to go)')
+            return False
+        self.get_logger().warn(f'Nav2 could not get there: driving the {d:.2f} m to the '
+                               'pre-stage pose straight')
+        self.set_state('DIRECT', gh)
+        self.turn_to(heading, gh)
+        try:
+            self.drive_straight(d, self.p['approach_speed'], gh, 'DIRECT',
+                                d / self.p['approach_speed'] * 3 + 5, True)
+        except Retryable:
+            return False
+        return True
 
     # ---------------------------------------------------------------- phases
     def navigate(self, target, gh):
@@ -759,6 +809,9 @@ class CrossingManager(Node):
             self.get_logger().warn(f'Nav2 failed (try {i + 1}/{p["nav_retries"] + 1}), '
                                    'backing off')
             o = self.track_by_id(o.id) or o
+        if not ok and self.direct_approach(o, gh):
+            ok = True
+            self.standoff = p['nav_standoff']
         if not ok:
             raise Retryable('Nav2 could not reach the pre-stage pose')
         self.to_flat(gh)        # left in a rough gait on a cell earlier; now on the floor?

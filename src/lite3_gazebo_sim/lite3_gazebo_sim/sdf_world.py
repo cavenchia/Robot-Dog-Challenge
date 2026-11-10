@@ -204,6 +204,25 @@ def grid_cell_parts(kind, width=1.1, depth=1.1, seed=0):
     return ''.join(out)
 
 
+def objective_model(i, o):
+    """A QR code (20 cm square, black on white) or a scene poster (40 x 30 cm) on a wall, 25-55 cm
+    up, facing yaw_deg. Visual only: nothing to walk into."""
+    yaw = math.radians(o.get('yaw_deg', 0.0))
+    if o['type'] == 'qr_code':
+        parts = (_box('card', (0.01, 0.22, 0.22), (0.0, 0, 0.40, 0, 0, 0), '1 1 1 1', False)
+                 + ''.join(_box(f'px{k}', (0.004, 0.06, 0.06),
+                                (0.007, -0.07 + 0.07 * (k % 3), 0.33 + 0.07 * (k // 3), 0, 0, 0),
+                                '0 0 0 1', False) for k in (0, 2, 4, 6, 8)))
+    else:
+        parts = (_box('poster', (0.01, 0.40, 0.30), (0.0, 0, 0.40, 0, 0, 0), '0.95 0.55 0.10 1',
+                      False)
+                 + _box('figure', (0.004, 0.10, 0.22), (0.007, 0, 0.40, 0, 0, 0), '0.2 0.2 0.6 1',
+                        False))
+    return (f'<model name="{o["type"]}_{i}"><static>true</static>'
+            f'<pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}</pose><link name="link">{parts}</link>'
+            f'</model>')
+
+
 def obstacle_model(i, o):
     """One obstacle as an SDF model named <thing>_<i> (docs/NAMING.md), e.g. terrain_troughs_3."""
     kind = thing_name(o)
@@ -300,6 +319,8 @@ def lite3_model(start, body_height=0.30):
 def build_world_sdf(scenario):
     """SDF text for a scenario dict (keys: world, start, optional arena)."""
     obstacles = ''.join(obstacle_model(i, o) for i, o in enumerate(scenario['world']))
+    obstacles += ''.join(objective_model(i, o)
+                         for i, o in enumerate(scenario.get('objectives', [])))
     return f'''<?xml version="1.0"?>
 <sdf version="1.8">
 <world name="course">

@@ -158,6 +158,9 @@ class MissionRunner(Node):
         self.declare_parameter('explore_look_dwell', 1.5)
         # Before ending explore: look squarely at walls with unknown space behind them that the
         # camera never faced (a curtain is a wall to SLAM; see explore.unseen_barriers).
+        # explore {scan_walls: true}: before ending, face every wall the camera hasn't seen from
+        # within 2 m (QR codes and scenes hang on them), at most scan_look_max looks
+        self.declare_parameter('scan_look_max', 40)
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
         self.declare_parameter('wall_look_dist', 1.5)       # m in front of the wall
         self.declare_parameter('wall_look_dwell', 2.5)      # s looking
@@ -864,6 +867,9 @@ class MissionRunner(Node):
             if not targets and (self.look_at_walls(bounds, robot, state)
                                 or self.look_at_blocked(bounds, robot, state)):
                 continue
+            if not targets and spec.get('scan_walls', False) and \
+                    self.scan_walls(bounds, robot, state):
+                continue
             if not targets and state['no_plan'] and retries < 2:
                 retries += 1
                 self.log(f'explore: nothing left but {len(state["no_plan"])} goals with no plan; '
@@ -1043,6 +1049,44 @@ class MissionRunner(Node):
             if -margin <= u <= depth + margin and abs(v) <= o.face_width / 2 + margin:
                 return True
         return False
+
+    def scan_walls(self, bounds, robot, state):
+        """Face the nearest wall piece (outline included) the camera never saw from 0.4-2 m,
+        from about a metre in front of it, or from where the dog stands if there is no spot.
+        The objectives (QR codes, scenes) hang on walls. True if it looked at one."""
+        looked = state.setdefault('scanned', [])
+        if len(looked) >= self.get_parameter('scan_look_max').value or self.map is None:
+            return False
+        grid = Grid.from_msg(self.map)
+        found = unseen_barriers(grid, bounds, list(self.views), inner_margin=-0.3,
+                                rng=(0.4, 2.0), unknown_behind=False, min_size=0.3)
+        todo = [b for b in found if not near_any(b.centroid, looked, 0.6)
+                and not self.on_known_obstacle(*b.centroid, margin=0.2, min_depth=1.1)]
+        if not todo:
+            return False
+        todo.sort(key=lambda b: math.hypot(b.centroid[0] - robot[0], b.centroid[1] - robot[1]))
+        b = todo[0]
+        looked.append(b.centroid)
+        (cx, cy), (nx, ny) = b.centroid, b.normal
+        self.set_state('EXPLORE:SCAN')
+        for k in (1.0, 0.8, 1.3, 0.6):
+            vx, vy = cx + k * nx, cy + k * ny
+            if not bounds.inside(vx, vy, 0.2) or not self.goal_clear(vx, vy) or \
+                    self.plan_length(vx, vy, bounds) is None:
+                continue
+            self.log(f'explore: scanning the wall at ({cx:.1f},{cy:.1f}) from ({vx:.1f},{vy:.1f}) '
+                     f'({len(todo)} left)')
+            if math.hypot(vx - robot[0], vy - robot[1]) < 0.4:
+                self.face(cx, cy, min_deg=15.0, dwell=1.5)
+            elif self.goto(vx, vy, math.degrees(math.atan2(-ny, -nx)), timeout=40.0):
+                self.sleep(1.5)
+            else:
+                self.face(cx, cy, min_deg=15.0, dwell=1.5)
+            return True
+        if math.hypot(cx - robot[0], cy - robot[1]) < 2.0:
+            self.log(f'explore: scanning the wall at ({cx:.1f},{cy:.1f}) from here')
+            self.face(cx, cy, min_deg=15.0, dwell=1.5)
+        return True
 
     def look_at_walls(self, bounds, robot, state):
         """Nothing left to explore. Before ending, face every stretch of wall inside the arena

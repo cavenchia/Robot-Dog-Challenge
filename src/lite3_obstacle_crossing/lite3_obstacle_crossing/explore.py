@@ -238,20 +238,24 @@ class Barrier:
 
 
 def unseen_barriers(g: Grid, bounds: Bounds, views, inner_margin=0.4, band=0.3, min_size=0.4,
-                    max_len=1.2, fov_deg=70.0, rng=(0.9, 2.8)):
+                    max_len=1.2, fov_deg=70.0, rng=(0.9, 2.8), unknown_behind=True):
     """Wall cells inside the arena with free space on one side and unknown on the other, that
     no pose in `views` [(x, y, yaw)] looked at squarely (within fov_deg/2 of the heading, at a
     range in rng, with a clear line of sight). Closer than about 0.9 m doesn't count: the camera
     then sees too little of a curtain (its width, the posts) for the detector to label it; in
     Gazebo arena 3 the dog stood at a frontier right next to the curtain, facing it, and the
     detector never called it a curtain. The outline itself (within inner_margin of the
-    bounds) is left out: unknown behind it is outside the arena. Returns [Barrier], longest first.
+    bounds) is left out: unknown behind it is outside the arena. unknown_behind=False: every
+    wall piece with free floor on one side (to scan the walls for QR codes and scenes).
+    Returns [Barrier], longest first.
     """
     free = (g.data >= 0) & (g.data < FREE_MAX)
     unknown = g.data < 0
     occ = g.data >= OCC_MIN
     r = max(1, int(round(band / g.res)))
-    cand = occ & dilate(free, r) & dilate(unknown, r)
+    cand = occ & dilate(free, r)
+    if unknown_behind:
+        cand &= dilate(unknown, r)
     if not cand.any():
         return []
     rows, cols = np.nonzero(cand)

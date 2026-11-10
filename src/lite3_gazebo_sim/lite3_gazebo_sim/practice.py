@@ -122,6 +122,15 @@ def score_arena(sc, report):
         if not (status.get('y', 0) > top + 0.3 and abs(status.get('x', 0) - ex[0]) < info['cell']):
             problems.append(f'did not leave through the exit (ended at '
                             f'({status.get("x", 0):.2f},{status.get("y", 0):.2f}))')
+    # objectives (QR codes, scenes): the camera faced each one from close enough
+    objs = sc.get('objectives', [])
+    if objs:
+        seen = [k for k, o in enumerate(objs)
+                if objective_seen(o, report.get('views', []), _walls(sc))]
+        details['objectives'] = f'{len(seen)}/{len(objs)} scanned'
+        for k, o in enumerate(objs):
+            if k not in seen:
+                problems.append(f'{o["type"]} at ({o["x"]:.2f},{o["y"]:.2f}) never scanned')
     # coverage: share of cells the dog stood in
     if info:
         c = info['cell']
@@ -129,6 +138,7 @@ def score_arena(sc, report):
                  if 0 <= x < info['cols'] * c and 0 <= y < info['rows'] * c}
         details['coverage'] = f'{len(cells)}/{info["cols"] * info["rows"]} cells'
     false = []
+    h_step = sc.get('crossing_params', {}).get('walk_gait') == 'rug_h_step'
     for d in report.get('detections', {}).values():
         if not d['confirmed'] or d['type'] in ('unknown', 'blocked'):
             continue
@@ -136,13 +146,53 @@ def score_arena(sc, report):
         if kind is None:
             false.append(d)
         elif not right_type(kind, d['type']):
-            problems.append(f'detected {d["type"]} at ({d["x"]:.2f},{d["y"]:.2f}) but it is a '
-                            f'{kind}')
+            msg = f'detected {d["type"]} at ({d["x"]:.2f},{d["y"]:.2f}) but it is a {kind}'
+            if h_step:
+                # everything is crossed in H-Step on these courses: a wrong label doesn't change
+                # the gait, so it is a note, not a failure
+                details.setdefault('warnings', []).append(msg)
+            else:
+                problems.append(msg)
     if false:
         problems.append('false detections: ' + ', '.join(
             f'{d["type"]} at ({d["x"]:.2f},{d["y"]:.2f})' for d in false))
     details['detections'] = report.get('detections', {})
     return not problems, problems, details
+
+
+def _walls(sc):
+    return [(o['x1'], o['y1'], o['x2'], o['y2']) for o in sc['world'] if o['type'] == 'wall']
+
+
+def _crosses(a, b, w):
+    """Does segment a-b cross wall segment w (x1, y1, x2, y2)?"""
+    def side(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    c, d = (w[0], w[1]), (w[2], w[3])
+    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+
+
+def objective_seen(o, views, walls, max_dist=2.0, half_fov=35.0, max_incidence=60.0):
+    """Did the camera (on the dog's nose, looking ahead) face objective o from within max_dist,
+    with o inside half_fov of the view direction, o's face turned towards the dog, and no wall
+    in between? views: [(x, y, yaw_deg)]."""
+    fy = math.radians(o.get('yaw_deg', 0.0))
+    for x, y, yaw in views:
+        cx, cy = x + 0.25 * math.cos(math.radians(yaw)), y + 0.25 * math.sin(math.radians(yaw))
+        dx, dy = o['x'] - cx, o['y'] - cy
+        d = math.hypot(dx, dy)
+        if d > max_dist or d < 0.3:
+            continue
+        if abs(wrap_deg(math.degrees(math.atan2(dy, dx)) - yaw)) > half_fov:
+            continue
+        # the face points out of the wall: the dog must be in front of it
+        if -(dx * math.cos(fy) + dy * math.sin(fy)) / d < math.cos(math.radians(max_incidence)):
+            continue
+        p = (o['x'] + 0.05 * math.cos(fy), o['y'] + 0.05 * math.sin(fy))
+        if any(_crosses((cx, cy), p, w) for w in walls):
+            continue
+        return True
+    return False
 
 
 def score(sc, report):
@@ -215,7 +265,8 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=()):
     from lite3_obstacle_msgs.msg import ObstacleArray
     from std_msgs.msg import String
 
-    report = {'stagings': [], 'detections': {}, 'status': {}, 'complete': False, 'track': []}
+    report = {'stagings': [], 'detections': {}, 'status': {}, 'complete': False, 'track': [],
+              'views': []}
     started = not rclpy.ok()
     if started:
         rclpy.init()
@@ -228,6 +279,10 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=()):
         st, tr = report['status'], report['track']
         if not tr or math.hypot(st['x'] - tr[-1][0], st['y'] - tr[-1][1]) > 0.2:
             tr.append((st['x'], st['y']))
+        vw = report['views']
+        if not vw or math.hypot(st['x'] - vw[-1][0], st['y'] - vw[-1][1]) > 0.1 or \
+                abs(wrap_deg(st['yaw_deg'] - vw[-1][2])) > 10.0:
+            vw.append((st['x'], st['y'], st['yaw_deg']))
 
     def record(gait):
         st = report['status']
@@ -349,6 +404,9 @@ def main(argv=None):
                       f'{s["lateral"]:+.3f} m  yaw {s["yaw_deg"]:+.1f} deg  gait {s["gait"]}')
         for w in details.get('warnings', []):
             print(f'  note: {w}')
+        for k in ('turning', 'objectives', 'coverage'):
+            if k in details:
+                print(f'  {k}: {details[k]}')
         print(f'  {"PASS" if ok else "FAIL"} in {rep["duration"]} s' +
               ''.join(f'\n  - {q}' for q in problems) + f'\n  log: {rep["log"]}', flush=True)
         results.append((p, ok))

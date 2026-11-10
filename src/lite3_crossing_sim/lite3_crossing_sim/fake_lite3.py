@@ -245,7 +245,7 @@ class FakeLite3(Node):
         xs = np.array([x + c * u - s * v for u, v in BODY])
         ys = np.array([y + s * u + c * v for u, v in BODY])
         ground = float(np.mean(self.foot_h)) if self.foot_h is not None else 0.0
-        return bool(np.max(self.world.height(xs, ys)) > ground + COLLIDE_HEIGHT)
+        return int(np.sum(self.world.height(xs, ys) > ground + COLLIDE_HEIGHT))
 
     def step(self):
         now = time.monotonic()
@@ -270,7 +270,10 @@ class FakeLite3(Node):
                 self.warnings.append(f'moving {since:.2f}s after switching to {self.gait}')
             c, s = math.cos(self.yaw), math.sin(self.yaw)
             dx, dy = (c * vx - s * vy) * self.dt, (s * vx + c * vy) * self.dt
-            if self._collides(self.x + dx, self.y + dy, self.yaw + wz * self.dt):
+            # refused if it pushes further into something; moving out of a touch is allowed
+            # (the real dog slides off; refusing every move left the sim dog stuck for good)
+            hit = self._collides(self.x + dx, self.y + dy, self.yaw + wz * self.dt)
+            if hit and hit >= max(1, self._collides(self.x, self.y, self.yaw)):
                 now_c = time.monotonic()
                 if now_c - self.last_collision > 3.0:
                     self.collisions += 1
