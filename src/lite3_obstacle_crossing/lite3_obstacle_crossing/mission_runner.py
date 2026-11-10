@@ -452,10 +452,15 @@ class MissionRunner(Node):
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if now is None:
             return None
-        if off(now) > math.radians(35) and not force and self.map is not None:
+        if off(now) > math.radians(35) and self.map is not None:
             ahead = free_distance(Grid.from_msg(self.map), now[0], now[1], now[2], skip=0.2,
                                   max_range=1.0, half_width=0.2)
-            force = ahead < self.config.robot_length / 2 + 0.25
+            if ahead < self.config.robot_length / 2 + 0.25:
+                force = True
+                # nose at the wall: its corners hit it as it turns (round 5 seed 3: pinned
+                # 2 cm off the top wall, every turn refused)
+                if ahead < self.config.robot_length / 2 + 0.12:
+                    self.back_off(0.2)
         if off(now) > math.radians(35) and force:
             self.face(x, y, min_deg=min_deg, dwell=dwell, force=True)
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or now
@@ -771,11 +776,15 @@ class MissionRunner(Node):
         if robot is None:
             return
         if self.map is not None:
+            # from the tail on: the cell it just came over may show its own boards in the
+            # strip beside the body
+            half = self.config.robot_length / 2
             behind = free_distance(Grid.from_msg(self.map), robot[0], robot[1],
-                                   robot[2] + math.pi, skip=0.05,
-                                   max_range=dist + self.config.robot_length, half_width=0.2)
-            dist = min(dist, behind - self.config.robot_length / 2 - 0.05)
+                                   robot[2] + math.pi, skip=half,
+                                   max_range=dist + half + 0.1, half_width=0.15)
+            dist = min(dist, behind - half - 0.03)
         if dist < 0.08:
+            self.log(f'no room to back off ({dist:.2f} m behind)')
             return
         self.log(f'backing off {dist:.2f} m from what stopped the walk')
         t = Twist()
@@ -805,12 +814,12 @@ class MissionRunner(Node):
                 return f'{o.type} {o.id} {along:.2f} m ahead'
         return None
 
-    def look_around(self, dwell):
-        """One full turn on the spot in 90 deg steps, dwell s at each: the camera sees every
-        side of the start cell before the first goal."""
-        for _ in range(4):
+    def look_around(self, dwell, steps=4):
+        """One full turn on the spot in `steps` steps (90 deg by default), dwell s at each:
+        the camera sees every side of the start cell before the first goal."""
+        for _ in range(steps):
             self.sleep(dwell)
-            self.turn(math.pi / 2)
+            self.turn(2 * math.pi / steps)
 
     def inspect_unknown(self, type_name, skip=None):
         """Drive up to each obstacle whose type isn't known yet (seen from too far away) and
@@ -1235,16 +1244,22 @@ class MissionRunner(Node):
                 retries = 0
                 continue
             if not targets and left is not None and not self.exits and \
-                    state.setdefault('looks', 0) < 3 and left > reserve + 30.0 and \
-                    not self.raised():
+                    state.setdefault('looks', 0) < 3 and left > reserve + 30.0:
                 # on the clock with no way out seen yet: never stop early. Look round from this
                 # floor cell (a turn on a flat platform is safe; challenge course 9 stopped at
                 # 40 s just past the stairs, SLAM paused on them had left the map blank there)
                 state['looks'] += 1
+                up = self.raised()
                 self.log(f'explore: nothing left and no exit seen with {left:.0f} s to go: '
-                         'looking round from this floor cell')
+                         f'looking round from this {"terrain" if up else "floor"} cell')
                 self.clear_global_costmap()
-                self.look_around(self.get_parameter('explore_look_dwell').value)
+                if up:
+                    # on a cell (round 5 seed 3 ended explore at 95 s facing a wall from one):
+                    # step back off the wall, then round in 30 deg steps with a pause each
+                    self.back_off(0.2)
+                    self.look_around(1.0, steps=12)
+                else:
+                    self.look_around(self.get_parameter('explore_look_dwell').value)
                 state['no_plan'].clear()
                 state['failed_goals'].clear()
                 retries = 0

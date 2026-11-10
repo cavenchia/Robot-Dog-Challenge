@@ -714,6 +714,12 @@ class CrossingManager(Node):
         total = sum(seg.distance for seg in plan)
         if allowed >= total:
             return plan
+        if free - self.config.robot_length / 2 < far - 0.25:
+            # the wall is right at its far edge (the last cell of a row against the outer
+            # wall): the nose hits it with the dog still on the cell, and there is no floor
+            # past it to turn on (challenge round 5, seed 3: pinned there for 200 s)
+            raise Aborted(f'{o.type} {o.id} {NOT_PASSABLE} (wall {free:.2f} m ahead, no room '
+                          'past its far edge)')
         if allowed < far:
             self.get_logger().warn(f'wall {free:.2f} m ahead, too close behind the {o.type}: '
                                    f'crossing {far:.2f} m so the dog is off it')
