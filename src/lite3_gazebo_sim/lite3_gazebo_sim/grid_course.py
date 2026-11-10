@@ -59,7 +59,11 @@ def tight(seed, **kw):
     made-up ones (lite3_crossing_sim/terrain_cells.py), in runs of up to 3 back to back."""
     args = dict(cols=4, rows=5, n_terrain=7, terrain_kinds=LAB_CELLS + SIM_TERRAIN, run_max=3)
     args.update(kw)
-    return generate(seed, **args)
+    sc = generate(seed, **args)
+    # mostly terrain: walk in General gait between crossings, not the flat gait (4 cm edges)
+    sc['mission']['steps'].insert(1, {'gait': 'rug_general'})
+    sc['crossing_params'] = {'walk_gait': 'rug_general'}
+    return sc
 
 
 def _runs(rng, route, steps, straight, sizes):

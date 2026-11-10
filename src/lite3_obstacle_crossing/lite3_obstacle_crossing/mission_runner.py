@@ -889,6 +889,15 @@ class MissionRunner(Node):
                 if self.goto(vx, vy, yaw, timeout=40.0):
                     self.sleep(2.5)
                 return True
+            if d < 3.0:
+                # no spot to drive to: turn (the short way) to face it from here and look. In a
+                # tight course the way on is often a terrain cell beside the dog that the camera
+                # never faced (Gazebo, tight grid round 2: explore ended next to one).
+                self.log(f'explore: no way to ({gx:.1f},{gy:.1f}) and no spot to look from; '
+                         'facing it from here')
+                self.set_state('EXPLORE:LOOK')
+                self.face(gx, gy, min_deg=20.0, dwell=2.5)
+                return True
         return False
 
     def on_known_obstacle(self, x, y, margin=0.4):

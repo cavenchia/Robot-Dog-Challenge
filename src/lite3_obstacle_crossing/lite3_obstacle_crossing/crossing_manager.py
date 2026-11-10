@@ -137,6 +137,10 @@ class CrossingManager(Node):
         P('multi_cell_gait', 'rug_h_step')
         P('multi_cell_speed', 0.08)
         P('chain_max', 3)
+        # gait to walk in between crossings ('' = flat_gait from obstacles.yaml). rug_general
+        # (12 cm) on courses that are mostly terrain: Nav2 can drive onto a low cell the
+        # detector hasn't typed yet, and the flat gait falls off a 4 cm edge.
+        P('walk_gait', '')
         P('cross_budget', 360.0)        # stop retrying one goal after this (s); mission gives 400
         P('track_fresh_time', 1.5)      # track must have been seen this recently to servo on it
         P('retarget_dist', 1.0)         # switch to a fresh track this close if ours goes stale
@@ -571,16 +575,23 @@ class CrossingManager(Node):
                 return t
         return None
 
+    @property
+    def walk_gait(self):
+        return self.p['walk_gait'] or self.config.flat_gait
+
     def to_flat(self, gh):
-        """Back to the flat gait, but only off the terrain: the flat gait's 4 cm step limit is
-        how the dog fell after backing out onto a cell (Gazebo, tight grid round 1)."""
-        if self.current_gait in (None, self.config.flat_gait):
+        """Back to the walking gait, but not onto the flat gait while on terrain: its 4 cm step
+        limit is how the dog fell after backing out onto a cell (Gazebo, tight grid round 1)."""
+        walk = self.walk_gait
+        if self.current_gait == walk:
             return
-        t = self.on_terrain()
-        if t is not None:
-            self.get_logger().warn(f'still on {t.type} {t.id}: staying in {self.current_gait}')
-            return
-        self.switch_gait(self.config.flat_gait, gh)
+        if walk == self.config.flat_gait and self.current_gait is not None:
+            t = self.on_terrain()
+            if t is not None:
+                self.get_logger().warn(f'still on {t.type} {t.id}: staying in '
+                                       f'{self.current_gait}')
+                return
+        self.switch_gait(walk, gh)
 
     # ---------------------------------------------------------------- action
     def clear_local_costmap(self):
@@ -834,9 +845,10 @@ class CrossingManager(Node):
             if self.p['ensure_auto_mode']:
                 self.send_code(cmds.AUTO_MODE, 'auto mode')
                 self.hold(1.0, gh)
-            if self.current_gait not in (None, self.config.flat_gait):
+            if self.current_gait != self.walk_gait and (
+                    self.current_gait is not None or self.p['walk_gait']):
                 # e.g. left in a crossing gait by an earlier abort, a cell, or the operator
-                self.get_logger().warn(f'starting in {self.current_gait}')
+                self.get_logger().info(f'starting in {self.current_gait}')
                 self.to_flat(gh)
             self.t_goal = time.monotonic()
 

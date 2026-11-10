@@ -237,11 +237,12 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=()):
 
     def on_state(m):
         s = m.data
-        if s.startswith('APPROACH'):
+        if s.startswith('APPROACH') or s.startswith('SQUARE_UP'):
             armed[0] = True
         if s.startswith('SWITCH_GAIT:') and s != prev_state[0]:
             gait = s.split(':', 1)[1]
-            if gait not in FLAT_GAITS:
+            # only the switch for a crossing: chains, back-outs and the walking gait come later
+            if gait not in FLAT_GAITS and armed[0]:
                 record(gait)
                 armed[0] = False
         if s.startswith('CROSS:') and armed[0]:
