@@ -28,6 +28,8 @@ import random
 
 import yaml
 
+from lite3_obstacle_crossing.names import SIM_TERRAIN
+
 from .arena import DIRS, _centre, _path, _tree
 
 WALL_H = 0.6
@@ -41,35 +43,82 @@ BLOCK_EMPTY = 0.3
 
 
 def generate(seed, cols=3, rows=5, cell=1.2, n_terrain=3, stairs=True, open_share=1.0,
-             terrain_kinds=LAB_CELLS, atrium=3.0, max_tries=2000):
+             terrain_kinds=LAB_CELLS, atrium=3.0, max_tries=4000, run_max=1):
     rng = random.Random(seed)
     for _ in range(max_tries):
-        sc = _try(rng, cols, rows, cell, n_terrain, stairs, open_share, terrain_kinds, atrium)
+        sc = _try(rng, cols, rows, cell, n_terrain, stairs, open_share, terrain_kinds, atrium,
+                  run_max)
         if sc is not None:
             sc['layout_seed'] = seed
             return sc
     raise RuntimeError(f'no grid course for seed {seed}')
 
 
-def _try(rng, cols, rows, cell, n_terrain, stairs, open_share, terrain_kinds, atrium):
+def tight(seed, **kw):
+    """The tight course: 4 x 5 cells, 7 terrain cells drawn from the lab's three and the ten
+    made-up ones (lite3_crossing_sim/terrain_cells.py), in runs of up to 3 back to back."""
+    args = dict(cols=4, rows=5, n_terrain=7, terrain_kinds=LAB_CELLS + SIM_TERRAIN, run_max=3)
+    args.update(kw)
+    return generate(seed, **args)
+
+
+def _runs(rng, route, steps, straight, sizes):
+    """Pick runs of consecutive straight route cells, one per size, with at least one free
+    cell between runs (room to line up). Returns [[k, ...], ...] or None."""
+    ok = set(straight)
+    taken = set()
+    out = []
+    for size in sizes:
+        starts = [k for k in straight
+                  if all(k + i in ok and steps[k + i] == steps[k] for i in range(size))
+                  and not any(k + i in taken for i in range(-1, size + 1))]
+        if not starts:
+            return None
+        k = rng.choice(starts)
+        out.append(list(range(k, k + size)))
+        taken.update(range(k, k + size))
+    return out
+
+
+def _try(rng, cols, rows, cell, n_terrain, stairs, open_share, terrain_kinds, atrium,
+         run_max=1):
     tree = _tree(cols, rows, rng)
     start = (0, 0)
     exit_cell = (rng.randrange(cols), rows - 1)
     route = _path(tree, start, exit_cell)
     steps = [(route[k + 1][0] - route[k][0], route[k + 1][1] - route[k][1])
              for k in range(len(route) - 1)] + [(0, 1)]
-    # obstacle cells: the route goes straight through them; not the start or exit cell; never
-    # two in a row (room to line up before and to step off after)
+    # obstacle cells: the route goes straight through them; not the start or exit cell. Terrain
+    # comes in runs of 1..run_max cells back to back; the stairs stand alone. A free cell before
+    # and after every run (room to line up and to step off).
     straight = [k for k in range(1, len(route) - 1) if steps[k - 1] == steps[k]]
-    want = n_terrain + (1 if stairs else 0)
-    if len(straight) < want:
+    sizes = []
+    left = n_terrain
+    while left > 0:
+        n = min(left, rng.randint(1, run_max))
+        sizes.append(n)
+        left -= n
+    if stairs:
+        sizes.append(1)
+    rng.shuffle(sizes)
+    runs = _runs(rng, route, steps, straight, sizes)
+    if runs is None:
         return None
-    picks = sorted(rng.sample(straight, want))
-    if any(b - a < 2 for a, b in zip(picks, picks[1:])):
-        return None
-    kinds = (['stairs'] if stairs else []) + [terrain_kinds[i % len(terrain_kinds)]
-                                              for i in range(n_terrain)]
-    rng.shuffle(kinds)
+    picks = sorted(k for r in runs for k in r)
+    stairs_run = None
+    if stairs:
+        singles = [r for r in runs if len(r) == 1]
+        stairs_run = rng.choice(singles)[0]
+    kinds_pool = list(terrain_kinds)
+    rng.shuffle(kinds_pool)
+    kinds = []
+    ti = 0
+    for k in picks:
+        if k == stairs_run:
+            kinds.append('stairs')
+        else:
+            kinds.append(kinds_pool[ti % len(kinds_pool)])
+            ti += 1
     obstacle_cells = {route[k]: (k, kind) for k, kind in zip(picks, kinds)}
 
     # Open floor: the cells between two obstacles on the route (and the side cells hanging off
@@ -167,6 +216,8 @@ def _try(rng, cols, rows, cell, n_terrain, stairs, open_share, terrain_kinds, at
             o.update(width=width, depth=depth)
         if kind == 'terrain_blocks':
             o.update(seed=rng.randrange(1000), heights=BLOCK_HEIGHTS, empty=BLOCK_EMPTY)
+        elif kind in SIM_TERRAIN:
+            o.update(seed=rng.randrange(1000))
         world.append(o)
         if kind == 'stairs':
             # panels from the handrail posts to the cell sides: the stairs are the only way on
@@ -207,11 +258,16 @@ def main(argv=None):
     ap.add_argument('--rows', type=int, default=5)
     ap.add_argument('--cell', type=float, default=1.2)
     ap.add_argument('--terrain', type=int, default=3)
+    ap.add_argument('--tight', action='store_true',
+                    help='4 x 5 cells, 7 terrain cells incl. the made-up ones, runs of up to 3')
     ap.add_argument('--open-share', type=float, default=1.0,
                     help='share of the edges inside a zone left open (1 = open floor)')
     a = ap.parse_args(argv)
     seed = a.seed if a.seed is not None else random.randrange(100000)
-    sc = generate(seed, a.cols, a.rows, a.cell, a.terrain, open_share=a.open_share)
+    if a.tight:
+        sc = tight(seed)
+    else:
+        sc = generate(seed, a.cols, a.rows, a.cell, a.terrain, open_share=a.open_share)
     text = yaml.safe_dump(sc, sort_keys=False, default_flow_style=None)
     if a.out:
         with open(a.out, 'w') as f:

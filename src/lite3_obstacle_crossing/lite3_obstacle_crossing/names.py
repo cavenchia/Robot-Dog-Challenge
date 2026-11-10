@@ -14,6 +14,12 @@ Two kinds of name:
 # three are the booklet's photo, not seen in the lab yet.
 TERRAIN = ('terrain_blocks', 'terrain_triangles', 'terrain_troughs',
            'terrain_slats', 'terrain_pipe', 'terrain_diagonal')
+# Made-up cells for the Gazebo grid courses (lite3_crossing_sim/terrain_cells.py, 2026-11-10):
+# not seen on the real course, only there to test the code on terrain it wasn't tuned for.
+SIM_TERRAIN = ('terrain_gravel', 'terrain_stones', 'terrain_ramp', 'terrain_hurdles',
+               'terrain_logs', 'terrain_washboard', 'terrain_tilted', 'terrain_checker',
+               'terrain_platform', 'terrain_rubble')
+TERRAIN = TERRAIN + SIM_TERRAIN
 # Everything the dog crosses: the terrain cells, the stairs, curtains, and the edge of the
 # course base (about 10 cm above the lab floor).
 CROSSINGS = TERRAIN + ('stairs', 'curtain', 'course_step')
@@ -28,6 +34,8 @@ DETECTED_AS = {
     'terrain_slats': ('terrain_cell', 'terrain_triangles'),
     'terrain_pipe': ('terrain_cell', 'terrain_triangles'),
     'terrain_diagonal': ('terrain_cell', 'terrain_triangles'),
+    **{t: ('terrain_cell', 'terrain_triangles', 'terrain_blocks', 'course_step')
+       for t in SIM_TERRAIN},
     'stairs': ('stairs',),
     'curtain': ('curtain',),
     'course_step': ('course_step',),

@@ -142,7 +142,10 @@ class MissionRunner(Node):
         # where the crossing starts lining up: crossing_manager nav_standoff. 1.1 m left the
         # dog's tail in the wall of a 1.2 m corner cell before an obstacle (grid course seed 2)
         self.declare_parameter('gateway_standoff', 0.85)
-        self.declare_parameter('explore_look_around', True)  # full turn before the first goal
+        # A full turn at the start and after each crossing. Off (caven, 2026-11-10): every turn is
+        # a chance of a misstep, more so on or next to uneven terrain. The dog turns only as far
+        # as it needs to: to face where it is going (face) or what it looks at.
+        self.declare_parameter('explore_look_around', False)
         self.declare_parameter('guard_ahead', 0.9)  # stop a frontier goal at a new track this close
         self.declare_parameter('explore_look_dwell', 1.5)
         # Before ending explore: look squarely at walls with unknown space behind them that the

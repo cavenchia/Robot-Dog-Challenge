@@ -11,6 +11,7 @@ import math
 
 from lite3_crossing_sim.world import (CELL_SIDE, TROUGH_TOP, TROUGH_W, block_heights,
                                       trough_starts)
+from lite3_crossing_sim.terrain_cells import NEW_CELLS, boxes as grid_cell_boxes
 from lite3_obstacle_crossing.names import CELL_FILLS, thing_name
 
 # Sensor mounts on base_link (x, y, z, pitch_down_deg). base_link is the body centre, 0.30 m
@@ -194,6 +195,15 @@ def wall_model(i, o):
             f'<link name="link">{box}</link></model>')
 
 
+def grid_cell_parts(kind, width=1.1, depth=1.1, seed=0):
+    """A made-up cell of terrain_cells.NEW_CELLS. Matches World.add_grid_cell."""
+    out = []
+    for name, size, (cu, cv, cz) in grid_cell_boxes(kind, width, depth, seed):
+        tone = OSB if name.startswith(('floor', 'side')) else '0.70 0.55 0.35 1'
+        out.append(_box(name, size, (cu, cv, cz, 0, 0, 0), tone))
+    return ''.join(out)
+
+
 def obstacle_model(i, o):
     """One obstacle as an SDF model named <thing>_<i> (docs/NAMING.md), e.g. terrain_troughs_3."""
     kind = thing_name(o)
@@ -207,6 +217,8 @@ def obstacle_model(i, o):
                                      o.get('empty', 0.3), tuple(o.get('heights', (0.09, 0.19))))
     elif kind == 'terrain_troughs':
         parts = terrain_troughs_parts(o.get('width', 1.1), o.get('depth', 1.1))
+    elif kind in NEW_CELLS:
+        parts = grid_cell_parts(kind, o.get('width', 1.1), o.get('depth', 1.1), o.get('seed', 0))
     elif kind == 'curtain':
         parts = curtain_parts(o.get('gap', 1.0))
     elif kind == 'terrain_triangles':

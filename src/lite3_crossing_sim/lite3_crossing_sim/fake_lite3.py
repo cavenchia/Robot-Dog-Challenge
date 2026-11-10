@@ -33,6 +33,7 @@ from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 from transfer_interfaces.msg import MotionSimpleCMD
 from lite3_obstacle_crossing.names import CELL_FILLS, thing_name
 
+from .terrain_cells import NEW_CELLS
 from .world import DepthCamera, World
 
 AUTO, MANUAL = 0x21010C03, 0x21010C02
@@ -96,6 +97,9 @@ def build_world(spec):
         elif kind == 'terrain_troughs':
             w.add_terrain_troughs(args['x'], args['y'], yaw, args.get('width', 1.1),
                                   args.get('depth', 1.1))
+        elif kind in NEW_CELLS:
+            w.add_grid_cell(args['x'], args['y'], yaw, kind, args.get('width', 1.1),
+                            args.get('depth', 1.1), args.get('seed', 0))
         elif kind == 'curtain':
             w.add_curtain(args['x'], args['y'], yaw, args.get('gap', 1.0))
         elif kind == 'wall':
@@ -141,6 +145,8 @@ class FakeLite3(Node):
         self.odom_scale = 1.0 - gp('odom_scale_error')
         self.odom_pose = self._map_to_odom(self.x, self.y, self.yaw)
         self.max_climb = 0.0
+        self.turn_deg = 0.0             # all turning, and the part with a foot on terrain
+        self.turn_on_terrain_deg = 0.0
         self.collisions = 0
         self.last_collision = -10.0
         self.foot_h = self._feet_heights()
@@ -276,6 +282,10 @@ class FakeLite3(Node):
             self.x += dx
             self.y += dy
             self.yaw += wz * self.dt
+            turned = abs(math.degrees(wz * self.dt))
+            self.turn_deg += turned
+            if float(np.max(self.foot_h)) > 0.02:
+                self.turn_on_terrain_deg += turned
             # leg odometry: integrates body velocity, optionally under-reading
             oc, osn = math.cos(self.odom_pose[2]), math.sin(self.odom_pose[2])
             k = self.odom_scale
@@ -349,7 +359,8 @@ class FakeLite3(Node):
             'x': self.x, 'y': self.y, 'yaw_deg': math.degrees(self.yaw),
             'gait': self.gait, 'auto': self.auto, 'fault': self.fault,
             'warnings': self.warnings[-20:], 'gait_log': self.gait_log,
-            'max_edge': self.max_climb, 'collisions': self.collisions})))
+            'max_edge': self.max_climb, 'collisions': self.collisions,
+            'turn_deg': self.turn_deg, 'turn_on_terrain_deg': self.turn_on_terrain_deg})))
 
 
 def main():

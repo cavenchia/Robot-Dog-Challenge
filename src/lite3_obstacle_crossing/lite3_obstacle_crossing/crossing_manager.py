@@ -57,7 +57,7 @@ from . import lite3_commands as cmds
 from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, free_distance
-from .obstacle_types import cap_plan, load_config
+from .obstacle_types import Segment, cap_plan, load_config
 from .ros_utils import (lookup_xyyaw, make_pose_stamped, pose_xyyaw, to_robot_frame,
                         velocity_qos, simple_cmd_qos)
 
@@ -129,6 +129,14 @@ class CrossingManager(Node):
         # give up sooner when the track is never seen from the pre-stage pose at all: a false
         # track (a wall foot read as a stair) cost 3 x 25 s per try in the grid course sims
         P('square_lost_timeout', 8.0)
+        # Terrain cells back to back: a track deeper than this is several cells in a row, crossed
+        # in one go, never stopping or turning in between, in multi_cell_gait (the highest-step
+        # gait, safe on any of them). After a crossing, a track found straight ahead within
+        # reach of the front feet is crossed on in the same way (chain_max times at most).
+        P('multi_cell_depth', 1.4)
+        P('multi_cell_gait', 'rug_h_step')
+        P('multi_cell_speed', 0.08)
+        P('chain_max', 3)
         P('track_fresh_time', 1.5)      # track must have been seen this recently to servo on it
         P('retarget_dist', 1.0)         # switch to a fresh track this close if ours goes stale
         P('square_kx', 0.8)
@@ -603,6 +611,69 @@ class CrossingManager(Node):
                                f'instead of {total:.2f} m')
         return cap_plan(plan, allowed)
 
+    def multi_cell(self, o, plan):
+        """A track deeper than multi_cell_depth is cells back to back that the detector saw as
+        one: cross it all in multi_cell_gait, whatever the first cell needed."""
+        t = self.config.type_by_name(o.type)
+        if t is not None and t.push_through:
+            return plan
+        if o.depth < self.p['multi_cell_depth'] or o.type == 'stairs':
+            return plan
+        gait = self.p['multi_cell_gait']
+        if all(seg.gait == gait for seg in plan):
+            return plan
+        total = sum(seg.distance for seg in plan)
+        self.get_logger().info(f'obstacle {o.id} is {o.depth:.2f} m deep: cells back to back, '
+                               f'crossing all {total:.2f} m in {gait}')
+        return [Segment(gait, total, min(self.p['multi_cell_speed'],
+                                         min(seg.speed for seg in plan)))]
+
+    def next_on_line(self, o, start, done, skip):
+        """An uncrossed track whose entry is on the crossing line, between the obstacle just
+        crossed and just past the front feet: the next cell back to back."""
+        if start is None or self.obstacles is None:
+            return None, 0.0
+        c, s_ = math.cos(start[2]), math.sin(start[2])
+        nose = done + self.config.robot_length / 2 + 0.10
+        for t in self.obstacles.obstacles:
+            if t.id == o.id or t.crossed or t.id in skip:
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            along = c * (tx - start[0]) + s_ * (ty - start[1])
+            lat = -s_ * (tx - start[0]) + c * (ty - start[1])
+            if self.p['cross_standoff'] + 0.3 < along <= nose and abs(lat) < 0.45 and \
+                    abs(wrap_angle(tyaw - start[2])) < math.radians(30):
+                return t, along
+        return None, 0.0
+
+    def chain_on(self, o, start, done, gh):
+        skip = set()
+        for _ in range(int(self.p['chain_max'])):
+            t, along = self.next_on_line(o, start, done, skip)
+            if t is None:
+                return
+            skip.add(t.id)
+            ty = self.config.type_by_name(t.type)
+            depth = ty.extent(t.depth) if ty is not None else max(t.depth, 1.1)
+            more = along + depth + self.config.robot_length / 2 + \
+                (ty.exit_margin if ty is not None else 0.3) - done
+            plan = self.config.plan(t.type, t.depth, t.entry_step_height, 0.0)
+            gait = plan[0].gait if plan else self.p['multi_cell_gait']
+            if gait == self.config.flat_gait or not plan:
+                gait = self.p['multi_cell_gait']
+            if more <= 0.05:
+                continue
+            self.get_logger().info(f'{t.type} {t.id} starts right after (at {along:.2f} m): '
+                                   f'carrying on {more:.2f} m in {gait}')
+            if gait != self.current_gait:
+                self.switch_gait(gait, gh)
+            speed = min(seg.speed for seg in plan) if plan else self.p['multi_cell_speed']
+            self.drive_straight(more, speed, gh, 'CROSS:chain',
+                                more / max(speed, 0.02) * self.p['cross_timeout_factor']
+                                + self.p['cross_timeout_extra'], True)
+            self.crossed_pub.publish(UInt32(data=t.id))
+            done += more
+
     def attempt(self, o, gh, attempt):
         """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
         p = self.p
@@ -635,6 +706,8 @@ class CrossingManager(Node):
             raise Retryable(f'no crossing plan for type {o.type} seen close up '
                             f'(step {o.entry_step_height:.2f} m)')
 
+        plan = self.multi_cell(o, plan)
+
         # 3. Straight in to the crossing start.
         approach = self.standoff - p['cross_standoff']
         if approach > 0.01:
@@ -645,6 +718,7 @@ class CrossingManager(Node):
         plan = self.cap_at_wall(o, plan)
 
         # 4. Cross, one segment per gait.
+        start = self.robot(p['global_frame'])
         total = sum(seg.distance for seg in plan)
         done = 0.0
         for i, seg in enumerate(plan):
@@ -669,6 +743,9 @@ class CrossingManager(Node):
                 raise Retryable(str(e), went_in)
             done += seg.distance
             self.set_state('CROSS', gh, done / total)
+
+        # 4b. Another cell straight on (back to back): keep going, don't stop on it in flat gait
+        self.chain_on(o, start, total, gh)
 
         # 5. Back to flat ground gait.
         self.set_state('SETTLE', gh)

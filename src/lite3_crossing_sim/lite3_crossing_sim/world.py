@@ -182,6 +182,12 @@ class World:
         self.add_field(fx, fy, yaw, f)
         self.obstacles.append(('terrain_blocks', fx, fy, yaw))
 
+    def add_grid_cell(self, fx, fy, yaw, kind, width=1.1, depth=1.1, seed=0):
+        """One of the made-up cells of terrain_cells.NEW_CELLS."""
+        from .terrain_cells import height_func
+        self.add_field(fx, fy, yaw, height_func(kind, width, depth, seed))
+        self.obstacles.append((kind, fx, fy, yaw))
+
     def add_terrain_troughs(self, fx, fy, yaw, width=1.1, depth=1.1):
         """The lab's trough cell: a frame 10 cm high with 4 troughs across the way, 17 cm wide
         and 10 cm deep (down to the floor), 6 cm slats between them; 45 cm side walls."""

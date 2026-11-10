@@ -91,11 +91,30 @@ def score_arena(sc, report):
             problems.append(f'{best["type"]}: approach spot off by along {best["along"]:+.2f} m, '
                             f'lateral {best["lateral"]:+.2f} m, yaw {best["yaw_deg"]:+.1f} deg')
         want = arena_mod.EXPECT_GAIT.get(best['type'])
-        if want and best['gait'] != want:
+        if isinstance(want, str):
+            want = (want,)
+        if want and best['gait'] not in want:
             problems.append(f'{best["type"]} crossed in {best["gait"]}, expected {want}')
-    for i, kind, _ in gts:
-        if i not in crossed:
-            problems.append(f'{kind} {i} was never crossed')
+    track = report.get('track', [])
+    for i, kind, ents in gts:
+        if i in crossed:
+            continue
+        # a cell straight after another one (back to back) has no line-up spot of its own: it
+        # counts when the dog walked through its far half (and didn't fall: checked above)
+        (fx, fy, yaw), _ = ents
+        o = sc['world'][i]
+        d, half = o.get('depth', arena_mod.DEPTH[kind]), o.get('width', 1.1) / 2
+        c, sn = math.cos(yaw), math.sin(yaw)
+        inside = sum(1 for x, y in track
+                     if 0.5 * d <= c * (x - fx) + sn * (y - fy) <= d
+                     and abs(-sn * (x - fx) + c * (y - fy)) < half)
+        if kind in TERRAIN and inside >= 2:
+            details.setdefault('walked_through', []).append(kind)
+            continue
+        problems.append(f'{kind} {i} was never crossed')
+    if status.get('turn_deg') is not None:
+        details['turning'] = (f'{status["turn_deg"]:.0f} deg turned in all, '
+                              f'{status.get("turn_on_terrain_deg", 0):.0f} deg of it on terrain')
     info = sc.get('arena_info', {})
     ex = info.get('exit')
     if ex and status:
