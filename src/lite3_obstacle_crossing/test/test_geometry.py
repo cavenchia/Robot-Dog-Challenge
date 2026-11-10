@@ -182,3 +182,16 @@ def test_odom_tilt_error():
     # odom that agrees with gravity, at any yaw
     assert odom_tilt_error(_quat(r, p, 1.2), up_body * 9.8) == pytest.approx(0.0, abs=1e-6)
     assert math.isnan(odom_tilt_error(_quat(0, 0, 0), (0, 0, 0)))
+
+
+def test_every_detector_param_is_declared_by_the_node():
+    """A DetectorParams field the node doesn't declare crashes obstacle_detector at start-up
+    (seen in Gazebo after adding hang_occluder_dist)."""
+    import re
+    from lite3_obstacle_crossing.geometry import DetectorParams
+    src = open(os.path.join(os.path.dirname(__file__), '..', 'lite3_obstacle_crossing',
+                            'obstacle_detector.py')).read()
+    declared = set(re.findall(r"'(\w+)'", src))
+    missing = [n for n in DetectorParams.__dataclass_fields__
+               if n not in declared and n not in ('floor_bin', 'floor_min_fraction')]
+    assert not missing

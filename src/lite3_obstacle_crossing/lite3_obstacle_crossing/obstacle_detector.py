@@ -100,7 +100,8 @@ class ObstacleDetector(Node):
                      'edge_percentile', 'min_entry_width', 'max_entry_step', 'min_face_support',
                      'max_rough_entry_step', 'rough_entry_min',
                      'min_cluster_extent', 'fixed_floor_z', 'tall_height', 'hang_min_height',
-                     'attach_margin', 'hang_floor_behind', 'curtain_min_width', 'curtain_max_thickness',
+                     'attach_margin', 'hang_floor_behind', 'hang_occluder_dist',
+                     'curtain_min_width', 'curtain_max_thickness',
                      'curtain_min_panel_height', 'curtain_view_top_margin',
                      'curtain_end_gap', 'floor_near_max', 'floor_near_halfwidth',
                      'floor_near_band', 'floor_near_fraction'):
