@@ -127,7 +127,7 @@ def place_objectives(sc, rng, n_qr=2, n_scene=2):
     walls = [o for o in sc['world'] if o['type'] == 'wall']
     taken = set()
     for o in sc['world']:
-        if o['type'] != 'wall':
+        if o['type'] not in ('wall', 'floor_platform', 'curtain'):
             x, y = _cell_of(o)
             taken.add((int(x // cell), int(y // cell)))
     taken.add((0, 0))
@@ -167,12 +167,14 @@ def place_objectives(sc, rng, n_qr=2, n_scene=2):
                 if walled((cx, cy), d):
                     spots.append(((cx, cy), d))
     rng.shuffle(spots)
-    out, used = [], set()
+    # one panel per cell while there are cells to spare; on crowded courses (few floor cells)
+    # a second wall of the same cell
+    out, used, used_sides = [], set(), set()
     for kind in ['qr_code'] * n_qr + ['survivor'] * n_scene:
-        for c, d in spots:
-            if c in used:
-                continue
+        free = [s for s in spots if s[0] not in used] or [s for s in spots if s not in used_sides]
+        for c, d in free:
             used.add(c)
+            used_sides.add((c, d))
             ccx, ccy = (c[0] + 0.5) * cell, (c[1] + 0.5) * cell
             off = cell / 2 - 0.035                # on the wall face (walls are 5 cm thick)
             out.append({'type': kind, 'x': round(ccx + d[0] * off, 3),

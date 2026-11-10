@@ -38,6 +38,7 @@ class DetectorParams:
     min_cluster_cells: int = 15        # drop clusters smaller than this
     min_cluster_extent: float = 0.25   # drop clusters whose longer side is smaller (m)
     face_band: float = 0.12            # depth of the strip behind an edge used for its height (m)
+    flush_band: float = 0.35           # ... for edge bins with nothing raised in face_band (m)
     profile_bin: float = 0.04          # bin size along the edge (m)
     min_bin_points: int = 3            # bins with fewer points are "unknown"
     edge_percentile: float = 90.0      # percentile of heights in a bin used as the edge height
@@ -398,6 +399,13 @@ def _step_candidate(cxy, ch, rect, sensor_xy, p):
         if dist < 1e-6 or (to_sensor @ outward) / dist < 0.2:
             continue   # side not facing the sensor: we can't see its edge
         centres, heights = edge_profile(cxy, ch, mid, along, -outward, length, p)
+        if np.any(np.isnan(heights)):
+            # a cell flush with the floor the dog stands on (the challenge course's 10 cm
+            # platforms, 2026-11-10): a ramp or a rim rises past min_raise only some way in, so
+            # its edge bins are empty. Take the lowest raised points a bit deeper instead.
+            _, deep = edge_profile(cxy, ch, mid, along, -outward, length,
+                                   replace(p, face_band=p.flush_band, edge_percentile=10.0))
+            heights = np.where(np.isnan(heights), deep, heights)
         support = np.mean(~np.isnan(heights))
         if support < p.min_face_support:
             continue

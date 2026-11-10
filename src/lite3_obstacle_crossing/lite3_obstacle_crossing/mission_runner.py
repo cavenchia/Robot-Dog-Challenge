@@ -85,6 +85,9 @@ from .ros_utils import lookup_xyyaw, lookup_z_tilt, make_pose_stamped, pose_xyya
 ON_FAIL = ('operator', 'skip', 'stop')
 NEEDS_PERSON = 'needs a person'     # crossing_manager says this when it stopped on the obstacle
 NOT_PASSABLE = 'did not give way'   # crossing_manager: a curtain that wasn't one
+# depth_first explore: metres of walking a must-do crossing is worth over the nearest target
+# (caven 2026-11-10: the stairs and the curtain are musts, terrain cells are on-the-way points)
+MUST_BONUS = {'stairs': 3.0, 'curtain': 2.0}
 
 
 class Paused(Exception):
@@ -164,13 +167,24 @@ class MissionRunner(Node):
         # explore {scan_walls: true}: before ending, face every wall the camera hasn't seen from
         # within 2 m (QR codes and scenes hang on them), at most scan_look_max looks
         self.declare_parameter('scan_look_max', 40)
+        self.declare_parameter('exit_speed', 0.25)          # m/s, walking out (time budget)
+        self.declare_parameter('exit_margin', 30.0)         # s kept back on top of the walk
+        self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
         self.declare_parameter('wall_look_dist', 1.5)       # m in front of the wall
         self.declare_parameter('wall_look_dwell', 2.5)      # s looking
+        # s holding still facing a wall piece on a scan: a QR decode on the dog or a photo for
+        # the VLM (Lab 6: answers in 3-8 s, they come back while the dog walks on); the sim
+        # scorer counts an objective only after 3 s held (practice.DWELL)
+        self.declare_parameter('scan_dwell', 3.5)
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         with open(gp('mission_file')) as f:
             mission = yaml.safe_load(f)
         self.steps = mission['steps']
+        # a time limit for the whole mission (the 5-minute challenge course): explore keeps
+        # back enough of it to walk out, the clock starts at the first step
+        self.time_limit = mission.get('time_limit')
+        self.mission_t0 = None
         self.config = load_config(gp('config_file'))
         self.floor_z = None             # base_link height on the floor (first look)
         self.frame = gp('global_frame')
@@ -841,6 +855,29 @@ class MissionRunner(Node):
             return None
         return path_length(poses)
 
+    def time_left(self):
+        """Seconds left of the mission's time limit, or None without one."""
+        if not self.time_limit or self.mission_t0 is None:
+            return None
+        return float(self.time_limit) - (time.monotonic() - self.mission_t0)
+
+    def exit_reserve(self, state):
+        """Seconds to keep back for the walk out: the plan to the nearest exit seen so far at
+        exit_speed, plus exit_margin. Re-planned every 10 s. 0 while no exit is known (the
+        exit has to be found first)."""
+        now = time.monotonic()
+        if not self.exits:
+            return 0.0
+        if now - state.get('reserve_t', -1e9) < 10.0:
+            return state['reserve']
+        lens = [L for L in (self.plan_length(x, y) for x, y in self.exits[:4]) if L is not None]
+        speed = self.get_parameter('exit_speed').value
+        L = min(lens) if lens else max(math.hypot(x - self.start_pose[0], y - self.start_pose[1])
+                                       for x, y in self.exits[:1]) * 1.5
+        state['reserve'] = L / speed + self.get_parameter('exit_margin').value
+        state['reserve_t'] = now
+        return state['reserve']
+
     def explore_targets(self, bounds, spec, robot, state):
         """All candidate targets: [(cost_estimate, kind, data)] (see explore.py)."""
         out = []
@@ -877,7 +914,9 @@ class MissionRunner(Node):
                     out.append((d + 5.0, 'gateway', (o, sx, sy)))
                     continue
                 d = math.hypot(sx - robot[0], sy - robot[1])
-                out.append((d - gw_bonus, 'gateway', (o, sx, sy)))
+                # the must-dos first (caven 2026-11-10: the stairs and the curtain, then out)
+                must = MUST_BONUS.get(o.type, 0.0) if spec.get('depth_first') else 0.0
+                out.append((d - gw_bonus - must, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id in state['inspected'] and cross_ok and \
                     o.depth >= 0.4 and self.config.plan('unknown', o.depth,
                                                         o.entry_step_height, 0.45):
@@ -956,11 +995,19 @@ class MissionRunner(Node):
             if robot is None or self.map is None:
                 self.sleep(0.5)
                 continue
+            left = self.time_left()
+            reserve = self.exit_reserve(state) if left is not None else 0.0
+            if left is not None and self.exits and left < reserve:
+                self.log(f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out: '
+                         f'heading for the exit')
+                return True
+            # wall looks are detours: only with time to spare
+            spare = left is None or left > reserve + self.get_parameter('look_spare').value
             targets = self.explore_targets(bounds, spec, robot, state)
-            if not targets and (self.look_at_walls(bounds, robot, state)
-                                or self.look_at_blocked(bounds, robot, state)):
+            if not targets and spare and (self.look_at_walls(bounds, robot, state)
+                                          or self.look_at_blocked(bounds, robot, state)):
                 continue
-            if not targets and spec.get('scan_walls', False) and \
+            if not targets and spare and spec.get('scan_walls', False) and \
                     self.scan_walls(bounds, robot, state):
                 continue
             if not targets and state['no_plan'] and retries < 2:
@@ -1174,15 +1221,15 @@ class MissionRunner(Node):
             self.log(f'explore: scanning the wall at ({cx:.1f},{cy:.1f}) from ({vx:.1f},{vy:.1f}) '
                      f'({len(todo)} left)')
             if math.hypot(vx - robot[0], vy - robot[1]) < 0.4:
-                self.face(cx, cy, min_deg=15.0, dwell=1.5)
+                self.face(cx, cy, min_deg=15.0, dwell=self.get_parameter('scan_dwell').value)
             elif self.goto(vx, vy, math.degrees(math.atan2(-ny, -nx)), timeout=40.0):
-                self.sleep(1.5)
+                self.sleep(self.get_parameter('scan_dwell').value)
             else:
-                self.face(cx, cy, min_deg=15.0, dwell=1.5)
+                self.face(cx, cy, min_deg=15.0, dwell=self.get_parameter('scan_dwell').value)
             return True
         if math.hypot(cx - robot[0], cy - robot[1]) < 2.0:
             self.log(f'explore: scanning the wall at ({cx:.1f},{cy:.1f}) from here')
-            self.face(cx, cy, min_deg=15.0, dwell=1.5)
+            self.face(cx, cy, min_deg=15.0, dwell=self.get_parameter('scan_dwell').value)
         return True
 
     def look_at_walls(self, bounds, robot, state):
@@ -1505,6 +1552,7 @@ class MissionRunner(Node):
             self.set_state('FAILED')
             self.done = True
             return
+        self.mission_t0 = time.monotonic()
         for i, step in enumerate(self.steps):
             (kind, arg), = step.items()
             if kind == 'cross' and isinstance(arg, str):

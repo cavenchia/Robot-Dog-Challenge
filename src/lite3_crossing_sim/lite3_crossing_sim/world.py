@@ -204,6 +204,13 @@ class World:
         self.add_field(fx, fy, yaw, f)
         self.obstacles.append(('terrain_troughs', fx, fy, yaw))
 
+    def add_platform(self, cx, cy, size=1.0, height=0.10):
+        """A flat wooden platform filling a course cell (centre cx, cy): the floor of every cell
+        that holds no obstacle (caven, 2026-11-10), so there is little height change between
+        cells."""
+        m = (np.abs(self.gx - cx) <= size / 2) & (np.abs(self.gy - cy) <= size / 2)
+        self.h = np.where(m, np.maximum(self.h, height), self.h).astype(np.float32)
+
     def add_curtain(self, fx, fy, yaw, gap=1.0, post=0.07):
         """Two posts at the sides of a doorway (centre fx, fy; yaw = a crossing direction). The
         cloth hangs from 0.45 m up: it is not ground, so it is not in the heightfield, and the

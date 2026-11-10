@@ -157,7 +157,68 @@ def score_arena(sc, report):
         problems.append('false detections: ' + ', '.join(
             f'{d["type"]} at ({d["x"]:.2f},{d["y"]:.2f})' for d in false))
     details['detections'] = report.get('detections', {})
+    if info.get('time_limit'):
+        problems = challenge_summary(sc, report, problems, details)
     return not problems, problems, details
+
+
+# Five-minute challenge (challenge_course.py): what counts is how much got done in the time.
+# A miss (a terrain cell not crossed, a QR code not scanned, a spot off, a label, a wall hit) is
+# points not scored; a run fails on a fall, missing the stairs or the curtain, or not getting
+# out in time.
+SOFT = ('was never crossed', 'never scanned', 'approach spot off', 'detected ',
+        'false detections')
+
+
+# booklet points (notes/challenge-docs/challenge-summary.md, still TBC). The sim has no room
+# types or hazards, and its scene panels are survivors; the drone and time bonus are left out.
+POINTS = {'survivor': 10, 'qr_code': 5, 'terrain': 5, 'stairs': 20, 'curtain': 10,
+          'collision': -10}
+
+
+def challenge_summary(sc, report, problems, details):
+    gts = arena_mod.gt_obstacles(sc)
+    never = {q.split(' was never crossed')[0] for q in problems if 'was never crossed' in q}
+    done = [k for i, k, _ in gts if f'{k} {i}' not in never]
+    kinds = [k for _, k, _ in gts]
+    status = report.get('status', {})
+    out = 'did not leave through the exit' not in ' '.join(problems)
+    objs = sc.get('objectives', [])
+    seen = [o['type'] for o in objs
+            if objective_seen(o, report.get('views', []), _walls(sc))]
+    hits = int(status.get('collisions') or 0)
+    pts = {'terrain': POINTS['terrain'] * sum(1 for k in done if k not in ('stairs', 'curtain')),
+           'stairs': POINTS['stairs'] * done.count('stairs'),
+           'curtain': POINTS['curtain'] * done.count('curtain'),
+           'qr_code': POINTS['qr_code'] * seen.count('qr_code'),
+           'survivor': POINTS['survivor'] * seen.count('survivor'),
+           'collision': POINTS['collision'] * hits}
+    best = (POINTS['terrain'] * sum(1 for k in kinds if k not in ('stairs', 'curtain'))
+            + POINTS['stairs'] * kinds.count('stairs') + POINTS['curtain'] * kinds.count('curtain')
+            + sum(POINTS.get(o['type'], 0) for o in objs))
+    total = sum(pts.values())
+    details['challenge'] = (
+        f'{total}/{best} points: {len(done)}/{len(gts)} obstacles crossed, '
+        f'{len(seen)}/{len(objs)} objectives, '
+        f'stairs {"yes" if "stairs" in done else "no"}, '
+        f'curtain {"yes" if "curtain" in done else "no"}'
+        + ('' if 'stairs' in kinds else ' (no stairs)') +
+        f', {hits} collision(s), out {"yes" if out else "no"} in '
+        f'{report.get("mission_time") or 0:.0f} s of {sc["arena_info"]["time_limit"]:.0f}')
+    details['challenge_points'] = dict(total=total, best=best, parts=pts, crossed=len(done),
+                                       obstacles=len(gts), objectives=len(seen),
+                                       n_objectives=len(objs), out=out,
+                                       mission_time=report.get('mission_time'))
+    # caven 2026-11-10: the must-dos are the stairs, the curtain and getting out in time; a
+    # collision costs points but doesn't fail the run; everything else is points
+    hits_txt = 'collision(s) with walls or posts'
+    details.setdefault('misses', []).extend(
+        q for q in problems if any(k in q for k in SOFT) or hits_txt in q)
+    hard = [q for q in problems if not any(k in q for k in SOFT) and hits_txt not in q]
+    hard += [f'{k} not crossed' for k in ('stairs', 'curtain') if k in kinds and k not in done]
+    if report.get('time_up'):
+        hard.append(f'still in the course at {sc["arena_info"]["time_limit"]:.0f} s')
+    return hard
 
 
 def _walls(sc):
@@ -172,12 +233,25 @@ def _crosses(a, b, w):
     return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
 
 
-def objective_seen(o, views, walls, max_dist=2.0, half_fov=35.0, max_incidence=60.0):
+# seconds the dog must hold still facing an objective for it to count (2026-11-10, Lab 6):
+# a QR code is decoded on the dog (OpenCV, a few steady frames); a scene needs a steady photo
+# for the VLM server, whose answer (3-8 s, one query at a time per group) comes back while the
+# dog walks on, plus the depth for the survivor's location
+DWELL = {'qr_code': 3.0, 'survivor': 3.0}
+
+
+def objective_seen(o, views, walls, max_dist=2.0, half_fov=35.0, max_incidence=60.0,
+                   dwell=None):
     """Did the camera (on the dog's nose, looking ahead) face objective o from within max_dist,
     with o inside half_fov of the view direction, o's face turned towards the dog, and no wall
-    in between? views: [(x, y, yaw_deg)]."""
+    in between? views: [(x, y, yaw_deg)] or [(x, y, yaw_deg, t_from, t_to)]; with times, the
+    dog must have held that view for `dwell` s (default DWELL for o's type)."""
     fy = math.radians(o.get('yaw_deg', 0.0))
-    for x, y, yaw in views:
+    need = DWELL.get(o['type'], 0.0) if dwell is None else dwell
+    for v in views:
+        x, y, yaw = v[:3]
+        if len(v) >= 5 and v[4] - v[3] < need:
+            continue
         cx, cy = x + 0.25 * math.cos(math.radians(yaw)), y + 0.25 * math.sin(math.radians(yaw))
         dx, dy = o['x'] - cx, o['y'] - cy
         d = math.hypot(dx, dy)
@@ -206,7 +280,10 @@ def score(sc, report):
     if status.get('fault'):
         problems.append(f'fall: {status["fault"]}')
     expect = sc.get('expect', {}).get('gait_log')
-    if expect and status.get('gait_log') != expect:
+    got = list(status.get('gait_log') or [])
+    if expect and got[:1] == ['flat_slow'] and expect[:1] != ['flat_slow']:
+        got = got[1:]                     # the walk gait, set before the first approach
+    if expect and got != expect:
         problems.append(f'gait log {status.get("gait_log")} != expected {expect}')
     moving = [w for w in status.get('warnings', []) if 'while moving' in w]
     if moving:
@@ -259,7 +336,7 @@ def score(sc, report):
     return not problems, problems, details
 
 
-def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=()):
+def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), time_limit=None):
     """Launch one scenario and record what happened. Needs a sourced workspace and rclpy."""
     import rclpy
     from lite3_obstacle_msgs.msg import ObstacleArray
@@ -279,10 +356,13 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=()):
         st, tr = report['status'], report['track']
         if not tr or math.hypot(st['x'] - tr[-1][0], st['y'] - tr[-1][1]) > 0.2:
             tr.append((st['x'], st['y']))
-        vw = report['views']
+        # views with how long the dog held each one (a photo or a QR decode needs it still)
+        vw, now = report['views'], time.monotonic()
         if not vw or math.hypot(st['x'] - vw[-1][0], st['y'] - vw[-1][1]) > 0.1 or \
                 abs(wrap_deg(st['yaw_deg'] - vw[-1][2])) > 10.0:
-            vw.append((st['x'], st['y'], st['yaw_deg']))
+            vw.append([st['x'], st['y'], st['yaw_deg'], now, now])
+        else:
+            vw[-1][4] = now
 
     def record(gait):
         st = report['status']
@@ -313,6 +393,16 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=()):
                 type=o.type, x=p.x, y=p.y, confirmed=o.confirmed, crossed=o.crossed,
                 step=round(o.entry_step_height, 3), width=round(o.entry_width, 2))
 
+    t_mission = [None]
+
+    def on_mission(m):
+        if t_mission[0] is None and m.data.startswith('STEP:'):
+            t_mission[0] = time.monotonic()
+        if m.data in ('COMPLETE', 'FAILED') and t_mission[0] is not None and \
+                'mission_time' not in report:
+            report['mission_time'] = round(time.monotonic() - t_mission[0], 1)
+
+    node.create_subscription(String, '/mission/state', on_mission, 10)
     node.create_subscription(String, '/sim/status', on_status, 10)
     node.create_subscription(String, '/crossing_manager/state', on_state, 50)
     node.create_subscription(ObstacleArray, '/obstacles', on_obstacles, 10)
@@ -333,7 +423,20 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=()):
     with open(log_path, 'w') as log:
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            proc.wait(timeout=timeout)
+            if time_limit:
+                # the challenge clock runs from the mission's first step; at the limit the run
+                # is over, whatever the dog is doing
+                while proc.poll() is None:
+                    if time.monotonic() - t0 > timeout:
+                        raise subprocess.TimeoutExpired(cmd, timeout)
+                    if t_mission[0] is not None and \
+                            time.monotonic() - t_mission[0] > time_limit:
+                        report['time_up'] = True
+                        report['mission_time'] = float(time_limit)
+                        break
+                    time.sleep(0.5)
+            else:
+                proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             report['timed_out'] = True
         finally:
@@ -396,7 +499,8 @@ def main(argv=None):
         print(f'=== {p}', flush=True)
         extra = () if a.headless else (f'nav:={a.nav}', f'detector_clouds:={a.detector_clouds}')
         rep = run(p, gazebo=not a.headless, timeout=a.timeout, extra_args=extra,
-                  log_path=p.replace('.yaml', '.headless.log' if a.headless else '.gz.log'))
+                  log_path=p.replace('.yaml', '.headless.log' if a.headless else '.gz.log'),
+                  time_limit=sc.get('arena_info', {}).get('time_limit'))
         ok, problems, details = score(sc, rep)
         for s in details['stagings']:
             if s:
@@ -404,9 +508,11 @@ def main(argv=None):
                       f'{s["lateral"]:+.3f} m  yaw {s["yaw_deg"]:+.1f} deg  gait {s["gait"]}')
         for w in details.get('warnings', []):
             print(f'  note: {w}')
-        for k in ('turning', 'objectives', 'coverage'):
+        for k in ('challenge', 'turning', 'objectives', 'coverage'):
             if k in details:
                 print(f'  {k}: {details[k]}')
+        for q in details.get('misses', []):
+            print(f'  miss: {q}')
         print(f'  {"PASS" if ok else "FAIL"} in {rep["duration"]} s' +
               ''.join(f'\n  - {q}' for q in problems) + f'\n  log: {rep["log"]}', flush=True)
         results.append((p, ok))

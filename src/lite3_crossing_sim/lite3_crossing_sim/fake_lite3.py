@@ -102,6 +102,8 @@ def build_world(spec):
                             args.get('depth', 1.1), args.get('seed', 0))
         elif kind == 'curtain':
             w.add_curtain(args['x'], args['y'], yaw, args.get('gap', 1.0))
+        elif kind == 'floor_platform':
+            w.add_platform(args['x'], args['y'], args.get('size', 1.0), args.get('height', 0.10))
         elif kind == 'wall':
             w.add_wall(args['x1'], args['y1'], args['x2'], args['y2'], args.get('height', 0.6),
                        args.get('thick', 0.05))

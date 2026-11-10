@@ -170,6 +170,11 @@ CLOTH = '0.93 0.88 0.78 1'
 WOOD = '0.85 0.72 0.50 1'
 
 
+def platform_parts(size=1.0, height=0.10):
+    """Flat wooden platform over a whole cell; model origin = the cell centre."""
+    return _box('top', (size, size, height), (0, 0, height / 2, 0, 0, 0), OSB)
+
+
 def curtain_parts(gap=1.0, post=0.07, bottom=0.45, top=1.25):
     """Two wooden posts at the doorway sides, a rod and two cloth panels hanging from it down to
     `bottom` (booklet photo). Model origin: the doorway centre; x = crossing direction."""
@@ -239,7 +244,10 @@ def obstacle_model(i, o):
     elif kind in NEW_CELLS:
         parts = grid_cell_parts(kind, o.get('width', 1.1), o.get('depth', 1.1), o.get('seed', 0))
     elif kind == 'curtain':
-        parts = curtain_parts(o.get('gap', 1.0))
+        parts = curtain_parts(o.get('gap', 1.0), bottom=o.get('bottom', 0.45),
+                              top=o.get('top', 1.25))
+    elif kind == 'floor_platform':
+        parts = platform_parts(o.get('size', 1.0), o.get('height', 0.10))
     elif kind == 'terrain_triangles':
         parts = terrain_triangles_parts(o.get('width', 1.6), o.get('depth', 1.1))
     else:

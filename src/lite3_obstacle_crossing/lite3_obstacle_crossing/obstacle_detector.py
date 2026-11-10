@@ -96,7 +96,7 @@ class ObstacleDetector(Node):
         # known_layer clears under the footprint, and the cells the dog walks off are marked
         # again by the next cloud, so it still can't step back onto the obstacle.
         self.declare_parameter('footprint_robot_clear', [-0.43, 0.43, -0.30, 0.30])
-        for name in ('cell', 'min_raise', 'max_consider_height', 'face_band', 'profile_bin',
+        for name in ('cell', 'min_raise', 'max_consider_height', 'face_band', 'flush_band', 'profile_bin',
                      'edge_percentile', 'min_entry_width', 'max_entry_step', 'min_face_support',
                      'max_rough_entry_step', 'rough_entry_min',
                      'min_cluster_extent', 'fixed_floor_z', 'tall_height', 'hang_min_height',
@@ -109,6 +109,7 @@ class ObstacleDetector(Node):
         self.declare_parameter('min_cluster_cells', d.min_cluster_cells)
         self.declare_parameter('min_bin_points', d.min_bin_points)
         self.declare_parameter('floor_near_min_points', d.floor_near_min_points)
+        self.stand_height = None        # base above the floor, learnt on flat floor
 
         gp = self.get_parameter
         self.params = DetectorParams(**{
@@ -224,7 +225,7 @@ class ObstacleDetector(Node):
         return (transform_points(pts, tf),
                 np.array([tf.transform.translation.x, tf.transform.translation.y]),
                 np.array([rtf.transform.translation.x, rtf.transform.translation.y]),
-                quat_to_yaw(q.x, q.y, q.z, q.w))
+                quat_to_yaw(q.x, q.y, q.z, q.w), rtf.transform.translation.z)
 
     def process(self):
         """Detect in each fresh cloud separately, primary (first topic) first.
@@ -256,7 +257,7 @@ class ObstacleDetector(Node):
                 self.latest.setdefault(topic, (received[topic], msg))
                 self.tf_waits += 1
                 continue
-            pts, sensor_xy, robot_xy, robot_yaw = r
+            pts, sensor_xy, robot_xy, robot_yaw, robot_z = r
             dx, dy = pts[:, 0] - robot_xy[0], pts[:, 1] - robot_xy[1]
             keep = np.hypot(dx, dy) < (self.max_range if primary else self.secondary_max_range)
             c, s = math.cos(robot_yaw), math.sin(robot_yaw)
@@ -268,7 +269,22 @@ class ObstacleDetector(Node):
             if primary and math.isnan(params.fixed_floor_z):
                 # the floor the dog stands on, not the lowest one in view (the lab floor past the
                 # edge of the raised course base)
-                fz_near = estimate_floor_near(u[keep], v[keep], pts[:, 2], params)
+                uk, vk = u[keep], v[keep]
+                fz_near = estimate_floor_near(uk, vk, pts[:, 2], params)
+                # the lowest surface in front within 1.5 m: on a 1 m platform cell the band
+                # nearest the feet can be the next cell already (challenge course 2026-11-10:
+                # the "floor" was a ledge 10 cm up on the cell ahead and nothing looked raised)
+                near = (uk > 0.0) & (uk < 1.5) & (np.abs(vk) < params.floor_near_halfwidth)
+                low = float(np.percentile(pts[near, 2], 5)) \
+                    if np.count_nonzero(near) >= params.floor_near_min_points else float('nan')
+                if not math.isnan(fz_near) and not math.isnan(low) and fz_near - low < 0.03:
+                    # one flat floor ahead: the one under the feet. Remember how high the body
+                    # stands above it, for views that show no floor near the feet
+                    self.stand_height = robot_z - fz_near
+                elif self.stand_height is not None:
+                    fz_near = robot_z - self.stand_height
+                elif not math.isnan(low):
+                    fz_near = low if math.isnan(fz_near) else min(fz_near, low)
                 if not math.isnan(fz_near):
                     params = dataclasses.replace(params, fixed_floor_z=fz_near)
             if not primary and not math.isnan(floor):
