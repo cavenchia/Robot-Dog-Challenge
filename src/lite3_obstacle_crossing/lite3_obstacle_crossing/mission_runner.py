@@ -663,6 +663,16 @@ class MissionRunner(Node):
                     continue
                 d = math.hypot(sx - robot[0], sy - robot[1])
                 out.append((d - gw_bonus, 'gateway', (o, sx, sy)))
+            elif o.type == 'unknown' and o.id in state['inspected'] and cross_ok and \
+                    o.depth >= 0.4 and self.config.plan('unknown', o.depth,
+                                                        o.entry_step_height, 0.45):
+                # looked at and still not a known type, but low enough for a gait by its step
+                # height (unknown_obstacles_by_step). A last resort: everything else first
+                # (grid seed 3: the blocks beside the start cell, classified only some runs)
+                sx, sy = x - standoff * math.cos(yaw), y - standoff * math.sin(yaw)
+                if self.known_free(sx, sy):
+                    d = math.hypot(sx - robot[0], sy - robot[1])
+                    out.append((d + 3.0, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.depth < 0.10:
                 # a 5-6 cm deep "step" at the foot of a wall (grid sims): nothing to look at
                 continue

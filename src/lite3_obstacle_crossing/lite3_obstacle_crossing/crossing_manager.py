@@ -103,7 +103,10 @@ class CrossingManager(Node):
         P('nav2_action', 'navigate_to_pose')
         P('use_nav2', True)
         P('nav_retries', 2)
-        P('nav_retry_backoff', 0.3)     # move the pre-stage pose back this much per retry
+        # move the pre-stage pose this much further back per retry. Negative: nearer. In a 1.2 m
+        # corner cell the pose is tight against the wall behind, and backing off made it worse
+        # (grid course seed 2, 2026-11-10); 0.85 / 0.70 / 0.55 m all stay beyond cross_standoff
+        P('nav_retry_backoff', -0.15)
         P('nav_timeout', 60.0)
         P('nav_standoff', 0.85)         # base_link to face when squaring up (m); 1.1 put the
         # tail in the wall of a 1.2 m corner cell before the obstacle (grid course, 2026-11-10)
@@ -439,7 +442,7 @@ class CrossingManager(Node):
                     self.get_logger().info(f'obstacle {o.id} re-detected as {alt.id}, switching')
                     obstacle_id, o, fresh = alt.id, alt, True
             if o is not None and robot is not None:
-                ex, ey, eyaw = to_robot_frame(robot, self.staging_pose(o, p['nav_standoff']))
+                ex, ey, eyaw = to_robot_frame(robot, self.staging_pose(o, self.standoff))
                 self.get_logger().info(
                     f'square-up error x {ex:+.3f} y {ey:+.3f} m yaw {math.degrees(eyaw):+.1f} deg'
                     f'{"" if fresh else " (obstacle not in view, waiting)"}',
@@ -450,7 +453,7 @@ class CrossingManager(Node):
                 inside_since = None
                 time.sleep(period)
                 continue
-            target = self.staging_pose(o, p['nav_standoff'])
+            target = self.staging_pose(o, self.standoff)
             ex, ey, eyaw = to_robot_frame(robot, target)
             if abs(ex) < p['square_tol_dist'] and abs(ey) < p['square_tol_lateral'] \
                     and abs(eyaw) < tol_yaw:
@@ -605,11 +608,13 @@ class CrossingManager(Node):
         p = self.p
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
+        self.standoff = p['nav_standoff']
         ok = False
         for i in range(p['nav_retries'] + 1):
             standoff = p['nav_standoff'] + i * p['nav_retry_backoff']
             ok = self.navigate(self.staging_pose(o, standoff), gh)
             if ok:
+                self.standoff = standoff      # square up and approach from where Nav2 got to
                 break
             self.get_logger().warn(f'Nav2 failed (try {i + 1}/{p["nav_retries"] + 1}), '
                                    'backing off')
@@ -631,7 +636,7 @@ class CrossingManager(Node):
                             f'(step {o.entry_step_height:.2f} m)')
 
         # 3. Straight in to the crossing start.
-        approach = p['nav_standoff'] - p['cross_standoff']
+        approach = self.standoff - p['cross_standoff']
         if approach > 0.01:
             self.drive_straight(approach, p['approach_speed'], gh, 'APPROACH',
                                 approach / p['approach_speed'] * 3 + 5, False)
