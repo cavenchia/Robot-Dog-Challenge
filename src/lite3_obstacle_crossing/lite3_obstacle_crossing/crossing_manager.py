@@ -137,6 +137,7 @@ class CrossingManager(Node):
         P('multi_cell_gait', 'rug_h_step')
         P('multi_cell_speed', 0.08)
         P('chain_max', 3)
+        P('cross_budget', 360.0)        # stop retrying one goal after this (s); mission gives 400
         P('track_fresh_time', 1.5)      # track must have been seen this recently to servo on it
         P('retarget_dist', 1.0)         # switch to a fresh track this close if ours goes stale
         P('square_kx', 0.8)
@@ -193,6 +194,7 @@ class CrossingManager(Node):
         self.create_subscription(Imu, self.p['imu_topic'], self.on_imu, 50,
                                  callback_group=self.cb)
         self.map = None
+        self.t_goal = time.monotonic()
         self.create_subscription(
             OccupancyGrid, self.p['map_topic'], lambda m: setattr(self, 'map', m),
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -548,8 +550,37 @@ class CrossingManager(Node):
             raise Aborted(f'back-out failed ({e}), needs a person')
         self.set_state('SETTLE', gh)
         self.hold(self.p['settle_time'], gh)
-        if self.current_gait != self.config.flat_gait:
-            self.switch_gait(self.config.flat_gait, gh)
+        self.to_flat(gh)
+
+    def on_terrain(self):
+        """The track the dog is standing on, if any: its body inside a track's footprint (from a
+        body length before the entry to a body length past the far side)."""
+        if self.obstacles is None:
+            return None
+        r = self.robot(self.p['global_frame'])
+        if r is None:
+            return None
+        half = self.config.robot_length / 2
+        for t in self.obstacles.obstacles:
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            along = c * (r[0] - tx) + s_ * (r[1] - ty)
+            lat = -s_ * (r[0] - tx) + c * (r[1] - ty)
+            if -half + 0.05 < along < max(t.depth, 0.3) + half - 0.05 and \
+                    abs(lat) < max(t.face_width, t.entry_width) / 2 + 0.15:
+                return t
+        return None
+
+    def to_flat(self, gh):
+        """Back to the flat gait, but only off the terrain: the flat gait's 4 cm step limit is
+        how the dog fell after backing out onto a cell (Gazebo, tight grid round 1)."""
+        if self.current_gait in (None, self.config.flat_gait):
+            return
+        t = self.on_terrain()
+        if t is not None:
+            self.get_logger().warn(f'still on {t.type} {t.id}: staying in {self.current_gait}')
+            return
+        self.switch_gait(self.config.flat_gait, gh)
 
     # ---------------------------------------------------------------- action
     def clear_local_costmap(self):
@@ -663,14 +694,29 @@ class CrossingManager(Node):
                 gait = self.p['multi_cell_gait']
             if more <= 0.05:
                 continue
+            robot = self.robot(self.p['global_frame'])
+            if self.map is not None and robot is not None and self.p['wall_clearance'] >= 0:
+                free = free_distance(Grid.from_msg(self.map), *robot, skip=0.3)
+                room = free - self.config.robot_length / 2 - self.p['wall_clearance']
+                if room < more:
+                    self.get_logger().info(f'wall {free:.2f} m ahead: chain {room:.2f} m '
+                                           f'instead of {more:.2f} m')
+                    more = room
+                if more <= 0.10:
+                    return
             self.get_logger().info(f'{t.type} {t.id} starts right after (at {along:.2f} m): '
                                    f'carrying on {more:.2f} m in {gait}')
             if gait != self.current_gait:
                 self.switch_gait(gait, gh)
             speed = min(seg.speed for seg in plan) if plan else self.p['multi_cell_speed']
-            self.drive_straight(more, speed, gh, 'CROSS:chain',
-                                more / max(speed, 0.02) * self.p['cross_timeout_factor']
-                                + self.p['cross_timeout_extra'], True)
+            try:
+                self.drive_straight(more, speed, gh, 'CROSS:chain',
+                                    more / max(speed, 0.02) * self.p['cross_timeout_factor']
+                                    + self.p['cross_timeout_extra'], True)
+            except Retryable as e:
+                # the obstacle we came for is crossed; don't back out over the cells behind
+                self.get_logger().warn(f'chain stopped: {e}; staying put')
+                return
             self.crossed_pub.publish(UInt32(data=t.id))
             done += more
 
@@ -682,6 +728,8 @@ class CrossingManager(Node):
         self.standoff = p['nav_standoff']
         ok = False
         for i in range(p['nav_retries'] + 1):
+            if i and time.monotonic() - self.t_goal > p['cross_budget']:
+                break
             standoff = p['nav_standoff'] + i * p['nav_retry_backoff']
             ok = self.navigate(self.staging_pose(o, standoff), gh)
             if ok:
@@ -692,6 +740,7 @@ class CrossingManager(Node):
             o = self.track_by_id(o.id) or o
         if not ok:
             raise Retryable('Nav2 could not reach the pre-stage pose')
+        self.to_flat(gh)        # left in a rough gait on a cell earlier; now on the floor?
 
         # 2. Square up on the live track. SLAM is paused from here until the dog is back on the
         # floor: a map -> odom correction in the middle of the square-up moved the robot against
@@ -750,7 +799,7 @@ class CrossingManager(Node):
         # 5. Back to flat ground gait.
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
-        self.switch_gait(self.config.flat_gait, gh)
+        self.to_flat(gh)
         self.slam_pause(False)
         self.clear_local_costmap()
         return o
@@ -786,10 +835,10 @@ class CrossingManager(Node):
                 self.send_code(cmds.AUTO_MODE, 'auto mode')
                 self.hold(1.0, gh)
             if self.current_gait not in (None, self.config.flat_gait):
-                # e.g. left in a crossing gait by an earlier abort or the operator
-                self.get_logger().warn(f'starting in {self.current_gait}, '
-                                       f'switching to {self.config.flat_gait} first')
-                self.switch_gait(self.config.flat_gait, gh)
+                # e.g. left in a crossing gait by an earlier abort, a cell, or the operator
+                self.get_logger().warn(f'starting in {self.current_gait}')
+                self.to_flat(gh)
+            self.t_goal = time.monotonic()
 
             attempts = max(1, self.p['cross_attempts'])
             first_id = o.id
@@ -798,14 +847,18 @@ class CrossingManager(Node):
                     o = self.attempt(o, gh, n)
                     break
                 except Retryable as e:
-                    if n == attempts:
-                        raise Aborted(f'gave up after {attempts} attempts, last: {e}')
+                    late = time.monotonic() - self.t_goal > self.p['cross_budget']
+                    if n == attempts or late:
+                        if e.backout > 0.01:
+                            self.back_out(e.backout, gh)
+                        raise Aborted(f'gave up after {n} attempts'
+                                      + (' (out of time)' if late else '') + f', last: {e}')
                     self.get_logger().warn(f'attempt {n}/{attempts} failed: {e}; recovering '
                                            'and retrying')
                     if e.backout > 0.01:
                         self.back_out(e.backout, gh)
-                    elif self.current_gait not in (None, self.config.flat_gait):
-                        self.switch_gait(self.config.flat_gait, gh)
+                    else:
+                        self.to_flat(gh)
                     self.slam_pause(False)   # back on flat ground
                     self.set_state(f'RETRY:{n + 1}/{attempts}', gh)
                     self.hold(self.p['settle_time'], gh)

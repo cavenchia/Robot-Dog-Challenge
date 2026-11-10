@@ -84,8 +84,10 @@ def setup(context):
                  output='screen', parameters=[params], arguments=args),
             Node(package='nav2_behaviors', executable='behavior_server', name='behavior_server',
                  output='screen', parameters=[params], remappings=remap_cmd, arguments=args),
+            # no Spin recovery, no global costmap wipe (behavior_trees/navigate_no_spin.xml)
             Node(package='nav2_bt_navigator', executable='bt_navigator', name='bt_navigator',
-                 output='screen', parameters=[params], arguments=args),
+                 output='screen', parameters=[params, {'default_nav_to_pose_bt_xml': os.path.join(
+                     share, 'behavior_trees', 'navigate_no_spin.xml')}], arguments=args),
             Node(package='nav2_waypoint_follower', executable='waypoint_follower',
                  name='waypoint_follower', output='screen', parameters=[params], arguments=args),
             Node(package='nav2_velocity_smoother', executable='velocity_smoother',
