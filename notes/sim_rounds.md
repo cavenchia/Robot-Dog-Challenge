@@ -34,3 +34,19 @@ Open, in order:
 3. **Troughs are labelled course_step / stairs** at times by the scorer's matching (crossed in the
    right gait, so harmless here).
 4. The cloud sim runs two at a time on 4 cores ("Control loop missed", Nav2 cold-start flakes).
+
+# Tight grid courses (2026-11-10, second set of 10 rounds)
+
+caven asked for less turning on the spot (a misstep on uneven terrain can tip the dog) and for
+courses where uneven terrain runs back to back. Changes before round 1: no 360 deg look-around
+before driving (`explore_look_around` false, the dog only turns as far as the next goal needs);
+10 made-up terrain cells in `lite3_crossing_sim/terrain_cells.py` (gravel, stones, ramp, hurdles,
+logs, washboard, tilted board, checker, platform, rubble, all <= 11 cm so General gait walks
+them); `grid_course --tight` (4 x 5 cells, 7 terrain cells in runs of up to 3 back to back);
+crossing_manager crosses a deep track as one multi-cell crossing in H-Step and carries on over a
+next cell that starts right where the last one ends ("chain"). fake_lite3 reports how much the
+dog turned in total and while a foot was on terrain.
+
+| Round | Code | Seeds | Passed | What went wrong | Change for the next round |
+|---|---|---|---|---|---|
+| 1 | 401146b | 1, 2 | 0/2 | 2: gravel crossed, then the chain over the next cell stalled against a wall, backed out 1.3 m over the cells and switched to the flat gait while still on one; the next Nav2 try fell off a 4 cm edge. 1: stairs crossed, then each shallow terrain track took 3 attempts x 3 Nav2 tries (over the mission's 400 s); during one, Nav2 drove the flat gait into a 10 cm edge after its recovery had wiped the global costmap. | Flat gait only once the dog is off every track; a stalled chain stays put (the cell it came for is crossed); chain capped at a wall on the map; one goal stops retrying after 360 s; Nav2 BT without the Spin recovery and without wiping the global costmap. |
