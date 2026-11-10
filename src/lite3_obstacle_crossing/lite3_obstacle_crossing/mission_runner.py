@@ -110,7 +110,7 @@ class MissionRunner(Node):
         # the mission starts anyway after nav2_service_wait.
         self.declare_parameter('nav2_active_service', '/lifecycle_manager_navigation/is_active')
         self.declare_parameter('nav2_service_wait', 10.0)
-        self.declare_parameter('nav2_active_timeout', 90.0)
+        self.declare_parameter('nav2_active_timeout', 180.0)
         self.declare_parameter('inspect_standoff', 1.6)
         self.declare_parameter('search_step_deg', 40.0)
         self.declare_parameter('search_dwell', 2.0)
@@ -664,10 +664,13 @@ class MissionRunner(Node):
                 d = math.hypot(sx - robot[0], sy - robot[1])
                 out.append((d - gw_bonus, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id not in state['inspected']:
-                # 1.6 m back is often inside a wall in 1.2 m cells: the nearest clear spot
-                for d0 in (self.inspect_standoff, 1.2, 0.9):
-                    vx, vy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
-                    if self.goal_clear(vx, vy):
+                # 1.6 m back is often inside a wall or outside the arena in 1.2 m cells: the
+                # farthest spot that is free floor on the SLAM map, else look from where it is
+                vx, vy = robot[0], robot[1]
+                for d0 in (self.inspect_standoff, 1.2, 0.9, 0.7):
+                    cx, cy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
+                    if self.known_free(cx, cy) and self.goal_clear(cx, cy):
+                        vx, vy = cx, cy
                         break
                 d = math.hypot(vx - robot[0], vy - robot[1])
                 out.append((d - in_bonus, 'inspect', (o, vx, vy, yaw)))
@@ -815,10 +818,13 @@ class MissionRunner(Node):
             elif kind == 'inspect':
                 o, vx, vy, yaw = data
                 state['inspected'].add(o.id)
-                self.log(f'explore: looking at unknown obstacle {o.id}')
+                self.log(f'explore: looking at unknown obstacle {o.id} from ({vx:.1f},{vy:.1f})')
                 self.set_state('EXPLORE:INSPECT')
-                if self.goto(vx, vy, math.degrees(yaw), timeout=40.0):
-                    self.sleep(1.5)
+                if math.hypot(vx - robot[0], vy - robot[1]) < 0.2:
+                    ox, oy, _ = pose_xyyaw(o.entry_pose)
+                    self.face(ox, oy, min_deg=10.0, dwell=2.5)
+                elif self.goto(vx, vy, math.degrees(yaw), timeout=40.0):
+                    self.sleep(2.5)
             else:
                 f = data
                 self.set_state('EXPLORE:FRONTIER')
