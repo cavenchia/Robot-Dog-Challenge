@@ -138,6 +138,10 @@ def _split(rows, cols, g: Grid, max_len):
 
 def find_frontiers(g: Grid, clearance=0.35, min_size=0.3, goal_search=0.8, max_len=1.5):
     """Frontier clusters with a reachable-looking goal next to each."""
+    # slam_toolbox's map ends where nothing was seen yet: free cells on its edge are frontiers
+    # too (challenge course 9: past the stairs the map ended 0.5 m ahead of the dog, and with
+    # no unknown cell beyond it explore found nothing and stopped at 40 s)
+    g = Grid(np.pad(g.data, 2, constant_values=-1), g.res, g.ox - 2 * g.res, g.oy - 2 * g.res)
     free = (g.data >= 0) & (g.data < FREE_MAX)
     unknown = g.data < 0
     occ = g.data >= OCC_MIN
@@ -401,7 +405,7 @@ def fit_standoff(g: Grid, x, y, yaw, want, least, robot_length, margin=0.05):
     return min(want, fit)
 
 
-def grid_route(g: Grid, start, goal, clearance=0.27, step=0.10, unknown_cost=4.0,
+def grid_route(g: Grid, start, goal, clearance=0.27, step=0.10, unknown_cost=8.0,
                goal_tol=0.3):
     """A route on the SLAM map from start to goal (x, y), for where Nav2 has none: terrain
     cells are free on the SLAM map (its slice starts 30 cm up) but blocked on Nav2's costmap.

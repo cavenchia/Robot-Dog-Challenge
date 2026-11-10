@@ -167,8 +167,8 @@ class MissionRunner(Node):
         # explore {scan_walls: true}: before ending, face every wall the camera hasn't seen from
         # within 2 m (QR codes and scenes hang on them), at most scan_look_max looks
         self.declare_parameter('scan_look_max', 40)
-        self.declare_parameter('exit_speed', 0.25)          # m/s, walking out (time budget)
-        self.declare_parameter('exit_margin', 30.0)         # s kept back on top of the walk
+        self.declare_parameter('exit_speed', 0.20)          # m/s, walking out (time budget)
+        self.declare_parameter('exit_margin', 45.0)         # s kept back on top of the walk
         self.declare_parameter('clock_cross_max', 90.0)     # s per crossing on the clock
         self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
@@ -626,6 +626,15 @@ class MissionRunner(Node):
             if math.hypot(wx - robot[0], wy - robot[1]) < 0.2 and len(route) > 1:
                 wx, wy = route[1]
             d = math.hypot(wx - robot[0], wy - robot[1])
+            # short legs, stopped short of anything the SLAM map shows on the line (a 4.6 m
+            # leg through unknown space hit 12 walls, challenge round 3 seed 6)
+            yaw_w = math.atan2(wy - robot[1], wx - robot[0])
+            free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], yaw_w, skip=0.35,
+                                 max_range=d + 0.5, half_width=0.22)
+            d = min(d, 1.2, free - 0.48)
+            if d < 0.2:
+                self.log(f'{label}: the next leg is blocked {free:.2f} m ahead')
+                return False
             self.log(f'{label}: leg of {d:.2f} m to ({wx:.1f},{wy:.1f}), {len(route)} left '
                      f'on the route to ({gx:.1f},{gy:.1f})')
             self.set_state('ROUTE')
@@ -636,7 +645,7 @@ class MissionRunner(Node):
                 self.log(f'{label}: could not turn towards the route here')
                 return False
             before = now
-            self.walk_straight(d, gait)
+            self.walk_straight(d, gait, ignore=failed_cross)
             after = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or before
             if math.hypot(after[0] - before[0], after[1] - before[1]) < 0.05 and \
                     self.track_ahead(after, reach=0.9) is None:
@@ -644,7 +653,7 @@ class MissionRunner(Node):
                 return False
         return False
 
-    def walk_straight(self, dist, gait):
+    def walk_straight(self, dist, gait, ignore=None):
         """Drive dist m straight ahead on TF in `gait`, holding the heading. Stops on no
         progress for 6 s, or at a typed obstacle the detector finds just ahead (explore then
         crosses it the proper way)."""
@@ -659,7 +668,7 @@ class MissionRunner(Node):
         c, s = math.cos(start[2]), math.sin(start[2])
         best, best_t = 0.0, time.monotonic()
         t_end = time.monotonic() + dist / speed * 3 + 10
-        ignore = set()
+        ignore = set(ignore or ())
         while time.monotonic() < t_end:
             self.check_pause()
             cur = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
@@ -1137,7 +1146,7 @@ class MissionRunner(Node):
                 continue
             if not targets and left is not None and not self.exits and \
                     state.setdefault('looks', 0) < 3 and left > reserve + 30.0 and \
-                    self.track_under(robot) is None and not self.raised():
+                    not self.raised():
                 # on the clock with no way out seen yet: never stop early. Look round from this
                 # floor cell (a turn on a flat platform is safe; challenge course 9 stopped at
                 # 40 s just past the stairs, SLAM paused on them had left the map blank there)

@@ -184,3 +184,12 @@ def test_grid_route_goes_round_a_wall():
     assert max(x for x, _ in route) > 2.25  # round the end of the wall
     d[30, :] = 100                          # closed
     assert grid_route(g, (0.5, 0.5), (0.5, 2.5)) is None
+
+
+def test_free_cells_on_the_map_edge_are_a_frontier():
+    d = np.zeros((40, 20), np.int16)             # all free, nothing unknown inside the array
+    d[:, 0] = 100
+    d[:, -1] = 100
+    g = Grid(d, 0.05, 0.0, 0.0)
+    fs = find_frontiers(g)
+    assert any(f.centroid[1] > 1.8 for f in fs)  # the open far end

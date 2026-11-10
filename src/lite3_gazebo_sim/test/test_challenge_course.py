@@ -40,3 +40,12 @@ def test_challenge_course(seed):
     assert len(sc['objectives']) == 6
     assert _centre(route[0], cell) == tuple(sc['start'][:2])
     assert '<sdf' in build_world_sdf(sc)
+
+
+@pytest.mark.parametrize('seed', range(4))
+def test_narrow_challenge_course(seed):
+    sc = challenge(seed, cols=3, rows=6, n_obstacles=12)
+    kinds = [k for _, k, _ in gt_obstacles(sc)]
+    assert kinds.count('stairs') == 1 and kinds.count('curtain') == 1
+    assert 8 <= len(kinds) - 1 <= 12
+    assert sc['arena_info']['cols'] == 3

@@ -31,7 +31,7 @@ from lite3_obstacle_crossing.names import SIM_TERRAIN
 PLATFORM_H = 0.10          # course base above the floor, measured 2026-11-03
 TIME_LIMIT = 300.0         # s, caven 2026-11-10
 CURTAIN_TOP = 0.90         # upper bar above the ground (caven, 2026-11-10)
-CURTAIN_BOTTOM = 0.35      # a guess: low enough that the camera sees cloth, not a doorway
+CURTAIN_BOTTOM = 0.55      # a guess: 45 cm above the cell floor, as in the arenas that passed
 
 
 def challenge(seed, cols=5, rows=6, cell=1.0, n_obstacles=20, open_share=0.25, tries=400):
@@ -85,7 +85,7 @@ def _try(rng, cols, rows, cell, n_obstacles, open_share):
     start = (0, 0)
     exit_cell = (rng.randrange(cols), rows - 1)
     route = _path(tree, start, exit_cell)
-    if len(route) < 10:
+    if len(route) < max(6, (cols * rows) // 3):
         return None
     # parent of every cell, from the start: an obstacle is crossed parent -> child first
     parent = {start: None}
@@ -236,10 +236,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--seed', type=int, default=None)
     ap.add_argument('--out', default=None)
-    ap.add_argument('--obstacles', type=int, default=20)
+    ap.add_argument('--cols', type=int, default=5)
+    ap.add_argument('--rows', type=int, default=6)
+    ap.add_argument('--obstacles', type=int, default=None,
+                    help='default: two thirds of the cells (20 in 5x6, 12 in 3x6)')
     a = ap.parse_args(argv)
     seed = a.seed if a.seed is not None else random.randrange(100000)
-    sc = challenge(seed, n_obstacles=a.obstacles)
+    n = a.obstacles if a.obstacles is not None else round(a.cols * a.rows * 2 / 3)
+    sc = challenge(seed, cols=a.cols, rows=a.rows, n_obstacles=n)
     text = yaml.safe_dump(sc, sort_keys=False, default_flow_style=None)
     if a.out:
         with open(a.out, 'w') as f:
