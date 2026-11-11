@@ -1025,7 +1025,10 @@ class CrossingManager(Node):
             # dog 0.3 m off centre, and its line-up spot is often on the terrain cell behind
             # ("pre-stage pose 0.52 m behind: too far to back up blind", then two Nav2 tries
             # and a 60 s timeout, 4x6b round 52 seed 501)
-            lo, lat_max = (0.0, 0.35) if push else (0.15, 0.25)
+            # Only when it already faces the cloth: turned on the spot from 90 deg off, it
+            # stopped 45 deg short and square-up waited out the minute (round 53, the fixed course)
+            wide = push and off < math.radians(30)
+            lo, lat_max = (0.0, 0.35) if wide else (0.15, 0.25)
             if lo <= along <= first + 0.6 and abs(lat) < lat_max:
                 if off >= math.radians(30):
                     # in line but side-on: the next cell is round a 90 deg corner from a 1 m
