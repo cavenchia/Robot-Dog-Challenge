@@ -56,7 +56,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 from . import lite3_commands as cmds
 from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
-from .explore import Grid, fit_standoff, free_distance
+from .explore import Grid, fit_standoff, free_distance, free_standoff
 from .obstacle_types import Segment, cap_plan, load_config
 from .ros_utils import (lookup_xyyaw, make_pose_stamped, pose_xyyaw, to_robot_frame,
                         velocity_qos, simple_cmd_qos)
@@ -406,8 +406,15 @@ class CrossingManager(Node):
         if self.map is None:
             return want
         x, y, yaw = pose_xyyaw(o.entry_pose)
-        fit = fit_standoff(Grid.from_msg(self.map), x, y, yaw, want,
-                           self.p['cross_standoff'] + 0.10, self.config.robot_length)
+        g = Grid.from_msg(self.map)
+        least = self.p['cross_standoff'] + 0.10
+        fit = fit_standoff(g, x, y, yaw, want, least, self.config.robot_length)
+        free = free_standoff(g, x, y, yaw, fit or want, least)
+        if free is not None and free < (fit or want) - 0.01:
+            # the spot that far out is in the next cell (terrain, a wall): line up nearer in
+            self.get_logger().info(f'line-up spot {fit or want:.2f} m out is not seen floor: '
+                                   f'lining up {free:.2f} m out')
+            return free
         if fit is None:
             return want
         if fit < want - 0.01:
@@ -457,6 +464,11 @@ class CrossingManager(Node):
         # behind the dog: back up to it rather than turn round in a 1 m cell (3x6 seed 101: two
         # wall hits turning about 0.3 m in front of the curtain)
         back = math.cos(heading - robot[2]) < 0
+        if back and d > 0.35:
+            # backing blind (no camera behind) put the dog on a tilted cell, and the turn
+            # round to face the obstacle there was a fall (4x5 local seed 302: 0.69 m back)
+            self.get_logger().info(f'pre-stage pose {d:.2f} m behind: too far to back up blind')
+            return False
         self.get_logger().warn(f'{"backing" if back else "driving"} the {d:.2f} m to the '
                                'pre-stage pose straight')
         self.set_state('DIRECT', gh)

@@ -421,6 +421,25 @@ def free_distance(g: Grid, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15)
     return max_range
 
 
+def free_standoff(g: Grid, x, y, yaw, want, least, r=0.15, step=0.05):
+    """The largest line-up distance from want down to least whose spot (x, y, yaw facing in)
+    is seen free floor within r on the map, or None. In a dense grid the full standoff lands in
+    the cell behind, often terrain or a wall (4x5 round 22: 'line-up spot is not free floor'
+    then a 60 s timeout, in most runs)."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    k = max(1, int(round(r / g.res)))
+    H, W = g.data.shape
+    d = want
+    while d >= least - 1e-6:
+        i, j = g.cell(x - d * c, y - d * s)
+        if k <= i < H - k and k <= j < W - k:
+            patch = g.data[i - k:i + k + 1, j - k:j + k + 1]
+            if np.all((patch >= 0) & (patch < FREE_MAX)):
+                return d
+        d -= step
+    return None
+
+
 def fit_standoff(g: Grid, x, y, yaw, want, least, robot_length, margin=0.05):
     """Line-up distance in front of an entry (x, y, yaw facing in) that keeps the dog's tail off
     the wall behind: want if there is room, less down to `least`, None if not even that fits.

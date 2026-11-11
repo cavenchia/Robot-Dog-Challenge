@@ -76,7 +76,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 from . import lite3_commands as cmds
 from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers, gap_share,
                       grid_route,
-                      fit_standoff,
+                      fit_standoff, free_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers)
 from .obstacle_types import load_config
@@ -1277,8 +1277,11 @@ class MissionRunner(Node):
                 st = standoff
                 if self.map is not None:
                     # nearer in when the wall behind is close (1.0 m cells, mixed course 4)
-                    st = fit_standoff(Grid.from_msg(self.map), x, y, yaw, standoff, 0.55,
+                    g = Grid.from_msg(self.map)
+                    st = fit_standoff(g, x, y, yaw, standoff, 0.55,
                                       self.config.robot_length) or standoff
+                    # nearer in still when the spot that far out isn't seen floor
+                    st = free_standoff(g, x, y, yaw, st, 0.45) or st
                 sx, sy = x - st * math.cos(yaw), y - st * math.sin(yaw)
                 if not self.known_free(sx, sy):
                     # the line-up spot is in a wall or outside the arena: the track's entry is
