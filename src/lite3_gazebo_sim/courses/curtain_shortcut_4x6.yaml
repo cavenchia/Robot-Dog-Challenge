@@ -1,0 +1,171 @@
+world:
+- {type: wall, x1: 0, y1: 0, x2: 4.0, y2: 0, height: 0.6}
+- {type: wall, x1: 0, y1: 0, x2: 0, y2: 6.0, height: 0.6}
+- {type: wall, x1: 4.0, y1: 0, x2: 4.0, y2: 6.0, height: 0.6}
+- {type: wall, x1: 0, y1: 6.0, x2: 3.0, y2: 6.0, height: 0.6}
+- {type: wall, x1: -3.0, y1: -3.0, x2: 7.0, y2: -3.0, height: 0.6}
+- {type: wall, x1: -3.0, y1: 9.0, x2: 7.0, y2: 9.0, height: 0.6}
+- {type: wall, x1: -3.0, y1: -3.0, x2: -3.0, y2: 9.0, height: 0.6}
+- {type: wall, x1: 7.0, y1: -3.0, x2: 7.0, y2: 9.0, height: 0.6}
+- {type: wall, x1: 0.0, y1: 1.0, x2: 1.0, y2: 1.0, height: 0.6}
+- {type: wall, x1: 1.0, y1: 2.0, x2: 1.0, y2: 3.0, height: 0.6}
+- {type: wall, x1: 1.0, y1: 3.0, x2: 1.0, y2: 4.0, height: 0.6}
+- {type: wall, x1: 1.0, y1: 4.0, x2: 1.0, y2: 5.0, height: 0.6}
+- {type: wall, x1: 1.0, y1: 1.0, x2: 2.0, y2: 1.0, height: 0.6}
+- {type: wall, x1: 1.0, y1: 2.0, x2: 2.0, y2: 2.0, height: 0.6}
+- {type: wall, x1: 2.0, y1: 3.0, x2: 2.0, y2: 4.0, height: 0.6}
+- {type: wall, x1: 2.0, y1: 4.0, x2: 2.0, y2: 5.0, height: 0.6}
+- {type: wall, x1: 1.0, y1: 5.0, x2: 2.0, y2: 5.0, height: 0.6}
+- {type: wall, x1: 3.0, y1: 1.0, x2: 3.0, y2: 2.0, height: 0.6}
+- {type: wall, x1: 2.0, y1: 2.0, x2: 3.0, y2: 2.0, height: 0.6}
+- {type: wall, x1: 3.0, y1: 3.0, x2: 3.0, y2: 4.0, height: 0.6}
+- {type: wall, x1: 3.0, y1: 4.0, x2: 3.0, y2: 5.0, height: 0.6}
+- {type: wall, x1: 3.0, y1: 5.0, x2: 3.0, y2: 6.0, height: 0.6}
+- {type: floor_platform, x: 0.5, y: 0.5, size: 1.0, height: 0.1}
+- type: terrain_troughs
+  x: 1.0
+  y: 1.5
+  yaw_deg: 180.0
+  width: 0.9
+  depth: 1.0
+  open_sides: [right]
+- {type: terrain_triangles, x: 0.5, y: 2.0, yaw_deg: 90.0, width: 0.9, depth: 1.0}
+- {type: terrain_washboard, x: 0.5, y: 3.0, yaw_deg: 90.0, width: 0.9, depth: 1.0,
+  seed: 50}
+- {type: terrain_ramp, x: 0.5, y: 4.0, yaw_deg: 90.0, width: 0.9, depth: 1.0, seed: 999}
+- type: terrain_logs
+  x: 0.5
+  y: 5.0
+  yaw_deg: 90.0
+  width: 0.9
+  depth: 1.0
+  open_sides: [right]
+  seed: 226
+- {type: terrain_logs, x: 1.0, y: 0.5, yaw_deg: 0.0, width: 0.9, depth: 1.0, seed: 47}
+- {type: floor_platform, x: 1.5, y: 1.5, size: 1.0, height: 0.1}
+- type: terrain_blocks
+  x: 2.0
+  y: 2.5
+  yaw_deg: 180.0
+  width: 0.9
+  depth: 1.0
+  open_sides: [right]
+  seed: 570
+  heights: [0.1, 0.15]
+  empty: 0.3
+- {type: floor_platform, x: 1.5, y: 3.5, size: 1.0, height: 0.1}
+- {type: terrain_hurdles, x: 1.5, y: 4.0, yaw_deg: 90.0, width: 0.9, depth: 1.0, seed: 879}
+- {type: terrain_platform, x: 1.0, y: 5.5, yaw_deg: 0.0, width: 0.9, depth: 1.0, seed: 136}
+- type: terrain_checker
+  x: 2.0
+  y: 0.5
+  yaw_deg: 0.0
+  width: 0.9
+  depth: 1.0
+  open_sides: [left]
+  seed: 296
+- type: terrain_platform
+  x: 2.5
+  y: 1.0
+  yaw_deg: 90.0
+  width: 0.9
+  depth: 1.0
+  open_sides: [left]
+  seed: 429
+- type: terrain_stones
+  x: 3.0
+  y: 2.5
+  yaw_deg: 180.0
+  width: 0.9
+  depth: 1.0
+  open_sides: [right]
+  seed: 147
+- {type: floor_platform, x: 2.5, y: 3.5, size: 1.0, height: 0.1}
+- {type: terrain_rubble, x: 2.5, y: 4.0, yaw_deg: 90.0, width: 0.9, depth: 1.0, seed: 553}
+- type: terrain_tilted
+  x: 2.5
+  y: 5.0
+  yaw_deg: 90.0
+  width: 0.9
+  depth: 1.0
+  open_sides: [left]
+  seed: 120
+- type: terrain_gravel
+  x: 3.0
+  y: 0.5
+  yaw_deg: 0.0
+  width: 0.9
+  depth: 1.0
+  open_sides: [left]
+  seed: 584
+- {type: floor_platform, x: 3.5, y: 1.5, size: 1.0, height: 0.1}
+- {type: floor_platform, x: 3.5, y: 2.5, size: 1.0, height: 0.1}
+- {type: stairs, x: 3.5, y: 3.25, yaw_deg: 90.0}
+- {type: wall, x1: 3.03, y1: 3.5, x2: 3.0, y2: 3.5, height: 0.6}
+- {type: wall, x1: 3.97, y1: 3.5, x2: 4.0, y2: 3.5, height: 0.6}
+- {type: floor_platform, x: 3.5, y: 4.5, size: 1.0, height: 0.1}
+- {type: floor_platform, x: 3.5, y: 5.5, size: 1.0, height: 0.1}
+- {type: curtain, x: 3.5, y: 1.5, yaw_deg: 90.0, gap: 0.92, top: 0.9, bottom: 0.55}
+start: [0.5, 0.5, 90.0]
+sim_params:
+  odom_scale_error: 0.02
+  map_to_odom: [0.0, 0.0, 0.0]
+mission:
+  on_fail: stop
+  time_limit: 300.0
+  steps:
+  - {auto_mode: true}
+  - {gait: rug_h_step}
+  - explore:
+      bounds: [-0.5, 5.5, -3.5, 0.5]
+      timeout: 300.0
+      scan_walls: true
+      depth_first: true
+  - exit: {timeout: 120}
+crossing_params: {walk_gait: rug_h_step}
+arena_info:
+  cols: 4
+  rows: 6
+  cell: 1.0
+  exit: [3.5, 7.5]
+  route:
+  - [0, 0]
+  - [1, 0]
+  - [2, 0]
+  - [3, 0]
+  - [3, 1]
+  - [3, 2]
+  - [3, 3]
+  - [3, 4]
+  - [3, 5]
+  long_route:
+  - [0, 0]
+  - [1, 0]
+  - [2, 0]
+  - [2, 1]
+  - [1, 1]
+  - [0, 1]
+  - [0, 2]
+  - [0, 3]
+  - [0, 4]
+  - [0, 5]
+  - [1, 5]
+  - [2, 5]
+  - [2, 4]
+  - [2, 3]
+  - [2, 2]
+  - [3, 2]
+  - [3, 3]
+  - [3, 4]
+  - [3, 5]
+  time_limit: 300.0
+  terrain_mode: challenge
+expect: {arena: true}
+layout_seed: curtain_shortcut_4x6
+objectives:
+- {type: qr_code, x: 3.965, y: 5.5, yaw_deg: 180.0}
+- {type: qr_code, x: 3.965, y: 4.5, yaw_deg: 180.0}
+- {type: qr_code, x: 3.965, y: 1.5, yaw_deg: 180.0}
+- {type: survivor, x: 3.965, y: 2.5, yaw_deg: 180.0}
+- {type: survivor, x: 3.035, y: 5.5, yaw_deg: 0.0}
+- {type: survivor, x: 3.035, y: 1.5, yaw_deg: 0.0}
