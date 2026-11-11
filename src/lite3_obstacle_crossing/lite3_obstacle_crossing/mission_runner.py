@@ -2189,6 +2189,13 @@ class MissionRunner(Node):
             if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=t_go) and \
                     self.out_of_bounds():
                 return True
+            near = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if k == 0 and near is not None and math.hypot(x - near[0], y - near[1]) < 1.5 and \
+                    self.walk_out(grid) and self.out_of_bounds():
+                # the gap a step away and Nav2 stuck short of it: straight out before a SLAM
+                # route that goes round (4x6b round 62 seed 508: 0.9 m from the gap, then two
+                # routes over the cells behind it, 145 s and out of time)
+                return True
             if k == 0 and not routed and grid is not None:
                 # Nav2 planned through the gap but could not drive it (terrain cells on the
                 # way): the route on the SLAM map, crossing them, before the same goal again.
