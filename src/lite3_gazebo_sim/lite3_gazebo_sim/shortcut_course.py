@@ -151,12 +151,8 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
     obstacle = {stairs: 'stairs'}
     for i, c in enumerate(terrain):
         obstacle[c] = kinds[i % len(kinds)] if i < len(kinds) else rng.choice(ALL_TERRAIN)
-    # triangles only where the way runs straight through (their ramps over a turn's open side)
-    for c in [c for c in terrain if obstacle[c] == 'terrain_triangles' and not straight(c)]:
-        swap = next((d for d in terrain if straight(d) and obstacle[d] != 'terrain_triangles'),
-                    None)
-        if swap is not None:
-            obstacle[c], obstacle[swap] = obstacle[swap], obstacle[c]
+    # triangles and blocks stand in turn cells too: caven 2026-11-11, only the stairs and the
+    # curtain are always straight through on the real course
 
     world = []
 

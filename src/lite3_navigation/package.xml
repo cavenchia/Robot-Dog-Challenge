@@ -29,6 +29,7 @@
   <exec_depend>nav2_lifecycle_manager</exec_depend>
   <exec_depend>nav2_mppi_controller</exec_depend>
   <exec_depend>nav2_smac_planner</exec_depend>
+  <exec_depend>lite3_obstacle_crossing</exec_depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>

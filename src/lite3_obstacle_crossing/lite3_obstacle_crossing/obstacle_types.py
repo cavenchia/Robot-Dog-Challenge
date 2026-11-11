@@ -233,7 +233,7 @@ class Tracker:
         self.drop_unconfirmed_after = drop_unconfirmed_after
         self.tracks = []
         self._next_id = 1
-        # (cx, cy, yaw, half_depth, half_width) of crossed obstacles. The far side of a crossed
+        # (cx, cy, yaw, half_depth, half_width, type) of crossed obstacles. The far side of a crossed
         # obstacle shows up as a new face afterwards; tracks born inside these are crossed too.
         self.crossed_regions = []
 
@@ -280,7 +280,7 @@ class Tracker:
         return self.tracks
 
     def in_crossed_region(self, x, y, margin=0.4):
-        for cx, cy, yaw, hd, hw in self.crossed_regions:
+        for cx, cy, yaw, hd, hw, _ in self.crossed_regions:
             dx, dy = x - cx, y - cy
             a = math.cos(yaw) * dx + math.sin(yaw) * dy
             b = -math.sin(yaw) * dx + math.cos(yaw) * dy
@@ -296,7 +296,7 @@ class Tracker:
                 t.crossed = True
                 hd = max(extent(t.type, t.depth) if extent else t.depth, min_thickness) / 2
                 self.crossed_regions.append((t.x + hd * math.cos(t.yaw), t.y + hd * math.sin(t.yaw),
-                                             t.yaw, hd, t.face_width / 2))
+                                             t.yaw, hd, t.face_width / 2, t.type))
         for t in self.tracks:
             if not t.crossed and self.in_crossed_region(t.x, t.y):
                 t.crossed = True

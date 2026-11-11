@@ -59,7 +59,7 @@ from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from std_msgs.msg import String
+from std_msgs.msg import String, UInt32
 import tf2_ros
 
 from nav2_msgs.action import NavigateToPose
@@ -99,8 +99,10 @@ class NeedsOperator(Exception):
     """The crossing stopped part-way onto an obstacle. Retrying on our own is not safe."""
 
 
-# terrain the dog never turns on, even in a turn cell
-NO_TURN_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
+# what the dog never turns on, even in a turn cell. caven 2026-11-11: on the real course
+# triangles and blocks can be turn cells; only the stairs and the curtain are always straight
+# through (the curtain cell is flat floor, so only the stairs need listing)
+NO_TURN_TYPES = ('stairs',)
 
 
 class MissionRunner(Node):
@@ -165,6 +167,11 @@ class MissionRunner(Node):
         self.declare_parameter('explore_walk_max', 6)        # walks per explore step
         # most a turn on the spot may be while the dog stands on a terrain cell (deg)
         self.declare_parameter('terrain_turn_max_deg', 30.0)
+        # confirmed tracks of these types Nav2 walks over itself (terrain_gate takes them out of
+        # its costmaps, caven 2026-11-11): no stop at them, and a "gateway" over one is a Nav2
+        # goal past its far edge, with the crossing manager only if that fails. [''] = none.
+        self.declare_parameter('nav_through_types', ['terrain_cell', 'terrain_blocks',
+                                                     'terrain_triangles', 'course_step'])
         self.declare_parameter('guard_ahead', 0.9)  # stop a frontier goal at a new track this close
         self.declare_parameter('explore_look_dwell', 1.5)
         # Before ending explore: look squarely at walls with unknown space behind them that the
@@ -218,6 +225,8 @@ class MissionRunner(Node):
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
         self.nav = ActionClient(self, NavigateToPose, 'navigate_to_pose', callback_group=cb)
         self.cross = ActionClient(self, CrossObstacle, 'cross_obstacle', callback_group=cb)
+        self.nav_through = set(self.get_parameter('nav_through_types').value) - {''}
+        self.crossed_pub = self.create_publisher(UInt32, '/obstacle_crossed', 10)
         self.cmd_pub = self.create_publisher(Twist, gp('cmd_vel_topic'),
                                              velocity_qos(gp('cmd_vel_best_effort')))
         self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
@@ -356,7 +365,7 @@ class MissionRunner(Node):
         ahead = self.get_parameter('guard_ahead').value
         c, s = math.cos(robot[2]), math.sin(robot[2])
         for o in self.obstacles.obstacles:
-            if o.crossed or o.id in ignore or o.depth < 0.10:
+            if o.crossed or o.id in ignore or o.depth < 0.10 or self.walkable(o):
                 continue
             dx = o.entry_pose.position.x - robot[0]
             dy = o.entry_pose.position.y - robot[1]
@@ -612,11 +621,11 @@ class MissionRunner(Node):
         if at is None or now is None or getattr(self, 'turn_cell_deg', 0.0) >= 720 \
                 or math.hypot(now[0] - at[0], now[1] - at[1]) >= 0.3:
             return False
-        # 9+ cm above the start floor: a stair step or a block top, not a terrain cell. 4x6
-        # round 36 seed 403 turned on the stairs tracked as a terrain cell and fell off a 25 cm
-        # edge
+        # 13+ cm above the start floor (the course base): the stairs' top, not a terrain cell
+        # (triangles' ridge is ~12 cm above the base, blocks less). 4x6 round 36 seed 403 turned
+        # on the stairs tracked as a terrain cell and fell off a 25 cm edge
         zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-        if zt is not None and self.floor_z is not None and zt[0] - self.floor_z > 0.09:
+        if zt is not None and self.floor_z is not None and zt[0] - self.floor_z > 0.13:
             self.get_logger().info(f'{zt[0] - self.floor_z:.2f} m up: no turn here (a step, '
                                    'not a terrain cell)', throttle_duration_sec=5.0)
             return False
@@ -727,8 +736,45 @@ class MissionRunner(Node):
                 best = (along, o)
         return None if best is None else best[1]
 
+    def walkable(self, o):
+        """A confirmed track Nav2 walks over by itself (nav_through_types)."""
+        return o.confirmed and o.type in self.nav_through
+
+    def walk_over(self, o, state=None):
+        """Nav2 to a spot just past the far edge of walkable track o, heading along it. True if
+        it got there; the track is then marked crossed, as the crossing manager would."""
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        t = self.config.type_by_name(o.type)
+        depth = t.extent(o.depth) if t is not None else o.depth
+        c, s_ = math.cos(yaw), math.sin(yaw)
+        past = None
+        for extra in (0.55, 0.40, 0.30):
+            gx, gy = x + (depth + extra) * c, y + (depth + extra) * s_
+            if self.known_free(gx, gy, r=0.1):
+                past = (gx, gy)
+                break
+        if past is None:            # a wall right behind it (a turn cell): its middle
+            past = (x + depth / 2 * c, y + depth / 2 * s_)
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        d = math.hypot(past[0] - robot[0], past[1] - robot[1]) if robot else 2.0
+        self.log(f'walking over {o.type} {o.id} with Nav2 to ({past[0]:.1f},{past[1]:.1f})')
+        self.set_state(f'EXPLORE:WALK_OVER:{o.type}')
+        ok = self.goto(past[0], past[1], math.degrees(yaw), timeout=15.0 + 10.0 * d)
+        # Nav2 "arrives" still moving: stand still before anyone switches gait (a route walk
+        # set its gait right after, "gait switch while moving")
+        self.stop()
+        self.sleep(0.6)
+        if ok:
+            self.crossed_pub.publish(UInt32(data=int(o.id)))
+            if state is not None:
+                state['crossed'].add(o.id)
+        self.log(f'walk over {o.type} {o.id}: {ok}')
+        return ok
+
     def cross_track(self, o):
         """Cross track o with the crossing manager. True if crossed."""
+        if self.walkable(o) and self.walk_over(o):
+            return True
         self.log(f'route: crossing {o.type} {o.id}')
         self.set_state(f'ROUTE:CROSS:{o.type}')
         g = CrossObstacle.Goal()
@@ -980,7 +1026,8 @@ class MissionRunner(Node):
         ahead = self.get_parameter('guard_ahead').value
         c, s = math.cos(robot[2]), math.sin(robot[2])
         for o in self.obstacles.obstacles:
-            if o.crossed or not o.confirmed or o.type == 'unknown' or o.id in ignore:
+            if o.crossed or not o.confirmed or o.type == 'unknown' or o.id in ignore or \
+                    self.walkable(o):
                 continue
             dx = o.entry_pose.position.x - robot[0]
             dy = o.entry_pose.position.y - robot[1]
@@ -1555,6 +1602,10 @@ class MissionRunner(Node):
                 return True
             if kind == 'gateway':
                 o = data[0]
+                if self.walkable(o) and self.walk_over(o, state):
+                    if spec.get('look_around', self.get_parameter('explore_look_around').value):
+                        self.look_around(self.get_parameter('explore_look_dwell').value)
+                    continue
                 self.log(f'explore: crossing {o.type} {o.id}')
                 self.set_state(f'EXPLORE:CROSS:{o.type}')
                 g = CrossObstacle.Goal()

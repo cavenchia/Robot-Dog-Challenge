@@ -25,6 +25,7 @@ setup(
             'obstacle_detector = lite3_obstacle_crossing.obstacle_detector:main',
             'crossing_manager = lite3_obstacle_crossing.crossing_manager:main',
             'mission_runner = lite3_obstacle_crossing.mission_runner:main',
+            'terrain_gate = lite3_obstacle_crossing.terrain_gate:main',
             'gait_check = lite3_obstacle_crossing.gait_check:main',
             'teleop_override = lite3_obstacle_crossing.teleop_override:main',
         ],

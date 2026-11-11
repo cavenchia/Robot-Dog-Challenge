@@ -86,6 +86,11 @@ class ObstacleDetector(Node):
         # and none in the next, leaving holes in the known obstacle
         self.declare_parameter('footprint_spacing', 0.025)
         self.declare_parameter('footprint_padding', 0.08)   # added on every side (m)
+        # types Nav2 may walk over (terrain_gate.py takes their bumps out of the costmap clouds):
+        # no footprint for them, crossed or not, or known_layer would wall them off again
+        # (match terrain_gate's passable_types; [''] puts every type back in)
+        self.declare_parameter('footprint_skip_types', ['terrain_cell', 'terrain_blocks',
+                                                        'terrain_triangles', 'course_step'])
         # the same points in the local costmap's frame on /obstacles/footprints_local, moved with
         # the latest map->odom. Nav2's local known_layer reads this one, so it doesn't need
         # map->odom at the cloud's own stamp.
@@ -381,14 +386,17 @@ class ObstacleDetector(Node):
         course behind it) by face_width. Crossed ones as they were when crossed (the region the dog
         drove over); tracks of their far side seen afterwards are left out."""
         rects = []          # (x, y, yaw, depth, width) from the entry face
+        skip = set(self.get_parameter('footprint_skip_types').value) - {''}
         for o in obstacles:
-            if not o.confirmed or o.crossed:
+            if not o.confirmed or o.crossed or o.type in skip:
                 continue
             t = self.config.type_by_name(o.type)
             x, y, yaw = pose_xyyaw(o.entry_pose)
             rects.append((x, y, yaw, max(t.extent(o.depth) if t is not None else o.depth, 0.1),
                           o.face_width))
-        for cx, cy, yaw, hd, hw in self.tracker.crossed_regions:
+        for cx, cy, yaw, hd, hw, tname in self.tracker.crossed_regions:
+            if tname in skip:
+                continue
             rects.append((cx - hd * math.cos(yaw), cy - hd * math.sin(yaw), yaw, 2 * hd, 2 * hw))
         sp, pad = self.footprint_spacing, self.footprint_padding
         pts = []

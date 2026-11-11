@@ -175,3 +175,14 @@ Maze fresh-seed check (F, seeds 120-139, e4e5446): 2/20 passes (133, 139), 4/20 
 
 4x6 summary (rounds 30-44, seeds 400-409): passes per round 1, 1, 2, 1, 2, 2, 0, 0, 1, 1, 0, 2, 2, 2, 2 (19 of 150 runs); falls 2 (r36 403 turning on stairs read as a terrain cell, r42 406 a straight drive over unseen floor, both fixed); average points ~2, ~14, 18, ~16, ~13, 27, ~20, ~-6, ~10, ~22, 13, ~29, ~9, 20, ~16. Passes by seed: 405 8, 402 7, 401 3, 404 1; 400, 403, 406-409 never. Best-run video: seed 402 on 3cb9f68 (passed on camera). Still open: 30-60 s crossing timeouts when Nav2 can't reach a line-up spot (the costmap blocks low terrain cells), exits never seen in time, stairs labelled terrain_cell / course_step and terrain labelled stairs, a start cell boxed in by blocks (406).
 4x6 final fresh-seed check (F, seeds 440-459, 021efb5): 3/20 passes (445, 456 70 points, 459), 3 out, 0 falls, avg 22.8; stairs 12/20, curtain 10/20; collisions in 12 of 20. First failures: stairs not crossed 8, both must-dos but still inside at 300 s 5, curtain not crossed 4. Report: https://claude.ai/artifact/Vhi4ZZ5jcskn9xAeGoJkqP
+
+## 4x6 curtain-shortcut set (rounds 45-84, caven 2026-11-11)
+
+New rule for every new-seed course: `challenge_course --shortcut --cols 4 --rows 6 --obstacles 17`
+(the way out is 60-80 % of the cells without the curtain, 30-50 % through it, stairs near the end
+of every way out). Fixed set: the hand-made course (`src/lite3_gazebo_sim/courses/`) + seeds
+500-508. Same columns as above; "course" is the fixed course.
+
+| round | commit | courses | pass | out | falls | avg pts | notes |
+|---|---|---|---|---|---|---|---|
+| 45 | 814a0a1 | course + 500-508 | **2/10** | 2/10 | **0** | ~19 | baseline on the old code: passes course (186 s), 503. Most runs lost their time to 60 s crossing timeouts and line-up spots Nav2 couldn't reach near the start (500, 502, 505, 507, 508); the real stairs went unseen in most runs and terrain was read as stairs or curtain (501, 502, 505, 507, 508). Now: terrain gate (Nav2 plans and walks over confirmed low terrain, crossing manager only for stairs/curtain/unknown), triangles and blocks allowed as turn cells (caven), fixed course passed locally with it (out at 292 s) |
