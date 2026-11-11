@@ -287,11 +287,20 @@ def main(argv=None):
     ap.add_argument('--grid', action='store_true',
                     help='cells side by side (terrain also off the straight runs), for dense '
                          'courses: 4x5 with 14 obstacles')
+    ap.add_argument('--shortcut', action='store_true',
+                    help='curtain-shortcut course (caven 2026-11-11, the rule for new seeds): '
+                         'the way out is 60-80 %% of the cells without the curtain, 30-50 %% '
+                         'through it, the stairs near the end of both (shortcut_course.py)')
     a = ap.parse_args(argv)
     seed = a.seed if a.seed is not None else random.randrange(100000)
     n = a.obstacles if a.obstacles is not None else round(a.cols * a.rows * 2 / 3)
-    sc = challenge(seed, cols=a.cols, rows=a.rows, n_obstacles=n, grid=a.grid,
-                   open_share=0.5 if a.grid else 0.25, turns=not a.straight_only)
+    if a.shortcut:
+        from .shortcut_course import shortcut_course
+        sc = shortcut_course(seed, cols=a.cols, rows=a.rows,
+                             n_obstacles=a.obstacles if a.obstacles is not None else 17)
+    else:
+        sc = challenge(seed, cols=a.cols, rows=a.rows, n_obstacles=n, grid=a.grid,
+                      open_share=0.5 if a.grid else 0.25, turns=not a.straight_only)
     text = yaml.safe_dump(sc, sort_keys=False, default_flow_style=None)
     if a.out:
         with open(a.out, 'w') as f:
