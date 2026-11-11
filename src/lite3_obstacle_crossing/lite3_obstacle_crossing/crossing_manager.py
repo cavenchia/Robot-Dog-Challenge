@@ -1067,6 +1067,8 @@ class CrossingManager(Node):
                             f'(step {o.entry_step_height:.2f} m)')
 
         plan = self.multi_cell(o, plan)
+        if attempt >= 2 and o.type != 'curtain':
+            plan = self.vary_retry(o, plan, attempt, gh)
 
         # 3. Straight in to the crossing start.
         approach = self.standoff - p['cross_standoff']
@@ -1133,6 +1135,28 @@ class CrossingManager(Node):
         self.slam_pause(False)
         self.clear_local_costmap()
         return o
+
+    def vary_retry(self, o, plan, attempt, gh):
+        """A retry that changes something (caven 2026-11-11), not the same attempt again: the
+        highest-step gait at 3/4 speed, and a 10 cm side shift (left on the 2nd attempt, right on
+        the 3rd) when the cell is wide enough for the body to stay clear of its side walls."""
+        gait = 'rug_h_step'
+        out = [Segment(gait, seg.distance, seg.speed * 0.75, seg.auto) for seg in plan]
+        shift = 0.10 if attempt % 2 == 0 else -0.10
+        room = o.face_width / 2 - 0.20 - 0.08          # body 40 cm wide, 8 cm to spare
+        msg = f'retry {attempt}: {gait} at 3/4 speed'
+        if room >= abs(shift):
+            msg += f', {abs(shift) * 100:.0f} cm to the {"left" if shift > 0 else "right"}'
+            speed = 0.08
+            end = time.monotonic() + abs(shift) / speed
+            period = 1.0 / self.p['cmd_rate']
+            while time.monotonic() < end:
+                self.check_cancel(gh)
+                self.send_vel(vy=speed if shift > 0 else -speed)
+                time.sleep(period)
+            self.hold(0.3, gh)
+        self.get_logger().info(msg)
+        return out
 
     def execute(self, gh):
         result = CrossObstacle.Result()

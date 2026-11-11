@@ -158,6 +158,9 @@ class MissionRunner(Node):
         # a chance of a misstep, more so on or next to uneven terrain. The dog turns only as far
         # as it needs to: to face where it is going (face) or what it looks at.
         self.declare_parameter('explore_look_around', False)
+        # caven 2026-11-11: at the start, turn round once only when two or more ways are open
+        # (the LiDAR sees all round; the camera, which types obstacles, only ahead)
+        self.declare_parameter('explore_start_look', True)
         # Last resort before explore ends with goals Nav2 has no plan to: walk straight towards
         # the nearest one in this gait, over whatever low terrain is in the way (the SLAM map
         # only has walls). In a tight grid the way on is often a cell the detector never typed,
@@ -238,6 +241,10 @@ class MissionRunner(Node):
         self.explored_ids = set()
         self.create_subscription(ObstacleArray, '/obstacles/unexplored',
                                  lambda m: setattr(self, 'unexplored', m), 10, callback_group=cb)
+        self.manager_state = ''
+        self.create_subscription(String, '/crossing_manager/state',
+                                 lambda m: setattr(self, 'manager_state', m.data), 10,
+                                 callback_group=cb)
         self.override = OverrideListener(self, cb)
         self.map = None
         self.create_subscription(
@@ -333,7 +340,15 @@ class MissionRunner(Node):
                 if why:
                     stopped.append(why)
                 return bool(why)
-        r = self.wait_future(handle.get_result_async(), timeout, on_pause=cancel, stop_if=guard)
+        res = handle.get_result_async()
+        r = self.wait_future(res, timeout, on_pause=cancel, stop_if=guard)
+        if r is None and not stopped and name == 'cross_obstacle' and \
+                self.manager_state.startswith(('CROSS', 'SETTLE', 'SWITCH')):
+            # never cut a crossing with the feet on the cell: the dog stopped half on it, still
+            # in the crossing gait, and the next Nav2 goal started from there (caven 2026-11-11).
+            # The crossing manager walks off or backs out by itself within its own budget.
+            self.log(f'{name}: over time in {self.manager_state}; letting it finish the cell')
+            r = self.wait_future(res, 30.0, on_pause=cancel)
         if r is None:
             if stopped:
                 self.log(f'{name} stopped: {stopped[0]}')
@@ -759,7 +774,7 @@ class MissionRunner(Node):
         d = math.hypot(past[0] - robot[0], past[1] - robot[1]) if robot else 2.0
         self.log(f'walking over {o.type} {o.id} with Nav2 to ({past[0]:.1f},{past[1]:.1f})')
         self.set_state(f'EXPLORE:WALK_OVER:{o.type}')
-        ok = self.goto(past[0], past[1], math.degrees(yaw), timeout=15.0 + 10.0 * d)
+        ok = self.goto(past[0], past[1], math.degrees(yaw), timeout=min(25.0, 12.0 + 6.0 * d))
         # Nav2 "arrives" still moving: stand still before anyone switches gait (a route walk
         # set its gait right after, "gait switch while moving")
         self.stop()
@@ -1035,6 +1050,26 @@ class MissionRunner(Node):
             if 0.3 < along < ahead and abs(lateral) < 0.5:
                 return o
         return None
+
+    def start_look(self, open_m=0.8, wait=8.0):
+        """Look round the start cell (4 x 90 deg) if 2+ of the 4 directions are open on the map
+        for open_m; with one way on, the camera will see it walking there anyway."""
+        end = time.monotonic() + wait
+        while self.map is None and time.monotonic() < end:
+            self.sleep(0.5)
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if self.map is None or robot is None:
+            return
+        g = Grid.from_msg(self.map)
+        dirs = [robot[2] + k * math.pi / 2 for k in range(4)]
+        open_ = [free_distance(g, robot[0], robot[1], a, skip=0.35, half_width=0.2) >= open_m
+                 for a in dirs]
+        n = sum(open_)
+        if n >= 2:
+            self.log(f'start: {n} ways open: looking round once')
+            self.look_around(self.get_parameter('explore_look_dwell').value)
+        else:
+            self.log(f'start: {n} way(s) open: no look round')
 
     def look_around(self, dwell, steps=4):
         """One full turn on the spot in `steps` steps (90 deg by default), dwell s at each:
@@ -1454,6 +1489,8 @@ class MissionRunner(Node):
         self.log(f'exploring inside {b} (start frame), for up to {timeout:.0f} s')
         if spec.get('look_around', self.get_parameter('explore_look_around').value):
             self.look_around(self.get_parameter('explore_look_dwell').value)
+        elif spec.get('start_look', self.get_parameter('explore_start_look').value):
+            self.start_look()
         while time.monotonic() - start < timeout:
             self.check_pause()
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
@@ -1478,6 +1515,13 @@ class MissionRunner(Node):
             elif left is not None and self.exits and left < reserve + 30.0:
                 self.log(f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out: '
                          f'heading for the exit')
+                return True
+            elif left is not None and self.exits and spec.get('depth_first') and \
+                    self.done_type('stairs') and self.done_curtain():
+                # caven 2026-11-11: getting out beats exploring on (the fastest-finish bonus and
+                # the exit itself), until the dog is good enough to explore after the must-dos
+                self.log(f'explore: stairs and curtain done, a way out seen, {left:.0f} s left: '
+                         'heading for the exit')
                 return True
             # wall looks are detours: only with time to spare
             spare = left is None or left > reserve + self.get_parameter('look_spare').value
@@ -1632,8 +1676,9 @@ class MissionRunner(Node):
                     # under the clock a crossing that timed out once costs too much to retry
                     # (round 4 seed 1: 90 s + 56 s on the same cell)
                     # the curtain is a must-do: one more go after a timeout
+                    # so are the stairs: on these courses every way out climbs them
                     timed_out = self.time_limit and r is None and \
-                        not (o.type == 'curtain' and n < 2)
+                        not (o.type in ('curtain', 'stairs') and n < 2)
                     if NOT_PASSABLE in msg or NEEDS_PERSON in msg or n >= 2 or timed_out:
                         self.get_logger().warn(f'explore: giving up on {o.type} {o.id}')
                         state['blocked'].add(o.id)
