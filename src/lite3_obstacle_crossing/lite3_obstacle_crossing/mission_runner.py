@@ -470,7 +470,7 @@ class MissionRunner(Node):
             self.sleep(dwell)
             return
         stuck_on = abs(err) > step and not self.step_off_terrain(robot)
-        if stuck_on and self.in_turn_cell():
+        if stuck_on and (self.in_turn_cell() or self.may_turn_on(robot)):
             # a terrain cell in a 90 deg turn (caven 2026-11-11: obstacles sit in the turns
             # too): the way on is to the side, so turn in small steps with a pause between
             self.log(f'in a turn on a terrain cell: turning {math.degrees(err):.0f} deg in '
@@ -627,6 +627,21 @@ class MissionRunner(Node):
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         return now is not None and self.track_under(now) is None and not self.raised()
 
+    def may_turn_on(self, robot):
+        """Turn in small steps on any terrain cell but the stairs (caven 2026-11-11: triangles
+        and blocks are turn cells too, only stairs and curtain are not). 4x6b round 47: dogs
+        parked on their first terrain cell refusing turns. Shares in_turn_cell's 720 deg budget
+        and its 13 cm height check."""
+        under = self.track_under(robot)
+        if under is not None and under[0].type in NO_TURN_TYPES:
+            return False
+        if getattr(self, 'turn_cell_deg', 0.0) >= 720:
+            return False
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if zt is not None and self.floor_z is not None and zt[0] - self.floor_z > 0.13:
+            return False
+        return under is not None or self.raised()
+
     def in_turn_cell(self):
         """Is the dog where step_off_terrain found a wall across the end of the cell it is on
         (a terrain cell in a turn)? Turns there are allowed in small steps, up to 720 deg in
@@ -755,6 +770,20 @@ class MissionRunner(Node):
         """A confirmed track Nav2 walks over by itself (nav_through_types)."""
         return o.confirmed and o.type in self.nav_through
 
+    def on_other_track(self, x, y, oid, margin=0.15):
+        """Is (x, y) on a track other than oid (not crossed, any type, typed or not)?"""
+        for t in (self.obstacles.obstacles if self.obstacles else []):
+            if t.id == oid or t.crossed or t.depth < 0.05:
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            tt = self.config.type_by_name(t.type)
+            d = tt.extent(t.depth) if tt is not None else t.depth
+            u = math.cos(tyaw) * (x - tx) + math.sin(tyaw) * (y - ty)
+            v = -math.sin(tyaw) * (x - tx) + math.cos(tyaw) * (y - ty)
+            if -margin < u < d + margin and abs(v) < t.face_width / 2 + margin:
+                return True
+        return False
+
     def walk_over(self, o, state=None):
         """Nav2 to a spot just past the far edge of walkable track o, heading along it. True if
         it got there; the track is then marked crossed, as the crossing manager would."""
@@ -765,26 +794,64 @@ class MissionRunner(Node):
         past = None
         for extra in (0.55, 0.40, 0.30):
             gx, gy = x + (depth + extra) * c, y + (depth + extra) * s_
-            if self.known_free(gx, gy, r=0.1):
+            # not on the next obstacle: the collision monitor stops the dog at anything raised
+            # it hasn't been told is passable, and the walk times out short of the goal (4x6
+            # round 47 seed 504: "failed to make progress" at the next cell in a row)
+            if self.known_free(gx, gy, r=0.1) and not self.on_other_track(gx, gy, o.id):
                 past = (gx, gy)
                 break
-        if past is None:            # a wall right behind it (a turn cell): its middle
-            past = (x + depth / 2 * c, y + depth / 2 * s_)
+        if past is None:            # a wall or another cell right behind it: its far half
+            past = (x + max(depth / 2, depth - 0.25) * c, y + max(depth / 2, depth - 0.25) * s_)
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is not None and self.track_under(robot) is None and not self.raised():
+            # turn on the floor first: MPPI won't turn the 66 x 40 cm footprint in a 1 m cell
+            # beside an unconfirmed cell, and Nav2 spent its 25 s in recoveries (4x6b round 47
+            # seed 504, "Optimizer fail to compute path" at once, every walk-over)
+            mx, my = x + depth / 2 * c, y + depth / 2 * s_
+            self.face(mx, my, min_deg=30.0, dwell=0.3)
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
         d = math.hypot(past[0] - robot[0], past[1] - robot[1]) if robot else 2.0
         self.log(f'walking over {o.type} {o.id} with Nav2 to ({past[0]:.1f},{past[1]:.1f})')
         self.set_state(f'EXPLORE:WALK_OVER:{o.type}')
-        ok = self.goto(past[0], past[1], math.degrees(yaw), timeout=min(25.0, 12.0 + 6.0 * d))
+        ok = self.goto(past[0], past[1], math.degrees(yaw), timeout=min(18.0, 10.0 + 5.0 * d))
         # Nav2 "arrives" still moving: stand still before anyone switches gait (a route walk
         # set its gait right after, "gait switch while moving")
         self.stop()
         self.sleep(0.6)
+        if not ok:
+            ok = self.walk_over_straight(o, past)
         if ok:
             self.crossed_pub.publish(UInt32(data=int(o.id)))
             if state is not None:
                 state['crossed'].add(o.id)
         self.log(f'walk over {o.type} {o.id}: {ok}')
         return ok
+
+    def walk_over_straight(self, o, past):
+        """Nav2 didn't get over walkable track o: walk straight at past in explore_walk_gait
+        when the dog faces it within 20 deg from off the track or along it, and the SLAM map is
+        clear that far. True if it ended up there (within 0.3 m)."""
+        gait = self.get_parameter('explore_walk_gait').value
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if not gait or self.map is None or robot is None:
+            return False
+        dx, dy = past[0] - robot[0], past[1] - robot[1]
+        dist = math.hypot(dx, dy)
+        err = math.atan2(dy, dx) - robot[2]
+        err = abs(math.atan2(math.sin(err), math.cos(err)))
+        if dist < 0.2 or dist > 3.0 or err > math.radians(20):
+            return False
+        free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2], skip=0.35,
+                             max_range=dist + 0.6, half_width=0.22)
+        walk = min(dist, free - self.config.robot_length / 2 - 0.10)
+        if walk < dist - 0.3:
+            return False
+        self.log(f'walk over {o.type} {o.id}: Nav2 didn\'t, walking {walk:.2f} m straight')
+        self.set_state(f'EXPLORE:WALK_OVER_STRAIGHT:{o.type}')
+        self.walk_straight(walk, gait, ignore={o.id})
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        return now is not None and math.hypot(past[0] - now[0], past[1] - now[1]) < 0.3 + \
+            (dist - walk)
 
     def cross_track(self, o):
         """Cross track o with the crossing manager. True if crossed."""
