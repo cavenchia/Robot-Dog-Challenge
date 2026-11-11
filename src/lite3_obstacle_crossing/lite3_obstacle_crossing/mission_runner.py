@@ -792,28 +792,23 @@ class MissionRunner(Node):
         depth = t.extent(o.depth) if t is not None else o.depth
         c, s_ = math.cos(yaw), math.sin(yaw)
         past = None
-        # no goal through a wall: the floor outside the course shows free over the 55 cm walls
-        # (4x6b round 48: goals at (3.6,-0.5), (4.3,1.4), (4.0,4.7) on a 4 x 6 m course, each
-        # an 18 s timeout)
-        clear = max_range = depth + 0.6
-        if self.map is not None:
-            clear = free_distance(Grid.from_msg(self.map), x, y, yaw, skip=0.0,
-                                  max_range=max_range, half_width=0.1)
+        # not outside the course: the floor past the outer wall shows free over the 55 cm walls
+        # (4x6b round 48: goals at (3.6,-0.5), (4.3,1.4), (4.0,4.7) on a 4 x 6 m course, each an
+        # 18 s timeout). A free-line check on the SLAM map instead hit the cells' own boards
+        # (round 50: "a wall 0.38 m in" on most cells, then 60 s crossings)
+        def inside(px, py):
+            return self.bounds is None or self.bounds.inside(px, py, 0.2)
         for extra in (0.55, 0.40, 0.30):
-            if depth + extra > clear - 0.30:
-                continue
             gx, gy = x + (depth + extra) * c, y + (depth + extra) * s_
             # not on the next obstacle: the collision monitor stops the dog at anything raised
             # it hasn't been told is passable, and the walk times out short of the goal (4x6
             # round 47 seed 504: "failed to make progress" at the next cell in a row)
-            if self.known_free(gx, gy, r=0.1) and not self.on_other_track(gx, gy, o.id):
+            if inside(gx, gy) and self.known_free(gx, gy, r=0.1) and \
+                    not self.on_other_track(gx, gy, o.id):
                 past = (gx, gy)
                 break
         if past is None:            # a wall or another cell right behind it: its far half
-            far = min(max(depth / 2, depth - 0.25), clear - 0.35)
-            if far < 0.3:
-                self.log(f'walk over {o.type} {o.id}: a wall {clear:.2f} m in, no spot past it')
-                return False
+            far = max(depth / 2, depth - 0.25)
             past = (x + far * c, y + far * s_)
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if robot is not None and self.track_under(robot) is None and not self.raised():

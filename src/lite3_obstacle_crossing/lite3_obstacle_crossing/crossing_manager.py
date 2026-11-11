@@ -54,6 +54,8 @@ from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
+
+LEDGE_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
 from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, fit_standoff, free_distance, free_standoff
@@ -388,7 +390,9 @@ class CrossingManager(Node):
         n = max(1, int((d + self.config.robot_length / 2) / 0.1))
         pts = [(x + c * k * 0.1, y + s * k * 0.1) for k in range(n + 1)]
         for t in self.obstacles.obstacles:
-            if t.id == o.id or not t.confirmed or t.type in ('curtain', 'unknown'):
+            # cells with ledges or gaps only: low terrain cells under the line are fine and
+            # refusing them kept round 50 seed 502 from a curtain it crossed in rounds 47, 49
+            if t.id == o.id or not t.confirmed or t.type not in LEDGE_TYPES:
                 continue
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
             ct, st = math.cos(tyaw), math.sin(tyaw)
