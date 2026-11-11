@@ -1405,9 +1405,23 @@ class MissionRunner(Node):
             if best is None:
                 if all(k == 'frontier' for _, k, _ in targets[:4]):
                     continue          # all blacklisted now: look again
-                # gateways/inspections with no plan: try the nearest one anyway
-                best = targets[0][1:]
+                # gateways/inspections with no plan: try the nearest one anyway. Nearest by
+                # distance, not by priority: a curtain's must-do bonus picked it over the ramp
+                # between the dog and it, and Nav2 can't get past the ramp (3x6 seed 101)
+                def spot(t):
+                    k, dat = t[1], t[2]
+                    xy = dat[1:3] if k in ('gateway', 'inspect') else dat.goal
+                    return math.hypot(xy[0] - robot[0], xy[1] - robot[1])
+                best = min(targets[:6], key=spot)[1:]
             kind, data = best
+            if kind == 'gateway' and left is not None and self.exits and \
+                    left - 40.0 < self.exit_reserve(state) and \
+                    (data[0].type not in MUST_BONUS or self.done_type(data[0].type)):
+                # a crossing takes 30-60 s and the reserve is only checked between steps: after
+                # one, seed 100 (3x6 round 14) had 41 s left and needed 111 s to get out
+                self.log(f'explore: {left:.0f} s left: no time to cross {data[0].type} '
+                         f'{data[0].id} and get out; heading for the exit')
+                return True
             if kind == 'gateway':
                 o = data[0]
                 self.log(f'explore: crossing {o.type} {o.id}')
@@ -1497,7 +1511,10 @@ class MissionRunner(Node):
         return None
 
     def done_curtain(self):
-        return any(o.type == 'curtain' and o.crossed
+        return self.done_type('curtain')
+
+    def done_type(self, type_name):
+        return any(o.type == type_name and o.crossed
                    for o in (self.obstacles.obstacles if self.obstacles else []))
 
     def look_at_blocked(self, bounds, robot, state):
@@ -1993,7 +2010,21 @@ class MissionRunner(Node):
             if kind == 'cross' and isinstance(arg, str):
                 arg = {'type': arg}
             self.log(f'step {i + 1}/{len(self.steps)}: {kind} {arg}')
-            if not self.run_with_recovery(i, kind, arg):
+            ok = self.run_with_recovery(i, kind, arg)
+            # no way out found with time still on the clock: explore again (a fresh look, given-up
+            # tracks included) and try the exit once more, rather than stand still until the
+            # end (3x6 seed 101: exploring declared done at 109 s with 190 s left)
+            explore_spec = next((v for st in self.steps[:i] for k, v in st.items()
+                                 if k == 'explore'), None)
+            again = 0
+            while not ok and kind == 'exit' and explore_spec is not None and again < 2 and \
+                    (self.time_left() or 0.0) > 60.0:
+                again += 1
+                self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
+                self.gave_up = set()
+                self.run_with_recovery(i, 'explore', explore_spec)
+                ok = self.run_with_recovery(i, kind, arg)
+            if not ok:
                 self.get_logger().error(f'step {i + 1} failed, stopping mission')
                 self.set_state('FAILED')
                 self.done = True

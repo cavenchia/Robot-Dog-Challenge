@@ -15,9 +15,11 @@ from lite3_crossing_sim.terrain_cells import NEW_CELLS, boxes as grid_cell_boxes
 from lite3_obstacle_crossing.names import CELL_FILLS, thing_name
 
 # Sensor mounts on base_link (x, y, z, pitch_down_deg). base_link is the body centre, 0.30 m
-# above the feet. Measure these on unit 07 and keep them in step with robot_params.yaml / TF.
-GEMINI_MOUNT = (0.30, 0.0, 0.12, 25.0)     # on the head, looking down at the floor ahead
-MID360_MOUNT = (0.12, 0.0, 0.15, 0.0)      # caged dome at the front of the back, upright
+# above the feet. From the robot's live /tf_static (2026-11-06; fake_lite3's cam_mount matches).
+# The LiDAR was upright here before: its lowest ray (-7 deg) never saw the floor under a
+# curtain, so the cloth never looked hanging (3x6 round 14: three seeds stopped 0.7 m short).
+GEMINI_MOUNT = (0.252, 0.0, 0.074, 20.0)   # on the head, looking down at the floor ahead
+MID360_MOUNT = (0.187, 0.0, 0.125, 15.0)   # dome at the front of the back, tilted down
 
 # Orbbec Gemini 335: 90 x 65 deg depth FOV, 0.26 m minimum range. Real stereo depth noise grows
 # with range; a flat 6 mm is about right at 1-2 m where the detector works.
@@ -302,10 +304,11 @@ def lite3_model(start, body_height=0.30):
         f'</image><clip><near>{g["near"]}</near><far>{g["far"]}</far></clip>'
         f'<noise><type>gaussian</type><mean>0</mean><stddev>{g["noise"]}</stddev></noise>'
         f'<visibility_mask>1</visibility_mask></camera></sensor>')
-    lx, ly, lz, _ = MID360_MOUNT
+    lx, ly, lz, lp = MID360_MOUNT
     m = MID360
     mid360 = (
-        f'<sensor name="mid360" type="gpu_lidar"><pose>{_f(lx, ly, lz, 0, 0, 0)}</pose>'
+        f'<sensor name="mid360" type="gpu_lidar"><pose>{_f(lx, ly, lz, 0, math.radians(lp), 0)}'
+        f'</pose>'
         f'<topic>lite3/mid360</topic><update_rate>{m["rate"]}</update_rate><lidar><scan>'
         f'<horizontal><samples>{m["h_samples"]}</samples><resolution>1</resolution>'
         f'<min_angle>{-math.pi:.5f}</min_angle><max_angle>{math.pi:.5f}</max_angle></horizontal>'

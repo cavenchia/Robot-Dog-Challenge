@@ -68,7 +68,8 @@ class DetectorParams:
     hang_floor_behind: float = 1.5     # ... if floor is seen this close behind it (m)
     hang_occluder_dist: float = 1.2    # ... and nothing raised this close in front of it (m)
     attach_margin: float = 0.08        # tall cells this close count towards max_height (m)
-    curtain_min_width: float = 0.50    # a hanging panel must be at least this wide (m)
+    curtain_min_width: float = 0.40    # a hanging panel must be at least this wide (m); the
+    # LiDAR sees the floor under only part of a 0.92 m cloth in one scan (0.44 m, 3x6 seed 101)
     curtain_max_thickness: float = 0.20
     # the cloth must hang at least this far (top to bottom): a handrail or a bar between two
     # posts (the stairs' rails, seen from the side) is thin and must never be pushed into
@@ -522,8 +523,17 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
     floor_cells = np.unique(np.floor(points[on_floor, :2] / p.cell).astype(int), axis=0)
     hanging = cmin >= p.hang_min_height
     if hanging.any():
-        # floor seen under it, behind it: not the top of a wall seen from below
-        hanging[hanging] = _floor_behind(cells[hanging], floor_cells, sensor_xy, p)
+        # floor seen under it, behind it: not the top of a wall seen from below. Decided by
+        # majority over the cells around it (8 cm): the LiDAR sees the floor behind a cloth
+        # only between its scan lines, and the cells it missed (a third, 3x6 round 14) counted
+        # as tall, joined the posts and the walls, and the curtain was never found.
+        idx = np.nonzero(hanging)[0]
+        fb = _floor_behind(cells[idx], floor_cells, sensor_xy, p).astype(float)
+        votes = {tuple(c): f for c, f in zip(cells[idx], fb)}
+        for n, (i, j) in enumerate(map(tuple, cells[idx])):
+            near = [votes[(i + di, j + dj)] for di in range(-2, 3) for dj in range(-2, 3)
+                    if (i + di, j + dj) in votes]
+            hanging[idx[n]] = fb[n] > 0 or np.mean(near) >= 0.5
     if hanging.any():
         # and nothing raised in front that could hide its lower part
         hanging[hanging] = ~_hidden_below(cells[hanging], cells[~hanging], sensor_xy, p)

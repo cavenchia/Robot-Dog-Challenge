@@ -122,7 +122,7 @@ class FakeLite3(Node):
         # false when SLAM (slam_toolbox) publishes map -> odom instead of this fixed transform
         self.declare_parameter('publish_map_odom', True)
         self.declare_parameter('start_auto', False)
-        self.declare_parameter('cam_mount', [0.30, 0.0, 0.12, 25.0])   # x, y, z, pitch_down_deg
+        self.declare_parameter('cam_mount', [0.252, 0.0, 0.074, 20.0])   # x, y, z, pitch_down_deg
         self.declare_parameter('cloud_rate', 5.0)
         self.declare_parameter('odom_scale_error', 0.0)       # leg odometry under-reads by this
         self.declare_parameter('stall_crossings', 0)

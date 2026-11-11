@@ -436,13 +436,16 @@ class CrossingManager(Node):
             self.get_logger().info(f'no direct way to the pre-stage pose either (wall {free:.2f} m '
                                    f'ahead, {d:.2f} m to go)')
             return False
-        self.get_logger().warn(f'driving the {d:.2f} m to the '
+        # behind the dog: back up to it rather than turn round in a 1 m cell (3x6 seed 101: two
+        # wall hits turning about 0.3 m in front of the curtain)
+        back = math.cos(heading - robot[2]) < 0
+        self.get_logger().warn(f'{"backing" if back else "driving"} the {d:.2f} m to the '
                                'pre-stage pose straight')
         self.set_state('DIRECT', gh)
-        self.turn_to(heading, gh)
+        self.turn_to(heading + math.pi if back else heading, gh)
         try:
             self.drive_straight(d, self.p['approach_speed'], gh, 'DIRECT',
-                                d / self.p['approach_speed'] * 3 + 5, True)
+                                d / self.p['approach_speed'] * 3 + 5, not back, reverse=back)
         except Retryable:
             return False
         return True
@@ -532,6 +535,16 @@ class CrossingManager(Node):
                     f'{"" if fresh else " (obstacle not in view, waiting)"}',
                     throttle_duration_sec=1.0)
             seen = seen or fresh
+            if o is not None and robot is not None and not fresh and \
+                    abs(eyaw) > math.radians(25.0):
+                # facing away (a straight drive to the spot ends facing along the drive, Nav2
+                # gives up short of the goal heading): the camera can't see it from here. Turn
+                # onto where it was seen first; waiting still cost 8-40 s per crossing (3x6
+                # round 14 seed 107: stairs at -89 deg, then a cell at -55 deg, both timed out)
+                inside_since = None
+                self.send_vel(0.0, 0.0, clamp(p['square_kyaw'] * eyaw, p['square_max_wz']))
+                time.sleep(period)
+                continue
             if o is None or robot is None or not fresh:
                 self.send_vel()       # wait still until the obstacle is seen again
                 inside_since = None
@@ -859,10 +872,13 @@ class CrossingManager(Node):
             along = c * (ex - robot[0]) + s_ * (ey - robot[1])
             lat = -s_ * (ex - robot[0]) + c * (ey - robot[1])
             off = abs(math.atan2(math.sin(eyaw - robot[2]), math.cos(eyaw - robot[2])))
-            if p['cross_standoff'] - 0.05 <= along <= first + 0.6 and abs(lat) < 0.25 and \
+            t = self.config.type_by_name(o.type)
+            # a curtain is pushed through: nearer than the usual standoff is fine
+            near = 0.15 if t is not None and t.push_through else p['cross_standoff'] - 0.05
+            if near <= along <= first + 0.6 and abs(lat) < 0.25 and \
                     off < math.radians(30):
                 self.get_logger().info(f'already in line {along:.2f} m in front of it: no Nav2')
-                self.standoff = max(along, p['cross_standoff'])
+                self.standoff = max(along, near + 0.05)
                 ok = True
         if not ok and robot is not None:
             # under a metre to go: drive it ourselves first. Three Nav2 tries took 41 s for

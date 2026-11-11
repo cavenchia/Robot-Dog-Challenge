@@ -139,7 +139,7 @@ obstacle_types:
     # slowly in the flat gait; if the dog stalls it is not a curtain: it backs out and the
     # explorer never tries that one again. The dog's own obstacle stop must be OFF for this.
     clearance: [0.25, 0.90]       # bottom edge above the floor
-    face_width: [0.5, 2.2]
+    face_width: [0.4, 2.2]       # the LiDAR alone sees 0.44-0.52 m of a 0.92 m cloth
     depth: [0.0, 0.20]
     min_depth: 0.05
     exit_margin: 0.35

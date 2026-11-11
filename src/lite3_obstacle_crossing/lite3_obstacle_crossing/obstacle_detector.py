@@ -301,8 +301,18 @@ class ObstacleDetector(Node):
                          if dist < self.classify_range else None
                          for cd, dist in zip(cands, dists)]
             else:
-                cands = [cd for cd in cands if not self.in_primary_view(cd.entry_xy, robot_xy, robot_yaw)]
-                types = [None] * len(cands)
+                # A hanging panel from the LiDAR is classified and kept even in front of the
+                # camera: from under a metre the camera (20 deg down) sees only below the cloth,
+                # so in-view LiDAR curtains were dropped and the rest stayed untyped, and the dog
+                # stood 0.5 m from a curtain it never knew was there (3x6 round 14, 3 seeds)
+                hang = [cd.clearance >= 0.25 for cd in cands]
+                keep = [h or not self.in_primary_view(cd.entry_xy, robot_xy, robot_yaw)
+                        for cd, h in zip(cands, hang)]
+                cands = [cd for cd, k in zip(cands, keep) if k]
+                hang = [h for h, k in zip(hang, keep) if k]
+                types = [self.config.classify(cd, self.hint_for(cd.entry_xy, None),
+                                              float(np.hypot(*(cd.entry_xy - sensor_xy))))
+                         if h else None for cd, h in zip(cands, hang)]
             self.tracker.update(cands, types, now)
             self.clouds_processed += 1
             for cnd, t in zip(cands, types):
