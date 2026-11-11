@@ -503,7 +503,11 @@ class MissionRunner(Node):
         if self.floor_z is None:
             self.floor_z = zt[0]
             return False
-        up = abs(zt[0] - self.floor_z) > 0.04 or zt[1] > math.radians(6.0)
+        dz = zt[0] - self.floor_z
+        # level and 7+ cm lower: the lab floor off the course base, not a cell (3x6 round 18
+        # seed 108: out of the arena, it kept "walking off" an untracked cell until 300 s)
+        lab_floor = dz < -0.07 and zt[1] < math.radians(3.0)
+        up = (abs(dz) > 0.04 and not lab_floor) or zt[1] > math.radians(6.0)
         if up:
             self.get_logger().info(f'raised: z {zt[0] - self.floor_z:+.3f} m from the start floor, '
                                    f'tilt {math.degrees(zt[1]):.1f} deg', throttle_duration_sec=5.0)
@@ -1503,7 +1507,13 @@ class MissionRunner(Node):
                          f'{f.size:.1f} m')
                 self.face(*self.first_leg(*f.goal))
                 ok = self.goto(f.goal[0], f.goal[1], math.degrees(f.facing),
-                               timeout=self.get_parameter('frontier_timeout').value,
+                               # on the clock a frontier a metre away is not worth 45 s (3x6
+                               # round 18 seed 102: two such timeouts ate the last 90 s)
+                               timeout=min(self.get_parameter('frontier_timeout').value,
+                                           20.0 + 10.0 * math.hypot(f.goal[0] - robot[0],
+                                                                    f.goal[1] - robot[1]))
+                               if self.time_limit else
+                               self.get_parameter('frontier_timeout').value,
                                stop_if=lambda: self.obstacle_ahead(state['guarded']))
                 if ok:
                     self.sleep(1.0)          # let the camera see what is ahead
