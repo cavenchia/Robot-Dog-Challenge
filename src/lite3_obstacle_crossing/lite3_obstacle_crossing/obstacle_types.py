@@ -21,6 +21,8 @@ def _range(v, default=(0.0, float('inf'))):
 
 # tracks of these types are never "crossed" for lying next to another type's crossed region
 DISTINCT_TYPES = ('curtain', 'stairs')
+# the real stairs' first step reads 0.13-0.16 m averaged over a track (4x6b rounds 60-64)
+STAIRS_MIN_STEP = 0.115
 
 @dataclass
 class Segment:
@@ -278,6 +280,11 @@ class Tracker:
                 best.type_votes[tname] = best.type_votes.get(tname, 0) + 1
             # the most-voted real type wins; 'unknown' only if nothing else was ever seen
             named = {k: v for k, v in best.type_votes.items() if k != 'unknown'}
+            if best.entry_step_height < STAIRS_MIN_STEP:
+                # stairs votes on a track whose averaged first step is a terrain cell's: a
+                # few frames at 13 cm out of many at 8-12 (4x6b r73 seed 500, r74 seed 504: 60-140
+                # s and 2-4 collisions on a "stairs" that was a platform cell)
+                named.pop('stairs', None)
             best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
             if best.inherited and best.crossed and best.type in DISTINCT_TYPES and \
                     not self.in_crossed_region(best.x, best.y, types=(best.type,)):
