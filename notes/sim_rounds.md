@@ -114,3 +114,10 @@ Protocol (caven): the same 10 seeds each round over 5 sims, 20 fresh seeds every
 Before round 1: terrain cells flush with the platforms were invisible (the floor estimate took the
 next cell's ledge, 10 cm up, as the floor), fixed in e750aba; unknown tracks (wall feet) froze
 turns in corner cells, fixed in dfad1e1.
+
+
+### 3 m x 6 m maze (3x6 cells, ~12 obstacles, seeds 100-109)
+
+| Round | Commit | Seeds | Pass | Out | Falls | Avg points | Main fix after it |
+|---|---|---|---|---|---|---|---|
+| 11 | aeb8402 | 100-109 | 0/10 | 1/10 | 0 | 26 | seed 106 out (through a gap 67% seen free); stairs in 3 runs. Explore ended at 122-178 s in 4 runs with a cell just ahead never crossed: now a last-resort crossing of the nearest typed track first. An exit leg stopped 8 times in front of a track it met side-on: now it crosses that track once, then gives the route up |

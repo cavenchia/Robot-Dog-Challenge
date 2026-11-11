@@ -711,6 +711,7 @@ class MissionRunner(Node):
         # not the ones explore gave up on (round 9 seed 3 took the stairs it had just timed
         # out on twice, again, from a route)
         failed_cross = set(getattr(self, 'gave_up', ()))
+        stalls = 0
         for _ in range(max_legs):
             self.check_pause()
             if stop_if is not None and stop_if():
@@ -753,10 +754,19 @@ class MissionRunner(Node):
             before = now
             self.walk_straight(d, gait, ignore=failed_cross)
             after = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or before
-            if math.hypot(after[0] - before[0], after[1] - before[1]) < 0.05 and \
-                    self.track_ahead(after, reach=0.9) is None:
-                self.log(f'{label}: no progress on the leg')
-                return False
+            if math.hypot(after[0] - before[0], after[1] - before[1]) < 0.05:
+                stalls += 1
+                # stopped by a typed track that track_ahead doesn't line up with (met from
+                # the side): cross it the proper way once, else give the route up (3x6 round
+                # 11: the same leg stopped 8 times in front of the stairs)
+                o = self.typed_ahead(after, failed_cross)
+                if o is not None and o.id not in failed_cross:
+                    if not self.cross_track(o):
+                        failed_cross.add(o.id)
+                    continue
+                if stalls >= 2 or self.track_ahead(after, reach=0.9) is None:
+                    self.log(f'{label}: no progress on the leg')
+                    return False
         return False
 
     def walk_straight(self, dist, gait, ignore=None):
