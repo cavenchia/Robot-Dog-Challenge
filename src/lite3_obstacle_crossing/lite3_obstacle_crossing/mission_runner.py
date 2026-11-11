@@ -579,6 +579,7 @@ class MissionRunner(Node):
         half = 0.33
         why = []
         stuck = state.setdefault('stuck_dirs', [])
+        blocked = []
         for gx, gy, past in goals[:10]:
             d = math.hypot(gx - robot[0], gy - robot[1])
             if d < 0.5:
@@ -603,6 +604,7 @@ class MissionRunner(Node):
                     self.route_walk(gx, gy, 'explore', max_legs=6)
                     return True
                 why.append(f'({gx:.1f},{gy:.1f}) wall {free:.2f} m')
+                blocked.append((gx, gy, yaw, free))
                 continue
             state['walked'].append((gx, gy))
             self.log(f'explore: no plan to ({gx:.1f},{gy:.1f}); walking {dist:.2f} m straight '
@@ -618,6 +620,22 @@ class MissionRunner(Node):
                 stuck.append((robot[0], robot[1], yaw))
                 self.back_off(0.25)
             return True
+        backs = state.setdefault('curtain_backs', [])
+        if blocked and not self.done_curtain() and not near_any(robot[:2], backs, 0.4):
+            # unknown space right behind a "wall" under 0.7 m ahead, with the curtain still to
+            # do: from that close the sensors see only the gap under a cloth, never the cloth
+            # (3x6 round 17 seed 105: stood 0.1 m from the curtain to the end). Face it, step
+            # back to about a metre and look.
+            gx, gy, yaw, free = min(blocked, key=lambda b: b[3])
+            if free < 0.7:
+                backs.append(tuple(robot[:2]))
+                self.log(f'explore: a wall {free:.2f} m ahead with unknown space behind: '
+                         'stepping back to look at it from a metre')
+                self.set_state('EXPLORE:LOOK_BACK')
+                self.face(gx, gy, min_deg=15.0)
+                self.back_off(max(0.2, 1.0 - free))
+                self.sleep(3.0)
+                return True
         self.log(f'explore: nothing to walk to ({len(goals)} goals): {why}')
         return False
 
@@ -1171,6 +1189,7 @@ class MissionRunner(Node):
         L = min(lens) if lens else max(math.hypot(x - self.start_pose[0], y - self.start_pose[1])
                                        for x, y in self.exits[:1]) * 1.5
         state['reserve'] = L / speed + self.get_parameter('exit_margin').value
+        state['reserve_planned'] = bool(lens)
         state['reserve_t'] = now
         return state['reserve']
 
@@ -1418,8 +1437,10 @@ class MissionRunner(Node):
                     return math.hypot(xy[0] - robot[0], xy[1] - robot[1])
                 best = min(targets[:6], key=spot)[1:]
             kind, data = best
+            # only with a planned way out: a guessed one made seed 106 (3x6 round 17) give up
+            # exploring with 158 s left, twice
             if kind == 'gateway' and left is not None and self.exits and \
-                    left - 40.0 < self.exit_reserve(state) and \
+                    left - 40.0 < self.exit_reserve(state) and state.get('reserve_planned') and \
                     (data[0].type not in MUST_BONUS or self.done_type(data[0].type)):
                 # a crossing takes 30-60 s and the reserve is only checked between steps: after
                 # one, seed 100 (3x6 round 14) had 41 s left and needed 111 s to get out
@@ -1523,7 +1544,9 @@ class MissionRunner(Node):
             return False
         ux, uy = dx / L, dy / L
         for o in (self.obstacles.obstacles if self.obstacles else []):
-            if o.id == exclude_id or o.crossed or not o.confirmed or o.type == 'unknown':
+            # anything raised counts, typed or not (3x6 round 17 seed 103: an untyped tilted cell
+            # between the start and the curtain; two Nav2 tries at the curtain cost 120 s)
+            if o.id == exclude_id or o.crossed or o.observations < 2 or o.type == 'curtain':
                 continue
             ex, ey, _ = pose_xyyaw(o.entry_pose)
             a = (ex - robot[0]) * ux + (ey - robot[1]) * uy
