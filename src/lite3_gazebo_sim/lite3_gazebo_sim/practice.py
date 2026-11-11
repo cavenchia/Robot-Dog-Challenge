@@ -111,6 +111,14 @@ def score_arena(sc, report):
         if kind in TERRAIN and inside >= 2:
             details.setdefault('walked_through', []).append(kind)
             continue
+        # a curtain walked through on a route leg (no crossing of its own) is crossed too: the
+        # dog is past the cloth (3x6 round 16 seed 101 ended 0.7 m beyond it, scored as missed)
+        beyond = sum(1 for x, y in track
+                     if 0.3 <= c * (x - fx) + sn * (y - fy) <= 1.0
+                     and abs(-sn * (x - fx) + c * (y - fy)) < half)
+        if kind == 'curtain' and beyond >= 2:
+            details.setdefault('walked_through', []).append(kind)
+            continue
         problems.append(f'{kind} {i} was never crossed')
     if status.get('turn_deg') is not None:
         details['turning'] = (f'{status["turn_deg"]:.0f} deg turned in all, '
@@ -119,7 +127,11 @@ def score_arena(sc, report):
     ex = info.get('exit')
     if ex and status:
         top = info['rows'] * info['cell']
-        if not (status.get('y', 0) > top + 0.3 and abs(status.get('x', 0) - ex[0]) < info['cell']):
+        # out through the exit gap at any point: a dog that went through it and then walked on
+        # along the outside (3x6 round 16 seed 105, ended 2 m to the side) did leave by it
+        through = any(y > top + 0.3 and abs(x - ex[0]) < info['cell'] for x, y in track) or \
+            (status.get('y', 0) > top + 0.3 and abs(status.get('x', 0) - ex[0]) < info['cell'])
+        if not through:
             problems.append(f'did not leave through the exit (ended at '
                             f'({status.get("x", 0):.2f},{status.get("y", 0):.2f}))')
     # objectives (QR codes, scenes): the camera faced each one from close enough

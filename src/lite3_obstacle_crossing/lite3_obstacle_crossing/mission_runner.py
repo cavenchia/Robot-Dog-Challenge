@@ -1752,19 +1752,31 @@ class MissionRunner(Node):
                 self.log(f'exit: no Nav2 plan; taking the route on the SLAM map to ({x:.1f},'
                          f'{y:.1f})')
                 self.set_state('EXIT')
-                if self.route_walk(x, y, 'exit', max_legs=20):
+                if self.route_walk(x, y, 'exit', max_legs=20) and self.out_of_bounds():
                     return True
         for _, x, y in ranked[:3]:
             ox, oy = self.bounds.outward(x, y)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
             self.set_state('EXIT')
-            if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout):
+            if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout) and \
+                    self.out_of_bounds():
                 return True
-        if self.walk_out(grid):
+        if self.walk_out(grid) and self.out_of_bounds():
             return True
         self.get_logger().error('no plan to any open area outside the arena')
         return False
+
+    def out_of_bounds(self, margin=0.35):
+        """Is the dog outside the arena outline (by margin)? An exit walk that "arrived" short of
+        it is not out (3x6 round 16 seed 107: MISSION COMPLETE 0.2 m inside the line)."""
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is None or self.bounds is None:
+            return True
+        out = not self.bounds.inside(robot[0], robot[1], -margin)
+        if not out:
+            self.log(f'exit: still inside the arena at ({robot[0]:.1f},{robot[1]:.1f})')
+        return out
 
     def gap_routes(self, grid, robot):
         """Exits whose route on the SLAM map leaves the arena through a gap the LiDAR has seen
