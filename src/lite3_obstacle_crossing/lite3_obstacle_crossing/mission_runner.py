@@ -99,6 +99,10 @@ class NeedsOperator(Exception):
     """The crossing stopped part-way onto an obstacle. Retrying on our own is not safe."""
 
 
+# terrain the dog never turns on, even in a turn cell
+NO_TURN_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
+
+
 class MissionRunner(Node):
 
     def __init__(self):
@@ -580,7 +584,10 @@ class MissionRunner(Node):
                 self.set_state('EXPLORE:TURN_CELL')
                 self.walk_straight(fwd, gait)
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
-            self.turn_cell_at = now[:2]
+            # not on cells with ledges or gaps: a turn on triangles dropped a foot off the
+            # 20 cm ledge (4x5 rounds 22-24, seed 309, three falls in the same spot)
+            if t.type not in NO_TURN_TYPES:
+                self.turn_cell_at = now[:2]
             return False
         self.log(f'on {t.type} {t.id}: walking the {rest:.2f} m off its end before turning')
         self.set_state('EXPLORE:STEP_OFF')
