@@ -856,6 +856,11 @@ class MissionRunner(Node):
         if past is None:            # a wall or another cell right behind it: its far half
             far = max(depth / 2, depth - 0.25)
             past = (x + far * c, y + far * s_)
+            if not inside(*past):
+                # a track seen side-on points out of the course (round 58 seed 507: a goal at
+                # (4.7,0.2) on a 4 m wide course): no walk-over, the crossing manager lines up
+                self.log(f'walk over {o.type} {o.id}: its far side is outside the course')
+                return False
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if robot is not None and self.track_under(robot) is None and not self.raised():
             # turn on the floor first: MPPI won't turn the 66 x 40 cm footprint in a 1 m cell
@@ -1516,7 +1521,9 @@ class MissionRunner(Node):
                     st = free_standoff(g, x, y, yaw, st, 0.25 if t.push_through else 0.45) \
                         or st
                 sx, sy = x - st * math.cos(yaw), y - st * math.sin(yaw)
-                if not self.known_free(sx, sy):
+                # a curtain is never last resort: it is a must-do, pushed through from wherever
+                # the dog gets in front of it (round 58 seed 505: seen, never tried)
+                if not t.push_through and not self.known_free(sx, sy):
                     # the line-up spot is in a wall or outside the arena: the track's entry is
                     # off (blocks seen side-on put it 0.6 m out, grid seed 2). Wait for a better
                     # view instead of three 120 s Nav2 tries at a spot nobody can reach.
