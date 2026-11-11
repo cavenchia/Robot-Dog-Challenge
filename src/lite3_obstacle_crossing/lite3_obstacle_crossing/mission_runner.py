@@ -792,7 +792,16 @@ class MissionRunner(Node):
         depth = t.extent(o.depth) if t is not None else o.depth
         c, s_ = math.cos(yaw), math.sin(yaw)
         past = None
+        # no goal through a wall: the floor outside the course shows free over the 55 cm walls
+        # (4x6b round 48: goals at (3.6,-0.5), (4.3,1.4), (4.0,4.7) on a 4 x 6 m course, each
+        # an 18 s timeout)
+        clear = max_range = depth + 0.6
+        if self.map is not None:
+            clear = free_distance(Grid.from_msg(self.map), x, y, yaw, skip=0.0,
+                                  max_range=max_range, half_width=0.1)
         for extra in (0.55, 0.40, 0.30):
+            if depth + extra > clear - 0.30:
+                continue
             gx, gy = x + (depth + extra) * c, y + (depth + extra) * s_
             # not on the next obstacle: the collision monitor stops the dog at anything raised
             # it hasn't been told is passable, and the walk times out short of the goal (4x6
@@ -801,7 +810,11 @@ class MissionRunner(Node):
                 past = (gx, gy)
                 break
         if past is None:            # a wall or another cell right behind it: its far half
-            past = (x + max(depth / 2, depth - 0.25) * c, y + max(depth / 2, depth - 0.25) * s_)
+            far = min(max(depth / 2, depth - 0.25), clear - 0.35)
+            if far < 0.3:
+                self.log(f'walk over {o.type} {o.id}: a wall {clear:.2f} m in, no spot past it')
+                return False
+            past = (x + far * c, y + far * s_)
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if robot is not None and self.track_under(robot) is None and not self.raised():
             # turn on the floor first: MPPI won't turn the 66 x 40 cm footprint in a 1 m cell
@@ -2014,6 +2027,28 @@ class MissionRunner(Node):
         return False
 
     def do_exit(self, spec):
+        """Leave the arena, then walk on clear of it: odometry drifts up to 4 % in the sim, and
+        the fixed course "got out" 0.06 m past the line by the truth (4x6b round 48, MISSION
+        COMPLETE at (3.74,6.06), scored as not out)."""
+        if not self.leave_arena(spec):
+            return False
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        gait = self.get_parameter('explore_walk_gait').value
+        if robot is not None and gait and self.bounds is not None:
+            ox, oy = self.bounds.outward(robot[0], robot[1])
+            self.face(robot[0] + ox, robot[1] + oy, min_deg=30.0, dwell=0.2)
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            free = 0.8
+            if self.map is not None:
+                free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
+                                     skip=0.35, max_range=1.2, half_width=0.2)
+            d = min(0.8, free - self.config.robot_length / 2 - 0.1)
+            if d > 0.15:
+                self.log(f'exit: out, walking {d:.2f} m on clear of the line')
+                self.walk_straight(d, gait)
+        return True
+
+    def leave_arena(self, spec):
         """Leave the arena through the gap seen during explore."""
         spec = spec if isinstance(spec, dict) else {}
         timeout = float(spec.get('timeout', 120.0))
