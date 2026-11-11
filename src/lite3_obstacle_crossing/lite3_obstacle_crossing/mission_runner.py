@@ -1426,12 +1426,7 @@ class MissionRunner(Node):
                     why = 'a new way out seen' if len(self.exits) > reexplore else 'time up'
                     self.log(f'explore: {why} with {left or 0:.0f} s left: trying the exit again')
                     return True
-            elif left is not None and self.exits and left < reserve + 30.0 and \
-                    (state.get('reserve_planned') or left < 70.0 or
-                     all(self.done_type(t) for t in MUST_BONUS)):
-                # without a Nav2 plan to any exit and with a must-do still open, leaving now
-                # fails ("0 ways out") and drops the must-do: go on until 70 s are left (4x6
-                # round 35 seed 402, out at 93 s left with the curtain one cell away)
+            elif left is not None and self.exits and left < reserve + 30.0:
                 self.log(f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out: '
                          f'heading for the exit')
                 return True
@@ -1549,11 +1544,10 @@ class MissionRunner(Node):
             # only with a planned way out: a guessed one made seed 106 (3x6 round 17) give up
             # exploring with 158 s left, twice
             if kind == 'gateway' and left is not None and self.exits and reexplore is None and \
-                    left - 60.0 < self.exit_reserve(state) and state.get('reserve_planned') and \
+                    left - 40.0 < self.exit_reserve(state) and state.get('reserve_planned') and \
                     (data[0].type not in MUST_BONUS or self.done_type(data[0].type)):
                 # a crossing takes 30-60 s and the reserve is only checked between steps: after
-                # one, seed 100 (3x6 round 14) had 41 s left and needed 111 s to get out. 60 s,
-                # a timed-out crossing (4x6 round 35: three per round, each the full minute)
+                # one, seed 100 (3x6 round 14) had 41 s left and needed 111 s to get out
                 self.log(f'explore: {left:.0f} s left: no time to cross {data[0].type} '
                          f'{data[0].id} and get out; heading for the exit')
                 return True
