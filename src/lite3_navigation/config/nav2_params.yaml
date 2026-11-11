@@ -217,7 +217,7 @@ local_costmap:
           topic: /livox/points
           data_type: "PointCloud2"
           # the Mid-360 sees walls and props from body height up; ignore floor returns
-          min_obstacle_height: 0.08
+          min_obstacle_height: 0.13      # low terrain (<13 cm) is walkable in RUG H-Step: Nav2 plans over it (4x6b block 1: unknown low cells left most goals "no plan")
           max_obstacle_height: 0.80
           obstacle_min_range: 0.40      # skip hits on the dog's own head and camera
           obstacle_max_range: 4.0
@@ -231,7 +231,7 @@ local_costmap:
           topic: /camera/depth/points
           data_type: "PointCloud2"
           # the Gemini covers what the Mid-360 can't see near the feet: 10 cm rims, step edges
-          min_obstacle_height: 0.05
+          min_obstacle_height: 0.13      # low terrain (<13 cm) is walkable in RUG H-Step: Nav2 plans over it (4x6b block 1: unknown low cells left most goals "no plan")
           max_obstacle_height: 0.80
           obstacle_min_range: 0.0
           obstacle_max_range: 2.5
@@ -316,7 +316,7 @@ global_costmap:
         lidar:
           topic: /livox/points
           data_type: "PointCloud2"
-          min_obstacle_height: 0.08
+          min_obstacle_height: 0.13      # low terrain (<13 cm) is walkable in RUG H-Step: Nav2 plans over it (4x6b block 1: unknown low cells left most goals "no plan")
           max_obstacle_height: 0.80
           obstacle_min_range: 0.40
           obstacle_max_range: 5.0
@@ -328,7 +328,7 @@ global_costmap:
         camera:
           topic: /camera/depth/points
           data_type: "PointCloud2"
-          min_obstacle_height: 0.05
+          min_obstacle_height: 0.13      # low terrain (<13 cm) is walkable in RUG H-Step: Nav2 plans over it (4x6b block 1: unknown low cells left most goals "no plan")
           max_obstacle_height: 0.80
           obstacle_min_range: 0.0
           obstacle_max_range: 2.5
@@ -504,12 +504,12 @@ collision_monitor:
     camera:
       type: "pointcloud"
       topic: "/camera/depth/points"
-      min_height: 0.05                  # above the floor (shifted to base_link by - base_height)
+      min_height: 0.13                  # as the costmaps: low terrain is walked over
       max_height: 0.80
       enabled: true
     lidar:
       type: "pointcloud"
       topic: "/livox/points"
-      min_height: 0.08
+      min_height: 0.13                  # as the costmaps: low terrain is walked over
       max_height: 0.80
       enabled: true
