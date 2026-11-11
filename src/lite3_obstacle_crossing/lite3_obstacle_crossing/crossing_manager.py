@@ -1021,7 +1021,12 @@ class CrossingManager(Node):
             # back wall 0.33 m behind, ate the whole run (3x6 seed 104). A curtain is pushed
             # through from wherever the dog stands.
             push = t is not None and t.push_through
-            if 0.15 <= along <= first + 0.6 and abs(lat) < 0.25:
+            # a curtain from closer in or a little off its axis too: its 0.9 m gap takes the
+            # dog 0.3 m off centre, and its line-up spot is often on the terrain cell behind
+            # ("pre-stage pose 0.52 m behind: too far to back up blind", then two Nav2 tries
+            # and a 60 s timeout, 4x6b round 52 seed 501)
+            lo, lat_max = (0.0, 0.35) if push else (0.15, 0.25)
+            if lo <= along <= first + 0.6 and abs(lat) < lat_max:
                 if off >= math.radians(30):
                     # in line but side-on: the next cell is round a 90 deg corner from a 1 m
                     # cell (4x5 round 20 seed 309: start cell, Nav2 and the direct drive both

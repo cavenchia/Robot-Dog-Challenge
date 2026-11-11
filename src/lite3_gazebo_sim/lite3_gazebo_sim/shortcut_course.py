@@ -213,6 +213,14 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
             sides = sorted({'left' if (n[0] - c[0], n[1] - c[1]) == left else 'right'
                             for n in adj[c] if (n[0] - c[0], n[1] - c[1]) in
                             (left, (-left[0], -left[1]))})
+            if kind == 'terrain_triangles' and sides == ['right']:
+                # the sim's triangles cell has its 20 cm ledge on the right half: a turn out on
+                # that side is a step down off the ledge sideways, a fall every time (4x6b round
+                # 52 seed 503). Turn the cell round (it is the same from both ends) so the way
+                # on is past the ramps
+                o.update(x=round(cx + half * ux, 3), y=round(cy + half * uy, 3),
+                         yaw_deg=round(math.degrees(math.atan2(-uy, -ux)), 1))
+                sides = ['left']
             if sides:
                 o['open_sides'] = sides
         if kind == 'terrain_blocks':
