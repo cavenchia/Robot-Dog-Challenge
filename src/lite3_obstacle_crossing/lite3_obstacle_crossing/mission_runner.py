@@ -75,7 +75,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
 from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers, gap_share,
-                      grid_route,
+                      gap_centre, grid_route,
                       fit_standoff, free_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers)
@@ -2178,6 +2178,8 @@ class MissionRunner(Node):
                     return True
         for k, (_, x, y) in enumerate(ranked[:3]):
             ox, oy = self.bounds.outward(x, y)
+            if grid is not None:
+                x, y = gap_centre(grid, x, y, ox, oy)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
             self.set_state('EXIT')

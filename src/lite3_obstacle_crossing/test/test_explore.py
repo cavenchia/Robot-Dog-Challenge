@@ -199,3 +199,16 @@ def test_free_cells_on_the_map_edge_are_a_frontier():
     g = Grid(d, 0.05, 0.0, 0.0)
     fs = find_frontiers(g)
     assert any(f.centroid[1] > 1.8 for f in fs)  # the open far end
+
+
+def test_gap_centre_moves_off_the_wall_end():
+    from lite3_obstacle_crossing.explore import gap_centre
+    # 6 x 8 m map at 5 cm; outline wall along y = 6 from x = 0 to 3, gap from 3 to 4, wall again
+    d = np.zeros((160, 120), dtype=np.int16)
+    d[119:122, 0:60] = 100
+    d[119:122, 80:120] = 100
+    g = Grid(d, 0.05, 0.0, 0.0)
+    x, y = gap_centre(g, 3.0, 6.0, 0.0, 1.0)
+    assert abs(x - 3.5) < 0.1 and abs(y - 6.0) < 1e-6
+    # no open stretch nearby: unchanged
+    assert gap_centre(g, 1.0, 6.0, 0.0, 1.0) == (1.0, 6.0)

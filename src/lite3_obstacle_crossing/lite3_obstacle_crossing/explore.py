@@ -421,6 +421,38 @@ def free_distance(g: Grid, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15)
     return max_range
 
 
+def gap_centre(g: Grid, x, y, ox, oy, search=0.3, extent=1.5, band=0.3, step=0.05):
+    """The middle of the open stretch of the outline through (x, y), outward (ox, oy): the
+    plan's crossing point is often at the gap's wall end (4x6b rounds 62-63 seed 508: "leaving
+    at (3.0,6.0)" with the wall ending at x = 3.0, Nav2 "no progress" every time). Open means no
+    occupied cell within band either side of the outline. (x, y) itself if it isn't open."""
+    tx, ty = -oy, ox
+    H, W = g.data.shape
+
+    def open_at(k):
+        px, py = x + k * step * tx, y + k * step * ty
+        d = -band
+        while d <= band:
+            i, j = g.cell(px + d * ox, py + d * oy)
+            if 0 <= i < H and 0 <= j < W and g.data[i, j] >= OCC_MIN:
+                return False
+            d += g.res * 0.5
+        return True
+
+    m = int(round(search / step))
+    near = next((k for k in sorted(range(-m, m + 1), key=abs) if open_at(k)), None)
+    if near is None:
+        return x, y
+    n = int(round(extent / step))
+    lo = hi = near
+    while lo - 1 >= -n and open_at(lo - 1):
+        lo -= 1
+    while hi + 1 <= n and open_at(hi + 1):
+        hi += 1
+    mid = (lo + hi) / 2.0 * step
+    return x + mid * tx, y + mid * ty
+
+
 def free_standoff(g: Grid, x, y, yaw, want, least, r=0.15, step=0.05):
     """The largest line-up distance from want down to least whose spot (x, y, yaw facing in)
     is seen free floor within r on the map, or None. In a dense grid the full standoff lands in
