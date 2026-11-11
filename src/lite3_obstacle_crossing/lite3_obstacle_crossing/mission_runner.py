@@ -931,7 +931,7 @@ class MissionRunner(Node):
         g = CrossObstacle.Goal()
         g.obstacle_id = o.id
         g.obstacle_type = o.type
-        r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time())
+        r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time(o.type))
         ok = r is not None and r.result.success
         self.log(f'route: cross {o.type} {o.id}: {ok} '
                  f'{r.result.message if r is not None else "no result"}')
@@ -1457,14 +1457,18 @@ class MissionRunner(Node):
             return None
         return path_length(poses)
 
-    def cross_time(self):
+    def cross_time(self, otype=None):
         """Timeout for one crossing: cross_timeout, or on the clock at most
         clock_cross_max s and never past the time kept back for the walk out (round 2: one
-        cell's Nav2 retries ate the last 200 s of challenge course 4)."""
+        cell's Nav2 retries ate the last 200 s of challenge course 4). The stairs and the
+        curtain get the full clock_cross_max while the clock has it: every way out climbs the
+        stairs, and 30 s cut both stairs tries in square-up 1-2 cm off (4x6b round 67 seed 504)."""
         left = self.time_left()
         if left is None:
             return self.cross_timeout
         cap = self.get_parameter('clock_cross_max').value
+        if otype in ('stairs', 'curtain'):
+            return max(30.0, min(self.cross_timeout, cap, left - 5.0))
         keep = self.exit_reserve(self._clock_state) if self.exits else 0.0
         return max(30.0, min(self.cross_timeout, cap, left - keep))
 
@@ -1819,7 +1823,7 @@ class MissionRunner(Node):
                 g = CrossObstacle.Goal()
                 g.obstacle_id = o.id
                 g.obstacle_type = o.type
-                r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time())
+                r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time(o.type))
                 ok = r is not None and r.result.success
                 msg = r.result.message if r is not None else 'no result'
                 self.log(f'explore: cross {o.type} {o.id}: {ok} {msg}')
