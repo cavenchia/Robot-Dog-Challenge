@@ -4,8 +4,8 @@
     out (a few extra openings between floor cells), start bottom-left facing up, the exit a gap
     in the top wall,
   * about 20 obstacles: terrain cells (the lab's three and the ten made-up ones, mixed), one
-    stairs and one curtain. Obstacles stand on cells the maze goes straight through, on the
-    route to the exit and in the side branches,
+    stairs and one curtain. Terrain stands anywhere, 90 deg turn cells included (caven
+    2026-11-11); the stairs and the curtain on cells the route goes straight through,
   * every cell without an obstacle is a flat wooden platform 10 cm high (the course base,
     measured 2026-11-03), so there is little height change between cells; the cells before and
     after the stairs are always flat, and so is the curtain cell (its bar is about 90 cm up),
@@ -35,11 +35,11 @@ CURTAIN_BOTTOM = 0.55      # a guess: 45 cm above the cell floor, as in the aren
 
 
 def challenge(seed, cols=5, rows=6, cell=1.0, n_obstacles=20, open_share=0.25, tries=400,
-              grid=False):
+              grid=False, turns=True):
     rng = random.Random(seed * 104729 + 3)
     best = None
     for _ in range(tries):
-        sc = _try(rng, cols, rows, cell, n_obstacles, open_share, grid)
+        sc = _try(rng, cols, rows, cell, n_obstacles, open_share, grid, turns)
         if sc is None:
             continue
         n = sum(1 for o in sc['world'] if o['type'] not in ('wall', 'floor_platform'))
@@ -76,7 +76,7 @@ def _straight_tree(cols, rows, rng, keep=0.65):
     return edges
 
 
-def _try(rng, cols, rows, cell, n_obstacles, open_share, grid=False):
+def _try(rng, cols, rows, cell, n_obstacles, open_share, grid=False, turns=True):
     tree = _straight_tree(cols, rows, rng)
     adj = {}
     for e in tree:
@@ -136,7 +136,12 @@ def _try(rng, cols, rows, cell, n_obstacles, open_share, grid=False):
     curtain = rng.choice(curtain_opts)
     flat.add(curtain)
     rest = [c for c in cand if c not in flat and c != stairs]
-    if grid:
+    if turns:
+        # terrain in the 90 deg turns too (caven 2026-11-11): only the start, the exit, the
+        # cells either side of the stairs (and the curtain's cell) are always flat
+        rest += [c for c in parent if c not in cand and c not in (start, exit_cell)
+                 and c not in flat and c != stairs]
+    elif grid:
         more = [c for c in grid_cand if c not in flat and c != stairs]
         rng.shuffle(more)
         rest_n = max(0, n_obstacles - 1)
@@ -145,7 +150,7 @@ def _try(rng, cols, rows, cell, n_obstacles, open_share, grid=False):
     rng.shuffle(rest)
     # the route first, so the way out is never short of crossings; side branches after
     rest.sort(key=lambda c: c not in on_route)
-    terrain = rest[:max(0, n_obstacles - 1)]
+    terrain = rest[:max(0, n_obstacles - 2)]     # n_obstacles counts the stairs and the curtain
     kinds = list(ALL_TERRAIN)
     rng.shuffle(kinds)
     obstacle = {stairs: 'stairs'}
@@ -261,6 +266,8 @@ def main(argv=None):
     ap.add_argument('--rows', type=int, default=6)
     ap.add_argument('--obstacles', type=int, default=None,
                     help='default: two thirds of the cells (20 in 5x6, 12 in 3x6)')
+    ap.add_argument('--straight-only', action='store_true',
+                    help='terrain only on straight runs (the rule before 2026-11-11)')
     ap.add_argument('--grid', action='store_true',
                     help='cells side by side (terrain also off the straight runs), for dense '
                          'courses: 4x5 with 14 obstacles')
@@ -268,7 +275,7 @@ def main(argv=None):
     seed = a.seed if a.seed is not None else random.randrange(100000)
     n = a.obstacles if a.obstacles is not None else round(a.cols * a.rows * 2 / 3)
     sc = challenge(seed, cols=a.cols, rows=a.rows, n_obstacles=n, grid=a.grid,
-                   open_share=0.5 if a.grid else 0.25)
+                   open_share=0.5 if a.grid else 0.25, turns=not a.straight_only)
     text = yaml.safe_dump(sc, sort_keys=False, default_flow_style=None)
     if a.out:
         with open(a.out, 'w') as f:
