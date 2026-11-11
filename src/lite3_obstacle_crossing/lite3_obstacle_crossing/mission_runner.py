@@ -823,7 +823,9 @@ class MissionRunner(Node):
                 # stopped by a typed track that track_ahead doesn't line up with (met from
                 # the side): cross it the proper way once, else give the route up (3x6 round
                 # 11: the same leg stopped 8 times in front of the stairs)
-                o = self.typed_ahead(after, set(failed_cross))
+                # the track itself (typed_ahead gives a log line: 'str' has no attribute 'id'
+                # killed the mission node, 4x5 round 22 local seed 309)
+                o = self.typed_track_ahead(after, set(failed_cross))
                 if o is not None and o.id not in failed_cross:
                     if not self.cross_track(o):
                         failed_cross.add(o.id)
@@ -936,7 +938,18 @@ class MissionRunner(Node):
         self.sleep(0.5)
 
     def typed_ahead(self, robot, ignore):
-        """A confirmed, typed, uncrossed track with its entry within guard_ahead in front."""
+        """A confirmed, typed, uncrossed track with its entry within guard_ahead in front, as
+        a log line (adds it to ignore)."""
+        o = self.typed_track_ahead(robot, ignore)
+        if o is None:
+            return None
+        ignore.add(o.id)
+        c, s = math.cos(robot[2]), math.sin(robot[2])
+        along = c * (o.entry_pose.position.x - robot[0]) + s * (o.entry_pose.position.y - robot[1])
+        return f'{o.type} {o.id} {along:.2f} m ahead'
+
+    def typed_track_ahead(self, robot, ignore):
+        """The track typed_ahead means, or None."""
         if self.obstacles is None:
             return None
         ahead = self.get_parameter('guard_ahead').value
@@ -948,8 +961,7 @@ class MissionRunner(Node):
             dy = o.entry_pose.position.y - robot[1]
             along, lateral = c * dx + s * dy, -s * dx + c * dy
             if 0.3 < along < ahead and abs(lateral) < 0.5:
-                ignore.add(o.id)
-                return f'{o.type} {o.id} {along:.2f} m ahead'
+                return o
         return None
 
     def look_around(self, dwell, steps=4):

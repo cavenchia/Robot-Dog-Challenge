@@ -255,6 +255,18 @@ class FakeLite3(Node):
         ground = float(np.mean(self.foot_h)) if self.foot_h is not None else 0.0
         return int(np.sum(self.world.height(xs, ys) > ground + COLLIDE_HEIGHT))
 
+    def _away(self, x, y, yaw, dx, dy):
+        """Does (dx, dy) lead away from the body points that are in something?"""
+        c, s = math.cos(yaw), math.sin(yaw)
+        xs = np.array([x + c * u - s * v for u, v in BODY])
+        ys = np.array([y + s * u + c * v for u, v in BODY])
+        ground = float(np.mean(self.foot_h)) if self.foot_h is not None else 0.0
+        m = self.world.height(xs, ys) > ground + COLLIDE_HEIGHT
+        if not np.any(m):
+            return False
+        hx, hy = float(np.mean(xs[m])) - x, float(np.mean(ys[m])) - y
+        return dx * hx + dy * hy < -0.5 * math.hypot(dx, dy) * math.hypot(hx, hy)
+
     def step(self):
         now = time.monotonic()
         self.dt = min(0.1, now - self.last_step) if self.last_step else 0.02
@@ -281,7 +293,12 @@ class FakeLite3(Node):
             # refused if it pushes further into something; moving out of a touch is allowed
             # (the real dog slides off; refusing every move left the sim dog stuck for good)
             hit = self._collides(self.x + dx, self.y + dy, self.yaw + wz * self.dt)
-            if hit and hit >= max(1, self._collides(self.x, self.y, self.yaw)):
+            now_hit = self._collides(self.x, self.y, self.yaw)
+            # touching and moving straight away from what it touches is a slide off too (4x5
+            # round 21 seed 309: a body corner on a wall end, every side-step refused)
+            away = now_hit and hit == now_hit and abs(wz) < 1e-3 and \
+                self._away(self.x, self.y, self.yaw, dx, dy)
+            if hit and hit >= max(1, now_hit) and not away:
                 now_c = time.monotonic()
                 if now_c - self.last_collision > 3.0:
                     self.collisions += 1
