@@ -550,7 +550,12 @@ class CrossingManager(Node):
         goal = NavigateToPose.Goal()
         goal.pose = make_pose_stamped(self.p['global_frame'], self.get_clock().now().to_msg(),
                                       *target)
-        fut = self.nav.send_goal_async(goal)
+        recov = [0]
+
+        def feedback(msg):
+            recov[0] = getattr(msg.feedback, 'number_of_recoveries', 0)
+
+        fut = self.nav.send_goal_async(goal, feedback_callback=feedback)
         start = time.monotonic()
         while not fut.done():
             self.check_cancel(gh)
@@ -570,6 +575,12 @@ class CrossingManager(Node):
             except Aborted:
                 handle.cancel_goal_async()
                 raise
+            if recov[0] >= 3:
+                # no plan: Nav2 sat 25 s in recoveries, twice per crossing (4x6b round 51)
+                self.get_logger().warn(f'Nav2: {recov[0]} recoveries, no way there; cancelling')
+                handle.cancel_goal_async()
+                self.hold(0.5, gh)
+                return False
             if time.monotonic() - start > self.p['nav_timeout']:
                 self.get_logger().warn(f'Nav2 timed out after {self.p["nav_timeout"]:.0f} s, '
                                        'cancelling')

@@ -103,6 +103,7 @@ class NeedsOperator(Exception):
 # triangles and blocks can be turn cells; only the stairs and the curtain are always straight
 # through (the curtain cell is flat floor, so only the stairs need listing)
 NO_TURN_TYPES = ('stairs',)
+NAV_MAX_RECOVERIES = 3
 
 
 class MissionRunner(Node):
@@ -323,10 +324,26 @@ class MissionRunner(Node):
         if not client.wait_for_server(timeout_sec=10.0):
             self.get_logger().error(f'{name} action server not available')
             return None
-        handle = self.wait_future(client.send_goal_async(goal), 10.0)
+        recov = [0]
+
+        def feedback(msg):
+            recov[0] = getattr(msg.feedback, 'number_of_recoveries', 0)
+
+        nav = name == 'navigate_to_pose'
+        handle = self.wait_future(client.send_goal_async(goal, feedback_callback=feedback)
+                                  if nav else client.send_goal_async(goal), 10.0)
         if handle is None or not handle.accepted:
             self.get_logger().error(f'{name} goal rejected')
             return None
+        if nav:
+            # Nav2 with no plan (or stuck) spends the whole timeout in recoveries: "no valid path"
+            # for 25 s, twice per crossing, in most 4x6b round 51 runs. Out after 3 of them
+            outer, max_rec = stop_if, NAV_MAX_RECOVERIES
+
+            def stop_if():
+                if recov[0] >= max_rec:
+                    return f'{recov[0]} Nav2 recoveries, no way there'
+                return outer() if outer is not None else None
 
         def cancel():
             self.get_logger().warn(f'cancelling {name}')
