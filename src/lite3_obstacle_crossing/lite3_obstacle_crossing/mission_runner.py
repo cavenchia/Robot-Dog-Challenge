@@ -1465,6 +1465,18 @@ class MissionRunner(Node):
             return None
         return float(self.time_limit) - (time.monotonic() - self.mission_t0)
 
+    def exit_due(self, state):
+        """A reason to cut an explore leg short when it is time to head for a seen exit,
+        else None (4x6b round 61 seed 504: a 60 s frontier leg, then "11 s left, 103 s
+        needed")."""
+        left = self.time_left()
+        if left is None or not self.exits or getattr(self, 'reexplore_exits', None) is not None:
+            return None
+        # the reserve the explore loop last planned: no planner call from inside a goal wait
+        if 'reserve' in state and left < state['reserve'] + 30.0:
+            return 'time to head for the exit'
+        return None
+
     def exit_reserve(self, state):
         """Seconds to keep back for the walk out: the plan to the nearest exit seen so far at
         exit_speed, plus exit_margin. Re-planned every 10 s. 0 while no exit is known (the
@@ -1860,7 +1872,8 @@ class MissionRunner(Node):
                                                                     f.goal[1] - robot[1]))
                                if self.time_limit else
                                self.get_parameter('frontier_timeout').value,
-                               stop_if=lambda: self.obstacle_ahead(state['guarded']))
+                               stop_if=lambda: self.obstacle_ahead(state['guarded']) or
+                               self.exit_due(state))
                 if ok:
                     self.sleep(1.0)          # let the camera see what is ahead
                 else:
