@@ -429,6 +429,16 @@ class CrossingManager(Node):
                                    f'behind the line-up spot: lining up {fit:.2f} m out')
         return fit
 
+    def unseen_on_line(self, x, y, heading, d):
+        """How many 10 cm steps along the line from (x, y) are unknown on the SLAM map."""
+        g = Grid.from_msg(self.map)
+        unseen = 0
+        for k in range(1, int(d / 0.1) + 1):
+            i, j = g.cell(x + k * 0.1 * math.cos(heading), y + k * 0.1 * math.sin(heading))
+            if not (0 <= i < g.data.shape[0] and 0 <= j < g.data.shape[1]) or g.data[i, j] < 0:
+                unseen += 1
+        return unseen
+
     def direct_approach(self, o, gh, standoff=None):
         """Nav2 can't get to the pre-stage pose (inflation in a tight cell): drive there
         ourselves when it is close and the straight line is clear of walls on the SLAM map.
@@ -470,6 +480,13 @@ class CrossingManager(Node):
         if free < d + half - 0.10:
             self.get_logger().info(f'no direct way to the pre-stage pose either (wall {free:.2f} m '
                                    f'ahead, {d:.2f} m to go)')
+            return False
+        # only over floor SLAM has seen: a straight drive to a spot on unseen floor went off a
+        # 50 cm edge (4x6 round 42 seed 406, the first 4x6 fall)
+        unseen = self.unseen_on_line(robot[0], robot[1], heading, d)
+        if unseen > 1:
+            self.get_logger().info(f'no direct way to the pre-stage pose: {unseen * 0.1:.1f} m of '
+                                   'the line is unseen floor')
             return False
         # behind the dog: back up to it rather than turn round in a 1 m cell (3x6 seed 101: two
         # wall hits turning about 0.3 m in front of the curtain)
@@ -979,7 +996,8 @@ class CrossingManager(Node):
                 free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], eyaw,
                                      skip=0.3, max_range=along + 0.3, half_width=0.2)
                 go = along - first
-                if free >= go + self.config.robot_length / 2:
+                if free >= go + self.config.robot_length / 2 and \
+                        self.unseen_on_line(robot[0], robot[1], eyaw, go) <= 1:
                     self.get_logger().warn(f'on its axis {along:.2f} m out, SLAM clear: '
                                            f'walking the {go:.2f} m to the line-up spot')
                     self.set_state('DIRECT', gh)
