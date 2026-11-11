@@ -886,7 +886,13 @@ class CrossingManager(Node):
         # triangles' ramps and ledge), and stopping on them left the dog on a 19 deg ramp in
         # Gazebo when it switched back to the flat gait.
         far = p['cross_standoff'] + (t.extent(o.depth) if t is not None else o.depth)
-        free = free_distance(Grid.from_msg(self.map), *robot, skip=far + 0.05)
+        skip = far + 0.05
+        if o.type not in LEDGE_TYPES:
+            # a low flat cell has no high parts of its own: skip only what was measured. The
+            # 1.1 m cell extent of a 6 cm deep edge skipped the wall across the turn cell's far
+            # side 1.4 m ahead, 5 collisions (4x6b round 72 seed 501)
+            skip = min(skip, p['cross_standoff'] + max(o.depth, 0.3) + 0.05)
+        free = free_distance(Grid.from_msg(self.map), *robot, skip=skip)
         allowed = free - self.config.robot_length / 2 - p['wall_clearance']
         total = sum(seg.distance for seg in plan)
         if allowed >= total:
