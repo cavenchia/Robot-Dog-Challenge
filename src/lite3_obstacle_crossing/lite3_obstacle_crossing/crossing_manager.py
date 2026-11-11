@@ -686,6 +686,11 @@ class CrossingManager(Node):
                 continue
             target = self.staging_pose(o, self.standoff)
             ex, ey, eyaw = to_robot_frame(robot, target)
+            if abs(ey) > 0.35:
+                # a re-detected entry far to the side: side-stepping 0.5 m blind hit the wall
+                # beside the dog (4x6b round 69 seed 504). Line up again instead.
+                self.send_vel()
+                raise Retryable(f'square-up {ey:+.2f} m to the side: too far to side-step')
             # after half the time, twice the tolerance: a track that jitters by +-3 cm and
             # +-3 deg as it averages new views kept the stairs from ever settling inside 3 cm /
             # 2.5 deg, and two square-ups ate the crossing's minute (4x6b round 66 seed 503)

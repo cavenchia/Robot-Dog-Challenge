@@ -917,6 +917,21 @@ class MissionRunner(Node):
         walk = min(dist, free - self.config.robot_length / 2 - 0.10)
         if walk < dist - 0.3:
             return False
+        # only over floor SLAM has seen: unknown counts as clear above, and a wall across a
+        # turn cell's far side that the map didn't show yet took the straight walk 1.44 m into
+        # it, twice at the same spot (4x6b rounds 68-69 seed 501)
+        g = Grid.from_msg(self.map)
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        H, W = g.data.shape
+        unseen = 0
+        for k in range(int((walk + self.config.robot_length / 2) / 0.1) + 1):
+            i, j = g.cell(robot[0] + 0.1 * k * c, robot[1] + 0.1 * k * s_)
+            if not (0 <= i < H and 0 <= j < W) or g.data[i, j] < 0:
+                unseen += 1
+        if unseen > 1:
+            self.log(f'walk over {o.type} {o.id}: Nav2 didn\'t, and {unseen * 0.1:.1f} m of the '
+                     'straight line is unseen: not walking it blind')
+            return False
         self.log(f'walk over {o.type} {o.id}: Nav2 didn\'t, walking {walk:.2f} m straight')
         self.set_state(f'EXPLORE:WALK_OVER_STRAIGHT:{o.type}')
         self.walk_straight(walk, gait, ignore={o.id})
