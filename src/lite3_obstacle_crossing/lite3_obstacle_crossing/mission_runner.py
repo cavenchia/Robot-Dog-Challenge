@@ -340,9 +340,23 @@ class MissionRunner(Node):
             # for 25 s, twice per crossing, in most 4x6b round 51 runs. Out after 3 of them
             outer, max_rec = stop_if, NAV_MAX_RECOVERIES
 
+            prog = {'t': time.monotonic(), 'p': lookup_xyyaw(self.tf_buffer, self.frame,
+                                                              self.robot_frame)}
+
             def stop_if():
                 if recov[0] >= max_rec:
                     return f'{recov[0]} Nav2 recoveries, no way there'
+                # not moving: pinned on a wall, Nav2 "failed to make progress" for 40 s goals,
+                # six collisions and no move for 250 s (round 57 seed 500)
+                now, p = time.monotonic(), lookup_xyyaw(self.tf_buffer, self.frame,
+                                                         self.robot_frame)
+                if p is not None and (prog['p'] is None or math.hypot(
+                        p[0] - prog['p'][0], p[1] - prog['p'][1]) > 0.10 or
+                        abs(math.atan2(math.sin(p[2] - prog['p'][2]),
+                                       math.cos(p[2] - prog['p'][2]))) > 0.3):
+                    prog['t'], prog['p'] = now, p
+                elif now - prog['t'] > 12.0:
+                    return 'no progress for 12 s'
                 return outer() if outer is not None else None
 
         def cancel():
@@ -369,6 +383,11 @@ class MissionRunner(Node):
         if r is None:
             if stopped:
                 self.log(f'{name} stopped: {stopped[0]}')
+                if stopped[0].startswith('no progress'):
+                    cancel()
+                    self.stop()
+                    self.sleep(0.5)
+                    self.back_off(0.15)     # pinned on a wall: step out of the touch
             else:
                 self.get_logger().error(f'{name} timed out after {timeout:.0f} s')
             cancel()
@@ -1488,10 +1507,14 @@ class MissionRunner(Node):
                 if self.map is not None:
                     # nearer in when the wall behind is close (1.0 m cells, mixed course 4)
                     g = Grid.from_msg(self.map)
-                    st = fit_standoff(g, x, y, yaw, standoff, 0.55,
-                                      self.config.robot_length) or standoff
+                    # (from the curtain's own 0.55 m: from the full standoff its spot sat on
+                    # the cell behind and the real curtain waited as "last resort only" in
+                    # round 57, seeds 502 and 505)
+                    st = fit_standoff(g, x, y, yaw, st, min(st, 0.55),
+                                      self.config.robot_length) or st
                     # nearer in still when the spot that far out isn't seen floor
-                    st = free_standoff(g, x, y, yaw, st, 0.45) or st
+                    st = free_standoff(g, x, y, yaw, st, 0.25 if t.push_through else 0.45) \
+                        or st
                 sx, sy = x - st * math.cos(yaw), y - st * math.sin(yaw)
                 if not self.known_free(sx, sy):
                     # the line-up spot is in a wall or outside the arena: the track's entry is

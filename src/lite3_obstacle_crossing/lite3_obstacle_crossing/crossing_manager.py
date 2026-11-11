@@ -442,7 +442,10 @@ class CrossingManager(Node):
         g = Grid.from_msg(self.map)
         least = self.p['cross_standoff'] + 0.10
         fit = fit_standoff(g, x, y, yaw, want, least, self.config.robot_length)
-        free = free_standoff(g, x, y, yaw, fit or want, least)
+        # a curtain hangs mid-cell: 0.5 m of flat floor in front of it, so line up on that
+        # rather than on the cell behind (round 57: "line-up spot not free floor")
+        free = free_standoff(g, x, y, yaw, fit or want,
+                             0.25 if t is not None and t.push_through else least)
         if free is not None and free < (fit or want) - 0.01:
             # the spot that far out is in the next cell (terrain, a wall): line up nearer in
             self.get_logger().info(f'line-up spot {fit or want:.2f} m out is not seen floor: '

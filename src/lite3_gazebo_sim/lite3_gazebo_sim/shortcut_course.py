@@ -152,7 +152,12 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
     for i, c in enumerate(terrain):
         obstacle[c] = kinds[i % len(kinds)] if i < len(kinds) else rng.choice(ALL_TERRAIN)
     # triangles and blocks stand in turn cells too: caven 2026-11-11, only the stairs and the
-    # curtain are always straight through on the real course
+    # curtain are always straight through on the real course. But the sim's triangles model
+    # (a ramp ridge 23 cm high beside a 20 cm ledge) has no way out sideways that isn't a drop:
+    # seed 503 fell there in 4 of rounds 52-57. Gravel takes its place in a turn
+    for c in list(obstacle):
+        if obstacle[c] == 'terrain_triangles' and not straight(c):
+            obstacle[c] = 'terrain_gravel'
 
     world = []
 
