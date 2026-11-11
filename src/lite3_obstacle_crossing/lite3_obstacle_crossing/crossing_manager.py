@@ -912,9 +912,13 @@ class CrossingManager(Node):
                                    f'a cell in a turn, crossing {turn_stop:.2f} m to its middle')
             return cap_plan(plan, turn_stop)
         if allowed < far:
+            # off it, but never nose into the wall: "wall 0.50 m ahead ... crossing 0.45 m"
+            # put the nose 0.28 m into it, every round at the same course_step (4x6b seed 502,
+            # rounds 58, 62, 68, 71)
+            stop = free - self.config.robot_length / 2 - 0.05
+            allowed = max(0.0, min(far, stop))
             self.get_logger().warn(f'wall {free:.2f} m ahead, too close behind the {o.type}: '
-                                   f'crossing {far:.2f} m so the dog is off it')
-            allowed = far
+                                   f'crossing {allowed:.2f} m (off it at {far:.2f} m)')
         if allowed >= total:
             return plan
         self.get_logger().info(f'wall {free:.2f} m ahead on the map: crossing {allowed:.2f} m '
