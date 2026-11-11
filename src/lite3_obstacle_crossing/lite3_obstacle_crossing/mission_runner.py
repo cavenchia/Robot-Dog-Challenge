@@ -1723,6 +1723,7 @@ class MissionRunner(Node):
                 throttle_duration_sec=5.0)
             # Euclidean first, then the real plan length for the best few (walls in between)
             best, best_cost = None, None
+            on_cell = self.track_under(robot) is not None or self.raised()
             for est, kind, data in targets[:4]:
                 if kind == 'gateway':
                     xy = data[1:3]
@@ -1753,6 +1754,15 @@ class MissionRunner(Node):
                         state['no_plan_seen'].append(xy)
                     continue
                 cost = est + (L - math.hypot(xy[0] - robot[0], xy[1] - robot[1]))
+                if on_cell:
+                    # on a terrain cell every big turn is slow small steps: rather a goal
+                    # ahead or to the side than one behind (4x6b round 60: 600-900 deg turned
+                    # on cells a run, 160 deg turns back for a frontier or a wall look)
+                    err = abs(math.atan2(math.sin(math.atan2(xy[1] - robot[1], xy[0] - robot[0])
+                                                  - robot[2]),
+                                         math.cos(math.atan2(xy[1] - robot[1], xy[0] - robot[0])
+                                                  - robot[2])))
+                    cost += 1.5 * max(0.0, err - math.radians(30))
                 if best is None or cost < best_cost:
                     best, best_cost = (kind, data), cost
             if best is None:
