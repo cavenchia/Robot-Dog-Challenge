@@ -403,6 +403,12 @@ class CrossingManager(Node):
         """nav_standoff, or less when the wall behind the line-up spot is nearer than the dog's
         length (1.0 m cells entered round a corner)."""
         want = self.p['nav_standoff']
+        t = self.config.type_by_name(o.type)
+        if t is not None and t.push_through:
+            # the cloth hangs mid-cell: 0.85 m out is the cell before, often terrain, and the
+            # line-up there timed out every round on some seeds (4x5 rounds 22-25, seed 303).
+            # It is pushed through from wherever the dog stands, so line up close
+            want = min(want, self.p['cross_standoff'] + 0.10)
         if self.map is None:
             return want
         x, y, yaw = pose_xyyaw(o.entry_pose)

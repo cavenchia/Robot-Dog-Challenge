@@ -275,7 +275,10 @@ class MissionRunner(Node):
 
     def stop(self):
         if not self.override.engaged:
-            self.cmd_pub.publish(Twist())
+            try:
+                self.cmd_pub.publish(Twist())
+            except Exception:       # shutting down: the context is already gone
+                pass
 
     def sleep(self, seconds):
         """Sleep, but wake up for a manual override."""
@@ -1281,7 +1284,8 @@ class MissionRunner(Node):
                 continue
             t = self.config.type_by_name(o.type)
             if t is not None and t.cross and cross_ok:
-                st = standoff
+                # a curtain is pushed through from close in (crossing_manager.fitted_standoff)
+                st = min(standoff, 0.55) if t.push_through else standoff
                 if self.map is not None:
                     # nearer in when the wall behind is close (1.0 m cells, mixed course 4)
                     g = Grid.from_msg(self.map)
