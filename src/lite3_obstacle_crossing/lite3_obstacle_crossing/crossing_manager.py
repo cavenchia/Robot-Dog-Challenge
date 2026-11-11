@@ -800,6 +800,16 @@ class CrossingManager(Node):
                                f'instead of {total:.2f} m')
         return cap_plan(plan, allowed)
 
+    def wall_at_nose(self):
+        """Is the SLAM map (or the touch) blocked within 0.15 m of the nose?"""
+        robot = self.robot(self.p['global_frame'])
+        if robot is None or self.map is None:
+            return False
+        half = self.config.robot_length / 2
+        free = free_distance(Grid.from_msg(self.map), *robot, skip=0.2, max_range=half + 0.4,
+                             half_width=0.15)
+        return free < half + 0.15
+
     def curtain_at(self, robot, dist, tol=0.4):
         """Is the 'wall' dist m straight ahead a curtain track (its cloth is a wall to the
         scan; round 6 seed 1 refused the first cell for the curtain one cell on)?"""
@@ -1014,6 +1024,17 @@ class CrossingManager(Node):
                     done = total
                     break
                 t = self.config.type_by_name(o.type)
+                if i == len(plan) - 1 and went_in >= 0.5 and not (t is not None and
+                                                                 t.push_through) \
+                        and self.wall_at_nose():
+                    # stalled with the nose at a wall the map didn't show when planning: a cell
+                    # in a 90 deg turn (4x5 seed 302, rounds 21-28: "too far to back out, needs
+                    # a person" on the first crossing every round). The dog is on the cell;
+                    # the explorer turns there
+                    self.get_logger().warn(f'{e}: a wall at the nose {went_in:.2f} m in: a cell '
+                                           'in a turn, taking it as crossed')
+                    done = total
+                    break
                 if t is not None and t.push_through:
                     # it should have given way (a curtain) and didn't: a wall, a prop, or a
                     # curtain weighted down. Back out and never try this one again.
