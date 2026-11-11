@@ -752,7 +752,8 @@ class MissionRunner(Node):
                 self.log(f'{label}: could not turn towards the route here')
                 return False
             before = now
-            self.walk_straight(d, gait, ignore=failed_cross)
+            self.walk_straight(d, gait, ignore=failed_cross | (self.edge_tracks()
+                                                              if label == 'exit' else set()))
             after = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or before
             if math.hypot(after[0] - before[0], after[1] - before[1]) < 0.05:
                 stalls += 1
@@ -1719,6 +1720,16 @@ class MissionRunner(Node):
                 self.log(f'exit: the SLAM route to ({x:.1f},{y:.1f}) leaves through no seen gap')
         return [(x, y) for _, _, x, y in sorted(out)]
 
+    def edge_tracks(self, margin=0.4):
+        """Ids of tracks at the arena outline: the course base's own edge where the exit gap
+        steps down to the hall floor reads as a course_step (3x6 round 13 seed 100 stopped
+        in the exit gap in front of one, every try)."""
+        if self.obstacles is None or self.bounds is None:
+            return set()
+        return {o.id for o in self.obstacles.obstacles
+                if not self.bounds.inside(o.entry_pose.position.x, o.entry_pose.position.y,
+                                          margin)}
+
     def walk_out(self, grid):
         """No Nav2 way out: walk straight out through the nearest seen gap whose line is
         clear on the SLAM map (Gazebo, tight grid round 7: every cell crossed, the exit 1.3 m
@@ -1751,7 +1762,7 @@ class MissionRunner(Node):
                      f'({tx:.1f},{ty:.1f}) in {gait}')
             self.set_state('EXIT:WALK')
             self.face(tx, ty, min_deg=5.0, dwell=1.0)
-            self.walk_straight(d, gait)
+            self.walk_straight(d, gait, ignore=self.edge_tracks())
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             if now is not None and not self.bounds.inside(now[0], now[1], 0.0):
                 return True
