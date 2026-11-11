@@ -34,11 +34,12 @@ CURTAIN_TOP = 0.90         # upper bar above the ground (caven, 2026-11-10)
 CURTAIN_BOTTOM = 0.55      # a guess: 45 cm above the cell floor, as in the arenas that passed
 
 
-def challenge(seed, cols=5, rows=6, cell=1.0, n_obstacles=20, open_share=0.25, tries=400):
+def challenge(seed, cols=5, rows=6, cell=1.0, n_obstacles=20, open_share=0.25, tries=400,
+              grid=False):
     rng = random.Random(seed * 104729 + 3)
     best = None
     for _ in range(tries):
-        sc = _try(rng, cols, rows, cell, n_obstacles, open_share)
+        sc = _try(rng, cols, rows, cell, n_obstacles, open_share, grid)
         if sc is None:
             continue
         n = sum(1 for o in sc['world'] if o['type'] not in ('wall', 'floor_platform'))
@@ -75,7 +76,7 @@ def _straight_tree(cols, rows, rng, keep=0.65):
     return edges
 
 
-def _try(rng, cols, rows, cell, n_obstacles, open_share):
+def _try(rng, cols, rows, cell, n_obstacles, open_share, grid=False):
     tree = _straight_tree(cols, rows, rng)
     adj = {}
     for e in tree:
@@ -110,6 +111,18 @@ def _try(rng, cols, rows, cell, n_obstacles, open_share):
 
     on_route = set(route)
     cand = [c for c in parent if c not in (start, exit_cell) and straight(c)]
+    extra_open = set()
+    if grid:
+        # cells side by side like the real course (caven 2026-11-11: 4x5, 70% obstacles): any
+        # cell with a cell straight ahead of its way in can hold terrain; that side is opened
+        # so it is crossed in a straight line, not turned on
+        def ahead(c):
+            h = heading(c)
+            n = (c[0] + h[0], c[1] + h[1])
+            return n if 0 <= n[0] < cols and 0 <= n[1] < rows and n != start else None
+        grid_cand = [c for c in parent if c not in (start, exit_cell) and c not in cand
+                     and c not in on_route   # the way out stays straight through
+                     and ahead(c) is not None]
     route_cand = [c for c in route if c in cand]
     if len(route_cand) < 3:
         return None
@@ -123,6 +136,12 @@ def _try(rng, cols, rows, cell, n_obstacles, open_share):
     curtain = rng.choice(curtain_opts)
     flat.add(curtain)
     rest = [c for c in cand if c not in flat and c != stairs]
+    if grid:
+        more = [c for c in grid_cand if c not in flat and c != stairs]
+        rng.shuffle(more)
+        rest_n = max(0, n_obstacles - 1)
+        rng.shuffle(rest)
+        rest = rest + more[:max(0, rest_n - len(rest))]
     rng.shuffle(rest)
     # the route first, so the way out is never short of crossings; side branches after
     rest.sort(key=lambda c: c not in on_route)
@@ -132,6 +151,8 @@ def _try(rng, cols, rows, cell, n_obstacles, open_share):
     obstacle = {stairs: 'stairs'}
     for i, c in enumerate(terrain):
         obstacle[c] = kinds[i % len(kinds)] if i < len(kinds) else rng.choice(ALL_TERRAIN)
+        if grid and not straight(c):
+            extra_open.add(frozenset((c, ahead(c))))
 
     world = []
     w = lambda x1, y1, x2, y2: world.append(  # noqa: E731
@@ -158,7 +179,7 @@ def _try(rng, cols, rows, cell, n_obstacles, open_share):
                 if n[0] >= cols or n[1] >= rows:
                     continue
                 e = frozenset((c, n))
-                if e in tree:
+                if e in tree or e in extra_open:
                     continue
                 if c not in obstacle and n not in obstacle and c != curtain and \
                         n != curtain and rng.random() < open_share:
@@ -240,10 +261,14 @@ def main(argv=None):
     ap.add_argument('--rows', type=int, default=6)
     ap.add_argument('--obstacles', type=int, default=None,
                     help='default: two thirds of the cells (20 in 5x6, 12 in 3x6)')
+    ap.add_argument('--grid', action='store_true',
+                    help='cells side by side (terrain also off the straight runs), for dense '
+                         'courses: 4x5 with 14 obstacles')
     a = ap.parse_args(argv)
     seed = a.seed if a.seed is not None else random.randrange(100000)
     n = a.obstacles if a.obstacles is not None else round(a.cols * a.rows * 2 / 3)
-    sc = challenge(seed, cols=a.cols, rows=a.rows, n_obstacles=n)
+    sc = challenge(seed, cols=a.cols, rows=a.rows, n_obstacles=n, grid=a.grid,
+                   open_share=0.5 if a.grid else 0.25)
     text = yaml.safe_dump(sc, sort_keys=False, default_flow_style=None)
     if a.out:
         with open(a.out, 'w') as f:

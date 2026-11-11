@@ -49,3 +49,13 @@ def test_narrow_challenge_course(seed):
     assert kinds.count('stairs') == 1 and kinds.count('curtain') == 1
     assert 8 <= len(kinds) - 1 <= 12
     assert sc['arena_info']['cols'] == 3
+
+
+@pytest.mark.parametrize('seed', range(300, 306))
+def test_dense_grid_course(seed):
+    # 4x5 with 70% obstacles (caven 2026-11-11): 14 of 20 cells, one stairs, one curtain
+    sc = challenge(seed, cols=4, rows=5, n_obstacles=14, grid=True, open_share=0.5)
+    kinds = [o['type'] for o in sc['world'] if o['type'] not in ('wall', 'floor_platform')]
+    assert len(kinds) == 14
+    assert kinds.count('stairs') == 1 and kinds.count('curtain') == 1
+    build_world_sdf(sc)
