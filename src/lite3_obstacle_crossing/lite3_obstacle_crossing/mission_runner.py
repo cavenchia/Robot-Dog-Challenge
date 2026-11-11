@@ -1615,9 +1615,17 @@ class MissionRunner(Node):
                 return True
             self.log(f'explore: no spot to look at the wall at ({cx:.1f},{cy:.1f}) from: {why}')
             if math.hypot(cx - robot[0], cy - robot[1]) < 2.5:
-                # in a tight cell every spot is in the inflation: look from where the dog is
+                # in a tight cell every spot is in the inflation: look from where the dog is,
+                # stepping back first when it's close. From 0.5 m the camera (20 deg down) sees
+                # nothing above ~45 cm: a curtain right after a cell stayed a wall on the map
+                # (3x6 round 12 seed 104, explore ended at 129 s)
                 self.set_state('EXPLORE:LOOK_WALL')
-                self.face(cx, cy, min_deg=20.0, dwell=self.get_parameter('wall_look_dwell').value)
+                self.face(cx, cy, min_deg=20.0, dwell=0.5)
+                now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                d = math.hypot(cx - now[0], cy - now[1])
+                if d < 0.95:
+                    self.back_off(min(0.5, 1.0 - d))
+                self.sleep(self.get_parameter('wall_look_dwell').value)
                 return True
         return False
 
