@@ -131,3 +131,9 @@ turns in corner cells, fixed in dfad1e1.
 | 19 | a9fb9e9 | 100-109 | **3/10** | 3/10 | 1 | 38 | best maze round: passes 100, 101, 102; curtain crossed in 10/10, stairs in 6. One fall (seed 109): square-up switched to a re-detected track 0.75 m to the side and walked off an edge, now refused. Exit decided too late in 3 runs (8-24 s left): exit now 30 s earlier. No second try at a curtain once one is crossed |
 
 Maze summary (rounds 11-19, seeds 100-109): passes per round 0, 1, 0, 0, 1, 2, 2, 1, 3; falls 0 until round 19 (1). The curtain went from ~1 crossing per round to 10/10 once the LiDAR typed it from close range (round 15 on, with the real sensor mounts). The stairs are the weak must-do now (labelled course_step, or other cells labelled stairs). Rounds from 20 use the corrected course rule (terrain in turn cells too, caven 2026-11-11) on 4x5 with 14 obstacles: not comparable with the maze rounds.
+
+### 4 m x 5 m grid (4x5 cells, 14 obstacles incl. stairs and curtain, terrain in turns too, seeds 300-309)
+
+| Round | Commit | Seeds | Pass | Out | Falls | Avg points | Main fix after it |
+|---|---|---|---|---|---|---|---|
+| 20 | 1fd0caf | 300-309 | 0/10 | 0/10 | 0 | 0 | 1-3 of 14 crossed per run. Five runs stuck on a terrain cell in a 90 deg turn (crossed into the wall, then refused to turn on terrain, "walk stalled" every 5 s); seed 309 never left the start (the first cell is round a corner and Nav2 can't line up in a 1 m cell). Now: a crossing whose far edge meets a wall stops mid-cell and the dog turns there in 30 deg steps; in line but side-on, it turns on the spot instead of Nav2. Open: cells after the turn not typed from on top of a terrain cell (309: triangles left as a wall line), exits with "0 ways out", curtain crossings timing out |
