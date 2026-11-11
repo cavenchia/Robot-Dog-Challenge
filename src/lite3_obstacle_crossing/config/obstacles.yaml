@@ -89,6 +89,10 @@ obstacle_types:
     # close and side-on read as 15 cm "stairs" 5-6 cm deep (grid course seed 2, 2026-11-10)
     depth: [0.10, 1.1]
     max_height: [0.13, 1.3]       # up to the handrail uprights
+    # the top tread, 25 cm above the cell floor (posts and walls left out). Rubble, troughs and
+    # gravel cells read as stairs 22 times in 4x6b rounds 48-50 with 0.11-0.17 or 0.38-0.39
+    # (a wall behind); the real stairs read 0.25 (round 50 fixed course)
+    inner_height: [0.19, 0.33]
     # The camera can't see the far side from the front, so the measured depth is a lower bound.
     # Set min_depth to the real tread-to-tread length: the crossing drives at least
     # cross_standoff + min_depth + robot_length/2 + exit_margin so the back legs are clear before the gait switch.
