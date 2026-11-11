@@ -592,6 +592,14 @@ class MissionRunner(Node):
             gait = self.get_parameter('explore_walk_gait').value
             if not gait or self.map is None:
                 return False
+            zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if zt is not None and zt[1] > math.radians(7):
+                # leaning: on a ramp or ridge, where walking on blind went over the side (4x6b
+                # rounds 52, 54, 56, seed 503: three falls off the sim triangles this way)
+                self.get_logger().info(f'raised and leaning {math.degrees(zt[1]):.0f} deg on an '
+                                       'untracked cell: not walking on blind',
+                                       throttle_duration_sec=5.0)
+                return False
             # 0.27 m either side: the legs are wider than the body (0.2 ran into a wall,
             # mixed course 18, 7 collisions)
             free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
@@ -814,14 +822,16 @@ class MissionRunner(Node):
         # 18 s timeout). A free-line check on the SLAM map instead hit the cells' own boards
         # (round 50: "a wall 0.38 m in" on most cells, then 60 s crossings)
         def inside(px, py):
-            return self.bounds is None or self.bounds.inside(px, py, 0.2)
+            return self.bounds is None or self.bounds.inside(px, py, 0.4)
         for extra in (0.55, 0.40, 0.30):
             gx, gy = x + (depth + extra) * c, y + (depth + extra) * s_
             # not on the next obstacle: the collision monitor stops the dog at anything raised
             # it hasn't been told is passable, and the walk times out short of the goal (4x6
             # round 47 seed 504: "failed to make progress" at the next cell in a row)
+            # and clear on the costmap Nav2 plans on: a goal 0.29 m from the outer wall had no
+            # plan (round 56 seed 506, most walk-overs "3 Nav2 recoveries")
             if inside(gx, gy) and self.known_free(gx, gy, r=0.1) and \
-                    not self.on_other_track(gx, gy, o.id):
+                    self.goal_clear(gx, gy) and not self.on_other_track(gx, gy, o.id):
                 past = (gx, gy)
                 break
         if past is None:            # a wall or another cell right behind it: its far half

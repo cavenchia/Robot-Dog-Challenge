@@ -706,7 +706,10 @@ class CrossingManager(Node):
         t0 = time.monotonic()
         best, best_t = 0.0, t0
         last_nose = t0
-        nose_check = not reverse and state.startswith('CROSS')
+        # not on the stairs: their top and posts read as a wall at the nose on the SLAM map
+        # (round 56, the fixed course stopped 0.40 m up them and waited for a person)
+        nose_check = not reverse and state.startswith('CROSS') and \
+            getattr(self, 'cross_type', '') not in ('stairs', 'curtain')
         max_tilt = math.radians(p['max_tilt_deg'])
         while True:
             self.check_cancel(gh)
@@ -1017,6 +1020,7 @@ class CrossingManager(Node):
     def attempt(self, o, gh, attempt):
         """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
         p = self.p
+        self.cross_type = o.type
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
         first = self.fitted_standoff(o)
@@ -1172,7 +1176,10 @@ class CrossingManager(Node):
                     done = total
                     break
                 t = self.config.type_by_name(o.type)
-                if i == len(plan) - 1 and went_in >= 0.5 and not (t is not None and
+                # 0.3 m in when the nose check stopped it (round 56 seed 501: 0.40 m in, "needs
+                # a person"); 0.5 m after a plain stall
+                least_in = 0.3 if 'off the nose' in str(e) else 0.5
+                if i == len(plan) - 1 and went_in >= least_in and not (t is not None and
                                                                  t.push_through) \
                         and self.wall_at_nose():
                     # stalled with the nose at a wall the map didn't show when planning: a cell
