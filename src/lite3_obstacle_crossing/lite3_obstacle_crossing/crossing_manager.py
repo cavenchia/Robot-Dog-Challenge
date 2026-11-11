@@ -107,7 +107,8 @@ class CrossingManager(Node):
         # corner cell the pose is tight against the wall behind, and backing off made it worse
         # (grid course seed 2, 2026-11-10); 0.85 / 0.70 / 0.55 m all stay beyond cross_standoff
         P('nav_retry_backoff', -0.15)
-        P('nav_timeout', 35.0)        # s; a stuck goal costs the 5-minute clock
+        P('nav_timeout', 25.0)        # s; a stuck goal costs the 5-minute clock (35 s left no time
+        # for the straight drive inside the mission's 60 s per crossing: 4x6 rounds 30-39)
         P('nav_standoff', 0.85)         # base_link to face when squaring up (m); 1.1 put the
         # tail in the wall of a 1.2 m corner cell before the obstacle (grid course, 2026-11-10)
         P('cross_standoff', 0.45)       # base_link to face when the crossing starts (m)
