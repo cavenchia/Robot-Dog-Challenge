@@ -705,6 +705,8 @@ class CrossingManager(Node):
         c, s = math.cos(yaw0), math.sin(yaw0)
         t0 = time.monotonic()
         best, best_t = 0.0, t0
+        last_nose = t0
+        nose_check = not reverse and state.startswith('CROSS')
         max_tilt = math.radians(p['max_tilt_deg'])
         while True:
             self.check_cancel(gh)
@@ -737,6 +739,21 @@ class CrossingManager(Node):
                 self.send_vel()
                 raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
                                 f'(no progress for {p["stall_time"]:.0f} s)', self.last_along)
+            if nose_check and along > 0.4 and now - last_nose > 0.2:
+                # stop short of a wall across the end of the cell instead of walking into it
+                # (4x6b round 55: every collision in batch B was a 2.2 m blind crossing of a
+                # terrain cell in a turn, nose into its far wall)
+                last_nose = now
+                g = self.robot(p['global_frame'])
+                if g is not None and self.map is not None:
+                    half = self.config.robot_length / 2
+                    free = free_distance(Grid.from_msg(self.map), *g, skip=0.2,
+                                         max_range=half + 0.4, half_width=0.15)
+                    if free < half + 0.08 and not self.curtain_at(g, free):
+                        self.send_vel()
+                        raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
+                                        f'(a wall {free - half:.2f} m off the nose)',
+                                        self.last_along)
             wz = clamp(p['heading_kp'] * wrap_angle(yaw0 - r[2]), p['max_correction_wz'])
             vy = clamp(-p['lateral_kp'] * lateral, p['max_correction_vy'])
             # slow down over the last 10 cm so the dog stops close to the target
