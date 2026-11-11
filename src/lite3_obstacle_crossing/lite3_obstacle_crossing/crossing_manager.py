@@ -543,6 +543,13 @@ class CrossingManager(Node):
                 # Seen from closer, the entry can move enough to start a new track. Switch to a
                 # fresh track of the same obstacle if there is one.
                 alt = self.fresh_neighbour(o)
+                if alt is not None and robot is not None:
+                    # not onto a track whose line-up spot is far off: squaring up on one 0.6 m
+                    # forward and 0.75 m sideways walked the dog off a cell edge (3x6 round 19
+                    # seed 109, a fall)
+                    ax, ay, _ = to_robot_frame(robot, self.staging_pose(alt, self.standoff))
+                    if abs(ax) > 0.35 or abs(ay) > 0.3:
+                        alt = None
                 if alt is not None:
                     self.get_logger().info(f'obstacle {o.id} re-detected as {alt.id}, switching')
                     obstacle_id, o, fresh = alt.id, alt, True

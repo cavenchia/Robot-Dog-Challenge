@@ -1210,6 +1210,11 @@ class MissionRunner(Node):
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
                 continue
+            if o.type == 'curtain' and self.done_curtain():
+                # one curtain per course: another curtain track is the same one seen again from
+                # the far side, or a wall (3x6 round 19 seed 104: 94 s on a second try after
+                # crossing it)
+                continue
             if not o.confirmed:
                 t = self.tentative_curtain_look(o, x, y, yaw, robot, state)
                 if t is not None:
@@ -1238,7 +1243,8 @@ class MissionRunner(Node):
                     continue
                 d = math.hypot(sx - robot[0], sy - robot[1])
                 # the must-dos first (caven 2026-11-10: the stairs and the curtain, then out)
-                must = MUST_BONUS.get(o.type, 0.0) if spec.get('depth_first') else 0.0
+                must = MUST_BONUS.get(o.type, 0.0) if spec.get('depth_first') and \
+                    not self.done_type(o.type) else 0.0
                 if must and self.track_in_between(robot, sx, sy, o.id):
                     # something to cross first: no jumping the queue (3x6 seed 104, round 15:
                     # the curtain behind the washboard, two 60 s tries from the start cell)
@@ -1326,7 +1332,10 @@ class MissionRunner(Node):
                 continue
             left = self.time_left()
             reserve = self.exit_reserve(state) if left is not None else 0.0
-            if left is not None and self.exits and left < reserve:
+            # 30 s on top: the check only runs between steps, and a crossing or a route leg
+            # takes 30-60 s (3x6 round 19: three runs turned for the exit with 8-24 s left and
+            # 110-124 s needed)
+            if left is not None and self.exits and left < reserve + 30.0:
                 self.log(f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out: '
                          f'heading for the exit')
                 return True
