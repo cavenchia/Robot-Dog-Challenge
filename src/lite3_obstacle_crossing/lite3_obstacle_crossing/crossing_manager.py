@@ -952,6 +952,28 @@ class CrossingManager(Node):
                 self.get_logger().info(f'already in line {along:.2f} m in front of it: no Nav2')
                 self.standoff = max(along, 0.2 if push else p['cross_standoff'])
                 ok = True
+            elif first + 0.6 < along <= p['direct_max'] + first and abs(lat) < 0.25 \
+                    and self.map is not None:
+                # further back but on its axis, with a low terrain cell (gravel) between: the
+                # costmap blocks that cell, so Nav2 can't plan to the spot just past it and two
+                # 35 s tries ate the mission's minute (4x6 round 30 seed 405, curtain two cells
+                # from the start). SLAM has the line clear: face it and walk up.
+                free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], eyaw,
+                                     skip=0.3, max_range=along + 0.3, half_width=0.2)
+                go = along - first
+                if free >= go + self.config.robot_length / 2:
+                    self.get_logger().warn(f'on its axis {along:.2f} m out, SLAM clear: '
+                                           f'walking the {go:.2f} m to the line-up spot')
+                    self.set_state('DIRECT', gh)
+                    if off >= math.radians(5):
+                        self.turn_to(eyaw, gh)
+                    try:
+                        self.drive_straight(go, p['approach_speed'], gh, 'DIRECT',
+                                            go / p['approach_speed'] * 3 + 5, False)
+                        ok = True
+                    except Retryable as e:
+                        self.get_logger().warn(f'walk to the line-up spot stopped: {e}')
+                        o = self.track_by_id(o.id) or o
         if not ok and robot is not None:
             # under a metre to go: drive it ourselves first. Three Nav2 tries took 41 s for
             # 0.47 m in front of a curtain and the mission's 60 s ran out squaring up (5x6 seed

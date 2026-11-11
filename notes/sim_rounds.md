@@ -150,3 +150,9 @@ Maze fresh-seed check (F, seeds 120-139, e4e5446): 2/20 passes (133, 139), 4/20 
 | 29 | 445fc5e | 300-309 | **2/10** | 3/10 | **0** | ~22 | passes 305 (273 s), 306 (fifth); 300 out (no stairs). Nose-at-wall rule fixed 302's first-crossing stall and 303's stairs column. Second round in a row with no falls |
 
 4x5 summary (rounds 20-29, seeds 300-309): passes per round 0, 0, 0, 2, 1, 1, 2, 0, 1, 2 (rounds 20-21 were on courses the sim had walled off); falls 0, 0, 1, 1, 2, 1, 2, 2, 0, 0; average points 0, ~7, ~8, ~22, 30, ~14, 13, ~17, 11, ~22. Seed 306 passed 5 times, 305 three times, 308 once; 304 and 309 never. Still open: stairs labels (course_step / terrain_cell, terrain read as stairs) in most runs, exits with no seen gap, and crossings Nav2 can't line up for.
+
+## 4x6 grid, 70% obstacles (rounds 30-44, `--cols 4 --rows 6 --obstacles 17`, seeds 400-409)
+
+| Round | Commit | Seeds | Passes | Out | Falls | Avg points | Notes |
+|---|---|---|---|---|---|---|---|
+| 30 | 3dc9cb4 | 400-409 | 1/10 | 1/10 | **0** | ~2 | pass 401 (256 s). Most runs stayed near the start: Nav2 could not plan to a line-up spot just past a low terrain cell (gravel) that the costmap blocks, two 35 s tries per crossing (400 stairs, 402, 405 curtain two cells out, 406). False stairs on 407 (stones), 408 (ramp), 409 (troughs). Now (this round's fix): when the dog is on the obstacle's axis and the SLAM map is clear, it turns and walks up to the line-up spot without Nav2; 405 passed locally with it (40 points, was -30) |
