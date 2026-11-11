@@ -1390,7 +1390,17 @@ class MissionRunner(Node):
             # 30 s on top: the check only runs between steps, and a crossing or a route leg
             # takes 30-60 s (3x6 round 19: three runs turned for the exit with 8-24 s left and
             # 110-124 s needed)
-            if left is not None and self.exits and left < reserve + 30.0:
+            reexplore = getattr(self, 'reexplore_exits', None)
+            if reexplore is not None:
+                # exploring again after a failed exit: the reserve is for exits that just
+                # failed, so handing back to the exit on it returned at once (4x5 round 23:
+                # "exploring again" then "heading for the exit" in the same second, 3 times in
+                # 4 runs). Go back only for a newly seen way out, or at the very end.
+                if len(self.exits) > reexplore or (left is not None and left < 20.0):
+                    why = 'a new way out seen' if len(self.exits) > reexplore else 'time up'
+                    self.log(f'explore: {why} with {left or 0:.0f} s left: trying the exit again')
+                    return True
+            elif left is not None and self.exits and left < reserve + 30.0:
                 self.log(f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out: '
                          f'heading for the exit')
                 return True
@@ -1507,7 +1517,7 @@ class MissionRunner(Node):
             kind, data = best
             # only with a planned way out: a guessed one made seed 106 (3x6 round 17) give up
             # exploring with 158 s left, twice
-            if kind == 'gateway' and left is not None and self.exits and \
+            if kind == 'gateway' and left is not None and self.exits and reexplore is None and \
                     left - 40.0 < self.exit_reserve(state) and state.get('reserve_planned') and \
                     (data[0].type not in MUST_BONUS or self.done_type(data[0].type)):
                 # a crossing takes 30-60 s and the reserve is only checked between steps: after
@@ -2153,7 +2163,11 @@ class MissionRunner(Node):
                 again += 1
                 self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
                 self.gave_up = set()
-                self.run_with_recovery(i, 'explore', explore_spec)
+                self.reexplore_exits = len(self.exits)
+                try:
+                    self.run_with_recovery(i, 'explore', explore_spec)
+                finally:
+                    self.reexplore_exits = None
                 ok = self.run_with_recovery(i, kind, arg)
             if not ok:
                 self.get_logger().error(f'step {i + 1} failed, stopping mission')
