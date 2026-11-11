@@ -684,9 +684,14 @@ class CrossingManager(Node):
                 continue
             target = self.staging_pose(o, self.standoff)
             ex, ey, eyaw = to_robot_frame(robot, target)
-            if abs(ex) < p['square_tol_dist'] and abs(ey) < p['square_tol_lateral'] \
-                    and abs(eyaw) < tol_yaw:
-                if inside_since is None or not self.track_settled(hold_target, target):
+            # after half the time, twice the tolerance: a track that jitters by +-3 cm and
+            # +-3 deg as it averages new views kept the stairs from ever settling inside 3 cm /
+            # 2.5 deg, and two square-ups ate the crossing's minute (4x6b round 66 seed 503)
+            k = 2.0 if time.monotonic() - start > p['square_timeout'] / 2 else 1.0
+            if abs(ex) < k * p['square_tol_dist'] and abs(ey) < k * p['square_tol_lateral'] \
+                    and abs(eyaw) < k * tol_yaw:
+                if inside_since is None or (k == 1.0 and
+                                            not self.track_settled(hold_target, target)):
                     inside_since, hold_target = time.monotonic(), target
                 self.send_vel()
                 if time.monotonic() - inside_since > p['square_hold_time']:

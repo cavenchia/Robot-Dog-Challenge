@@ -18,6 +18,10 @@ def _range(v, default=(0.0, float('inf'))):
     return float(v[0]), float(v[1])
 
 
+
+# tracks of these types are never "crossed" for lying next to another type's crossed region
+DISTINCT_TYPES = ('curtain', 'stairs')
+
 @dataclass
 class Segment:
     """One straight leg of a crossing, driven at constant speed in one gait."""
@@ -203,6 +207,7 @@ class Track:
     last_seen: float = 0.0
     first_seen: float = 0.0
     crossed: bool = False
+    inherited: bool = False         # crossed only because it was born in a crossed region
     type_votes: dict = field(default_factory=dict)
     inner_height: float = 0.0
     clearance: float = 0.0
@@ -256,7 +261,7 @@ class Tracker:
                           c.face_width, c.depth, c.max_height, last_seen=now, first_seen=now,
                           type_votes={tname: 1} if tname else {},
                           inner_height=c.inner_height, clearance=c.clearance)
-                t.crossed = self.in_crossed_region(t.x, t.y)
+                t.crossed = t.inherited = self.in_crossed_region(t.x, t.y)
                 self._next_id += 1
                 self.tracks.append(t)
                 continue
@@ -274,13 +279,21 @@ class Tracker:
             # the most-voted real type wins; 'unknown' only if nothing else was ever seen
             named = {k: v for k, v in best.type_votes.items() if k != 'unknown'}
             best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
+            if best.inherited and best.crossed and best.type in DISTINCT_TYPES and \
+                    not self.in_crossed_region(best.x, best.y, types=(best.type,)):
+                # a curtain or the stairs is its own cell, not the far side of the terrain cell
+                # walked over beside it: the fixed course's curtain was born "crossed" 0.4 m off
+                # a walked-over cell and never tried (4x6b rounds 65-66)
+                best.crossed = best.inherited = False
         self.tracks = [t for t in self.tracks
                        if self.confirmed(t) or now - t.last_seen <
                        self.hold_by_type.get(t.type, self.drop_unconfirmed_after)]
         return self.tracks
 
-    def in_crossed_region(self, x, y, margin=0.4):
-        for cx, cy, yaw, hd, hw, _ in self.crossed_regions:
+    def in_crossed_region(self, x, y, margin=0.4, types=None):
+        for cx, cy, yaw, hd, hw, tname in self.crossed_regions:
+            if types is not None and tname not in types:
+                continue
             dx, dy = x - cx, y - cy
             a = math.cos(yaw) * dx + math.sin(yaw) * dy
             b = -math.sin(yaw) * dx + math.cos(yaw) * dy
@@ -298,8 +311,10 @@ class Tracker:
                 self.crossed_regions.append((t.x + hd * math.cos(t.yaw), t.y + hd * math.sin(t.yaw),
                                              t.yaw, hd, t.face_width / 2, t.type))
         for t in self.tracks:
-            if not t.crossed and self.in_crossed_region(t.x, t.y):
-                t.crossed = True
+            if not t.crossed and self.in_crossed_region(t.x, t.y) and \
+                    (t.type not in DISTINCT_TYPES or
+                     self.in_crossed_region(t.x, t.y, types=(t.type,))):
+                t.crossed = t.inherited = True
 
 
 def nearest_track(tracks, robot_xy, type_name='', confirmed_only=True, tracker=None,

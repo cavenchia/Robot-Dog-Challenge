@@ -153,6 +153,23 @@ def test_tracker_confirms_and_marks_far_side_crossed():
     assert len(tr.tracks) == 2 and all(t.crossed for t in tr.tracks)
 
 
+def test_tracker_curtain_beside_a_crossed_cell_stays_uncrossed():
+    # 4x6b rounds 65-66: a curtain 0.4 m off a walked-over terrain cell was born "crossed"
+    pts = np.vstack([floor(), surface_points(stairs, np.arange(-0.02, 0.52, 0.015),
+                                             np.arange(-0.45, 0.45, 0.015), 0.0, (1.2, 0.0))])
+    _, cands = detect_obstacles(pts, np.array([0.2, 0.0]), DetectorParams())
+    tr = Tracker(confirm_count=3)
+    tr.update(cands, ['terrain_cell'], 0.0)
+    tr.mark_crossed(tr.tracks[0].id)
+    # a new track born at the same spot, voted terrain_cell first, then curtain
+    tr.tracks = []
+    tr.update(cands, ['terrain_cell'], 1.0)
+    assert tr.tracks[0].crossed
+    for k in range(3):
+        tr.update(cands, ['curtain'], 2.0 + k)
+    assert tr.tracks[0].type == 'curtain' and not tr.tracks[0].crossed
+
+
 def test_tracker_holds_a_curtain_seen_now_and_then():
     # seen once every 10-20 s (5x6 seed 230): the sightings add up instead of each one being
     # dropped after 5 s; a curtain confirms at 3, everything else still at 5 within 5 s
