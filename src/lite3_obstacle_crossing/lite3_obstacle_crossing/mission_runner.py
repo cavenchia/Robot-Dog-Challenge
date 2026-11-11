@@ -426,6 +426,11 @@ class MissionRunner(Node):
         if abs(err) < math.radians(min_deg):
             return
         step = math.radians(self.get_parameter('terrain_turn_max_deg').value)
+        under = self.track_under(robot)
+        if force and under is not None and under[0].type in NO_TURN_TYPES:
+            # never on triangles, blocks or stairs, not even cornered (round 27 seed 309: a
+            # forced 41 deg turn on triangles, the fourth fall in the same spot)
+            force = False
         if force and abs(err) > step and not self.step_off_terrain(robot):
             # last resort on the way out (challenge round 4, seed 7: stuck 70 s on the last
             # cell of a row, facing the outer wall with its tail still on the cell): turn in
