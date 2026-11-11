@@ -982,6 +982,7 @@ class CrossingManager(Node):
             if math.hypot(sx - robot[0], sy - robot[1]) < 0.8 and \
                     self.direct_approach(o, gh, first):
                 ok = True
+        tried_direct = False
         for i in range(0 if ok else p['nav_retries'] + 1):
             if i and time.monotonic() - self.t_goal > p['cross_budget']:
                 break
@@ -993,7 +994,15 @@ class CrossingManager(Node):
             self.get_logger().warn(f'Nav2 failed (try {i + 1}/{p["nav_retries"] + 1}), '
                                    'backing off')
             o = self.track_by_id(o.id) or o
-        if not ok and self.direct_approach(o, gh, first):
+            if i == 0 and not tried_direct:
+                # the straight drive before the second Nav2 try: the mission's 60 s ran out
+                # during try 2 and the direct drive after the loop never ran (4x6 round 31
+                # seed 403, a terrain cell next to the start)
+                tried_direct = True
+                if self.direct_approach(o, gh, first):
+                    ok = True
+                    break
+        if not ok and not tried_direct and self.direct_approach(o, gh, first):
             ok = True               # self.standoff: where direct_approach lined up
         if not ok:
             raise Retryable('Nav2 could not reach the pre-stage pose')
