@@ -745,7 +745,7 @@ class CrossingManager(Node):
                 self.send_vel()
                 raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
                                 f'(no progress for {p["stall_time"]:.0f} s)', self.last_along)
-            if nose_check and along > 0.4 and now - last_nose > 0.2:
+            if nose_check and along > 0.3 and now - last_nose > 0.1:
                 # stop short of a wall across the end of the cell instead of walking into it
                 # (4x6b round 55: every collision in batch B was a 2.2 m blind crossing of a
                 # terrain cell in a turn, nose into its far wall)
@@ -755,7 +755,7 @@ class CrossingManager(Node):
                     half = self.config.robot_length / 2
                     free = free_distance(Grid.from_msg(self.map), *g, skip=0.2,
                                          max_range=half + 0.4, half_width=0.15)
-                    if free < half + 0.08 and not self.curtain_at(g, free):
+                    if free < half + 0.12 and not self.curtain_at(g, free):
                         self.send_vel()
                         raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
                                         f'(a wall {free - half:.2f} m off the nose)',

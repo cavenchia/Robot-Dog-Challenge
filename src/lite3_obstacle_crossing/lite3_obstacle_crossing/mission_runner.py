@@ -856,9 +856,10 @@ class MissionRunner(Node):
         if past is None:            # a wall or another cell right behind it: its far half
             far = max(depth / 2, depth - 0.25)
             past = (x + far * c, y + far * s_)
-            if not inside(*past):
+            if self.bounds is not None and not self.bounds.inside(*past, -0.1):
                 # a track seen side-on points out of the course (round 58 seed 507: a goal at
-                # (4.7,0.2) on a 4 m wide course): no walk-over, the crossing manager lines up
+                # (4.7,0.2) on a 4 m wide course): no walk-over, the crossing manager lines up. Only
+                # clearly outside: 0.4 m in refused a cell along the outer wall (round 59)
                 self.log(f'walk over {o.type} {o.id}: its far side is outside the course')
                 return False
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
