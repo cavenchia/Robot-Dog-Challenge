@@ -656,6 +656,32 @@ class MissionRunner(Node):
             raise NeedsOperator(r.result.message)
         return ok
 
+    def last_resort_cross(self, robot, state):
+        """Nothing left to explore, no exit seen, time to spare: cross the nearest typed track
+        not crossed yet, a given-up one too if that's all there is (3x6 round 11: explore
+        ended at 122 s and 178 s with a terrain cell 0.9 m ahead never crossed). True if it
+        crossed one."""
+        if self.obstacles is None:
+            return False
+        tried = state.setdefault('last_resort', set())
+        todo = [o for o in self.obstacles.obstacles
+                if not o.crossed and o.confirmed and o.type != 'unknown'
+                and o.id not in state['crossed'] and o.id not in tried]
+        if not todo:
+            return False
+        fresh = [o for o in todo if o.id not in state['blocked']]
+        o = min(fresh or todo, key=lambda o: math.hypot(o.entry_pose.position.x - robot[0],
+                                                        o.entry_pose.position.y - robot[1]))
+        tried.add(o.id)
+        self.log(f'explore: nothing else to do: trying {o.type} {o.id} as a last resort')
+        ok = self.cross_track(o)
+        if ok:
+            state['crossed'].add(o.id)
+            state['blocked'].discard(o.id)
+            state['no_plan'].clear()
+            state['failed_goals'].clear()
+        return ok
+
     def carry_on_after_stall(self, o, msg):
         """Stopped part-way over a terrain cell with the mission clock running: no one comes
         to help in time (round 3, seed 3 waited 200 s at 1.29 of 2.18 m on a chain of cells).
@@ -1287,6 +1313,10 @@ class MissionRunner(Node):
                 # floor cell (a turn on a flat platform is safe; challenge course 9 stopped at
                 # 40 s just past the stairs, SLAM paused on them had left the map blank there)
                 state['looks'] += 1
+                if self.last_resort_cross(robot, state):
+                    state['looks'] -= 1         # a new cell: its own looks
+                    retries = 0
+                    continue
                 up = self.raised()
                 self.log(f'explore: nothing left and no exit seen with {left:.0f} s to go: '
                          f'looking round from this {"terrain" if up else "floor"} cell')
