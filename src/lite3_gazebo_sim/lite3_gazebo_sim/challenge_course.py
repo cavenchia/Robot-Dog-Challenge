@@ -158,6 +158,13 @@ def _try(rng, cols, rows, cell, n_obstacles, open_share, grid=False, turns=True)
         obstacle[c] = kinds[i % len(kinds)] if i < len(kinds) else rng.choice(ALL_TERRAIN)
         if grid and not straight(c):
             extra_open.add(frozenset((c, ahead(c))))
+    # triangles only where the way runs straight through: their ramps stand 22 cm above the
+    # open side of a turn cell, a drop no gait walks off (4x5 rounds 24-26, seed 301: two falls)
+    for c in [c for c in terrain if obstacle[c] == 'terrain_triangles' and not straight(c)]:
+        swap = next((d for d in terrain if straight(d) and obstacle[d] != 'terrain_triangles'),
+                    None)
+        if swap is not None:
+            obstacle[c], obstacle[swap] = obstacle[swap], obstacle[c]
 
     world = []
     w = lambda x1, y1, x2, y2: world.append(  # noqa: E731
