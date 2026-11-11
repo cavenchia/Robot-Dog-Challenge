@@ -87,6 +87,7 @@ def setup(context):
             actions.append(Node(
                 package='lite3_obstacle_crossing', executable='terrain_gate', name='terrain_gate',
                 output='screen', parameters=[{**common, 'floor_z': floor_z,
+                                              'grid_cell': float(lc('grid_cell')),
                                               'inputs': list(gated.keys()),
                                               'outputs': list(gated.values())}],
                 remappings=[('speed_limit', '/speed_limit')]))
@@ -129,6 +130,8 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_topic', default_value='/camera/depth/points'),
         # Nav2 plans and walks through confirmed low terrain cells (terrain_gate)
         DeclareLaunchArgument('terrain_gate', default_value='true'),
+        # course cell size: terrain_gate opens whole cells (0 = only what the detector saw)
+        DeclareLaunchArgument('grid_cell', default_value='1.1'),
         # z of the floor in the odom frame. 0.0 if odom -> base_link z is the body height (sim);
         # -base_height if the robot's odom keeps base_link at z = 0.
         DeclareLaunchArgument('odom_floor_z', default_value='0.0'),

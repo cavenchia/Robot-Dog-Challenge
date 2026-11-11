@@ -41,10 +41,12 @@ EXTENT = {'terrain_cell': 1.1, 'terrain_blocks': 1.1, 'terrain_triangles': 1.1,
           'course_step': 0.0}
 
 
-def regions_from(obstacles, passable, margin_in=0.03, pad_ends=0.08):
+def regions_from(obstacles, passable, cell_half=0.45, pad_ends=0.15):
     """(x, y, yaw, u0, u1, half_width) per confirmed passable track: entry face pose, the
-    along-track span (from just before the entry face to just past the far edge) and the half
-    width short of the side walls."""
+    along-track span (from before the entry face to past the far edge) and the half width.
+    Generous on purpose: the detector often sees only part of a cell (a 0.6 m wide, 0.5 m deep
+    front), and whatever is left marked blocks the planner (4x6 round 46: "no valid path" over
+    cleared cells). Only points below max_height are dropped, so side walls stay."""
     out = []
     for o in obstacles:
         if not o.confirmed or o.type not in passable:
@@ -53,8 +55,40 @@ def regions_from(obstacles, passable, margin_in=0.03, pad_ends=0.08):
         q = p.orientation
         yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
         depth = max(o.depth, EXTENT.get(o.type, 0.0))
-        hw = max(0.1, o.face_width / 2 - margin_in)
+        hw = max(cell_half, o.face_width / 2)
         out.append((p.position.x, p.position.y, yaw, -pad_ends, depth + pad_ends, hw))
+    return out
+
+
+def grid_regions(obstacles, passable, origin, cell, margin=0.05):
+    """The course grid (caven: cells side by side, ~1.1 m): the dog starts in the middle of a
+    cell facing along the grid, so `origin` = start (x, y, yaw) fixes it. Each confirmed
+    passable track gates the whole grid cell(s) it lies in, not just the part of it the camera
+    saw (round 46 seed 501: a hurdles cell tracked from its bar 0.75 m in, the first 0.6 m left
+    blocked). Returns regions in the regions_from format."""
+    ox, oy, oyaw = origin
+    c, s = math.cos(oyaw), math.sin(oyaw)
+    cells = set()
+    for o in obstacles:
+        if not o.confirmed or o.type not in passable:
+            continue
+        p = o.entry_pose
+        q = p.orientation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        # the cell the entry face is in, and the one its measured far side is in (not the
+        # type's assumed depth: that could reach into the next cell, maybe the stairs)
+        for along in (0.1, max(0.1, o.depth - 0.1)):
+            x = p.position.x + along * math.cos(yaw)
+            y = p.position.y + along * math.sin(yaw)
+            gx = c * (x - ox) + s * (y - oy)
+            gy = -s * (x - ox) + c * (y - oy)
+            cells.add((round(gx / cell), round(gy / cell)))
+    out = []
+    h = cell / 2 + margin
+    for i, j in cells:
+        # centre of grid cell (i, j), as a region from its near edge along the grid's x axis
+        cx, cy = ox + c * i * cell - s * j * cell, oy + s * i * cell + c * j * cell
+        out.append((cx - c * h, cy - s * h, oyaw, 0.0, 2 * h, h))
     return out
 
 
@@ -99,6 +133,10 @@ class TerrainGate(Node):
         # point over a passable cell is the cell itself; the side walls (55-70 cm) stay
         self.declare_parameter('max_height', 0.38)
         self.declare_parameter('passable_types', PASSABLE)
+        # course cell size (m): a confirmed passable track gates its whole grid cell, the grid
+        # fixed by the start pose (centre of the start cell, facing along the grid). 0 = only
+        # the track's own (generous) rectangle
+        self.declare_parameter('grid_cell', 1.1)
         self.declare_parameter('max_rate', 10.0)          # Hz per cloud
         self.declare_parameter('terrain_speed', 0.20)     # m/s cap on and next to a cell
         # Leaving points out of a cloud doesn't unmark what the costmaps marked over a cell
@@ -115,6 +153,8 @@ class TerrainGate(Node):
         self.min_period = 1.0 / max(0.5, gp('max_rate').value)
         self.speed = gp('terrain_speed').value
         self.regions = []
+        self.grid_cell = gp('grid_cell').value
+        self.origin = None
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
         self.create_subscription(ObstacleArray, '/obstacles', self.on_obstacles, 10)
@@ -142,6 +182,20 @@ class TerrainGate(Node):
             self.get_logger().warn(f'/obstacles in {msg.header.frame_id}, expected {self.frame}',
                                    throttle_duration_sec=10.0)
         self.regions = regions_from(msg.obstacles, self.passable)
+        if self.grid_cell > 0 and self.origin is None:
+            try:
+                tf = self.tf_buffer.lookup_transform(self.frame, self.robot_frame, Time())
+                q = tf.transform.rotation
+                self.origin = (tf.transform.translation.x, tf.transform.translation.y,
+                               math.atan2(2 * (q.w * q.z + q.x * q.y),
+                                          1 - 2 * (q.y * q.y + q.z * q.z)))
+                self.get_logger().info(f'course grid: {self.grid_cell:.2f} m cells from the '
+                                       f'start at ({self.origin[0]:.2f}, {self.origin[1]:.2f})')
+            except Exception:
+                pass
+        if self.grid_cell > 0 and self.origin is not None:
+            self.regions += grid_regions(msg.obstacles, self.passable, self.origin,
+                                         self.grid_cell)
         ids = {o.id for o in msg.obstacles if o.confirmed and o.type in self.passable}
         if ids - self.known_ids:
             self.pending_clear = True
