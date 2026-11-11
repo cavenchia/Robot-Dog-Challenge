@@ -433,7 +433,21 @@ class MissionRunner(Node):
                 err -= part
             self.sleep(dwell)
             return
-        if abs(err) > step and not self.step_off_terrain(robot):
+        stuck_on = abs(err) > step and not self.step_off_terrain(robot)
+        if stuck_on and self.in_turn_cell():
+            # a terrain cell in a 90 deg turn (caven 2026-11-11: obstacles sit in the turns
+            # too): the way on is to the side, so turn in small steps with a pause between
+            self.log(f'in a turn on a terrain cell: turning {math.degrees(err):.0f} deg in '
+                     f'{math.degrees(step):.0f} deg steps')
+            self.turn_cell_deg = getattr(self, 'turn_cell_deg', 0.0) + math.degrees(abs(err))
+            while abs(err) > math.radians(min_deg):
+                part = max(-step, min(step, err))
+                self.turn(part)
+                self.sleep(0.6)
+                err -= part
+            self.sleep(dwell)
+            return
+        if stuck_on:
             # still on a cell: a turn there is where a foot slips (caven, 2026-11-10). Mixed
             # course 4 turned 556 deg on a tilted cell looking at walls from it
             self.get_logger().info(f'on a terrain cell: not turning {math.degrees(err):.0f} deg '
@@ -545,17 +559,43 @@ class MissionRunner(Node):
             return False
         free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2], skip=0.35,
                              max_range=rest + 0.6, half_width=0.2)
+        # a wall at the nose sits inside that skip (round 20 seed 309: pinned on the outer
+        # wall, 'walking 0.61 m off' and stalling every 5 s)
+        near = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2], skip=0.2,
+                             max_range=0.6, half_width=0.15)
+        free = min(free, near)
         # the nose stops short of the wall: 0.15 m into it walked a cornered dog back into the
         # wall after every back-off (round 7 seed 5)
         if free < rest + self.config.robot_length / 2 + 0.05:
             self.get_logger().info(f'on {t.type} {t.id}: {rest:.2f} m to its end but the map '
                                    f'is blocked {free:.2f} m ahead', throttle_duration_sec=5.0)
+            # a wall across the end: a cell in a turn (4x5 round 20, 5 of 10 runs stuck on
+            # one). Walk on to its middle, nose ~0.15 m off the wall, and let face() turn there
+            fwd = min(rest, free - self.config.robot_length / 2 - 0.15)
+            if free < self.config.robot_length / 2 + 0.08:
+                self.back_off(0.15)           # nose on the wall: its corners hit it turning
+            elif fwd > 0.12:
+                self.log(f'on {t.type} {t.id}: a wall {free:.2f} m ahead, walking {fwd:.2f} m '
+                         'on to turn in the middle of the cell')
+                self.set_state('EXPLORE:TURN_CELL')
+                self.walk_straight(fwd, gait)
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            self.turn_cell_at = now[:2]
             return False
         self.log(f'on {t.type} {t.id}: walking the {rest:.2f} m off its end before turning')
         self.set_state('EXPLORE:STEP_OFF')
         self.walk_straight(rest, gait)
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         return now is not None and self.track_under(now) is None and not self.raised()
+
+    def in_turn_cell(self):
+        """Is the dog where step_off_terrain found a wall across the end of the cell it is on
+        (a terrain cell in a turn)? Turns there are allowed in small steps, up to 720 deg in
+        all so a confused dog doesn't spin on terrain the whole run."""
+        at = getattr(self, 'turn_cell_at', None)
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        return at is not None and now is not None and getattr(self, 'turn_cell_deg', 0.0) < 720 \
+            and math.hypot(now[0] - at[0], now[1] - at[1]) < 0.3
 
     def walk_through(self, bounds, robot, state):
         """Walk straight at the nearest unreached goal (a frontier, or one Nav2 had no plan to)

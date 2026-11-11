@@ -762,6 +762,16 @@ class CrossingManager(Node):
             # past it to turn on (challenge round 5, seed 3: pinned there for 200 s)
             raise Aborted(f'{o.type} {o.id} {NOT_PASSABLE} (wall {free:.2f} m ahead, no room '
                           'past its far edge)')
+        half = self.config.robot_length / 2
+        turn_stop = min(free, far + 0.05) - half - 0.15
+        if free < far + 0.2 and turn_stop > p['cross_standoff'] + 0.35 and \
+                not self.curtain_at(robot, free):
+            # a wall right across its far edge: a terrain cell in a 90 deg turn (caven
+            # 2026-11-11; 4x5 round 20 seed 309 crossed two cells into the wall). Stop in the
+            # middle of the last cell, nose ~0.15 m off the wall, and turn there
+            self.get_logger().info(f'wall {free:.2f} m ahead at the far edge of the {o.type}: '
+                                   f'a cell in a turn, crossing {turn_stop:.2f} m to its middle')
+            return cap_plan(plan, turn_stop)
         if allowed < far:
             self.get_logger().warn(f'wall {free:.2f} m ahead, too close behind the {o.type}: '
                                    f'crossing {far:.2f} m so the dog is off it')
@@ -903,8 +913,14 @@ class CrossingManager(Node):
             # back wall 0.33 m behind, ate the whole run (3x6 seed 104). A curtain is pushed
             # through from wherever the dog stands.
             push = t is not None and t.push_through
-            if 0.15 <= along <= first + 0.6 and abs(lat) < 0.25 and \
-                    off < math.radians(30):
+            if 0.15 <= along <= first + 0.6 and abs(lat) < 0.25:
+                if off >= math.radians(30):
+                    # in line but side-on: the next cell is round a 90 deg corner from a 1 m
+                    # cell (4x5 round 20 seed 309: start cell, Nav2 and the direct drive both
+                    # failed and the run never left it). Turn on the spot to face it.
+                    self.get_logger().info(f'{along:.2f} m in front of it but {math.degrees(off):.0f}'
+                                           ' deg off: turning on the spot to face it')
+                    self.turn_to(eyaw, gh)
                 self.get_logger().info(f'already in line {along:.2f} m in front of it: no Nav2')
                 self.standoff = max(along, 0.2 if push else p['cross_standoff'])
                 ok = True
