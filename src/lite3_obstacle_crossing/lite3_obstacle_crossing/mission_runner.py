@@ -752,15 +752,16 @@ class MissionRunner(Node):
                 self.log(f'{label}: could not turn towards the route here')
                 return False
             before = now
-            self.walk_straight(d, gait, ignore=failed_cross | (self.edge_tracks()
-                                                              if label == 'exit' else set()))
+            # a copy: typed_ahead adds the track that stops the walk to its ignore set
+            self.walk_straight(d, gait, ignore=set(failed_cross) | (
+                self.edge_tracks() if label == 'exit' else set()))
             after = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or before
             if math.hypot(after[0] - before[0], after[1] - before[1]) < 0.05:
                 stalls += 1
                 # stopped by a typed track that track_ahead doesn't line up with (met from
                 # the side): cross it the proper way once, else give the route up (3x6 round
                 # 11: the same leg stopped 8 times in front of the stairs)
-                o = self.typed_ahead(after, failed_cross)
+                o = self.typed_ahead(after, set(failed_cross))
                 if o is not None and o.id not in failed_cross:
                     if not self.cross_track(o):
                         failed_cross.add(o.id)
