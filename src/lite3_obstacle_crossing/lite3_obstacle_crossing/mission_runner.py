@@ -1216,6 +1216,10 @@ class MissionRunner(Node):
                 d = math.hypot(sx - robot[0], sy - robot[1])
                 # the must-dos first (caven 2026-11-10: the stairs and the curtain, then out)
                 must = MUST_BONUS.get(o.type, 0.0) if spec.get('depth_first') else 0.0
+                if must and self.track_in_between(robot, sx, sy, o.id):
+                    # something to cross first: no jumping the queue (3x6 seed 104, round 15:
+                    # the curtain behind the washboard, two 60 s tries from the start cell)
+                    must = 0.0
                 out.append((d - gw_bonus - must, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id in state['inspected'] and cross_ok and \
                     o.depth >= 0.4 and self.config.plan('unknown', o.depth,
@@ -1509,6 +1513,24 @@ class MissionRunner(Node):
                 return (d - self.get_parameter('inspect_bonus').value - MUST_BONUS['curtain'],
                         'inspect', (o, vx, vy, yaw))
         return None
+
+    def track_in_between(self, robot, x, y, exclude_id, half_width=0.4):
+        """Is an uncrossed, confirmed, typed track's entry on the straight way from the robot
+        to (x, y), within half_width of the line?"""
+        dx, dy = x - robot[0], y - robot[1]
+        L = math.hypot(dx, dy)
+        if L < 0.3:
+            return False
+        ux, uy = dx / L, dy / L
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            if o.id == exclude_id or o.crossed or not o.confirmed or o.type == 'unknown':
+                continue
+            ex, ey, _ = pose_xyyaw(o.entry_pose)
+            a = (ex - robot[0]) * ux + (ey - robot[1]) * uy
+            b = -(ex - robot[0]) * uy + (ey - robot[1]) * ux
+            if 0.2 < a < L - 0.1 and abs(b) < half_width:
+                return True
+        return False
 
     def done_curtain(self):
         return self.done_type('curtain')

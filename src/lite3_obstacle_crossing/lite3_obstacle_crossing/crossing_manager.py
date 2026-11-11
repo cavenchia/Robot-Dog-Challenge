@@ -432,7 +432,25 @@ class CrossingManager(Node):
         heading = math.atan2(sy - robot[1], sx - robot[0])
         free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], heading, skip=0.3,
                              max_range=d + 0.6, half_width=0.2)
-        if free < d + self.config.robot_length / 2:
+        half = self.config.robot_length / 2
+        st = standoff or self.p['nav_standoff']
+        self.standoff = st
+        _, _, oyaw = self.staging_pose(o, 0.0)
+        if free < d + half and abs(math.cos(heading - oyaw)) > 0.9 and \
+                math.cos(heading - oyaw) < 0:
+            # the spot is straight back from the face and the wall behind is nearer: line up
+            # as far back as fits (3x6 seed 104: a spot 0.41 m back with 0.40 m free, in the
+            # start cell; Nav2 and the direct drive both gave up and so did the run)
+            short = d + half + 0.05 - free
+            if st - short >= self.p['cross_standoff']:
+                self.standoff = st - short
+                sx, sy, _ = self.staging_pose(o, self.standoff)
+                d = math.hypot(sx - robot[0], sy - robot[1])
+                self.get_logger().info(f'wall behind: lining up {self.standoff:.2f} m out')
+                if d < 0.15:
+                    return True     # square-up covers the last few cm
+                free = d + half
+        if free < d + half:
             self.get_logger().info(f'no direct way to the pre-stage pose either (wall {free:.2f} m '
                                    f'ahead, {d:.2f} m to go)')
             return False
@@ -873,12 +891,15 @@ class CrossingManager(Node):
             lat = -s_ * (ex - robot[0]) + c * (ey - robot[1])
             off = abs(math.atan2(math.sin(eyaw - robot[2]), math.cos(eyaw - robot[2])))
             t = self.config.type_by_name(o.type)
-            # a curtain is pushed through: nearer than the usual standoff is fine
-            near = 0.15 if t is not None and t.push_through else p['cross_standoff'] - 0.05
-            if near <= along <= first + 0.6 and abs(lat) < 0.25 and \
+            # Nearer than the crossing standoff is fine too: square-up backs off the few cm.
+            # Nav2 to the 0.85 m spot from 0.3 m in front of the face, in the start cell with its
+            # back wall 0.33 m behind, ate the whole run (3x6 seed 104). A curtain is pushed
+            # through from wherever the dog stands.
+            push = t is not None and t.push_through
+            if 0.15 <= along <= first + 0.6 and abs(lat) < 0.25 and \
                     off < math.radians(30):
                 self.get_logger().info(f'already in line {along:.2f} m in front of it: no Nav2')
-                self.standoff = max(along, near + 0.05)
+                self.standoff = max(along, 0.2 if push else p['cross_standoff'])
                 ok = True
         if not ok and robot is not None:
             # under a metre to go: drive it ourselves first. Three Nav2 tries took 41 s for
@@ -900,8 +921,7 @@ class CrossingManager(Node):
                                    'backing off')
             o = self.track_by_id(o.id) or o
         if not ok and self.direct_approach(o, gh, first):
-            ok = True
-            self.standoff = first
+            ok = True               # self.standoff: where direct_approach lined up
         if not ok:
             raise Retryable('Nav2 could not reach the pre-stage pose')
         self.to_flat(gh)        # left in a rough gait on a cell earlier; now on the floor?
