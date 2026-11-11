@@ -609,8 +609,18 @@ class MissionRunner(Node):
         all so a confused dog doesn't spin on terrain the whole run."""
         at = getattr(self, 'turn_cell_at', None)
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-        return at is not None and now is not None and getattr(self, 'turn_cell_deg', 0.0) < 720 \
-            and math.hypot(now[0] - at[0], now[1] - at[1]) < 0.3
+        if at is None or now is None or getattr(self, 'turn_cell_deg', 0.0) >= 720 \
+                or math.hypot(now[0] - at[0], now[1] - at[1]) >= 0.3:
+            return False
+        # 9+ cm above the start floor: a stair step or a block top, not a terrain cell. 4x6
+        # round 36 seed 403 turned on the stairs tracked as a terrain cell and fell off a 25 cm
+        # edge
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if zt is not None and self.floor_z is not None and zt[0] - self.floor_z > 0.09:
+            self.get_logger().info(f'{zt[0] - self.floor_z:.2f} m up: no turn here (a step, '
+                                   'not a terrain cell)', throttle_duration_sec=5.0)
+            return False
+        return True
 
     def walk_through(self, bounds, robot, state):
         """Walk straight at the nearest unreached goal (a frontier, or one Nav2 had no plan to)
@@ -1417,10 +1427,10 @@ class MissionRunner(Node):
                     self.log(f'explore: {why} with {left or 0:.0f} s left: trying the exit again')
                     return True
             elif left is not None and self.exits and left < reserve + 30.0 and \
-                    (state.get('reserve_planned') or left < 45.0 or
+                    (state.get('reserve_planned') or left < 70.0 or
                      all(self.done_type(t) for t in MUST_BONUS)):
                 # without a Nav2 plan to any exit and with a must-do still open, leaving now
-                # fails ("0 ways out") and drops the must-do: go on until 45 s are left (4x6
+                # fails ("0 ways out") and drops the must-do: go on until 70 s are left (4x6
                 # round 35 seed 402, out at 93 s left with the curtain one cell away)
                 self.log(f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out: '
                          f'heading for the exit')
