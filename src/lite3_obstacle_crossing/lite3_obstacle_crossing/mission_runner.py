@@ -898,7 +898,7 @@ class MissionRunner(Node):
 
     def walk_over_straight(self, o, past):
         """Nav2 didn't get over walkable track o: walk straight at past in explore_walk_gait
-        when the dog faces it within 20 deg from off the track or along it, and the SLAM map is
+        when the dog faces it within 10 deg from off the track or along it, and the SLAM map is
         clear that far. True if it ended up there (within 0.3 m)."""
         gait = self.get_parameter('explore_walk_gait').value
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
@@ -908,10 +908,12 @@ class MissionRunner(Node):
         dist = math.hypot(dx, dy)
         err = math.atan2(dy, dx) - robot[2]
         err = abs(math.atan2(math.sin(err), math.cos(err)))
-        if dist < 0.2 or dist > 3.0 or err > math.radians(20):
+        # 10 deg, not 20, and a wider strip: 1.42 m at up to 20 deg off ended in the wall beside
+        # the cell (4x6b round 68 seed 501)
+        if dist < 0.2 or dist > 3.0 or err > math.radians(10):
             return False
         free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2], skip=0.35,
-                             max_range=dist + 0.6, half_width=0.22)
+                             max_range=dist + 0.6, half_width=0.26)
         walk = min(dist, free - self.config.robot_length / 2 - 0.10)
         if walk < dist - 0.3:
             return False

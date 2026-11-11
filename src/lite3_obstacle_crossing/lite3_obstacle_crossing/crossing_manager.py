@@ -626,7 +626,9 @@ class CrossingManager(Node):
                 robot = self.robot(p['global_frame'])
                 if o is not None and robot is not None and o.type != 'stairs':
                     ex, ey, eyaw = to_robot_frame(robot, self.staging_pose(o, self.standoff))
-                    if abs(ex) < 0.15 and abs(ey) < 0.2 and abs(eyaw) < math.radians(12.0):
+                    # 6 deg, not 12: +10 deg over a 1.24 m crossing drifted 0.2 m into the
+                    # side wall, 5 collisions (4x6b round 68 seed 507)
+                    if abs(ex) < 0.15 and abs(ey) < 0.2 and abs(eyaw) < math.radians(6.0):
                         self.send_vel()
                         self.get_logger().warn(
                             f'square-up timed out {ey:+.2f} m to the side, '
