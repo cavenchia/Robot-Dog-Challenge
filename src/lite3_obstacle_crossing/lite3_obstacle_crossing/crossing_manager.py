@@ -436,7 +436,7 @@ class CrossingManager(Node):
             self.get_logger().info(f'no direct way to the pre-stage pose either (wall {free:.2f} m '
                                    f'ahead, {d:.2f} m to go)')
             return False
-        self.get_logger().warn(f'Nav2 could not get there: driving the {d:.2f} m to the '
+        self.get_logger().warn(f'driving the {d:.2f} m to the '
                                'pre-stage pose straight')
         self.set_state('DIRECT', gh)
         self.turn_to(heading, gh)
@@ -863,6 +863,14 @@ class CrossingManager(Node):
                     off < math.radians(30):
                 self.get_logger().info(f'already in line {along:.2f} m in front of it: no Nav2')
                 self.standoff = max(along, p['cross_standoff'])
+                ok = True
+        if not ok and robot is not None:
+            # under a metre to go: drive it ourselves first. Three Nav2 tries took 41 s for
+            # 0.47 m in front of a curtain and the mission's 60 s ran out squaring up (5x6 seed
+            # 230): Nav2 refuses goals in a tight cell's inflation.
+            sx, sy, _ = self.staging_pose(o, first)
+            if math.hypot(sx - robot[0], sy - robot[1]) < 0.8 and \
+                    self.direct_approach(o, gh, first):
                 ok = True
         for i in range(0 if ok else p['nav_retries'] + 1):
             if i and time.monotonic() - self.t_goal > p['cross_budget']:

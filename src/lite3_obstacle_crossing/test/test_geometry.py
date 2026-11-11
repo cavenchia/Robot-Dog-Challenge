@@ -153,6 +153,22 @@ def test_tracker_confirms_and_marks_far_side_crossed():
     assert len(tr.tracks) == 2 and all(t.crossed for t in tr.tracks)
 
 
+def test_tracker_holds_a_curtain_seen_now_and_then():
+    # seen once every 10-20 s (5x6 seed 230): the sightings add up instead of each one being
+    # dropped after 5 s; a curtain confirms at 3, everything else still at 5 within 5 s
+    pts = np.vstack([floor(), surface_points(stairs, np.arange(-0.02, 0.52, 0.015),
+                                             np.arange(-0.45, 0.45, 0.015), 0.0, (1.2, 0.0))])
+    _, cands = detect_obstacles(pts, np.array([0.2, 0.0]), DetectorParams())
+    tr = Tracker()
+    for k in range(3):
+        tr.update(cands, ['curtain'], 15.0 * k)
+    assert len(tr.tracks) == 1 and tr.confirmed(tr.tracks[0])
+    tr = Tracker()
+    for k in range(3):
+        tr.update(cands, ['stairs'], 15.0 * k)
+    assert len(tr.tracks) == 1 and not tr.confirmed(tr.tracks[0])
+
+
 def test_config_plan_auto_distance():
     cfg = load_config(CONFIG)
     plan = cfg.plan('stairs', depth=0.3, entry_step_height=0.15, start_offset=0.45)

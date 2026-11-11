@@ -169,7 +169,7 @@ class MissionRunner(Node):
         # within 2 m (QR codes and scenes hang on them), at most scan_look_max looks
         self.declare_parameter('scan_look_max', 40)
         self.declare_parameter('exit_speed', 0.20)          # m/s, walking out (time budget)
-        self.declare_parameter('exit_margin', 45.0)         # s kept back on top of the walk
+        self.declare_parameter('exit_margin', 60.0)         # s kept back on top of the walk (45 s: 4 runs in 3x6 round 13 were at the gap at 300 s)
         self.declare_parameter('clock_cross_max', 60.0)     # s per crossing on the clock (a good one takes 25-45 s; round 6 seed 9 lost 2 x 90 s)
         self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
@@ -1182,11 +1182,15 @@ class MissionRunner(Node):
         in_bonus = self.get_parameter('inspect_bonus').value
         standoff = self.get_parameter('gateway_standoff').value
         for o in (self.obstacles.obstacles if self.obstacles else []):
-            if o.crossed or o.id in state['blocked'] or o.id in state['crossed'] \
-                    or not o.confirmed:
+            if o.crossed or o.id in state['blocked'] or o.id in state['crossed']:
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
+                continue
+            if not o.confirmed:
+                t = self.tentative_curtain_look(o, x, y, yaw, robot, state)
+                if t is not None:
+                    out.append(t)
                 continue
             t = self.config.type_by_name(o.type)
             if t is not None and t.cross and cross_ok:
@@ -1301,12 +1305,20 @@ class MissionRunner(Node):
                 return True
             # wall looks are detours: only with time to spare
             spare = left is None or left > reserve + self.get_parameter('look_spare').value
+            # On the clock, at most 3 wall looks from the same spot: each is a turn on the spot,
+            # and a dozen of them in one cell is the dog spinning without getting anywhere
+            # (5x6 seed 230: 90 s of looks within a metre, beside a curtain it never crossed)
+            spots = state.setdefault('look_spots', [])
+            if left is not None and sum(near_any(robot[:2], [p], 0.6) for p in spots) >= 3:
+                spare = False
             targets = self.explore_targets(bounds, spec, robot, state)
             if not targets and spare and (self.look_at_walls(bounds, robot, state)
                                           or self.look_at_blocked(bounds, robot, state)):
+                spots.append(tuple(robot[:2]))
                 continue
             if not targets and spare and spec.get('scan_walls', False) and \
                     self.scan_walls(bounds, robot, state):
+                spots.append(tuple(robot[:2]))
                 continue
             if not targets and state['no_plan'] and retries < 2:
                 retries += 1
@@ -1423,15 +1435,21 @@ class MissionRunner(Node):
                     state['cross_fail'][o.id] = n
                     # under the clock a crossing that timed out once costs too much to retry
                     # (round 4 seed 1: 90 s + 56 s on the same cell)
-                    if NOT_PASSABLE in msg or NEEDS_PERSON in msg or n >= 2 or \
-                            (self.time_limit and r is None):
+                    # the curtain is a must-do: one more go after a timeout
+                    timed_out = self.time_limit and r is None and \
+                        not (o.type == 'curtain' and n < 2)
+                    if NOT_PASSABLE in msg or NEEDS_PERSON in msg or n >= 2 or timed_out:
                         self.get_logger().warn(f'explore: giving up on {o.type} {o.id}')
                         state['blocked'].add(o.id)
                         self.gave_up = getattr(self, 'gave_up', set()) | {o.id}
             elif kind == 'inspect':
                 o, vx, vy, yaw = data
                 state['inspected'].add(o.id)
-                self.log(f'explore: looking at unknown obstacle {o.id} from ({vx:.1f},{vy:.1f})')
+                if o.type == 'curtain' and not o.confirmed:
+                    looks = state.setdefault('curtain_looks', {})
+                    looks[o.id] = looks.get(o.id, 0) + 1
+                self.log(f'explore: looking at {o.type}{"" if o.confirmed else "?"} {o.id} from '
+                         f'({vx:.1f},{vy:.1f})')
                 self.set_state('EXPLORE:INSPECT')
                 if math.hypot(vx - robot[0], vy - robot[1]) < 0.2:
                     ox, oy, _ = pose_xyyaw(o.entry_pose)
@@ -1459,6 +1477,28 @@ class MissionRunner(Node):
                 state['failed_goals'].append(f.goal)
         self.get_logger().warn(f'exploration stopped at the {timeout:.0f} s timeout')
         return True
+
+    def tentative_curtain_look(self, o, x, y, yaw, robot, state):
+        """A curtain the detector has seen once or twice: a must-do, so go square on to it,
+        about a metre back, and let the camera see it (5x6 seed 230: seen in ones and twos from
+        the side while explore turned to face walls beside it, never confirmed, never crossed).
+        Two looks per track at most. An inspect target, or None."""
+        if o.type != 'curtain':
+            return None
+        looks = state.setdefault('curtain_looks', {})
+        if looks.get(o.id, 0) >= 2 or self.done_curtain():
+            return None
+        for d0 in (1.0, 1.2, 0.8):
+            vx, vy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
+            if self.known_free(vx, vy) and self.goal_clear(vx, vy):
+                d = math.hypot(vx - robot[0], vy - robot[1])
+                return (d - self.get_parameter('inspect_bonus').value - MUST_BONUS['curtain'],
+                        'inspect', (o, vx, vy, yaw))
+        return None
+
+    def done_curtain(self):
+        return any(o.type == 'curtain' and o.crossed
+                   for o in (self.obstacles.obstacles if self.obstacles else []))
 
     def look_at_blocked(self, bounds, robot, state):
         """Unknown space Nav2 can't plan to is often behind something the detector hasn't

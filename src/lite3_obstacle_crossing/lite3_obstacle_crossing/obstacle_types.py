@@ -218,8 +218,15 @@ class Tracker:
     """
 
     def __init__(self, match_dist=0.6, match_yaw=math.radians(35), alpha=0.3,
-                 confirm_count=5, drop_unconfirmed_after=5.0):
+                 confirm_count=5, drop_unconfirmed_after=5.0, confirm_by_type=None,
+                 hold_by_type=None):
         self.match_dist = match_dist
+        # A curtain is seen in ones and twos (the camera, 20 deg down, sees the cloth only from
+        # about a metre; the LiDAR merges it with the posts): sightings 10-20 s apart were each
+        # dropped after 5 s and it never reached 5 (5x6 seed 230: four 'curtain?' tracks at the
+        # same spot, explore turned in front of it for 90 s). Keep them longer, confirm sooner.
+        self.confirm_by_type = {'curtain': 3} if confirm_by_type is None else confirm_by_type
+        self.hold_by_type = {'curtain': 60.0} if hold_by_type is None else hold_by_type
         self.match_yaw = match_yaw
         self.alpha = alpha
         self.confirm_count = confirm_count
@@ -231,7 +238,7 @@ class Tracker:
         self.crossed_regions = []
 
     def confirmed(self, t: Track):
-        return t.observations >= self.confirm_count
+        return t.observations >= self.confirm_by_type.get(t.type, self.confirm_count)
 
     def update(self, candidates, types, now):
         """candidates: list of Candidate; types: list of type names (same order). A type of
@@ -268,7 +275,8 @@ class Tracker:
             named = {k: v for k, v in best.type_votes.items() if k != 'unknown'}
             best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
         self.tracks = [t for t in self.tracks
-                       if self.confirmed(t) or now - t.last_seen < self.drop_unconfirmed_after]
+                       if self.confirmed(t) or now - t.last_seen <
+                       self.hold_by_type.get(t.type, self.drop_unconfirmed_after)]
         return self.tracks
 
     def in_crossed_region(self, x, y, margin=0.4):
