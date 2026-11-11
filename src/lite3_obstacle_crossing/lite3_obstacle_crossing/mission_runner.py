@@ -1864,20 +1864,21 @@ class MissionRunner(Node):
             self.clear_global_costmap()
             self.sleep(2.0)
         ranked = sorted(good) + sorted(other)
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or self.start_pose
+        routed = False
         if not good:
             # an exit Nav2 plans to without a seen gap is a gap in the costmap along the outer
             # wall more often than the way out (challenge course 0 walked into the start wall)
             # no Nav2 plan out (terrain cells on the way are blocked on its costmap): the
             # route on the SLAM map, crossing the cells on the way, nearest exit first
-            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or \
-                self.start_pose
+            routed = True
             for x, y in self.gap_routes(grid, robot)[:3]:
                 self.log(f'exit: no Nav2 plan; taking the route on the SLAM map to ({x:.1f},'
                          f'{y:.1f})')
                 self.set_state('EXIT')
                 if self.route_walk(x, y, 'exit', max_legs=20) and self.out_of_bounds():
                     return True
-        for _, x, y in ranked[:3]:
+        for k, (_, x, y) in enumerate(ranked[:3]):
             ox, oy = self.bounds.outward(x, y)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
@@ -1885,6 +1886,19 @@ class MissionRunner(Node):
             if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout) and \
                     self.out_of_bounds():
                 return True
+            if k == 0 and not routed and grid is not None:
+                # Nav2 planned through the gap but could not drive it (terrain cells on the
+                # way): the route on the SLAM map, crossing them, before the same goal again.
+                # 4x6 round 33 seed 401 sent the same exit goal 3 times, 45 s each, with the
+                # right gap seen and 100 s on the clock
+                routed = True
+                robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                for gx, gy in self.gap_routes(grid, robot)[:2]:
+                    self.log(f'exit: Nav2 did not get out; taking the route on the SLAM map to '
+                             f'({gx:.1f},{gy:.1f})')
+                    self.set_state('EXIT')
+                    if self.route_walk(gx, gy, 'exit', max_legs=20) and self.out_of_bounds():
+                        return True
         if self.walk_out(grid) and self.out_of_bounds():
             return True
         self.get_logger().error('no plan to any open area outside the arena')
@@ -2174,16 +2188,28 @@ class MissionRunner(Node):
             explore_spec = next((v for st in self.steps[:i] for k, v in st.items()
                                  if k == 'explore'), None)
             again = 0
-            while not ok and kind == 'exit' and explore_spec is not None and again < 2 and \
-                    (self.time_left() or 0.0) > 60.0:
+            # Up to 4 times while 30 s are left: two tries stopped the mission at 220 s and 174 s
+            # with the curtain or the stairs still to do (4x6 round 33 seeds 402, 404).
+            quick = False
+            while not ok and kind == 'exit' and explore_spec is not None and again < 4 and \
+                    (self.time_left() or 0.0) > 30.0:
                 again += 1
                 self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
                 self.gave_up = set()
+                robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                if quick and robot is not None and self.track_under(robot) is None:
+                    # the last re-explore found nothing to do at once: the map is the same
+                    # from here, so turn round slowly first for a fresh look (new frontiers,
+                    # the exit gap, a curtain seen side-on)
+                    self.log('exploration ended at once: looking round before trying again')
+                    self.look_around(self.get_parameter('explore_look_dwell').value)
                 self.reexplore_exits = len(self.exits)
+                t_ex = time.monotonic()
                 try:
                     self.run_with_recovery(i, 'explore', explore_spec)
                 finally:
                     self.reexplore_exits = None
+                quick = time.monotonic() - t_ex < 10.0
                 ok = self.run_with_recovery(i, kind, arg)
             if not ok:
                 self.get_logger().error(f'step {i + 1} failed, stopping mission')
