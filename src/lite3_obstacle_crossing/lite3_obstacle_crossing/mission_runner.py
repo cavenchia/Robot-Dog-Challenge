@@ -1930,11 +1930,11 @@ class MissionRunner(Node):
         self.get_logger().error('no plan to any open area outside the arena')
         return False
 
-    def out_of_bounds(self, margin=0.5):
+    def out_of_bounds(self, margin=0.35):
         """Is the dog outside the arena outline (by margin)? An exit walk that "arrived" short of
-        it is not out (3x6 round 16 seed 107: MISSION COMPLETE 0.2 m inside the line). 0.5 m:
-        with 0.35 m a route to a corner point ended the mission still inside (4x6 round 41
-        seed 405, 110 s unused)."""
+        it is not out (3x6 round 16 seed 107: MISSION COMPLETE 0.2 m inside the line). 0.5 m
+        was tried after one false "out" (4x6 round 41 seed 405) and kept a dog 0.3 m past the
+        line walking about outside until the clock ran out (round 43 seed 404)."""
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if robot is None or self.bounds is None:
             return True
