@@ -985,7 +985,16 @@ class CrossingManager(Node):
                     self.set_state('DIRECT', gh)
                     if off >= math.radians(5):
                         self.turn_to(eyaw, gh)
+                    now = self.robot(p['global_frame'])
+                    if now is None or abs(wrap_angle(eyaw - now[2])) > math.radians(15):
+                        # the turn didn't happen (wall at the tail in the start cell): driving
+                        # on would walk into the side wall (4x6 round 40 seed 405, 0 deg turned
+                        # all run, "stalled at 0.00 m")
+                        self.get_logger().warn('could not turn onto its axis: leaving it to Nav2')
+                        go = None
                     try:
+                        if go is None:
+                            raise Retryable('no turn')
                         self.drive_straight(go, p['approach_speed'], gh, 'DIRECT',
                                             go / p['approach_speed'] * 3 + 5, False)
                         ok = True
