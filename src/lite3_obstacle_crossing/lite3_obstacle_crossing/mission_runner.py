@@ -1397,7 +1397,9 @@ class MissionRunner(Node):
         start = time.monotonic()
         # no_plan: frontier goals Nav2 found no path to (dropped after 3; a busy planner or a
         # costmap still filling in fails now and then). failed_goals: visited or timed out.
-        state = {'blocked': set(), 'inspected': set(), 'crossed': set(), 'failed_goals': [],
+        state = {'blocked': set(getattr(self, 'gave_up', ())) if
+                 getattr(self, 'reexplore_exits', None) is not None else set(),
+                 'inspected': set(), 'crossed': set(), 'failed_goals': [],
                  'no_plan': [], 'cross_fail': {}, 'looked': [], 'walls_looked': [],
                  'guarded': set(), 'no_plan_seen': [], 'walked': []}
         retries = 0
@@ -1585,6 +1587,11 @@ class MissionRunner(Node):
                         self.get_logger().warn(f'explore: giving up on {o.type} {o.id}')
                         state['blocked'].add(o.id)
                         self.gave_up = getattr(self, 'gave_up', set()) | {o.id}
+                        # counted over the whole mission: a re-explore after a failed exit
+                        # starts fresh, and went straight back to the same cell 4 times (4x6
+                        # round 41 seed 402, 25 s Nav2 timeouts each)
+                        tot = self.__dict__.setdefault('gave_up_total', {})
+                        tot[o.id] = tot.get(o.id, 0) + 1
             elif kind == 'inspect':
                 o, vx, vy, yaw = data
                 state['inspected'].add(o.id)
@@ -1923,9 +1930,11 @@ class MissionRunner(Node):
         self.get_logger().error('no plan to any open area outside the arena')
         return False
 
-    def out_of_bounds(self, margin=0.35):
+    def out_of_bounds(self, margin=0.5):
         """Is the dog outside the arena outline (by margin)? An exit walk that "arrived" short of
-        it is not out (3x6 round 16 seed 107: MISSION COMPLETE 0.2 m inside the line)."""
+        it is not out (3x6 round 16 seed 107: MISSION COMPLETE 0.2 m inside the line). 0.5 m:
+        with 0.35 m a route to a corner point ended the mission still inside (4x6 round 41
+        seed 405, 110 s unused)."""
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if robot is None or self.bounds is None:
             return True
@@ -2223,7 +2232,9 @@ class MissionRunner(Node):
                     (self.time_left() or 0.0) > 30.0:
                 again += 1
                 self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
-                self.gave_up = set()
+                # given-up tracks get a second chance, but not a third
+                self.gave_up = {k for k, c in getattr(self, 'gave_up_total', {}).items()
+                                if c >= 2}
                 robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                 if quick and robot is not None and self.track_under(robot) is None:
                     # the last re-explore found nothing to do at once: the map is the same
