@@ -974,13 +974,6 @@ class CrossingManager(Node):
         self.slam_pause(True)
         self.set_state('SQUARE_UP', gh)
         o = self.square_up(o.id, gh)
-        t = self.config.type_by_name(o.type)
-        if t is not None and t.push_through and o.entry_step_height > 0.08:
-            # the curtain cell is always flat: a floor that rises under the "cloth" is a
-            # terrain cell typed as a curtain (4x5 rounds 25-26 seed 307: triangles pushed
-            # through in H-Step, a 21 cm fall twice in the same spot)
-            raise Aborted(f'{o.type} {o.id} {NOT_PASSABLE} (floor {o.entry_step_height:.2f} m up '
-                          'at its face: not a curtain)')
         # The plan uses the depth seen from close up, which is the most accurate.
         plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
         if not plan:
