@@ -528,11 +528,12 @@ class CrossingManager(Node):
         # behind the dog: back up to it rather than turn round in a 1 m cell (3x6 seed 101: two
         # wall hits turning about 0.3 m in front of the curtain)
         back = math.cos(heading - robot[2]) < 0
-        # a curtain's cell is flat floor by the rules and the line is seen and off the other
-        # cells (checked above): backing to its line-up spot is safe further. Refusing it left
-        # the curtain on three 25 s Nav2 tries, twice, every round on seed 502 (4x6b r59-r63)
+        # a curtain's cell and the cell before the stairs are flat floor by the rules, and the
+        # line is seen and off the other cells (checked above): backing to the line-up spot is
+        # safe further. Refusing it left the curtain on three 25 s Nav2 tries, twice, every
+        # round on seed 502 (4x6b r59-r63), and the stairs the same way (r64 seed 503, 0.71 m)
         t = self.config.type_by_name(o.type)
-        back_max = 0.75 if t is not None and t.push_through else 0.35
+        back_max = 0.75 if o.type == 'stairs' or (t is not None and t.push_through) else 0.35
         if back and d > back_max:
             # backing blind (no camera behind) put the dog on a tilted cell, and the turn
             # round to face the obstacle there was a fall (4x5 local seed 302: 0.69 m back)
