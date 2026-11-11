@@ -75,8 +75,18 @@ class World:
         return c * dx + s * dy, -s * dx + c * dy
 
     def add_field(self, fx, fy, yaw, func):
-        """func(u, v) -> height (nan where nothing) in the obstacle frame."""
+        """func(u, v) -> height (nan where nothing) in the obstacle frame. With open_sides set
+        (width, signs), the cell's side wall on those sides (+1 left, -1 right) is left out: the
+        surface just inside runs on to the edge (a terrain cell in a 90 deg turn)."""
         u, v = self._local(fx, fy, yaw)
+        if getattr(self, 'open_sides', None):
+            width, signs = self.open_sides
+            lim = width / 2 - 0.065
+            vv = v.copy()
+            for sg in signs:
+                m = (sg * v > lim) & (sg * v <= width / 2)
+                vv[m] = sg * lim
+            v = vv
         val = func(u, v)
         self.h = np.where(np.isnan(val), self.h, np.maximum(self.h, val)).astype(np.float32)
 

@@ -8,6 +8,7 @@ the entry face, y = left along the face, the model origin at the centre of the f
 """
 
 import math
+import re
 
 from lite3_crossing_sim.world import (CELL_SIDE, TROUGH_TOP, TROUGH_W, block_heights,
                                       trough_starts)
@@ -230,6 +231,9 @@ def objective_model(i, o):
             f'</model>')
 
 
+SIDE_PARTS = {'left': ('side_l', 'wall_left'), 'right': ('side_r', 'wall_right')}
+
+
 def obstacle_model(i, o):
     """One obstacle as an SDF model named <thing>_<i> (docs/NAMING.md), e.g. terrain_troughs_3."""
     kind = thing_name(o)
@@ -254,6 +258,11 @@ def obstacle_model(i, o):
         parts = terrain_triangles_parts(o.get('width', 1.6), o.get('depth', 1.1))
     else:
         parts = stairs_parts()
+    for side in o.get('open_sides', ()):
+        # a terrain cell in a 90 deg turn: no side wall where the way goes on
+        for name in SIDE_PARTS[side]:
+            parts = re.sub(rf'<visual name="{name}">.*?</visual>(<collision name="{name}_c">'
+                           r'.*?</collision>)?', '', parts)
     yaw = math.radians(o.get('yaw_deg', 0.0))
     return (f'<model name="{kind}_{i}"><static>true</static><pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}'
             f'</pose><link name="link">{parts}</link></model>')

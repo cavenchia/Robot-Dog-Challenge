@@ -72,6 +72,9 @@ def rpy_to_matrix(r, p, y):
                      [-sp, cp * sr, cp * cr]])
 
 
+OPEN_SIGN = {'left': 1, 'right': -1}     # open_sides: a terrain cell in a turn, no wall there
+
+
 def build_world(spec):
     """World from a scenario's obstacle list. Types are the thing names of docs/NAMING.md; the
     names used before 2026-11-06 (terrain_box, terrain_cell + fill) still load."""
@@ -82,6 +85,8 @@ def build_world(spec):
         args = dict(o)
         del args['type']
         yaw = math.radians(args.pop('yaw_deg', 0.0))
+        sides = args.pop('open_sides', None)
+        w.open_sides = (args.get('width', 1.1), [OPEN_SIGN[x] for x in sides]) if sides else None
         if kind == 'stairs':
             w.add_stairs(args['x'], args['y'], yaw)
         elif kind == 'terrain_triangles':
@@ -109,6 +114,7 @@ def build_world(spec):
                        args.get('thick', 0.05))
         else:
             raise ValueError(kind)
+    w.open_sides = None
     return w
 
 

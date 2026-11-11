@@ -211,6 +211,15 @@ def _try(rng, cols, rows, cell, n_obstacles, open_share, grid=False, turns=True)
         o = {'type': kind, 'x': round(fx, 3), 'y': round(fy, 3), 'yaw_deg': yaw_deg}
         if kind != 'stairs':
             o.update(width=width, depth=depth)
+            # the way on to the side (a cell in a turn, or a branch): no side wall there
+            # (round 20: the cells' 45 cm side walls closed every turn cell off)
+            left = (-st[1], st[0])
+            nbrs = list(adj.get(c, [])) + [n for e in extra_open if c in e for n in e if n is not None and n != c]
+            sides = sorted({'left' if (n[0] - c[0], n[1] - c[1]) == left else 'right'
+                            for n in nbrs if (n[0] - c[0], n[1] - c[1]) in
+                            (left, (-left[0], -left[1]))})
+            if sides:
+                o['open_sides'] = sides
         if kind == 'terrain_blocks':
             o.update(seed=rng.randrange(1000), heights=BLOCK_HEIGHTS, empty=BLOCK_EMPTY)
         elif kind in SIM_TERRAIN:
