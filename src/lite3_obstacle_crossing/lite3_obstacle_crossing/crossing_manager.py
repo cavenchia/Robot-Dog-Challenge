@@ -886,6 +886,17 @@ class CrossingManager(Node):
         # triangles' ramps and ledge), and stopping on them left the dog on a 19 deg ramp in
         # Gazebo when it switched back to the flat gait.
         far = p['cross_standoff'] + (t.extent(o.depth) if t is not None else o.depth)
+        if o.type not in LEDGE_TYPES and o.depth < 0.15:
+            # an edge with a wall right behind it is the wall's foot, not a step onto a cell:
+            # 4x6b round 75 seed 504 drove into the outer wall 3 times over a "terrain_cell"
+            # 0.05 m deep, 6 cm in front of it
+            ex, ey, _ = pose_xyyaw(o.entry_pose)
+            along = math.cos(robot[2]) * (ex - robot[0]) + math.sin(robot[2]) * (ey - robot[1])
+            behind = free_distance(Grid.from_msg(self.map), *robot, skip=max(0.2, along + 0.08),
+                                   max_range=along + 0.6)
+            if behind < along + 0.35:
+                raise Aborted(f'{o.type} {o.id} {NOT_PASSABLE} (a wall {behind - along:.2f} m '
+                              'behind its edge: a wall foot, not a step)')
         skip = far + 0.05
         if o.type not in LEDGE_TYPES:
             # a low flat cell has no high parts of its own: skip only what was measured. The
