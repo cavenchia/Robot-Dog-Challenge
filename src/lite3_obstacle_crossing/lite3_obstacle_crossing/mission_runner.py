@@ -659,6 +659,15 @@ class MissionRunner(Node):
                          'on to turn in the middle of the cell')
                 self.set_state('EXPLORE:TURN_CELL')
                 self.walk_straight(fwd, gait)
+                moved = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                if moved is not None and \
+                        math.hypot(moved[0] - robot[0], moved[1] - robot[1]) < 0.5 * fwd:
+                    # stalled: something the map doesn't show is at the nose, and the turn
+                    # right after put a foot on a 60 cm wall top (4x6b round 65 seed 502, a
+                    # fall after "walk stalled at 0.00 of 0.14 m" and a 113 deg turn)
+                    self.log(f'on {t.type} {t.id}: the walk on stalled: backing off before '
+                             'turning')
+                    self.back_off(0.15)
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             # not on cells with ledges or gaps: a turn on triangles dropped a foot off the
             # 20 cm ledge (4x5 rounds 22-24, seed 309, three falls in the same spot)
