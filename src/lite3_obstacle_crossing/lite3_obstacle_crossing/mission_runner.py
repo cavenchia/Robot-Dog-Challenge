@@ -1883,7 +1883,12 @@ class MissionRunner(Node):
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
             self.set_state('EXIT')
-            if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout) and \
+            # on the clock, the first goal gets at most 40% of what is left: Nav2 sat 69 s on
+            # "starting point in lethal space" with the right gap seen and the SLAM route never
+            # tried (4x6 rounds 33-34 seed 401)
+            left = self.time_left()
+            t_go = timeout if left is None or k else min(timeout, max(20.0, 0.4 * left))
+            if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=t_go) and \
                     self.out_of_bounds():
                 return True
             if k == 0 and not routed and grid is not None:
