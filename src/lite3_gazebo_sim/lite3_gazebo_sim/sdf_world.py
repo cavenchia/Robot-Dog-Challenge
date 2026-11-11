@@ -46,17 +46,18 @@ def _box(name, size, pose, color, collide=True):
     return f'<visual name="{name}"><pose>{_f(*pose)}</pose>{geom}{mat}</visual>{col}'
 
 
-def stairs_parts(width=0.80):
+def stairs_parts(width=0.80, base=0.0):
     """Aluminium platform: 15 cm step (18 deep), 25 cm top (14 deep), 15 cm step down (18 deep),
-    thin handrail uprights at the corners of the top. Matches World.add_stairs."""
+    thin handrail uprights at the corners of the top, raised by base. Matches World.add_stairs."""
     p = []
-    p.append(_box('step_up', (0.18, width, 0.15), (0.09, 0, 0.075, 0, 0, 0), ALU))
-    p.append(_box('top', (0.14, width, 0.25), (0.25, 0, 0.125, 0, 0, 0), ALU))
-    p.append(_box('step_down', (0.18, width, 0.15), (0.41, 0, 0.075, 0, 0, 0), ALU))
+    b = base
+    p.append(_box('step_up', (0.18, width, 0.15), (0.09, 0, b + 0.075, 0, 0, 0), ALU))
+    p.append(_box('top', (0.14, width, 0.25), (0.25, 0, b + 0.125, 0, 0, 0), ALU))
+    p.append(_box('step_down', (0.18, width, 0.15), (0.41, 0, b + 0.075, 0, 0, 0), ALU))
     i = 0
     for pu in (0.18, 0.30):
         for pv in (width / 2 + 0.03, -width / 2 - 0.03):
-            p.append(_box(f'post{i}', (0.03, 0.03, 1.0), (pu + 0.015, pv, 0.5, 0, 0, 0), ALU))
+            p.append(_box(f'post{i}', (0.03, 0.03, 1.0), (pu + 0.015, pv, b + 0.5, 0, 0, 0), ALU))
             i += 1
     return ''.join(p)
 
@@ -257,7 +258,7 @@ def obstacle_model(i, o):
     elif kind == 'terrain_triangles':
         parts = terrain_triangles_parts(o.get('width', 1.6), o.get('depth', 1.1))
     else:
-        parts = stairs_parts()
+        parts = stairs_parts(base=o.get('base', 0.0))
     for side in o.get('open_sides', ()):
         # a terrain cell in a 90 deg turn: no side wall where the way goes on
         for name in SIDE_PARTS[side]:

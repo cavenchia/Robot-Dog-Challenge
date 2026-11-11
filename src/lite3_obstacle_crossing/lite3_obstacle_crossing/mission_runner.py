@@ -2032,6 +2032,9 @@ class MissionRunner(Node):
         COMPLETE at (3.74,6.06), scored as not out)."""
         if not self.leave_arena(spec):
             return False
+        # Nav2 "arrives" still moving: stand first (round 49, "gait switch while moving" here)
+        self.stop()
+        self.sleep(0.8)
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         gait = self.get_parameter('explore_walk_gait').value
         if robot is not None and gait and self.bounds is not None:

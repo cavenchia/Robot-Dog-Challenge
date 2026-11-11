@@ -199,6 +199,14 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
         half = (0.50 if kind == 'stairs' else depth) / 2
         fx, fy = cx - half * ux, cy - half * uy
         o = {'type': kind, 'x': round(fx, 3), 'y': round(fy, 3), 'yaw_deg': yaw}
+        if kind == 'stairs':
+            # on the course base like every other cell: its steps measure 15 and 10 cm from the
+            # flat cells either side. Standing on the ground in a 10 cm pit they read as a 5 cm
+            # step, the detector typed them terrain_cell and no run of 4x6b rounds 45-48 crossed
+            # them as stairs
+            world.append({'type': 'floor_platform', 'x': round(cx, 3), 'y': round(cy, 3),
+                          'size': cell, 'height': PLATFORM_H})
+            o['base'] = PLATFORM_H
         if kind != 'stairs':
             o.update(width=width, depth=depth)
             left = (-st[1], st[0])

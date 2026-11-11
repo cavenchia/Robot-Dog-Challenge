@@ -100,7 +100,8 @@ world:
   seed: 584
 - {type: floor_platform, x: 3.5, y: 1.5, size: 1.0, height: 0.1}
 - {type: floor_platform, x: 3.5, y: 2.5, size: 1.0, height: 0.1}
-- {type: stairs, x: 3.5, y: 3.25, yaw_deg: 90.0}
+- {type: floor_platform, x: 3.5, y: 3.5, size: 1.0, height: 0.1}
+- {type: stairs, x: 3.5, y: 3.25, yaw_deg: 90.0, base: 0.1}
 - {type: wall, x1: 3.03, y1: 3.5, x2: 3.0, y2: 3.5, height: 0.6}
 - {type: wall, x1: 3.97, y1: 3.5, x2: 4.0, y2: 3.5, height: 0.6}
 - {type: floor_platform, x: 3.5, y: 4.5, size: 1.0, height: 0.1}

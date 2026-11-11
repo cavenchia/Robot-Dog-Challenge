@@ -90,19 +90,20 @@ class World:
         val = func(u, v)
         self.h = np.where(np.isnan(val), self.h, np.maximum(self.h, val)).astype(np.float32)
 
-    def add_stairs(self, fx, fy, yaw, width=0.80):
+    def add_stairs(self, fx, fy, yaw, width=0.80, base=0.0):
         """Aluminium platform: 15 cm step (18 deep), 25 cm top (14 deep), 15 cm step down (18 deep),
-        with thin handrail uprights at the corners of the top."""
+        with thin handrail uprights at the corners of the top. base: standing on a platform that
+        high (the course base, so its steps measure 15 cm from the flat cells either side)."""
         def f(u, v):
             out = np.full(u.shape, np.nan)
             inside = np.abs(v) <= width / 2
-            out[inside & (u >= 0) & (u < 0.18)] = 0.15
-            out[inside & (u >= 0.18) & (u < 0.32)] = 0.25
-            out[inside & (u >= 0.32) & (u < 0.50)] = 0.15
+            out[inside & (u >= 0) & (u < 0.18)] = 0.15 + base
+            out[inside & (u >= 0.18) & (u < 0.32)] = 0.25 + base
+            out[inside & (u >= 0.32) & (u < 0.50)] = 0.15 + base
             for pu in (0.18, 0.30):
                 for pv in (width / 2 + 0.03, -width / 2 - 0.03):
                     post = (np.abs(u - pu - 0.015) < 0.015) & (np.abs(v - pv) < 0.015)
-                    out[post] = 1.0
+                    out[post] = 1.0 + base
             return out
         self.add_field(fx, fy, yaw, f)
         self.obstacles.append(('stairs', fx, fy, yaw))

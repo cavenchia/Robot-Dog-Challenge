@@ -379,6 +379,28 @@ class CrossingManager(Node):
                     best, best_d = t, d
         return best
 
+    def track_on_line(self, o, x, y, heading, d, margin=0.05):
+        """Another confirmed track (not o, but crossed ones too) under the line from (x, y), d m
+        along heading, or under its end padded by half the dog's length, else None."""
+        if self.obstacles is None:
+            return None
+        c, s = math.cos(heading), math.sin(heading)
+        n = max(1, int((d + self.config.robot_length / 2) / 0.1))
+        pts = [(x + c * k * 0.1, y + s * k * 0.1) for k in range(n + 1)]
+        for t in self.obstacles.obstacles:
+            if t.id == o.id or not t.confirmed or t.type in ('curtain', 'unknown'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            ct, st = math.cos(tyaw), math.sin(tyaw)
+            ty_ = self.config.type_by_name(t.type)
+            depth = ty_.extent(t.depth) if ty_ is not None else t.depth
+            for px, py in pts:
+                a = ct * (px - tx) + st * (py - ty)
+                b = -st * (px - tx) + ct * (py - ty)
+                if -margin < a < depth + margin and abs(b) < t.face_width / 2 + margin:
+                    return t
+        return None
+
     def staging_pose(self, o, standoff):
         x, y, yaw = pose_xyyaw(o.entry_pose)
         return x - standoff * math.cos(yaw), y - standoff * math.sin(yaw), yaw
@@ -487,6 +509,14 @@ class CrossingManager(Node):
         if unseen > 1:
             self.get_logger().info(f'no direct way to the pre-stage pose: {unseen * 0.1:.1f} m of '
                                    'the line is unseen floor')
+            return False
+        # not over another cell: a straight drive sideways across the triangles to the
+        # curtain's line-up spot dropped a foot off its 20 cm ledge (4x6b rounds 46 and 49,
+        # seed 506, the same spot both times)
+        on = self.track_on_line(o, robot[0], robot[1], heading, d)
+        if on is not None:
+            self.get_logger().info(f'no direct way to the pre-stage pose: the line runs over '
+                                   f'{on.type} {on.id}')
             return False
         # behind the dog: back up to it rather than turn round in a 1 m cell (3x6 seed 101: two
         # wall hits turning about 0.3 m in front of the curtain)

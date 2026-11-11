@@ -88,7 +88,7 @@ def build_world(spec):
         sides = args.pop('open_sides', None)
         w.open_sides = (args.get('width', 1.1), [OPEN_SIGN[x] for x in sides]) if sides else None
         if kind == 'stairs':
-            w.add_stairs(args['x'], args['y'], yaw)
+            w.add_stairs(args['x'], args['y'], yaw, base=args.get('base', 0.0))
         elif kind == 'terrain_triangles':
             w.add_terrain_triangles(args['x'], args['y'], yaw, args.get('width', 1.6),
                                     args.get('depth', 1.1))
