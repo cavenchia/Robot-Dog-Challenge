@@ -463,7 +463,10 @@ class CrossingManager(Node):
                 if d < 0.15:
                     return True     # square-up covers the last few cm
                 free = d + half
-        if free < d + half:
+        # 10 cm of the nose may overlap what the SLAM map marks: its cells are inflated by the
+        # map's resolution and the stairs' first riser read 1.0 m ahead of a spot 0.8 m away
+        # (4x6 round 32 seed 403, refused until the clock ran out)
+        if free < d + half - 0.10:
             self.get_logger().info(f'no direct way to the pre-stage pose either (wall {free:.2f} m '
                                    f'ahead, {d:.2f} m to go)')
             return False
