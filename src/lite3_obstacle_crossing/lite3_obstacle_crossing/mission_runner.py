@@ -1873,7 +1873,11 @@ class MissionRunner(Node):
             # ghosts on the costmap block the gap more often than real walls do
             self.clear_global_costmap()
             self.sleep(2.0)
-        ranked = sorted(good) + sorted(other)
+        ranked = []
+        for r in sorted(good) + sorted(other):
+            # one goal per gap: 4x6 round 38 seed 401 sent the same one twice, 47 s each
+            if not near_any(r[1:], [q[1:] for q in ranked], 0.6):
+                ranked.append(r)
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or self.start_pose
         routed = False
         if not good:
@@ -1982,6 +1986,12 @@ class MissionRunner(Node):
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if not gait or grid is None or robot is None:
             return False
+        # not again from where one stalled: the exit retries walked into the same wall 4 times
+        # (4x6 round 38 seed 402, 7 collisions)
+        stalled = getattr(self, 'walk_out_stalled', [])
+        if near_any(robot[:2], stalled, 0.5):
+            self.log('exit: a walk out stalled here before: not again')
+            return False
         targets = []
         # straight out through the nearest side first: the line to an exit point at an angle
         # clipped the wall end of the gap (tight grid round 8)
@@ -2010,6 +2020,9 @@ class MissionRunner(Node):
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             if now is not None and not self.bounds.inside(now[0], now[1], 0.0):
                 return True
+            if now is not None and math.hypot(now[0] - robot[0], now[1] - robot[1]) < 0.3:
+                self.walk_out_stalled = stalled + [robot[:2]]
+                return False
         return False
 
     def run_step(self, kind, arg):

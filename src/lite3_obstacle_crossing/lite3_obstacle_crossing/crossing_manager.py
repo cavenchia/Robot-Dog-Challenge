@@ -546,6 +546,20 @@ class CrossingManager(Node):
         while True:
             self.check_cancel(gh)
             if time.monotonic() - start > p['square_timeout']:
+                # close enough on a wide cell: a dog that can't side-step the last 15 cm (a
+                # wall beside it in the start cell, a flickering blocks track) crosses from
+                # there. 4x6 seed 406 timed out here every round and never left the start.
+                # Not on the stairs, whose narrow top needs the line
+                o = self.track_by_id(obstacle_id)
+                robot = self.robot(p['global_frame'])
+                if o is not None and robot is not None and o.type != 'stairs':
+                    ex, ey, eyaw = to_robot_frame(robot, self.staging_pose(o, self.standoff))
+                    if abs(ex) < 0.15 and abs(ey) < 0.2 and abs(eyaw) < math.radians(12.0):
+                        self.send_vel()
+                        self.get_logger().warn(
+                            f'square-up timed out {ey:+.2f} m to the side, '
+                            f'{math.degrees(eyaw):+.0f} deg off: crossing from here')
+                        return o
                 raise Retryable('square-up timed out')
             if not seen and not blind and time.monotonic() - start > p['square_lost_timeout']:
                 o = self.track_by_id(obstacle_id)
