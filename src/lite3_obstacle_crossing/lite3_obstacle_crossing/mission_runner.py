@@ -516,7 +516,7 @@ class MissionRunner(Node):
             if room < self.config.robot_length / 2 + 0.03:
                 self.get_logger().info(f'on a terrain cell with a wall {room:.2f} m off: not '
                                        'turning here', throttle_duration_sec=10.0)
-                stuck_on = False
+                return
         if stuck_on and (self.in_turn_cell() or self.may_turn_on(robot)):
             # a terrain cell in a 90 deg turn (caven 2026-11-11: obstacles sit in the turns
             # too): the way on is to the side, so turn in small steps with a pause between
