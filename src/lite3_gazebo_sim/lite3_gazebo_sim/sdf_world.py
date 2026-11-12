@@ -31,6 +31,7 @@ MID360 = dict(h_samples=360, v_samples=60, v_min_deg=-7.0, v_max_deg=52.0, near=
               rate=10, noise=0.01)
 
 OSB = '0.80 0.62 0.38 1'
+WALL_WOOD = '0.86 0.72 0.52 1'   # course walls are wooden boards (caven 2026-11-12), no grey walls
 ALU = '0.78 0.80 0.82 1'
 
 
@@ -198,7 +199,7 @@ def wall_model(i, o):
     h, t = o.get('height', 0.6), o.get('thick', 0.05)
     n = math.hypot(x2 - x1, y2 - y1)
     yaw = math.atan2(y2 - y1, x2 - x1)
-    box = _box('w', (n + t, t, h), (0, 0, h / 2, 0, 0, 0), '0.92 0.92 0.90 1')
+    box = _box('w', (n + t, t, h), (0, 0, h / 2, 0, 0, 0), WALL_WOOD)
     return (f'<model name="wall_{i}"><static>true</static>'
             f'<pose>{_f((x1 + x2) / 2, (y1 + y2) / 2, 0, 0, 0, yaw)}</pose>'
             f'<link name="link">{box}</link></model>')
@@ -292,10 +293,10 @@ def arena_model(arena):
     h, t = arena.get('height', 0.6), 0.05
     cx, cy, lx, ly = (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0
     walls = [
-        _box('north', (lx + 2 * t, t, h), (cx, y1 + t / 2, h / 2, 0, 0, 0), '0.6 0.6 0.65 1'),
-        _box('south', (lx + 2 * t, t, h), (cx, y0 - t / 2, h / 2, 0, 0, 0), '0.6 0.6 0.65 1'),
-        _box('east', (t, ly, h), (x1 + t / 2, cy, h / 2, 0, 0, 0), '0.6 0.6 0.65 1'),
-        _box('west', (t, ly, h), (x0 - t / 2, cy, h / 2, 0, 0, 0), '0.6 0.6 0.65 1'),
+        _box('north', (lx + 2 * t, t, h), (cx, y1 + t / 2, h / 2, 0, 0, 0), WALL_WOOD),
+        _box('south', (lx + 2 * t, t, h), (cx, y0 - t / 2, h / 2, 0, 0, 0), WALL_WOOD),
+        _box('east', (t, ly, h), (x1 + t / 2, cy, h / 2, 0, 0, 0), WALL_WOOD),
+        _box('west', (t, ly, h), (x0 - t / 2, cy, h / 2, 0, 0, 0), WALL_WOOD),
     ]
     return f'<model name="arena"><static>true</static><link name="link">{"".join(walls)}</link></model>'
 
