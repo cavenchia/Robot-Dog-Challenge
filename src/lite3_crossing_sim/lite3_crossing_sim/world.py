@@ -134,7 +134,10 @@ class World:
 
     # ---- arena parts (booklet layout): walls, terrain cells, curtains -----------------------
     def add_wall(self, x1, y1, x2, y2, height=0.6, thick=0.05):
-        """A straight wall from (x1, y1) to (x2, y2)."""
+        """A straight wall from (x1, y1) to (x2, y2). At least 8 cm thick here: a 2 cm board
+        is crossed in one step of the kinematic dog (up to 5 cm a step at 0.1 s), so 512 walked
+        out through the west board wall with no collision (4x6b_boards round 143)."""
+        thick = max(thick, 0.08)
         dx, dy = x2 - x1, y2 - y1
         n = math.hypot(dx, dy)
         if n < 1e-6:
