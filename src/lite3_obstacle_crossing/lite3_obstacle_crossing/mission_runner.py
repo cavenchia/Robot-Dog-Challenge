@@ -48,6 +48,7 @@ The dog finds obstacles itself: nothing in the mission says where an obstacle is
 """
 
 import math
+import re
 import time
 import numpy as np
 
@@ -963,17 +964,24 @@ class MissionRunner(Node):
         self.log(f'route: cross {o.type} {o.id}: {ok} '
                  f'{r.result.message if r is not None else "no result"}')
         if ok:
-            self.note_crossed(o)
+            self.note_crossed(o, r.result.message)
         if not ok and r is not None and NEEDS_PERSON in r.result.message and \
                 not self.carry_on_after_stall(o, r.result.message):
             raise NeedsOperator(r.result.message)
         return ok
 
-    def note_crossed(self, o):
+    def note_crossed(self, o, msg=''):
         """Remember the type of a track crossed: /obstacles says so only on its next message,
         and a crossed track can be re-detected under a new id (4x6b round 70 seed 503: stairs
         and curtain done, yet "looking at unknown 27" until the reserve sent it out at 65 s)."""
         self.__dict__.setdefault('crossed_types', set()).add(o.type)
+        if msg:
+            # the crossing manager's own type at the end ("crossed obstacle 11 (stairs)"):
+            # the stairs picked as triangles and relabelled course_step afterwards left the
+            # mission without its exit, 163 s left (4x6c round 110 seed 510)
+            m = re.search(r'\((stairs|curtain)\)', msg)
+            if m:
+                self.crossed_types.add(m.group(1))
 
     def last_resort_cross(self, robot, state):
         """Nothing left to explore, no exit seen, time to spare: cross the nearest typed track
@@ -1959,7 +1967,7 @@ class MissionRunner(Node):
                 if ok:
                     # /obstacles says so only on its next message: don't go back for it
                     state['crossed'].add(o.id)
-                    self.note_crossed(o)
+                    self.note_crossed(o, msg)
                     # a crossing ends facing the next wall more often than not in 1.2 m cells:
                     # look round the new cell before choosing where to go
                     if spec.get('look_around', self.get_parameter('explore_look_around').value):
