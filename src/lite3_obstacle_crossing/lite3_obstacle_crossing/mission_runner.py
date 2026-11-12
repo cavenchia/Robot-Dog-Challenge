@@ -2015,7 +2015,9 @@ class MissionRunner(Node):
                     self.done_type('stairs') and self.done_curtain():
                 # caven 2026-11-11: getting out beats exploring on (the fastest-finish bonus and
                 # the exit itself), until the dog is good enough to explore after the must-dos
-                if left > reserve + 60.0 and state.get('exit_scans', 0) < 3 and \
+                # one look only now that the camera's items get proper scan stops: three cost
+                # the course 35 s (4x6w round 136)
+                if left > reserve + 90.0 and state.get('exit_scans', 0) < 1 and \
                         self.scan_walls(bounds, robot, state, max_d=2.0):
                     # time to spare: face the walls next to the dog first (QR codes and room
                     # scenes hang on them; it walked out past all of them, caven 2026-11-12).
