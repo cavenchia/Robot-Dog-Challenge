@@ -2726,7 +2726,9 @@ class MissionRunner(Node):
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             left = self.time_left()
         grid = Grid.from_msg(self.map) if self.map is not None else None
-        for attempt in range(2):
+        self.unseen_exit_ok = False
+        for attempt in range(3):
+            self.unseen_rejected = 0
             good, other = [], []
             for x, y in self.exits:
                 poses = self.plan_path(x, y)
@@ -2747,8 +2749,14 @@ class MissionRunner(Node):
                 (good if ok else other).append((path_length(poses), *cross))
             self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
                      f'(of {len(self.exits)} open areas seen outside the bounds)')
-            if good or other or attempt:
+            if good or other or attempt == 2:
                 break
+            if attempt == 1 or (attempt == 0 and self.unseen_rejected):
+                if not self.unseen_rejected:
+                    break
+                # last resort: a way out where the wall is unseen beats none
+                self.unseen_exit_ok = True
+                continue
             # ghosts on the costmap block the gap more often than real walls do
             self.clear_global_costmap()
             self.sleep(2.0)
@@ -2953,6 +2961,16 @@ class MissionRunner(Node):
         if w < min_w:
             self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for only {w:.2f} m: '
                      'a gap between wall boards, not the exit')
+            return True
+        # open only because the wall there was never seen: 511 left "towards (5.2,0.0)" through
+        # its SE, S and SW walls, read 2-3 m open with no wall cell (4x6b_boards round 147).
+        # The real gap's outline is seen floor (the course base edge).
+        sw = max(gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=True)[2]
+                 for k in (0.0, 0.05))
+        if sw < 0.3 and not getattr(self, 'unseen_exit_ok', False):
+            self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
+            self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open only where the wall was '
+                     f'never seen ({sw:.2f} m seen floor): not the exit yet')
             return True
         return False
 
