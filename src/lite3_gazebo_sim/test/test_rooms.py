@@ -34,10 +34,13 @@ def test_rooms_only_in_dead_ends():
         for r in sc['rooms']:
             assert abs(r['cell'][0] - cc[0]) + abs(r['cell'][1] - cc[1]) > 1, (seed, r)
         for o in sc['objectives']:
-            assert not (cc[0] - 0.01 <= o['x'] <= cc[0] + 1.01 and
-                        cc[1] - 0.01 <= o['y'] <= cc[1] + 1.01), (seed, o)
-        scenes = [o for o in sc['objectives'] if o['type'] == 'survivor']
-        assert sorted(o['room'] for o in scenes) == sorted(r['type'] for r in sc['rooms'])
+            assert not (cc[0] - 0.06 <= o['x'] <= cc[0] + 1.06 and
+                        cc[1] - 0.06 <= o['y'] <= cc[1] + 1.06), (seed, o)
+        for o in sc['objectives']:
+            for r in sc['rooms']:
+                assert not (r['cell'][0] - 0.01 <= o['x'] <= r['cell'][0] + 1.01 and
+                            r['cell'][1] - 0.01 <= o['y'] <= r['cell'][1] + 1.01), (seed, o)
+        assert [o['type'] for o in sc['objectives']].count('survivor') == 3
 
 
 def test_no_rooms_by_default():

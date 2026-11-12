@@ -19,7 +19,7 @@ import random
 
 from .arena import DIRS, _centre
 from .grid_course import ALL_TERRAIN, BLOCK_EMPTY, BLOCK_HEIGHTS, WALL_H, place_objectives
-from .rooms import PANEL_U, ROOM_TYPES
+from .rooms import ROOM_TYPES
 
 from lite3_obstacle_crossing.names import SIM_TERRAIN
 
@@ -133,8 +133,8 @@ def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), t
 def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(0.6, 0.8),
                     short_share=(0.3, 0.5), rooms=0):
     """rooms > 0 (preview, caven 2026-11-12, not yet a course rule): that many scene rooms
-    (rooms.py), each in a dead-end cell, a different room type each, and the survivor panels in
-    them instead of on random walls. rooms=0 gives exactly the courses it always did."""
+    (rooms.py), each in a dead-end cell, a different room type each. Survivors and QR codes stay
+    on random walls, never in a room or the curtain cell. rooms=0 gives exactly the courses it always did."""
     rng = random.Random(seed * 7919 + 11)
     L = layout(rng, cols, rows, long_share, short_share, dead_ends=rooms)
     adj, start, exit_cell, cur, stairs = L['adj'], L['start'], L['exit'], L['curtain'], L['stairs']
@@ -297,25 +297,34 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
     if not rooms:
         sc['objectives'] = place_objectives(sc, rng, n_qr=3, n_scene=3)
         return sc
-    sc['rooms'], scenes = [], []
+    # the rooms are props only: survivors go on random walls like the QR codes (caven
+    # 2026-11-12), never in a room or the curtain cell
+    sc['rooms'] = []
     for c, kind in sorted(room_at.items()):
         (n,) = adj[c]
         d = (n[0] - c[0], n[1] - c[1])            # the open side: the room faces it
         cx, cy = _centre(c, cell)
         back = cell / 2 - 0.025                   # inner face of the back wall (5 cm walls)
-        bx, by = cx - d[0] * back, cy - d[1] * back
-        yaw = DIRS[d]
-        sc['rooms'].append({'type': kind, 'cell': list(c), 'x': round(bx, 3), 'y': round(by, 3),
-                            'yaw_deg': yaw, 'base': PLATFORM_H})
-        u = PANEL_U[kind] + 0.006
-        scenes.append({'type': 'survivor', 'room': kind, 'x': round(bx + d[0] * u, 3),
-                       'y': round(by + d[1] * u, 3), 'yaw_deg': yaw})
-    # QR codes stay on walls of plain floor cells: not in the rooms, not in the curtain cell
-    # (caven 2026-11-12)
+        sc['rooms'].append({'type': kind, 'cell': list(c),
+                            'x': round(cx - d[0] * back, 3), 'y': round(cy - d[1] * back, 3),
+                            'yaw_deg': DIRS[d], 'base': PLATFORM_H})
     held = [{'type': 'room', 'x': r['x'], 'y': r['y'], 'yaw_deg': r['yaw_deg'], 'depth': cell}
             for r in sc['rooms']]
     held.append({'type': 'room', 'x': cur[0] * cell, 'y': (cur[1] + 0.5) * cell, 'yaw_deg': 0.0,
                  'depth': cell})
-    sc['objectives'] = place_objectives(dict(sc, world=sc['world'] + held), rng, n_qr=3,
-                                        n_scene=0) + scenes
+    # walls of plain floor cells first, then (rooms take floor cells, so a course can run short)
+    # walls of terrain cells. Never in a room or the start, and nothing on any wall of the
+    # curtain cell, either face (caven 2026-11-12)
+    def off_curtain(o):
+        return not (cur[0] * cell - 0.05 <= o['x'] <= (cur[0] + 1) * cell + 0.05 and
+                    cur[1] * cell - 0.05 <= o['y'] <= (cur[1] + 1) * cell + 0.05)
+    keep = [o for o in sc['world'] if o['type'] in ('wall', 'stairs')] + held
+    spots, seen = [], set()
+    for world in (sc['world'] + held, keep):
+        for o in place_objectives(dict(sc, world=world), rng, n_qr=0, n_scene=12):
+            if off_curtain(o) and (o['x'], o['y']) not in seen:
+                seen.add((o['x'], o['y']))
+                spots.append(o)
+    objs = [dict(o, type=kind) for kind, o in zip(['qr_code'] * 3 + ['survivor'] * 3, spots)]
+    sc['objectives'] = objs
     return sc
