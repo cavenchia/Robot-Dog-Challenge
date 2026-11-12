@@ -196,6 +196,7 @@ class MissionRunner(Node):
         self.declare_parameter('scan_hold', 3.0)
         self.declare_parameter('scan_detour', 2.0)          # m, straight line to the scan spot
         self.declare_parameter('scan_spare', 35.0)          # s on top of the exit reserve
+        self.declare_parameter('scan_budget', 40.0)         # s of scan detours per run at most
         self.declare_parameter('team_id', 'group14')
         self.declare_parameter('report_cell', 1.1)          # m, course cell for the report
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
@@ -324,16 +325,27 @@ class MissionRunner(Node):
                 self.log(f'seen {it["name"]} ({it["type"]}) at ({x:.1f},{y:.1f}), '
                          f'{it["range"]:.1f} m off')
             else:
-                n = min(o['n'], 9)
+                # close looks count more: from 3.5 m a drifting pose put QR-3 0.6 m off and the
+                # scan faced the wrong spot (4x6c round 130 seed 511)
+                n = min(o['n'], 9 if it['range'] > 2.0 else 2)
                 o['x'] = (o['x'] * n + x) / (n + 1)
                 o['y'] = (o['y'] * n + y) / (n + 1)
                 o['n'] += 1
 
-    def item_in_view(self, k, max_bearing=25.0, max_range=2.2):
+    def item_live(self, k):
         if time.monotonic() - self.items_seen_t > 1.5:
+            return None
+        return next((it for it in self.items_now if it['id'] == k), None)
+
+    def item_in_view(self, k, max_bearing=25.0, max_range=1.9, max_incidence=55.0):
+        """Item k in the camera's view now: near the middle, close, and square enough on
+        (incidence: the panel's facing against the line back to the camera)."""
+        it = self.item_live(k)
+        if it is None:
             return False
-        return any(it['id'] == k and abs(it['bearing_deg']) <= max_bearing and
-                   it['range'] <= max_range for it in self.items_now)
+        inc = abs((it['face_deg'] - it['bearing_deg'] - 180.0 + 180.0) % 360.0 - 180.0)
+        return abs(it['bearing_deg']) <= max_bearing and it['range'] <= max_range and \
+            inc <= max_incidence
 
     def scan_spot(self, o):
         """Where to stand to scan item o: a metre or so out from its wall, square on (a little
@@ -352,6 +364,8 @@ class MissionRunner(Node):
         scan_detour m (caven 2026-11-12: rush out, but stop for those along the way). True if
         it tried one."""
         max_d = self.get_parameter('scan_detour').value if max_d is None else max_d
+        if getattr(self, 'scan_spent', 0.0) > self.get_parameter('scan_budget').value:
+            return False
         best = None
         for k, o in self.items.items():
             if k in self.scanned or self.scan_tries.get(k, 0) >= 2:
@@ -367,17 +381,30 @@ class MissionRunner(Node):
         _, o, (sx, sy, syaw) = best
         k = o['id']
         self.scan_tries[k] = self.scan_tries.get(k, 0) + 1
-        L = self.plan_length(sx, sy)
-        if L is None or L > max_d + 1.0:
-            self.log(f'scan: {o["name"]} scan spot ({sx:.1f},{sy:.1f}) is {L or 0:.1f} m away '
-                     'by Nav2: not on the way')
+        near = math.hypot(sx - robot[0], sy - robot[1]) <= 0.3
+        L = None if near else self.plan_length(sx, sy)
+        if not near and (L is None or L > max_d + 1.0):
+            self.log(f'scan: {o["name"]} scan spot ({sx:.1f},{sy:.1f}): ' +
+                     ('no Nav2 plan' if L is None else f'{L:.1f} m by Nav2') + ': not on the way')
             return True
+        t_scan = time.monotonic()
         self.log(f'scan: going to scan {o["name"]} ({o["type"]}) from ({sx:.1f},{sy:.1f})')
         self.set_state(f'SCAN:{o["name"]}')
         if math.hypot(sx - robot[0], sy - robot[1]) > 0.25:
-            self.goto(sx, sy, math.degrees(syaw), timeout=20.0)
+            self.goto(sx, sy, math.degrees(syaw), timeout=12.0)
         self.face(o['x'], o['y'], min_deg=8.0, dwell=0.5)
-        self.do_scan(o)
+        it = self.item_live(k)
+        if it is not None and abs(it['bearing_deg']) > 8.0:
+            # aim at where the camera sees it now, not at the map estimate
+            p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if p is not None:
+                b = p[2] + math.radians(it['bearing_deg'])
+                self.face(p[0] + math.cos(b), p[1] + math.sin(b), min_deg=8.0, dwell=0.5)
+        if not self.do_scan(o):
+            # one go per item: a second try from the same wrong side cost 21 s (4x6c round
+            # 130 seed 515)
+            self.scan_tries[k] = 2
+        self.scan_spent = getattr(self, 'scan_spent', 0.0) + time.monotonic() - t_scan
         return True
 
     def do_scan(self, o):
@@ -407,8 +434,16 @@ class MissionRunner(Node):
             self.scan_pub.publish(String(data=json.dumps(dict(ev, event='failed'))))
             return False
         self.scanned.add(k)
+        # start frame: origin where the dog started, x ahead at the start (the SLAM map frame
+        # need not be; in the sim it is the world frame)
+        rx, ry = o['x'], o['y']
+        if self.start_pose is not None:
+            x0, y0, a0 = self.start_pose
+            dx, dy = rx - x0, ry - y0
+            rx = dx * math.cos(a0) + dy * math.sin(a0)
+            ry = -dx * math.sin(a0) + dy * math.cos(a0)
         rep = location_report.make_report(self.get_parameter('team_id').value, o['type'],
-                                          o['name'], o['x'], o['y'], t,
+                                          o['name'], rx, ry, t,
                                           self.get_parameter('report_cell').value)
         self.scan_pub.publish(String(data=json.dumps(dict(ev, event='scanned'))))
         self.report_pub.publish(String(data=json.dumps(rep)))
@@ -1940,8 +1975,14 @@ class MissionRunner(Node):
             # 30 s on top: the check only runs between steps, and a crossing or a route leg
             # takes 30-60 s (3x6 round 19: three runs turned for the exit with 8-24 s left and
             # 110-124 s needed)
-            if (left is None or left > reserve + self.get_parameter('scan_spare').value) and \
-                    self.scan_convenient(robot):
+            # once the must-dos are done the way out comes first: only an item right by the
+            # dog and with a minute to spare (4x6c round 130 seed 517: a 24 s scan after the
+            # stairs, then time ran out inside)
+            ready = left is not None and self.exits and self.done_type('stairs') and \
+                self.done_curtain()
+            spare_s = self.get_parameter('scan_spare').value + (25.0 if ready else 0.0)
+            if (left is None or left > reserve + spare_s) and \
+                    self.scan_convenient(robot, max_d=1.5 if ready else None):
                 continue
             reexplore = getattr(self, 'reexplore_exits', None)
             if reexplore is not None:
