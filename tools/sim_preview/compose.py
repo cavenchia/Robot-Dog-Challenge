@@ -343,12 +343,12 @@ def main():
         elif done:
             te, _, o, nm = done[-1]
             line4 = (f'scanned: {len(done)}/{n_obj}   last: {nm} '
-                     f'({OBJ_NAME.get(o["type"], o["type"])}) at ({o["x"]:.1f},{o["y"]:.1f}), '
+                     f'({OBJ_NAME.get(o["type"], "room")}) at ({o["x"]:.1f},{o["y"]:.1f}), '
                      f't = {te:.0f} s')
         else:
             line4 = f'scanned: 0/{n_obj}'
         rows = ['Identified (first scan):'] + [
-            f'{i + 1}. {nm:<11} {OBJ_NAME.get(o["type"], o["type"]):<10} '
+            f'{i + 1}. {nm:<11} {OBJ_NAME.get(o["type"], "room"):<10} '
             f'({o["x"]:.1f},{o["y"]:.1f}) {te:3.0f} s' for i, (te, _, o, nm) in enumerate(done)]
         if len(rows) == 1:
             rows.append('  none yet')
