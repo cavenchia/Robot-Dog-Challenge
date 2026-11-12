@@ -1033,7 +1033,15 @@ class CrossingManager(Node):
             self.get_logger().info(f'wall {free:.2f} m ahead at the far edge of the {o.type}: '
                                    f'a cell in a turn, crossing {turn_stop:.2f} m to its middle')
             return cap_plan(plan, turn_stop)
-        if allowed < far:
+        if allowed < far and o.type == 'stairs':
+            # always all the way off the stairs: the "wall" behind them is their own top step
+            # or rail in the scan slice (the course's stairs, 0.95 m: it stopped 0.65 m in, on
+            # the stairs, and never found a plan out from there; the cell after the stairs is
+            # always flat floor, caven 2026-11-11)
+            self.get_logger().warn(f'wall {free:.2f} m ahead behind the stairs: crossing the '
+                                   f'{far:.2f} m off them anyway')
+            allowed = far
+        elif allowed < far:
             # off it, but never nose into the wall: "wall 0.50 m ahead ... crossing 0.45 m"
             # put the nose 0.28 m into it, every round at the same course_step (4x6b seed 502,
             # rounds 58, 62, 68, 71)
