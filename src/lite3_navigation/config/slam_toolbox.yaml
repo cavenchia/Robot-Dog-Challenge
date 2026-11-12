@@ -49,7 +49,7 @@ slam_toolbox:
     minimum_travel_heading: 0.2
     scan_buffer_size: 10
     scan_buffer_maximum_scan_distance: 10.0
-    link_match_minimum_response_fine: 0.1
+    link_match_minimum_response_fine: 0.2
     link_scan_maximum_distance: 1.5
     loop_search_maximum_distance: 3.0
     # Off: the arena is a grid of near-identical 2 m cells, and in Gazebo a loop closure matched
@@ -61,7 +61,11 @@ slam_toolbox:
     loop_match_minimum_response_coarse: 0.35
     loop_match_minimum_response_fine: 0.45
 
-    correlation_search_space_dimension: 0.5
+    # Odometry is FAST-LIO on the robot and near perfect in the sim, so a scan match far from
+    # it is a bad match: 0.5 m / 20 deg searches let the map jump 0.6-1.6 m and 10-21 deg, mostly
+    # while the dog pushed through the curtain (cloth all round the LiDAR), and the exits were
+    # then read through side walls (4x6b_boards rounds 142-145). +-0.15 m and +-10 deg.
+    correlation_search_space_dimension: 0.3
     correlation_search_space_resolution: 0.01
     correlation_search_space_smear_deviation: 0.1
 
@@ -73,7 +77,7 @@ slam_toolbox:
     angle_variance_penalty: 1.0
 
     fine_search_angle_offset: 0.00349
-    coarse_search_angle_offset: 0.349
+    coarse_search_angle_offset: 0.175
     coarse_angle_resolution: 0.0349
     minimum_angle_penalty: 0.9
     minimum_distance_penalty: 0.5
