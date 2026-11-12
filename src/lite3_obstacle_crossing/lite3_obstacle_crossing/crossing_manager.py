@@ -1144,8 +1144,15 @@ class CrossingManager(Node):
                     self.direct_approach(o, gh, first):
                 ok = True
         tried_direct = False
+        must = o.type in ('stairs', 'curtain')
         for i in range(0 if ok else p['nav_retries'] + 1):
             if i and time.monotonic() - self.t_goal > p['cross_budget']:
+                break
+            if i and not must:
+                # a terrain cell: one Nav2 try and the straight drive, then back to the mission
+                # to explore elsewhere. The second 25 s try failed the same way and the
+                # mission's 60 s ran out with "no result" (4x6b round 80: 504 four times, 507,
+                # 508)
                 break
             standoff = max(first + i * p['nav_retry_backoff'], p['cross_standoff'] + 0.05)
             ok = self.navigate(self.staging_pose(o, standoff), gh)
