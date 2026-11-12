@@ -1574,6 +1574,14 @@ class MissionRunner(Node):
                 sx, sy = x - st * math.cos(yaw), y - st * math.sin(yaw)
                 # a curtain is never last resort: it is a must-do, pushed through from wherever
                 # the dog gets in front of it (round 58 seed 505: seen, never tried)
+                if not t.push_through and not self.known_free(sx, sy) and \
+                        not bounds.inside(sx, sy, 0.25):
+                    # outside the course (or closer than 0.25 m to its outer wall): a cell seen
+                    # side-on from inside, pointing out through
+                    # the outer wall. Not even a last resort: it looped 7 times between this and
+                    # 3 Nav2 recoveries elsewhere, then 60 s on the crossing (4x6b round 76
+                    # seeds 507 and 508, spots at (0.2,1.0) and (-0.1,3.0))
+                    continue
                 if not t.push_through and not self.known_free(sx, sy):
                     # the line-up spot is in a wall or outside the arena: the track's entry is
                     # off (blocks seen side-on put it 0.6 m out, grid seed 2). Wait for a better
