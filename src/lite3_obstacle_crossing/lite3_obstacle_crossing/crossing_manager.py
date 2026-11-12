@@ -1245,6 +1245,12 @@ class CrossingManager(Node):
                 if self.direct_approach(o, gh, first):
                     ok = True
                     break
+                if must and time.monotonic() - t_nav > 15.0:
+                    # a full Nav2 timeout and no straight drive: hand back to the mission,
+                    # which walks its SLAM-map route to the spot and tries again. The second
+                    # 25 s try failed the same way and ran the mission's minute out (4x6c
+                    # round 98: the curtains on 512 and 518, both crossed after the route)
+                    break
         if not ok and not tried_direct and self.direct_approach(o, gh, first):
             ok = True               # self.standoff: where direct_approach lined up
         if not ok:
