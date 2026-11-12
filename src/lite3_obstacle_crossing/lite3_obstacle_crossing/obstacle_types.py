@@ -285,6 +285,10 @@ class Tracker:
                 # few frames at 13 cm out of many at 8-12 (4x6b r73 seed 500, r74 seed 504: 60-140
                 # s and 2-4 collisions on a "stairs" that was a platform cell)
                 named.pop('stairs', None)
+            if named.get('stairs', 0) < 3 and best.type_votes.get('unknown', 0) >= 10:
+                # one stairs vote in 17 looks typed the troughs stairs; the dog spent its
+                # last 100 s on them (4x6c round 122 seed 518)
+                named.pop('stairs', None)
             best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
             if best.type == 'terrain_triangles' and \
                     named.get('stairs', 0) >= 0.8 * named['terrain_triangles']:

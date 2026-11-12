@@ -884,6 +884,7 @@ class MissionRunner(Node):
                 # (4.7,0.2) on a 4 m wide course): no walk-over, the crossing manager lines up. Only
                 # clearly outside: 0.4 m in refused a cell along the outer wall (round 59)
                 self.log(f'walk over {o.type} {o.id}: its far side is outside the course')
+                self.__dict__.setdefault('side_on', set()).add(o.id)
                 return False
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if robot is not None and self.track_under(robot) is None and not self.raised():
@@ -1947,6 +1948,17 @@ class MissionRunner(Node):
                 if self.walkable(o) and self.walk_over(o, state):
                     if spec.get('look_around', self.get_parameter('explore_look_around').value):
                         self.look_around(self.get_parameter('explore_look_dwell').value)
+                    continue
+                if o.id in getattr(self, 'side_on', ()) and \
+                        o.type not in ('stairs', 'curtain'):
+                    # its crossing line runs out of the course: seen side-on, so a crossing
+                    # squares up on the outer wall. Two such tries hit the wall, 2 collisions
+                    # and 60 s each (4x6c round 120 seed 516, round 122 seed 515). Later, if
+                    # nothing else is left (blocked is cleared then)
+                    self.log(f'explore: {o.type} {o.id} points out of the course: '
+                             'not crossing it for now')
+                    state['blocked'].add(o.id)
+                    self.side_on.discard(o.id)
                     continue
                 routed = state.setdefault('routed_to_lineup', set())
                 if o.type in ('stairs', 'curtain') and o.id not in routed:
