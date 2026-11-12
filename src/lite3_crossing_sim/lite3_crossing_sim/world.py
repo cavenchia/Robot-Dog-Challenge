@@ -75,24 +75,35 @@ class World:
         return c * dx + s * dy, -s * dx + c * dy
 
     def add_field(self, fx, fy, yaw, func):
-        """func(u, v) -> height (nan where nothing) in the obstacle frame."""
+        """func(u, v) -> height (nan where nothing) in the obstacle frame. With open_sides set
+        (width, signs), the cell's side wall on those sides (+1 left, -1 right) is left out: the
+        surface just inside runs on to the edge (a terrain cell in a 90 deg turn)."""
         u, v = self._local(fx, fy, yaw)
+        if getattr(self, 'open_sides', None):
+            width, signs = self.open_sides
+            lim = width / 2 - 0.065
+            vv = v.copy()
+            for sg in signs:
+                m = (sg * v > lim) & (sg * v <= width / 2)
+                vv[m] = sg * lim
+            v = vv
         val = func(u, v)
         self.h = np.where(np.isnan(val), self.h, np.maximum(self.h, val)).astype(np.float32)
 
-    def add_stairs(self, fx, fy, yaw, width=0.80):
+    def add_stairs(self, fx, fy, yaw, width=0.80, base=0.0):
         """Aluminium platform: 15 cm step (18 deep), 25 cm top (14 deep), 15 cm step down (18 deep),
-        with thin handrail uprights at the corners of the top."""
+        with thin handrail uprights at the corners of the top. base: standing on a platform that
+        high (the course base, so its steps measure 15 cm from the flat cells either side)."""
         def f(u, v):
             out = np.full(u.shape, np.nan)
             inside = np.abs(v) <= width / 2
-            out[inside & (u >= 0) & (u < 0.18)] = 0.15
-            out[inside & (u >= 0.18) & (u < 0.32)] = 0.25
-            out[inside & (u >= 0.32) & (u < 0.50)] = 0.15
+            out[inside & (u >= 0) & (u < 0.18)] = 0.15 + base
+            out[inside & (u >= 0.18) & (u < 0.32)] = 0.25 + base
+            out[inside & (u >= 0.32) & (u < 0.50)] = 0.15 + base
             for pu in (0.18, 0.30):
                 for pv in (width / 2 + 0.03, -width / 2 - 0.03):
                     post = (np.abs(u - pu - 0.015) < 0.015) & (np.abs(v - pv) < 0.015)
-                    out[post] = 1.0
+                    out[post] = 1.0 + base
             return out
         self.add_field(fx, fy, yaw, f)
         self.obstacles.append(('stairs', fx, fy, yaw))
@@ -182,6 +193,12 @@ class World:
         self.add_field(fx, fy, yaw, f)
         self.obstacles.append(('terrain_blocks', fx, fy, yaw))
 
+    def add_grid_cell(self, fx, fy, yaw, kind, width=1.1, depth=1.1, seed=0):
+        """One of the made-up cells of terrain_cells.NEW_CELLS."""
+        from .terrain_cells import height_func
+        self.add_field(fx, fy, yaw, height_func(kind, width, depth, seed))
+        self.obstacles.append((kind, fx, fy, yaw))
+
     def add_terrain_troughs(self, fx, fy, yaw, width=1.1, depth=1.1):
         """The lab's trough cell: a frame 10 cm high with 4 troughs across the way, 17 cm wide
         and 10 cm deep (down to the floor), 6 cm slats between them; 45 cm side walls."""
@@ -197,6 +214,13 @@ class World:
             return out
         self.add_field(fx, fy, yaw, f)
         self.obstacles.append(('terrain_troughs', fx, fy, yaw))
+
+    def add_platform(self, cx, cy, size=1.0, height=0.10):
+        """A flat wooden platform filling a course cell (centre cx, cy): the floor of every cell
+        that holds no obstacle (caven, 2026-11-10), so there is little height change between
+        cells."""
+        m = (np.abs(self.gx - cx) <= size / 2) & (np.abs(self.gy - cy) <= size / 2)
+        self.h = np.where(m, np.maximum(self.h, height), self.h).astype(np.float32)
 
     def add_curtain(self, fx, fy, yaw, gap=1.0, post=0.07):
         """Two posts at the sides of a doorway (centre fx, fy; yaw = a crossing direction). The

@@ -38,7 +38,7 @@ def test_shift_moves_costmap_heights_by_floor_z(params):
 def test_shift_moves_collision_monitor_into_base_link(params):
     out = shift_heights(params, odom_floor_z=0.0, base_height=0.30)
     cam = out['collision_monitor']['ros__parameters']['camera']
-    assert cam['min_height'] == pytest.approx(0.05 - 0.30)
+    assert cam['min_height'] == pytest.approx(0.13 - 0.30)
     assert cam['max_height'] == pytest.approx(0.80 - 0.30)
 
 
@@ -48,8 +48,9 @@ def test_voxel_grid_covers_every_marked_height(params):
         top = v['origin_z'] + v['z_resolution'] * v['z_voxels']
         for src in v['observation_sources'].split():
             assert v[src]['max_obstacle_height'] <= top + 1e-9
-            # low enough to see the 10 cm box rim and the 15 cm step
-            assert v[src]['min_obstacle_height'] < 0.10
+            # low enough to see the 15 cm step; low terrain under it is walked over (4x6b
+            # block 1: unknown low cells left most Nav2 goals with no plan)
+            assert v[src]['min_obstacle_height'] < 0.15
 
 
 def test_both_sensors_feed_both_costmaps(params):
@@ -98,9 +99,9 @@ def test_use_sim_time_reaches_every_node(params):
 def test_scan_slice_is_above_the_floor_and_below_the_walls_top():
     # in base_flat (odom z = 0 plane): floor at odom_floor_z
     lo, hi = scan_slice(odom_floor_z=-0.30)          # robot: FAST-LIO starts base_link at z = 0
-    assert lo == pytest.approx(-0.10) and hi == pytest.approx(0.60)
+    assert lo == pytest.approx(0.0) and hi == pytest.approx(0.60)
     lo, hi = scan_slice(odom_floor_z=0.0)            # sim: odom z = 0 is the floor
-    assert lo == pytest.approx(0.20) and hi == pytest.approx(0.90)
+    assert lo == pytest.approx(0.30) and hi == pytest.approx(0.90)
 
 
 def test_slam_uses_our_frames():

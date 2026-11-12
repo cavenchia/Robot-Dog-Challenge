@@ -33,6 +33,7 @@ from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 from transfer_interfaces.msg import MotionSimpleCMD
 from lite3_obstacle_crossing.names import CELL_FILLS, thing_name
 
+from .terrain_cells import NEW_CELLS
 from .world import DepthCamera, World
 
 AUTO, MANUAL = 0x21010C03, 0x21010C02
@@ -71,6 +72,9 @@ def rpy_to_matrix(r, p, y):
                      [-sp, cp * sr, cp * cr]])
 
 
+OPEN_SIGN = {'left': 1, 'right': -1}     # open_sides: a terrain cell in a turn, no wall there
+
+
 def build_world(spec):
     """World from a scenario's obstacle list. Types are the thing names of docs/NAMING.md; the
     names used before 2026-11-06 (terrain_box, terrain_cell + fill) still load."""
@@ -81,8 +85,10 @@ def build_world(spec):
         args = dict(o)
         del args['type']
         yaw = math.radians(args.pop('yaw_deg', 0.0))
+        sides = args.pop('open_sides', None)
+        w.open_sides = (args.get('width', 1.1), [OPEN_SIGN[x] for x in sides]) if sides else None
         if kind == 'stairs':
-            w.add_stairs(args['x'], args['y'], yaw)
+            w.add_stairs(args['x'], args['y'], yaw, base=args.get('base', 0.0))
         elif kind == 'terrain_triangles':
             w.add_terrain_triangles(args['x'], args['y'], yaw, args.get('width', 1.6),
                                     args.get('depth', 1.1))
@@ -96,13 +102,19 @@ def build_world(spec):
         elif kind == 'terrain_troughs':
             w.add_terrain_troughs(args['x'], args['y'], yaw, args.get('width', 1.1),
                                   args.get('depth', 1.1))
+        elif kind in NEW_CELLS:
+            w.add_grid_cell(args['x'], args['y'], yaw, kind, args.get('width', 1.1),
+                            args.get('depth', 1.1), args.get('seed', 0))
         elif kind == 'curtain':
             w.add_curtain(args['x'], args['y'], yaw, args.get('gap', 1.0))
+        elif kind == 'floor_platform':
+            w.add_platform(args['x'], args['y'], args.get('size', 1.0), args.get('height', 0.10))
         elif kind == 'wall':
             w.add_wall(args['x1'], args['y1'], args['x2'], args['y2'], args.get('height', 0.6),
                        args.get('thick', 0.05))
         else:
             raise ValueError(kind)
+    w.open_sides = None
     return w
 
 
@@ -116,7 +128,7 @@ class FakeLite3(Node):
         # false when SLAM (slam_toolbox) publishes map -> odom instead of this fixed transform
         self.declare_parameter('publish_map_odom', True)
         self.declare_parameter('start_auto', False)
-        self.declare_parameter('cam_mount', [0.30, 0.0, 0.12, 25.0])   # x, y, z, pitch_down_deg
+        self.declare_parameter('cam_mount', [0.252, 0.0, 0.074, 20.0])   # x, y, z, pitch_down_deg
         self.declare_parameter('cloud_rate', 5.0)
         self.declare_parameter('odom_scale_error', 0.0)       # leg odometry under-reads by this
         self.declare_parameter('stall_crossings', 0)
@@ -141,11 +153,13 @@ class FakeLite3(Node):
         self.odom_scale = 1.0 - gp('odom_scale_error')
         self.odom_pose = self._map_to_odom(self.x, self.y, self.yaw)
         self.max_climb = 0.0
+        self.turn_deg = 0.0             # all turning, and the part with a foot on terrain
+        self.turn_on_terrain_deg = 0.0
         self.collisions = 0
         self.last_collision = -10.0
         self.foot_h = self._feet_heights()
         self.roll = self.pitch = 0.0
-        self.z = BODY_HEIGHT
+        self.z = float(np.mean(self.foot_h)) + BODY_HEIGHT   # on a 10 cm start platform too
         self.dt = 0.02
         self.last_step = None
         self.stall_crossings = gp('stall_crossings')
@@ -239,7 +253,19 @@ class FakeLite3(Node):
         xs = np.array([x + c * u - s * v for u, v in BODY])
         ys = np.array([y + s * u + c * v for u, v in BODY])
         ground = float(np.mean(self.foot_h)) if self.foot_h is not None else 0.0
-        return bool(np.max(self.world.height(xs, ys)) > ground + COLLIDE_HEIGHT)
+        return int(np.sum(self.world.height(xs, ys) > ground + COLLIDE_HEIGHT))
+
+    def _away(self, x, y, yaw, dx, dy):
+        """Does (dx, dy) lead away from the body points that are in something?"""
+        c, s = math.cos(yaw), math.sin(yaw)
+        xs = np.array([x + c * u - s * v for u, v in BODY])
+        ys = np.array([y + s * u + c * v for u, v in BODY])
+        ground = float(np.mean(self.foot_h)) if self.foot_h is not None else 0.0
+        m = self.world.height(xs, ys) > ground + COLLIDE_HEIGHT
+        if not np.any(m):
+            return False
+        hx, hy = float(np.mean(xs[m])) - x, float(np.mean(ys[m])) - y
+        return dx * hx + dy * hy < -0.5 * math.hypot(dx, dy) * math.hypot(hx, hy)
 
     def step(self):
         now = time.monotonic()
@@ -264,7 +290,15 @@ class FakeLite3(Node):
                 self.warnings.append(f'moving {since:.2f}s after switching to {self.gait}')
             c, s = math.cos(self.yaw), math.sin(self.yaw)
             dx, dy = (c * vx - s * vy) * self.dt, (s * vx + c * vy) * self.dt
-            if self._collides(self.x + dx, self.y + dy, self.yaw + wz * self.dt):
+            # refused if it pushes further into something; moving out of a touch is allowed
+            # (the real dog slides off; refusing every move left the sim dog stuck for good)
+            hit = self._collides(self.x + dx, self.y + dy, self.yaw + wz * self.dt)
+            now_hit = self._collides(self.x, self.y, self.yaw)
+            # touching and moving straight away from what it touches is a slide off too (4x5
+            # round 21 seed 309: a body corner on a wall end, every side-step refused)
+            away = now_hit and hit == now_hit and abs(wz) < 1e-3 and \
+                self._away(self.x, self.y, self.yaw, dx, dy)
+            if hit and hit >= max(1, now_hit) and not away:
                 now_c = time.monotonic()
                 if now_c - self.last_collision > 3.0:
                     self.collisions += 1
@@ -276,6 +310,11 @@ class FakeLite3(Node):
             self.x += dx
             self.y += dy
             self.yaw += wz * self.dt
+            turned = abs(math.degrees(wz * self.dt))
+            self.turn_deg += turned
+            fh = self.foot_h          # a flat 10 cm platform is floor, not terrain
+            if float(np.max(fh) - np.min(fh)) > 0.02 or float(np.max(fh)) > 0.12:
+                self.turn_on_terrain_deg += turned
             # leg odometry: integrates body velocity, optionally under-reading
             oc, osn = math.cos(self.odom_pose[2]), math.sin(self.odom_pose[2])
             k = self.odom_scale
@@ -349,7 +388,8 @@ class FakeLite3(Node):
             'x': self.x, 'y': self.y, 'yaw_deg': math.degrees(self.yaw),
             'gait': self.gait, 'auto': self.auto, 'fault': self.fault,
             'warnings': self.warnings[-20:], 'gait_log': self.gait_log,
-            'max_edge': self.max_climb, 'collisions': self.collisions})))
+            'max_edge': self.max_climb, 'collisions': self.collisions,
+            'turn_deg': self.turn_deg, 'turn_on_terrain_deg': self.turn_on_terrain_deg})))
 
 
 def main():

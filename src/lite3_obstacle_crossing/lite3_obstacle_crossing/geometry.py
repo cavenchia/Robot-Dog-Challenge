@@ -38,6 +38,7 @@ class DetectorParams:
     min_cluster_cells: int = 15        # drop clusters smaller than this
     min_cluster_extent: float = 0.25   # drop clusters whose longer side is smaller (m)
     face_band: float = 0.12            # depth of the strip behind an edge used for its height (m)
+    flush_band: float = 0.35           # ... for edge bins with nothing raised in face_band (m)
     profile_bin: float = 0.04          # bin size along the edge (m)
     min_bin_points: int = 3            # bins with fewer points are "unknown"
     edge_percentile: float = 90.0      # percentile of heights in a bin used as the edge height
@@ -65,8 +66,10 @@ class DetectorParams:
     tall_height: float = 0.40          # a cell reaching higher than this is a wall/post (m)
     hang_min_height: float = 0.25      # a cell with nothing below this is hanging (m)
     hang_floor_behind: float = 1.5     # ... if floor is seen this close behind it (m)
+    hang_occluder_dist: float = 1.2    # ... and nothing raised this close in front of it (m)
     attach_margin: float = 0.08        # tall cells this close count towards max_height (m)
-    curtain_min_width: float = 0.50    # a hanging panel must be at least this wide (m)
+    curtain_min_width: float = 0.40    # a hanging panel must be at least this wide (m); the
+    # LiDAR sees the floor under only part of a 0.92 m cloth in one scan (0.44 m, 3x6 seed 101)
     curtain_max_thickness: float = 0.20
     # the cloth must hang at least this far (top to bottom): a handrail or a bar between two
     # posts (the stairs' rails, seen from the side) is thin and must never be pushed into
@@ -344,6 +347,30 @@ def _floor_behind(cells, floor_cells, sensor_xy, p):
     return out
 
 
+def _hidden_below(cells, raised_cells, sensor_xy, p):
+    """For each cell, is there something raised on the line back to the sensor, within
+    hang_occluder_dist? Then the gap under it may only be hidden, not open: a wall seen over a
+    terrain cell's 45 cm side board looked like a panel hanging at 36 cm (Gazebo, tight grid
+    round 5). A curtain hangs in a doorway with clear floor in front."""
+    ref = set(map(tuple, raised_cells))
+    out = np.zeros(len(cells), dtype=bool)
+    if not ref or p.hang_occluder_dist <= 0:
+        return out
+    centres = (cells + 0.5) * p.cell
+    d = np.asarray(sensor_xy, dtype=float)[:2] - centres
+    n = np.linalg.norm(d, axis=1, keepdims=True)
+    u = d / np.maximum(n, 1e-6)
+    for k in range(len(cells)):
+        reach = min(p.hang_occluder_dist, float(n[k, 0]) - 0.3)
+        steps = np.arange(3 * p.cell, reach + 1e-9, p.cell)
+        if not len(steps):
+            continue
+        ij = np.floor((centres[k] + steps[:, None] * u[k]) / p.cell).astype(int)
+        if any((i, j) in ref for i, j in ij):
+            out[k] = True
+    return out
+
+
 def _near(cells, ref_cells, r):
     """For each cell, is there a ref cell within r cells (Chebyshev)?"""
     ref = set(map(tuple, ref_cells))
@@ -373,6 +400,13 @@ def _step_candidate(cxy, ch, rect, sensor_xy, p):
         if dist < 1e-6 or (to_sensor @ outward) / dist < 0.2:
             continue   # side not facing the sensor: we can't see its edge
         centres, heights = edge_profile(cxy, ch, mid, along, -outward, length, p)
+        if np.any(np.isnan(heights)):
+            # a cell flush with the floor the dog stands on (the challenge course's 10 cm
+            # platforms, 2026-11-10): a ramp or a rim rises past min_raise only some way in, so
+            # its edge bins are empty. Take the lowest raised points a bit deeper instead.
+            _, deep = edge_profile(cxy, ch, mid, along, -outward, length,
+                                   replace(p, face_band=p.flush_band, edge_percentile=10.0))
+            heights = np.where(np.isnan(heights), deep, heights)
         support = np.mean(~np.isnan(heights))
         if support < p.min_face_support:
             continue
@@ -489,8 +523,20 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
     floor_cells = np.unique(np.floor(points[on_floor, :2] / p.cell).astype(int), axis=0)
     hanging = cmin >= p.hang_min_height
     if hanging.any():
-        # floor seen under it, behind it: not the top of a wall seen from below
-        hanging[hanging] = _floor_behind(cells[hanging], floor_cells, sensor_xy, p)
+        # floor seen under it, behind it: not the top of a wall seen from below. Decided by
+        # majority over the cells around it (8 cm): the LiDAR sees the floor behind a cloth
+        # only between its scan lines, and the cells it missed (a third, 3x6 round 14) counted
+        # as tall, joined the posts and the walls, and the curtain was never found.
+        idx = np.nonzero(hanging)[0]
+        fb = _floor_behind(cells[idx], floor_cells, sensor_xy, p).astype(float)
+        votes = {tuple(c): f for c, f in zip(cells[idx], fb)}
+        for n, (i, j) in enumerate(map(tuple, cells[idx])):
+            near = [votes[(i + di, j + dj)] for di in range(-2, 3) for dj in range(-2, 3)
+                    if (i + di, j + dj) in votes]
+            hanging[idx[n]] = fb[n] > 0 or np.mean(near) >= 0.5
+    if hanging.any():
+        # and nothing raised in front that could hide its lower part
+        hanging[hanging] = ~_hidden_below(cells[hanging], cells[~hanging], sensor_xy, p)
     tall = ~hanging & (cmax > p.tall_height)
     low = ~hanging & ~tall
     kind = np.where(hanging, 2, np.where(tall, 1, 0))[inv]     # per point

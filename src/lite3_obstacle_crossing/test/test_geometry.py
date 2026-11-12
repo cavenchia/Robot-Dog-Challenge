@@ -153,6 +153,39 @@ def test_tracker_confirms_and_marks_far_side_crossed():
     assert len(tr.tracks) == 2 and all(t.crossed for t in tr.tracks)
 
 
+def test_tracker_curtain_beside_a_crossed_cell_stays_uncrossed():
+    # 4x6b rounds 65-66: a curtain 0.4 m off a walked-over terrain cell was born "crossed"
+    pts = np.vstack([floor(), surface_points(stairs, np.arange(-0.02, 0.52, 0.015),
+                                             np.arange(-0.45, 0.45, 0.015), 0.0, (1.2, 0.0))])
+    _, cands = detect_obstacles(pts, np.array([0.2, 0.0]), DetectorParams())
+    tr = Tracker(confirm_count=3)
+    tr.update(cands, ['terrain_cell'], 0.0)
+    tr.mark_crossed(tr.tracks[0].id)
+    # a new track born at the same spot, voted terrain_cell first, then curtain
+    tr.tracks = []
+    tr.update(cands, ['terrain_cell'], 1.0)
+    assert tr.tracks[0].crossed
+    for k in range(3):
+        tr.update(cands, ['curtain'], 2.0 + k)
+    assert tr.tracks[0].type == 'curtain' and not tr.tracks[0].crossed
+
+
+def test_tracker_holds_a_curtain_seen_now_and_then():
+    # seen once every 10-20 s (5x6 seed 230): the sightings add up instead of each one being
+    # dropped after 5 s; a curtain confirms at 3, everything else still at 5 within 5 s
+    pts = np.vstack([floor(), surface_points(stairs, np.arange(-0.02, 0.52, 0.015),
+                                             np.arange(-0.45, 0.45, 0.015), 0.0, (1.2, 0.0))])
+    _, cands = detect_obstacles(pts, np.array([0.2, 0.0]), DetectorParams())
+    tr = Tracker()
+    for k in range(3):
+        tr.update(cands, ['curtain'], 15.0 * k)
+    assert len(tr.tracks) == 1 and tr.confirmed(tr.tracks[0])
+    tr = Tracker()
+    for k in range(3):
+        tr.update(cands, ['stairs'], 15.0 * k)
+    assert len(tr.tracks) == 1 and not tr.confirmed(tr.tracks[0])
+
+
 def test_config_plan_auto_distance():
     cfg = load_config(CONFIG)
     plan = cfg.plan('stairs', depth=0.3, entry_step_height=0.15, start_offset=0.45)
@@ -182,3 +215,16 @@ def test_odom_tilt_error():
     # odom that agrees with gravity, at any yaw
     assert odom_tilt_error(_quat(r, p, 1.2), up_body * 9.8) == pytest.approx(0.0, abs=1e-6)
     assert math.isnan(odom_tilt_error(_quat(0, 0, 0), (0, 0, 0)))
+
+
+def test_every_detector_param_is_declared_by_the_node():
+    """A DetectorParams field the node doesn't declare crashes obstacle_detector at start-up
+    (seen in Gazebo after adding hang_occluder_dist)."""
+    import re
+    from lite3_obstacle_crossing.geometry import DetectorParams
+    src = open(os.path.join(os.path.dirname(__file__), '..', 'lite3_obstacle_crossing',
+                            'obstacle_detector.py')).read()
+    declared = set(re.findall(r"'(\w+)'", src))
+    missing = [n for n in DetectorParams.__dataclass_fields__
+               if n not in declared and n not in ('floor_bin', 'floor_min_fraction')]
+    assert not missing

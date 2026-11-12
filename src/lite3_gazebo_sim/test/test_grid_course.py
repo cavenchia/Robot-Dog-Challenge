@@ -64,3 +64,31 @@ def test_every_obstacle_must_be_crossed(seed):
 def test_grid_course_builds_in_gazebo():
     sdf = build_world_sdf(generate(2))
     assert '<model name="terrain_blocks_' in sdf and '<model name="terrain_triangles_' in sdf
+
+
+@pytest.mark.parametrize('seed', range(10))
+def test_mixed_courses(seed):
+    """The mixed set: sizes up to 5 x 6 cells, one stairs, objectives on walls of floor cells."""
+    from lite3_gazebo_sim.grid_course import SIZES, mixed
+    sc = mixed(seed)
+    info = sc['arena_info']
+    assert (info['cols'], info['rows'], info['cell']) in SIZES
+    kinds = [o['type'] for o in sc['world'] if o['type'] != 'wall']
+    assert kinds.count('stairs') == 1 and len(kinds) >= 3
+    objs = sc['objectives']
+    assert {o['type'] for o in objs} == {'qr_code', 'survivor'}
+    W, H = info['cols'] * info['cell'], info['rows'] * info['cell']
+    for o in objs:
+        assert 0 < o['x'] < W and 0 < o['y'] < H
+    assert 'qr_code_0' in build_world_sdf(sc)
+    assert sc['crossing_params']['walk_gait'] == 'rug_h_step'
+
+
+def test_objective_seen_needs_a_view_from_the_front():
+    from lite3_gazebo_sim.practice import objective_seen
+    qr = {'type': 'qr_code', 'x': 1.0, 'y': 0.0, 'yaw_deg': 180.0}     # on a wall, facing -x
+    assert objective_seen(qr, [(0.0, 0.0, 0.0)], [])
+    assert not objective_seen(qr, [(0.0, 0.0, 90.0)], [])                # looking away
+    assert not objective_seen(qr, [(2.0, 0.0, 180.0)], [])               # from behind the wall
+    assert not objective_seen(qr, [(0.0, 0.0, 0.0)], [(0.5, -1, 0.5, 1)])  # a wall in between
+    assert not objective_seen(qr, [(-2.5, 0.0, 0.0)], [])                # too far

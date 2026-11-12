@@ -86,6 +86,11 @@ class ObstacleDetector(Node):
         # and none in the next, leaving holes in the known obstacle
         self.declare_parameter('footprint_spacing', 0.025)
         self.declare_parameter('footprint_padding', 0.08)   # added on every side (m)
+        # types Nav2 may walk over (terrain_gate.py takes their bumps out of the costmap clouds):
+        # no footprint for them, crossed or not, or known_layer would wall them off again
+        # (match terrain_gate's passable_types; [''] puts every type back in)
+        self.declare_parameter('footprint_skip_types', ['terrain_cell', 'terrain_blocks',
+                                                        'terrain_triangles', 'course_step'])
         # the same points in the local costmap's frame on /obstacles/footprints_local, moved with
         # the latest map->odom. Nav2's local known_layer reads this one, so it doesn't need
         # map->odom at the cloud's own stamp.
@@ -96,11 +101,12 @@ class ObstacleDetector(Node):
         # known_layer clears under the footprint, and the cells the dog walks off are marked
         # again by the next cloud, so it still can't step back onto the obstacle.
         self.declare_parameter('footprint_robot_clear', [-0.43, 0.43, -0.30, 0.30])
-        for name in ('cell', 'min_raise', 'max_consider_height', 'face_band', 'profile_bin',
+        for name in ('cell', 'min_raise', 'max_consider_height', 'face_band', 'flush_band', 'profile_bin',
                      'edge_percentile', 'min_entry_width', 'max_entry_step', 'min_face_support',
                      'max_rough_entry_step', 'rough_entry_min',
                      'min_cluster_extent', 'fixed_floor_z', 'tall_height', 'hang_min_height',
-                     'attach_margin', 'hang_floor_behind', 'curtain_min_width', 'curtain_max_thickness',
+                     'attach_margin', 'hang_floor_behind', 'hang_occluder_dist',
+                     'curtain_min_width', 'curtain_max_thickness',
                      'curtain_min_panel_height', 'curtain_view_top_margin',
                      'curtain_end_gap', 'floor_near_max', 'floor_near_halfwidth',
                      'floor_near_band', 'floor_near_fraction'):
@@ -108,6 +114,7 @@ class ObstacleDetector(Node):
         self.declare_parameter('min_cluster_cells', d.min_cluster_cells)
         self.declare_parameter('min_bin_points', d.min_bin_points)
         self.declare_parameter('floor_near_min_points', d.floor_near_min_points)
+        self.stand_height = None        # base above the floor, learnt on flat floor
 
         gp = self.get_parameter
         self.params = DetectorParams(**{
@@ -223,7 +230,7 @@ class ObstacleDetector(Node):
         return (transform_points(pts, tf),
                 np.array([tf.transform.translation.x, tf.transform.translation.y]),
                 np.array([rtf.transform.translation.x, rtf.transform.translation.y]),
-                quat_to_yaw(q.x, q.y, q.z, q.w))
+                quat_to_yaw(q.x, q.y, q.z, q.w), rtf.transform.translation.z)
 
     def process(self):
         """Detect in each fresh cloud separately, primary (first topic) first.
@@ -255,7 +262,7 @@ class ObstacleDetector(Node):
                 self.latest.setdefault(topic, (received[topic], msg))
                 self.tf_waits += 1
                 continue
-            pts, sensor_xy, robot_xy, robot_yaw = r
+            pts, sensor_xy, robot_xy, robot_yaw, robot_z = r
             dx, dy = pts[:, 0] - robot_xy[0], pts[:, 1] - robot_xy[1]
             keep = np.hypot(dx, dy) < (self.max_range if primary else self.secondary_max_range)
             c, s = math.cos(robot_yaw), math.sin(robot_yaw)
@@ -267,7 +274,22 @@ class ObstacleDetector(Node):
             if primary and math.isnan(params.fixed_floor_z):
                 # the floor the dog stands on, not the lowest one in view (the lab floor past the
                 # edge of the raised course base)
-                fz_near = estimate_floor_near(u[keep], v[keep], pts[:, 2], params)
+                uk, vk = u[keep], v[keep]
+                fz_near = estimate_floor_near(uk, vk, pts[:, 2], params)
+                # the lowest surface in front within 1.5 m: on a 1 m platform cell the band
+                # nearest the feet can be the next cell already (challenge course 2026-11-10:
+                # the "floor" was a ledge 10 cm up on the cell ahead and nothing looked raised)
+                near = (uk > 0.0) & (uk < 1.5) & (np.abs(vk) < params.floor_near_halfwidth)
+                low = float(np.percentile(pts[near, 2], 5)) \
+                    if np.count_nonzero(near) >= params.floor_near_min_points else float('nan')
+                if not math.isnan(fz_near) and not math.isnan(low) and fz_near - low < 0.03:
+                    # one flat floor ahead: the one under the feet. Remember how high the body
+                    # stands above it, for views that show no floor near the feet
+                    self.stand_height = robot_z - fz_near
+                elif self.stand_height is not None:
+                    fz_near = robot_z - self.stand_height
+                elif not math.isnan(low):
+                    fz_near = low if math.isnan(fz_near) else min(fz_near, low)
                 if not math.isnan(fz_near):
                     params = dataclasses.replace(params, fixed_floor_z=fz_near)
             if not primary and not math.isnan(floor):
@@ -284,8 +306,18 @@ class ObstacleDetector(Node):
                          if dist < self.classify_range else None
                          for cd, dist in zip(cands, dists)]
             else:
-                cands = [cd for cd in cands if not self.in_primary_view(cd.entry_xy, robot_xy, robot_yaw)]
-                types = [None] * len(cands)
+                # A hanging panel from the LiDAR is classified and kept even in front of the
+                # camera: from under a metre the camera (20 deg down) sees only below the cloth,
+                # so in-view LiDAR curtains were dropped and the rest stayed untyped, and the dog
+                # stood 0.5 m from a curtain it never knew was there (3x6 round 14, 3 seeds)
+                hang = [cd.clearance >= 0.25 for cd in cands]
+                keep = [h or not self.in_primary_view(cd.entry_xy, robot_xy, robot_yaw)
+                        for cd, h in zip(cands, hang)]
+                cands = [cd for cd, k in zip(cands, keep) if k]
+                hang = [h for h, k in zip(hang, keep) if k]
+                types = [self.config.classify(cd, self.hint_for(cd.entry_xy, None),
+                                              float(np.hypot(*(cd.entry_xy - sensor_xy))))
+                         if h else None for cd, h in zip(cands, hang)]
             self.tracker.update(cands, types, now)
             self.clouds_processed += 1
             for cnd, t in zip(cands, types):
@@ -354,14 +386,17 @@ class ObstacleDetector(Node):
         course behind it) by face_width. Crossed ones as they were when crossed (the region the dog
         drove over); tracks of their far side seen afterwards are left out."""
         rects = []          # (x, y, yaw, depth, width) from the entry face
+        skip = set(self.get_parameter('footprint_skip_types').value) - {''}
         for o in obstacles:
-            if not o.confirmed or o.crossed:
+            if not o.confirmed or o.crossed or o.type in skip:
                 continue
             t = self.config.type_by_name(o.type)
             x, y, yaw = pose_xyyaw(o.entry_pose)
             rects.append((x, y, yaw, max(t.extent(o.depth) if t is not None else o.depth, 0.1),
                           o.face_width))
-        for cx, cy, yaw, hd, hw in self.tracker.crossed_regions:
+        for cx, cy, yaw, hd, hw, tname in self.tracker.crossed_regions:
+            if tname in skip:
+                continue
             rects.append((cx - hd * math.cos(yaw), cy - hd * math.sin(yaw), yaw, 2 * hd, 2 * hw))
         sp, pad = self.footprint_spacing, self.footprint_padding
         pts = []

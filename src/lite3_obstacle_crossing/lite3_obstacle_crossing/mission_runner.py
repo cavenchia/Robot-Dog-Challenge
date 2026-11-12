@@ -48,6 +48,7 @@ The dog finds obstacles itself: nothing in the mission says where an obstacle is
 """
 
 import math
+import re
 import time
 import numpy as np
 
@@ -59,7 +60,7 @@ from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from std_msgs.msg import String
+from std_msgs.msg import String, UInt32
 import tf2_ros
 
 from nav2_msgs.action import NavigateToPose
@@ -74,15 +75,21 @@ from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
-from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers, near_any,
-                      path_inside, path_length, phantom_walls, unseen_barriers)
+from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers, gap_share,
+                      gap_centre, grid_route,
+                      fit_standoff, free_standoff,
+                      free_distance, near_any, path_inside, path_length, phantom_walls,
+                      unseen_barriers)
 from .obstacle_types import load_config
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
-from .ros_utils import lookup_xyyaw, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
+from .ros_utils import lookup_xyyaw, lookup_z_tilt, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
 
 ON_FAIL = ('operator', 'skip', 'stop')
 NEEDS_PERSON = 'needs a person'     # crossing_manager says this when it stopped on the obstacle
 NOT_PASSABLE = 'did not give way'   # crossing_manager: a curtain that wasn't one
+# depth_first explore: metres of walking a must-do crossing is worth over the nearest target
+# (caven 2026-11-10: the stairs and the curtain are musts, terrain cells are on-the-way points)
+MUST_BONUS = {'stairs': 3.0, 'curtain': 2.0}
 
 
 class Paused(Exception):
@@ -91,6 +98,13 @@ class Paused(Exception):
 
 class NeedsOperator(Exception):
     """The crossing stopped part-way onto an obstacle. Retrying on our own is not safe."""
+
+
+# what the dog never turns on, even in a turn cell. caven 2026-11-11: on the real course
+# triangles and blocks can be turn cells; only the stairs and the curtain are always straight
+# through (the curtain cell is flat floor, so only the stairs need listing)
+NO_TURN_TYPES = ('stairs',)
+NAV_MAX_RECOVERIES = 3
 
 
 class MissionRunner(Node):
@@ -142,19 +156,56 @@ class MissionRunner(Node):
         # where the crossing starts lining up: crossing_manager nav_standoff. 1.1 m left the
         # dog's tail in the wall of a 1.2 m corner cell before an obstacle (grid course seed 2)
         self.declare_parameter('gateway_standoff', 0.85)
-        self.declare_parameter('explore_look_around', True)  # full turn before the first goal
+        # A full turn at the start and after each crossing. Off (caven, 2026-11-10): every turn is
+        # a chance of a misstep, more so on or next to uneven terrain. The dog turns only as far
+        # as it needs to: to face where it is going (face) or what it looks at.
+        self.declare_parameter('explore_look_around', False)
+        # caven 2026-11-11: at the start, turn round once only when two or more ways are open
+        # (the LiDAR sees all round; the camera, which types obstacles, only ahead)
+        self.declare_parameter('explore_start_look', True)
+        # Last resort before explore ends with goals Nav2 has no plan to: walk straight towards
+        # the nearest one in this gait, over whatever low terrain is in the way (the SLAM map
+        # only has walls). In a tight grid the way on is often a cell the detector never typed,
+        # which Nav2 treats as a wall (Gazebo, tight grid rounds 2-6). '' turns it off.
+        self.declare_parameter('explore_walk_gait', 'rug_h_step')
+        self.declare_parameter('explore_walk_speed', 0.10)
+        self.declare_parameter('explore_walk_max', 6)        # walks per explore step
+        # most a turn on the spot may be while the dog stands on a terrain cell (deg)
+        self.declare_parameter('terrain_turn_max_deg', 30.0)
+        # confirmed tracks of these types Nav2 walks over itself (terrain_gate takes them out of
+        # its costmaps, caven 2026-11-11): no stop at them, and a "gateway" over one is a Nav2
+        # goal past its far edge, with the crossing manager only if that fails. [''] = none.
+        self.declare_parameter('nav_through_types', ['terrain_cell', 'terrain_blocks',
+                                                     'terrain_triangles', 'course_step'])
         self.declare_parameter('guard_ahead', 0.9)  # stop a frontier goal at a new track this close
         self.declare_parameter('explore_look_dwell', 1.5)
         # Before ending explore: look squarely at walls with unknown space behind them that the
         # camera never faced (a curtain is a wall to SLAM; see explore.unseen_barriers).
+        # explore {scan_walls: true}: before ending, face every wall the camera hasn't seen from
+        # within 2 m (QR codes and scenes hang on them), at most scan_look_max looks
+        self.declare_parameter('scan_look_max', 40)
+        self.declare_parameter('exit_speed', 0.20)          # m/s, walking out (time budget)
+        self.declare_parameter('exit_margin', 60.0)         # s kept back on top of the walk (45 s: 4 runs in 3x6 round 13 were at the gap at 300 s)
+        self.declare_parameter('clock_cross_max', 60.0)     # s per crossing on the clock (a good one takes 25-45 s; round 6 seed 9 lost 2 x 90 s)
+        self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
         self.declare_parameter('wall_look_dist', 1.5)       # m in front of the wall
         self.declare_parameter('wall_look_dwell', 2.5)      # s looking
+        # s holding still facing a wall piece on a scan: a QR decode on the dog or a photo for
+        # the VLM (Lab 6: answers in 3-8 s, they come back while the dog walks on); the sim
+        # scorer counts an objective only after 3 s held (practice.DWELL)
+        self.declare_parameter('scan_dwell', 3.5)
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         with open(gp('mission_file')) as f:
             mission = yaml.safe_load(f)
         self.steps = mission['steps']
+        # a time limit for the whole mission (the 5-minute challenge course): explore keeps
+        # back enough of it to walk out, the clock starts at the first step
+        self.time_limit = mission.get('time_limit')
+        self.mission_t0 = None
+        self._clock_state = {}          # exit_reserve's cache outside explore
         self.config = load_config(gp('config_file'))
+        self.floor_z = None             # base_link height on the floor (first look)
         self.frame = gp('global_frame')
         self.robot_frame = gp('robot_frame')
         self.spin_speed = gp('search_spin_speed')
@@ -179,6 +230,8 @@ class MissionRunner(Node):
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
         self.nav = ActionClient(self, NavigateToPose, 'navigate_to_pose', callback_group=cb)
         self.cross = ActionClient(self, CrossObstacle, 'cross_obstacle', callback_group=cb)
+        self.nav_through = set(self.get_parameter('nav_through_types').value) - {''}
+        self.crossed_pub = self.create_publisher(UInt32, '/obstacle_crossed', 10)
         self.cmd_pub = self.create_publisher(Twist, gp('cmd_vel_topic'),
                                              velocity_qos(gp('cmd_vel_best_effort')))
         self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
@@ -190,6 +243,10 @@ class MissionRunner(Node):
         self.explored_ids = set()
         self.create_subscription(ObstacleArray, '/obstacles/unexplored',
                                  lambda m: setattr(self, 'unexplored', m), 10, callback_group=cb)
+        self.manager_state = ''
+        self.create_subscription(String, '/crossing_manager/state',
+                                 lambda m: setattr(self, 'manager_state', m.data), 10,
+                                 callback_group=cb)
         self.override = OverrideListener(self, cb)
         self.map = None
         self.create_subscription(
@@ -236,7 +293,10 @@ class MissionRunner(Node):
 
     def stop(self):
         if not self.override.engaged:
-            self.cmd_pub.publish(Twist())
+            try:
+                self.cmd_pub.publish(Twist())
+            except Exception:       # shutting down: the context is already gone
+                pass
 
     def sleep(self, seconds):
         """Sleep, but wake up for a manual override."""
@@ -265,10 +325,40 @@ class MissionRunner(Node):
         if not client.wait_for_server(timeout_sec=10.0):
             self.get_logger().error(f'{name} action server not available')
             return None
-        handle = self.wait_future(client.send_goal_async(goal), 10.0)
+        recov = [0]
+
+        def feedback(msg):
+            recov[0] = getattr(msg.feedback, 'number_of_recoveries', 0)
+
+        nav = name == 'navigate_to_pose'
+        handle = self.wait_future(client.send_goal_async(goal, feedback_callback=feedback)
+                                  if nav else client.send_goal_async(goal), 10.0)
         if handle is None or not handle.accepted:
             self.get_logger().error(f'{name} goal rejected')
             return None
+        if nav:
+            # Nav2 with no plan (or stuck) spends the whole timeout in recoveries: "no valid path"
+            # for 25 s, twice per crossing, in most 4x6b round 51 runs. Out after 3 of them
+            outer, max_rec = stop_if, NAV_MAX_RECOVERIES
+
+            prog = {'t': time.monotonic(), 'p': lookup_xyyaw(self.tf_buffer, self.frame,
+                                                              self.robot_frame)}
+
+            def stop_if():
+                if recov[0] >= max_rec:
+                    return f'{recov[0]} Nav2 recoveries, no way there'
+                # not moving: pinned on a wall, Nav2 "failed to make progress" for 40 s goals,
+                # six collisions and no move for 250 s (round 57 seed 500)
+                now, p = time.monotonic(), lookup_xyyaw(self.tf_buffer, self.frame,
+                                                         self.robot_frame)
+                if p is not None and (prog['p'] is None or math.hypot(
+                        p[0] - prog['p'][0], p[1] - prog['p'][1]) > 0.10 or
+                        abs(math.atan2(math.sin(p[2] - prog['p'][2]),
+                                       math.cos(p[2] - prog['p'][2]))) > 0.3):
+                    prog['t'], prog['p'] = now, p
+                elif now - prog['t'] > 12.0:
+                    return 'no progress for 12 s'
+                return outer() if outer is not None else None
 
         def cancel():
             self.get_logger().warn(f'cancelling {name}')
@@ -282,10 +372,23 @@ class MissionRunner(Node):
                 if why:
                     stopped.append(why)
                 return bool(why)
-        r = self.wait_future(handle.get_result_async(), timeout, on_pause=cancel, stop_if=guard)
+        res = handle.get_result_async()
+        r = self.wait_future(res, timeout, on_pause=cancel, stop_if=guard)
+        if r is None and not stopped and name == 'cross_obstacle' and \
+                self.manager_state.startswith(('CROSS', 'SETTLE', 'SWITCH')):
+            # never cut a crossing with the feet on the cell: the dog stopped half on it, still
+            # in the crossing gait, and the next Nav2 goal started from there (caven 2026-11-11).
+            # The crossing manager walks off or backs out by itself within its own budget.
+            self.log(f'{name}: over time in {self.manager_state}; letting it finish the cell')
+            r = self.wait_future(res, 30.0, on_pause=cancel)
         if r is None:
             if stopped:
                 self.log(f'{name} stopped: {stopped[0]}')
+                if stopped[0].startswith('no progress'):
+                    cancel()
+                    self.stop()
+                    self.sleep(0.5)
+                    self.back_off(0.15)     # pinned on a wall: step out of the touch
             else:
                 self.get_logger().error(f'{name} timed out after {timeout:.0f} s')
             cancel()
@@ -314,7 +417,7 @@ class MissionRunner(Node):
         ahead = self.get_parameter('guard_ahead').value
         c, s = math.cos(robot[2]), math.sin(robot[2])
         for o in self.obstacles.obstacles:
-            if o.crossed or o.id in ignore or o.depth < 0.10:
+            if o.crossed or o.id in ignore or o.depth < 0.10 or self.walkable(o):
                 continue
             dx = o.entry_pose.position.x - robot[0]
             dy = o.entry_pose.position.y - robot[1]
@@ -371,7 +474,7 @@ class MissionRunner(Node):
             last = cur or last
         self.stop()
 
-    def face(self, x, y, min_deg=35.0, dwell=1.0):
+    def face(self, x, y, min_deg=35.0, dwell=1.0, force=False):
         """Turn on the spot to face (x, y) and look for dwell s before driving there, so the
         camera has seen the floor on the way. Nav2 turns while it drives, and the camera
         (20 deg down, about 0.3 m blind in front) saw a terrain cell right beside the start
@@ -383,15 +486,782 @@ class MissionRunner(Node):
         err = math.atan2(math.sin(err), math.cos(err))
         if abs(err) < math.radians(min_deg):
             return
+        step = math.radians(self.get_parameter('terrain_turn_max_deg').value)
+        under = self.track_under(robot)
+        if force and under is not None and under[0].type in NO_TURN_TYPES:
+            # never on triangles, blocks or stairs, not even cornered (round 27 seed 309: a
+            # forced 41 deg turn on triangles, the fourth fall in the same spot)
+            force = False
+        if force and abs(err) > step and not self.step_off_terrain(robot):
+            # last resort on the way out (challenge round 4, seed 7: stuck 70 s on the last
+            # cell of a row, facing the outer wall with its tail still on the cell): turn in
+            # small steps with a pause between, never one big turn
+            self.log(f'stuck on a terrain cell: turning {math.degrees(err):.0f} '
+                     f'deg in {math.degrees(step):.0f} deg steps')
+            self.forced_deg = getattr(self, 'forced_deg', 0.0) + math.degrees(abs(err))
+            while abs(err) > math.radians(min_deg):
+                part = max(-step, min(step, err))
+                self.turn(part)
+                self.sleep(0.6)
+                err -= part
+            self.sleep(dwell)
+            return
+        stuck_on = abs(err) > step and not self.step_off_terrain(robot)
+        if stuck_on and self.map is not None:
+            # a wall inside the turning circle: every turn there was a hit (4x6c round 109
+            # seed 514: 5 hits turning on the blocks in the same spot, 513 one more)
+            room = min(free_distance(Grid.from_msg(self.map), robot[0], robot[1],
+                                     robot[2] + k * math.pi / 6, skip=0.0, max_range=1.0,
+                                     half_width=0.05) for k in range(12))
+            if room < self.config.robot_length / 2 + 0.03:
+                self.get_logger().info(f'on a terrain cell with a wall {room:.2f} m off: not '
+                                       'turning here', throttle_duration_sec=10.0)
+                return
+        if stuck_on and (self.in_turn_cell() or self.may_turn_on(robot)):
+            # a terrain cell in a 90 deg turn (caven 2026-11-11: obstacles sit in the turns
+            # too): the way on is to the side, so turn in small steps with a pause between
+            self.log(f'in a turn on a terrain cell: turning {math.degrees(err):.0f} deg in '
+                     f'{math.degrees(step):.0f} deg steps')
+            self.turn_cell_deg = getattr(self, 'turn_cell_deg', 0.0) + math.degrees(abs(err))
+            while abs(err) > math.radians(min_deg):
+                part = max(-step, min(step, err))
+                self.turn(part)
+                self.sleep(0.6)
+                err -= part
+            self.sleep(dwell)
+            return
+        if stuck_on:
+            # still on a cell: a turn there is where a foot slips (caven, 2026-11-10). Mixed
+            # course 4 turned 556 deg on a tilted cell looking at walls from it
+            self.get_logger().info(f'on a terrain cell: not turning {math.degrees(err):.0f} deg '
+                                   'here', throttle_duration_sec=5.0)
+            return
         self.turn(err)
         self.sleep(dwell)
 
-    def look_around(self, dwell):
-        """One full turn on the spot in 90 deg steps, dwell s at each: the camera sees every
-        side of the start cell before the first goal."""
-        for _ in range(4):
+    def face_to_walk(self, x, y, min_deg, dwell, force=False):
+        """Face (x, y) before a straight walk. Where the dog won't turn on a terrain cell, turn
+        in small steps anyway on the way out (force) or when the map is blocked right in front
+        of it (nothing else gets it out of a corner). The pose if it now faces within 35 deg of
+        (x, y), else None."""
+        def off(p):
+            e = math.atan2(y - p[1], x - p[0]) - p[2]
+            return abs(math.atan2(math.sin(e), math.cos(e)))
+        self.face(x, y, min_deg=min_deg, dwell=dwell)
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if now is None:
+            return None
+        if off(now) > math.radians(35) and self.map is not None:
+            ahead = free_distance(Grid.from_msg(self.map), now[0], now[1], now[2], skip=0.2,
+                                  max_range=1.0, half_width=0.2)
+            # cornered: turn anyway, but not without end (round 8: 855-945 deg turned on
+            # terrain in two runs). The way out always may.
+            if ahead < self.config.robot_length / 2 + 0.25 and \
+                    getattr(self, 'forced_deg', 0.0) < 360.0:
+                force = True
+                # nose at the wall: its corners hit it as it turns (round 5 seed 3: pinned
+                # 2 cm off the top wall, every turn refused)
+                if ahead < self.config.robot_length / 2 + 0.12:
+                    self.back_off(0.2)
+        if off(now) > math.radians(35) and force:
+            self.face(x, y, min_deg=min_deg, dwell=dwell, force=True)
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or now
+        return now if off(now) <= math.radians(35) else None
+
+    def track_under(self, robot):
+        """(track, how far past its far edge the dog's tail still is short of) if the dog's
+        body is on a track's footprint, else None."""
+        if self.obstacles is None:
+            return None
+        half = self.config.robot_length / 2
+        for t in self.obstacles.obstacles:
+            if t.type == 'unknown':
+                # wall feet and cell side boards beside a platform cell (challenge course
+                # 2026-11-10: a 1.7 m "unknown" along the wall froze every turn in a corner).
+                # A real untracked cell under the feet still shows in raised().
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            along = c * (robot[0] - tx) + s_ * (robot[1] - ty)
+            lat = -s_ * (robot[0] - tx) + c * (robot[1] - ty)
+            depth = max(t.depth, 0.3)
+            if -half + 0.05 < along < depth + half - 0.05 and \
+                    abs(lat) < max(t.face_width, t.entry_width) / 2 + 0.10:
+                return t, depth + half + 0.05 - along
+        return None
+
+    def raised(self):
+        """Is the body higher than on the floor at the start, or leaning? A cell the detector
+        never tracked (the next of three back to back): mixed course 18 turned on one, half on
+        and half off its side, and fell (33 deg roll)."""
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if zt is None:
+            return False
+        if self.floor_z is None:
+            self.floor_z = zt[0]
+            return False
+        dz = zt[0] - self.floor_z
+        # level and 7+ cm lower: the lab floor off the course base, not a cell (3x6 round 18
+        # seed 108: out of the arena, it kept "walking off" an untracked cell until 300 s)
+        lab_floor = dz < -0.07 and zt[1] < math.radians(3.0)
+        up = (abs(dz) > 0.04 and not lab_floor) or zt[1] > math.radians(6.0)
+        if up:
+            self.get_logger().info(f'raised: z {zt[0] - self.floor_z:+.3f} m from the start floor, '
+                                   f'tilt {math.degrees(zt[1]):.1f} deg', throttle_duration_sec=5.0)
+        return up
+
+    def step_off_terrain(self, robot):
+        """On a track: walk straight on off its far side in explore_walk_gait when the dog
+        faces along it and the SLAM map is clear that far (back-to-back cells lie in line).
+        Raised with no track under it: walk on up to 0.6 m while the map is clear.
+        True if the dog is not on a track or raised (any more)."""
+        hit = self.track_under(robot)
+        if hit is None:
+            if not self.raised():
+                return True
+            gait = self.get_parameter('explore_walk_gait').value
+            if not gait or self.map is None:
+                return False
+            zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if zt is not None and zt[1] > math.radians(7):
+                # leaning: on a ramp or ridge, where walking on blind went over the side (4x6b
+                # rounds 52, 54, 56, seed 503: three falls off the sim triangles this way)
+                self.get_logger().info(f'raised and leaning {math.degrees(zt[1]):.0f} deg on an '
+                                       'untracked cell: not walking on blind',
+                                       throttle_duration_sec=5.0)
+                return False
+            # 0.27 m either side: the legs are wider than the body (0.2 ran into a wall,
+            # mixed course 18, 7 collisions)
+            free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
+                                 skip=0.35, max_range=1.5, half_width=0.27)
+            d = min(0.6, free - self.config.robot_length / 2 - 0.10)
+            if d < 0.2:
+                return False
+            self.log(f'raised off the floor on an untracked cell: walking {d:.2f} m on '
+                     'before turning')
+            self.set_state('EXPLORE:STEP_OFF')
+            self.walk_straight(d, gait)
+            return not self.raised()
+        t, rest = hit
+        gait = self.get_parameter('explore_walk_gait').value
+        _, _, tyaw = pose_xyyaw(t.entry_pose)
+        off = abs(math.atan2(math.sin(robot[2] - tyaw), math.cos(robot[2] - tyaw)))
+        if not gait or self.map is None or off > math.radians(25) or rest > 1.5:
+            return False
+        free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2], skip=0.35,
+                             max_range=rest + 0.6, half_width=0.2)
+        # a wall at the nose sits inside that skip (round 20 seed 309: pinned on the outer
+        # wall, 'walking 0.61 m off' and stalling every 5 s)
+        near = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2], skip=0.2,
+                             max_range=0.6, half_width=0.15)
+        free = min(free, near)
+        # the nose stops short of the wall: 0.15 m into it walked a cornered dog back into the
+        # wall after every back-off (round 7 seed 5)
+        if free < rest + self.config.robot_length / 2 + 0.05:
+            self.get_logger().info(f'on {t.type} {t.id}: {rest:.2f} m to its end but the map '
+                                   f'is blocked {free:.2f} m ahead', throttle_duration_sec=5.0)
+            # a wall across the end: a cell in a turn (4x5 round 20, 5 of 10 runs stuck on
+            # one). Walk on to its middle, nose ~0.15 m off the wall, and let face() turn there
+            fwd = min(rest, free - self.config.robot_length / 2 - 0.15)
+            if free < self.config.robot_length / 2 + 0.08:
+                self.back_off(0.15)           # nose on the wall: its corners hit it turning
+            elif fwd > 0.12:
+                self.log(f'on {t.type} {t.id}: a wall {free:.2f} m ahead, walking {fwd:.2f} m '
+                         'on to turn in the middle of the cell')
+                self.set_state('EXPLORE:TURN_CELL')
+                self.walk_straight(fwd, gait)
+                moved = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                if moved is not None and \
+                        math.hypot(moved[0] - robot[0], moved[1] - robot[1]) < 0.5 * fwd:
+                    # stalled: something the map doesn't show is at the nose, and the turn
+                    # right after put a foot on a 60 cm wall top (4x6b round 65 seed 502, a
+                    # fall after "walk stalled at 0.00 of 0.14 m" and a 113 deg turn)
+                    self.log(f'on {t.type} {t.id}: the walk on stalled: backing off before '
+                             'turning')
+                    self.back_off(0.15)
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            # not on cells with ledges or gaps: a turn on triangles dropped a foot off the
+            # 20 cm ledge (4x5 rounds 22-24, seed 309, three falls in the same spot)
+            if t.type not in NO_TURN_TYPES:
+                self.turn_cell_at = now[:2]
+            return False
+        self.log(f'on {t.type} {t.id}: walking the {rest:.2f} m off its end before turning')
+        self.set_state('EXPLORE:STEP_OFF')
+        self.walk_straight(rest, gait)
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        return now is not None and self.track_under(now) is None and not self.raised()
+
+    def may_turn_on(self, robot):
+        """Turn in small steps on any terrain cell but the stairs (caven 2026-11-11: triangles
+        and blocks are turn cells too, only stairs and curtain are not). 4x6b round 47: dogs
+        parked on their first terrain cell refusing turns. Shares in_turn_cell's 720 deg budget
+        and its 13 cm height check."""
+        under = self.track_under(robot)
+        if under is not None and under[0].type in NO_TURN_TYPES:
+            return False
+        if getattr(self, 'turn_cell_deg', 0.0) >= 720:
+            return False
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if zt is not None and self.floor_z is not None and zt[0] - self.floor_z > 0.13:
+            return False
+        return under is not None or self.raised()
+
+    def in_turn_cell(self):
+        """Is the dog where step_off_terrain found a wall across the end of the cell it is on
+        (a terrain cell in a turn)? Turns there are allowed in small steps, up to 720 deg in
+        all so a confused dog doesn't spin on terrain the whole run."""
+        at = getattr(self, 'turn_cell_at', None)
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if at is None or now is None or getattr(self, 'turn_cell_deg', 0.0) >= 720 \
+                or math.hypot(now[0] - at[0], now[1] - at[1]) >= 0.3:
+            return False
+        # 13+ cm above the start floor (the course base): the stairs' top, not a terrain cell
+        # (triangles' ridge is ~12 cm above the base, blocks less). 4x6 round 36 seed 403 turned
+        # on the stairs tracked as a terrain cell and fell off a 25 cm edge
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if zt is not None and self.floor_z is not None and zt[0] - self.floor_z > 0.13:
+            self.get_logger().info(f'{zt[0] - self.floor_z:.2f} m up: no turn here (a step, '
+                                   'not a terrain cell)', throttle_duration_sec=5.0)
+            return False
+        return True
+
+    def walk_through(self, bounds, robot, state):
+        """Walk straight at the nearest unreached goal (a frontier, or one Nav2 had no plan to)
+        whose straight line is clear of walls on the SLAM map, in explore_walk_gait. Turns only
+        as far as needed, on the floor before it sets off. True if it walked."""
+        gait = self.get_parameter('explore_walk_gait').value
+        if not gait or self.map is None or \
+                len(state['walked']) >= self.get_parameter('explore_walk_max').value:
+            return False
+        grid = Grid.from_msg(self.map)
+        # (x, y, how far past it to go): frontiers and goals Nav2 had no plan to, and low things
+        # the costmap blocks where the SLAM map is free (cells never typed: walk over them)
+        goals = [(*f.goal, 0.0) for f in find_frontiers(grid) if f.goal is not None]
+        goals += [(*g, 0.0) for g in state['no_plan_seen']]
+        if self.costmap is not None:
+            goals += [(*b.centroid, 0.8) for b in phantom_walls(
+                grid, Grid.from_msg(self.costmap), bounds, []) if
+                not self.on_known_obstacle(*b.centroid, margin=0.2, min_depth=1.1)]
+        # not back where the dog has already been (it walked back over crossed cells to an
+        # old goal, tight grid round 8)
+        been = [v[:2] for v in self.views]
+        goals = [g for g in goals if bounds.inside(g[0], g[1], 0.2)
+                 and not near_any(g[:2], state['walked'], 0.6) and not near_any(g[:2], been, 0.7)]
+        goals.sort(key=lambda g: math.hypot(g[0] - robot[0], g[1] - robot[1]))
+        half = 0.33
+        why = []
+        stuck = state.setdefault('stuck_dirs', [])
+        blocked = []
+        for gx, gy, past in goals[:10]:
+            d = math.hypot(gx - robot[0], gy - robot[1])
+            if d < 0.5:
+                why.append(f'({gx:.1f},{gy:.1f}) here')
+                continue
+            yaw = math.atan2(gy - robot[1], gx - robot[0])
+            if any(math.hypot(sx - robot[0], sy - robot[1]) < 0.3 and
+                   abs(math.atan2(math.sin(yaw - syaw), math.cos(yaw - syaw))) < math.radians(30)
+                   for sx, sy, syaw in stuck):
+                why.append(f'({gx:.1f},{gy:.1f}) stuck that way')
+                continue
+            free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35,
+                                 max_range=d + past + 1.0, half_width=0.22)
+            dist = min(d + past, free - half - 0.15)
+            if dist < 0.5:
+                # not in a straight line: round the walls on the SLAM map, crossing the cells
+                # on the way (challenge course: Nav2 has no plan through terrain cells)
+                if grid_route(grid, robot[:2], (gx, gy)):
+                    state['walked'].append((gx, gy))
+                    self.log(f'explore: no plan to ({gx:.1f},{gy:.1f}); taking the route '
+                             'on the SLAM map')
+                    self.route_walk(gx, gy, 'explore', max_legs=6)
+                    return True
+                why.append(f'({gx:.1f},{gy:.1f}) wall {free:.2f} m')
+                blocked.append((gx, gy, yaw, free))
+                continue
+            state['walked'].append((gx, gy))
+            self.log(f'explore: no plan to ({gx:.1f},{gy:.1f}); walking {dist:.2f} m straight '
+                     f'at it in {gait} (the SLAM map is clear that way)')
+            self.set_state('EXPLORE:WALK')
+            if self.face_to_walk(gx, gy, 5.0, 1.5) is None:
+                # still facing elsewhere (on a cell it won't turn on): walking now goes
+                # straight into whatever it faces (round 5 seed 3: 7 wall hits, 1 deg turned)
+                self.log(f'explore: could not turn towards ({gx:.1f},{gy:.1f})')
+                stuck.append((robot[0], robot[1], yaw))
+                return True
+            if (self.walk_straight(dist, gait) or 0.0) < 0.05:
+                stuck.append((robot[0], robot[1], yaw))
+                self.back_off(0.25)
+            return True
+        backs = state.setdefault('curtain_backs', [])
+        if blocked and not self.done_curtain() and not near_any(robot[:2], backs, 0.4):
+            # unknown space right behind a "wall" under 0.7 m ahead, with the curtain still to
+            # do: from that close the sensors see only the gap under a cloth, never the cloth
+            # (3x6 round 17 seed 105: stood 0.1 m from the curtain to the end). Face it, step
+            # back to about a metre and look.
+            gx, gy, yaw, free = min(blocked, key=lambda b: b[3])
+            if free < 0.7:
+                backs.append(tuple(robot[:2]))
+                self.log(f'explore: a wall {free:.2f} m ahead with unknown space behind: '
+                         'stepping back to look at it from a metre')
+                self.set_state('EXPLORE:LOOK_BACK')
+                self.face(gx, gy, min_deg=15.0)
+                self.back_off(max(0.2, 1.0 - free))
+                self.sleep(3.0)
+                return True
+        self.log(f'explore: nothing to walk to ({len(goals)} goals): {why}')
+        return False
+
+    def track_ahead(self, robot, reach=1.6):
+        """The nearest confirmed, typed, uncrossed track with its entry up to `reach` m in front
+        and roughly facing the same way, or None."""
+        if self.obstacles is None:
+            return None
+        c, s = math.cos(robot[2]), math.sin(robot[2])
+        best = None
+        for o in self.obstacles.obstacles:
+            if o.crossed or not o.confirmed or o.type == 'unknown':
+                continue
+            x, y, yaw = pose_xyyaw(o.entry_pose)
+            along, lateral = c * (x - robot[0]) + s * (y - robot[1]), \
+                -s * (x - robot[0]) + c * (y - robot[1])
+            off = abs(math.atan2(math.sin(yaw - robot[2]), math.cos(yaw - robot[2])))
+            if 0.0 < along < reach and abs(lateral) < 0.5 and off < math.radians(50) and \
+                    (best is None or along < best[0]):
+                best = (along, o)
+        return None if best is None else best[1]
+
+    def walkable(self, o):
+        """A confirmed track Nav2 walks over by itself (nav_through_types)."""
+        return o.confirmed and o.type in self.nav_through
+
+    def on_other_track(self, x, y, oid, margin=0.15):
+        """Is (x, y) on a track other than oid (not crossed, any type, typed or not)?"""
+        for t in (self.obstacles.obstacles if self.obstacles else []):
+            if t.id == oid or t.crossed or t.depth < 0.05:
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            tt = self.config.type_by_name(t.type)
+            d = tt.extent(t.depth) if tt is not None else t.depth
+            u = math.cos(tyaw) * (x - tx) + math.sin(tyaw) * (y - ty)
+            v = -math.sin(tyaw) * (x - tx) + math.cos(tyaw) * (y - ty)
+            if -margin < u < d + margin and abs(v) < t.face_width / 2 + margin:
+                return True
+        return False
+
+    def walk_over(self, o, state=None):
+        """Nav2 to a spot just past the far edge of walkable track o, heading along it. True if
+        it got there; the track is then marked crossed, as the crossing manager would."""
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        t = self.config.type_by_name(o.type)
+        depth = t.extent(o.depth) if t is not None else o.depth
+        c, s_ = math.cos(yaw), math.sin(yaw)
+        past = None
+        # not outside the course: the floor past the outer wall shows free over the 55 cm walls
+        # (4x6b round 48: goals at (3.6,-0.5), (4.3,1.4), (4.0,4.7) on a 4 x 6 m course, each an
+        # 18 s timeout). A free-line check on the SLAM map instead hit the cells' own boards
+        # (round 50: "a wall 0.38 m in" on most cells, then 60 s crossings)
+        def inside(px, py):
+            return self.bounds is None or self.bounds.inside(px, py, 0.4)
+        for extra in (0.55, 0.40, 0.30):
+            gx, gy = x + (depth + extra) * c, y + (depth + extra) * s_
+            # not on the next obstacle: the collision monitor stops the dog at anything raised
+            # it hasn't been told is passable, and the walk times out short of the goal (4x6
+            # round 47 seed 504: "failed to make progress" at the next cell in a row)
+            # and clear on the costmap Nav2 plans on: a goal 0.29 m from the outer wall had no
+            # plan (round 56 seed 506, most walk-overs "3 Nav2 recoveries")
+            if inside(gx, gy) and self.known_free(gx, gy, r=0.1) and \
+                    self.goal_clear(gx, gy) and not self.on_other_track(gx, gy, o.id):
+                past = (gx, gy)
+                break
+        if past is None:            # a wall or another cell right behind it: its far half
+            far = max(depth / 2, depth - 0.25)
+            past = (x + far * c, y + far * s_)
+            if self.bounds is not None and not self.bounds.inside(*past, 0.2):
+                # a track seen side-on points out of the course (round 58 seed 507: a goal at
+                # (4.7,0.2) on a 4 m wide course): no walk-over, the crossing manager lines up. Only
+                # clearly outside: 0.4 m in refused a cell along the outer wall (round 59)
+                self.log(f'walk over {o.type} {o.id}: its far side is outside the course')
+                return False
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is not None and self.track_under(robot) is None and not self.raised():
+            # turn on the floor first: MPPI won't turn the 66 x 40 cm footprint in a 1 m cell
+            # beside an unconfirmed cell, and Nav2 spent its 25 s in recoveries (4x6b round 47
+            # seed 504, "Optimizer fail to compute path" at once, every walk-over)
+            mx, my = x + depth / 2 * c, y + depth / 2 * s_
+            self.face(mx, my, min_deg=30.0, dwell=0.3)
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        d = math.hypot(past[0] - robot[0], past[1] - robot[1]) if robot else 2.0
+        self.log(f'walking over {o.type} {o.id} with Nav2 to ({past[0]:.1f},{past[1]:.1f})')
+        self.set_state(f'EXPLORE:WALK_OVER:{o.type}')
+        ok = self.goto(past[0], past[1], math.degrees(yaw), timeout=min(18.0, 10.0 + 5.0 * d))
+        # Nav2 "arrives" still moving: stand still before anyone switches gait (a route walk
+        # set its gait right after, "gait switch while moving")
+        self.stop()
+        self.sleep(0.6)
+        if not ok:
+            ok = self.walk_over_straight(o, past)
+        if ok:
+            self.crossed_pub.publish(UInt32(data=int(o.id)))
+            if state is not None:
+                state['crossed'].add(o.id)
+        self.log(f'walk over {o.type} {o.id}: {ok}')
+        return ok
+
+    def walk_over_straight(self, o, past):
+        """Nav2 didn't get over walkable track o: walk straight at past in explore_walk_gait
+        when the dog faces it within 10 deg from off the track or along it, and the SLAM map is
+        clear that far. True if it ended up there (within 0.3 m)."""
+        gait = self.get_parameter('explore_walk_gait').value
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if not gait or self.map is None or robot is None:
+            return False
+        dx, dy = past[0] - robot[0], past[1] - robot[1]
+        dist = math.hypot(dx, dy)
+        err = math.atan2(dy, dx) - robot[2]
+        err = abs(math.atan2(math.sin(err), math.cos(err)))
+        # 10 deg, not 20, and a wider strip: 1.42 m at up to 20 deg off ended in the wall beside
+        # the cell (4x6b round 68 seed 501)
+        if dist < 0.2 or dist > 3.0 or err > math.radians(10):
+            return False
+        free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2], skip=0.35,
+                             max_range=dist + 0.6, half_width=0.26)
+        walk = min(dist, free - self.config.robot_length / 2 - 0.10)
+        if walk < dist - 0.3:
+            return False
+        # only over floor SLAM has seen: unknown counts as clear above, and a wall across a
+        # turn cell's far side that the map didn't show yet took the straight walk 1.44 m into
+        # it, twice at the same spot (4x6b rounds 68-69 seed 501)
+        g = Grid.from_msg(self.map)
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        H, W = g.data.shape
+        unseen = 0
+        for k in range(int((walk + self.config.robot_length / 2) / 0.1) + 1):
+            i, j = g.cell(robot[0] + 0.1 * k * c, robot[1] + 0.1 * k * s_)
+            if not (0 <= i < H and 0 <= j < W) or g.data[i, j] < 0:
+                unseen += 1
+        if unseen > 1:
+            self.log(f'walk over {o.type} {o.id}: Nav2 didn\'t, and {unseen * 0.1:.1f} m of the '
+                     'straight line is unseen: not walking it blind')
+            return False
+        self.log(f'walk over {o.type} {o.id}: Nav2 didn\'t, walking {walk:.2f} m straight')
+        self.set_state(f'EXPLORE:WALK_OVER_STRAIGHT:{o.type}')
+        self.walk_straight(walk, gait, ignore={o.id})
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        return now is not None and math.hypot(past[0] - now[0], past[1] - now[1]) < 0.3 + \
+            (dist - walk)
+
+    def cross_track(self, o):
+        """Cross track o with the crossing manager. True if crossed."""
+        if self.walkable(o) and self.walk_over(o):
+            return True
+        self.log(f'route: crossing {o.type} {o.id}')
+        self.set_state(f'ROUTE:CROSS:{o.type}')
+        g = CrossObstacle.Goal()
+        g.obstacle_id = o.id
+        g.obstacle_type = o.type
+        r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time(o.type))
+        ok = r is not None and r.result.success
+        self.log(f'route: cross {o.type} {o.id}: {ok} '
+                 f'{r.result.message if r is not None else "no result"}')
+        if ok:
+            self.note_crossed(o, r.result.message)
+        if not ok and r is not None and NEEDS_PERSON in r.result.message and \
+                not self.carry_on_after_stall(o, r.result.message):
+            raise NeedsOperator(r.result.message)
+        return ok
+
+    def note_crossed(self, o, msg=''):
+        """Remember the type of a track crossed: /obstacles says so only on its next message,
+        and a crossed track can be re-detected under a new id (4x6b round 70 seed 503: stairs
+        and curtain done, yet "looking at unknown 27" until the reserve sent it out at 65 s)."""
+        self.__dict__.setdefault('crossed_types', set()).add(o.type)
+        if msg:
+            # the crossing manager's own type at the end ("crossed obstacle 11 (stairs)"):
+            # the stairs picked as triangles and relabelled course_step afterwards left the
+            # mission without its exit, 163 s left (4x6c round 110 seed 510)
+            m = re.search(r'\((stairs|curtain)\)', msg)
+            if m:
+                self.crossed_types.add(m.group(1))
+
+    def last_resort_cross(self, robot, state):
+        """Nothing left to explore, no exit seen, time to spare: cross the nearest typed track
+        not crossed yet, a given-up one too if that's all there is (3x6 round 11: explore
+        ended at 122 s and 178 s with a terrain cell 0.9 m ahead never crossed). True if it
+        crossed one."""
+        if self.obstacles is None:
+            return False
+        tried = state.setdefault('last_resort', set())
+        todo = [o for o in self.obstacles.obstacles
+                if not o.crossed and o.confirmed and o.type != 'unknown'
+                and o.id not in state['crossed'] and o.id not in tried]
+        if not todo:
+            return False
+        fresh = [o for o in todo if o.id not in state['blocked']]
+        o = min(fresh or todo, key=lambda o: math.hypot(o.entry_pose.position.x - robot[0],
+                                                        o.entry_pose.position.y - robot[1]))
+        tried.add(o.id)
+        self.log(f'explore: nothing else to do: trying {o.type} {o.id} as a last resort')
+        ok = self.cross_track(o)
+        if ok:
+            state['crossed'].add(o.id)
+            state['blocked'].discard(o.id)
+            state['no_plan'].clear()
+            state['failed_goals'].clear()
+        return ok
+
+    def carry_on_after_stall(self, o, msg):
+        """Stopped part-way over a terrain cell with the mission clock running: no one comes
+        to help in time (round 3, seed 3 waited 200 s at 1.29 of 2.18 m on a chain of cells).
+        Walk off its end if that is clear, mark it failed and go on. Stairs still wait for a
+        person: part-way up a flight is no place to turn round on its own."""
+        if not self.time_limit or o is None:
+            return False
+        if o.type == 'stairs' and self.raised():
+            return False
+        # 'stairs' with the body still level is a platform or cell read as stairs (round 8
+        # seed 9 waited 200 s for a person 0.62 m onto one)
+        self.get_logger().warn(f'{o.type} {o.id}: {msg}; the clock is running, carrying on')
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is not None:
+            try:
+                self.step_off_terrain(robot)
+            except Exception as e:          # noqa: BLE001 - best effort, the explore loop goes on
+                self.get_logger().warn(f'step off after the stall: {e}')
+        return True
+
+    def route_walk(self, gx, gy, label, max_legs=14, tol=0.4, stop_if=None):
+        """Get to (gx, gy) where Nav2 has no plan: A* on the SLAM map (explore.grid_route),
+        then leg by leg: face the next waypoint (on a floor cell), walk straight at it in
+        explore_walk_gait, and cross a typed track that stops the walk with the crossing
+        manager. Re-plans after every leg. True when within tol of the goal."""
+        gait = self.get_parameter('explore_walk_gait').value or 'rug_h_step'
+        # not the ones explore gave up on (round 9 seed 3 took the stairs it had just timed
+        # out on twice, again, from a route)
+        failed_cross = set(getattr(self, 'gave_up', ()))
+        stalls = 0
+        for _ in range(max_legs):
+            self.check_pause()
+            if stop_if is not None and stop_if():
+                return False
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if robot is None or self.map is None:
+                self.sleep(0.5)
+                continue
+            if math.hypot(gx - robot[0], gy - robot[1]) < tol:
+                return True
+            o = self.track_ahead(robot, reach=0.9)
+            if o is not None and o.id not in failed_cross:
+                if not self.cross_track(o):
+                    failed_cross.add(o.id)
+                continue
+            route = grid_route(Grid.from_msg(self.map), robot[:2], (gx, gy))
+            if not route:
+                self.log(f'{label}: no route on the SLAM map to ({gx:.1f},{gy:.1f})')
+                return False
+            wx, wy = route[0]
+            if math.hypot(wx - robot[0], wy - robot[1]) < 0.2 and len(route) > 1:
+                wx, wy = route[1]
+            d = math.hypot(wx - robot[0], wy - robot[1])
+            # short legs, stopped short of anything the SLAM map shows on the line (a 4.6 m
+            # leg through unknown space hit 12 walls, challenge round 3 seed 6)
+            yaw_w = math.atan2(wy - robot[1], wx - robot[0])
+            free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], yaw_w, skip=0.35,
+                                 max_range=d + 0.5, half_width=0.22)
+            d = min(d, 1.2, free - 0.48)
+            if d < 0.2:
+                self.log(f'{label}: the next leg is blocked {free:.2f} m ahead')
+                return False
+            self.log(f'{label}: leg of {d:.2f} m to ({wx:.1f},{wy:.1f}), {len(route)} left '
+                     f'on the route to ({gx:.1f},{gy:.1f})')
+            self.set_state('ROUTE')
+            now = self.face_to_walk(wx, wy, 8.0, 0.5, force=label == 'exit')
+            if now is None:
+                self.log(f'{label}: could not turn towards the route here')
+                return False
+            before = now
+            # a copy: typed_ahead adds the track that stops the walk to its ignore set
+            self.walk_straight(d, gait, ignore=set(failed_cross) | (
+                self.edge_tracks() if label == 'exit' else set()))
+            after = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or before
+            if math.hypot(after[0] - before[0], after[1] - before[1]) < 0.05:
+                stalls += 1
+                # stopped by a typed track that track_ahead doesn't line up with (met from
+                # the side): cross it the proper way once, else give the route up (3x6 round
+                # 11: the same leg stopped 8 times in front of the stairs)
+                # the track itself (typed_ahead gives a log line: 'str' has no attribute 'id'
+                # killed the mission node, 4x5 round 22 local seed 309)
+                o = self.typed_track_ahead(after, set(failed_cross))
+                if o is not None and o.id not in failed_cross:
+                    if not self.cross_track(o):
+                        failed_cross.add(o.id)
+                    continue
+                if stalls >= 2 or self.track_ahead(after, reach=0.9) is None:
+                    self.log(f'{label}: no progress on the leg')
+                    return False
+        return False
+
+    def walk_straight(self, dist, gait, ignore=None):
+        """Drive dist m straight ahead on TF in `gait`, holding the heading. Stops on no
+        progress for 6 s, or at a typed obstacle the detector finds just ahead (explore then
+        crosses it the proper way)."""
+        if gait in self.config.gaits:
+            cmds.wait_for_subscriber(self.simple_pub, 5.0, self.get_logger(), self)
+            self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, self.config.gaits[gait]))
+            self.sleep(1.5)
+        start = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if start is None:
+            return
+        speed = self.get_parameter('explore_walk_speed').value
+        c, s = math.cos(start[2]), math.sin(start[2])
+        best, best_t = 0.0, time.monotonic()
+        t_end = time.monotonic() + dist / speed * 3 + 10
+        ignore = set(ignore or ())
+        while time.monotonic() < t_end:
+            self.check_pause()
+            cur = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if cur is None:
+                self.sleep(0.05)
+                continue
+            along = c * (cur[0] - start[0]) + s * (cur[1] - start[1])
+            lateral = -s * (cur[0] - start[0]) + c * (cur[1] - start[1])
+            if along >= dist:
+                break
+            if along > best + 0.03:
+                best, best_t = along, time.monotonic()
+            # never got going: up against a wall the SLAM map didn't show beside the dog (each
+            # 3 s pushing is another collision; round 4 seed 3 had 11)
+            if time.monotonic() - best_t > (2.5 if best < 0.05 else 6.0):
+                self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m')
+                break
+            o = self.typed_ahead(cur, ignore)
+            if o is not None:
+                self.log(f'explore: walk stopped at {along:.2f} m: {o}')
+                break
+            t = Twist()
+            t.linear.x = speed if dist - along > 0.1 else max(0.04, speed * (dist - along) / 0.1)
+            t.linear.y = max(-0.1, min(0.1, -1.0 * lateral))
+            err = math.atan2(math.sin(start[2] - cur[2]), math.cos(start[2] - cur[2]))
+            t.angular.z = max(-0.3, min(0.3, 1.5 * err))
+            self.cmd_pub.publish(t)
+            time.sleep(0.05)
+        self.stop()
+        self.sleep(1.0)
+        return best
+
+    def back_off(self, dist, speed=0.1):
+        """Step straight back dist m if the SLAM map is clear behind: pressed against a wall
+        the dog can neither turn nor walk on (round 5 seed 3: pinned 0.3 m from the top wall,
+        every scan and walk another collision). Moving out of a touch is always allowed."""
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is None:
+            return
+        if self.map is not None:
+            # from the tail on: the cell it just came over may show its own boards in the
+            # strip beside the body
+            half = self.config.robot_length / 2
+            behind = free_distance(Grid.from_msg(self.map), robot[0], robot[1],
+                                   robot[2] + math.pi, skip=half,
+                                   max_range=dist + half + 0.1, half_width=0.15)
+            dist = min(dist, behind - half - 0.03)
+        if dist < 0.08:
+            self.log(f'no room to back off ({dist:.2f} m behind): side-stepping instead')
+            self.side_step(robot, 0.15, speed)
+            return
+        self.log(f'backing off {dist:.2f} m from what stopped the walk')
+        t = Twist()
+        t.linear.x = -speed
+        t_end = time.monotonic() + dist / speed
+        while time.monotonic() < t_end:
+            self.check_pause()
+            self.cmd_pub.publish(t)
+            time.sleep(0.05)
+        self.stop()
+        self.sleep(0.5)
+
+    def side_step(self, robot, dist, speed=0.1):
+        """Step sideways towards the side with more room on the SLAM map: wedged in a corner
+        with no room behind either (round 6 seed 6: ended its run there)."""
+        if self.map is None:
+            return
+        g = Grid.from_msg(self.map)
+        room = {sgn: free_distance(g, robot[0], robot[1], robot[2] + sgn * math.pi / 2,
+                                   skip=0.1, max_range=1.0, half_width=0.25)
+                for sgn in (1, -1)}
+        sgn = max(room, key=room.get)
+        d = min(dist, room[sgn] - 0.17 - 0.05)
+        if d < 0.05:
+            return
+        self.log(f'side-stepping {d:.2f} m to the {"left" if sgn > 0 else "right"}')
+        t = Twist()
+        t.linear.y = sgn * speed
+        t_end = time.monotonic() + d / speed
+        while time.monotonic() < t_end:
+            self.check_pause()
+            self.cmd_pub.publish(t)
+            time.sleep(0.05)
+        self.stop()
+        self.sleep(0.5)
+
+    def typed_ahead(self, robot, ignore):
+        """A confirmed, typed, uncrossed track with its entry within guard_ahead in front, as
+        a log line (adds it to ignore)."""
+        o = self.typed_track_ahead(robot, ignore)
+        if o is None:
+            return None
+        ignore.add(o.id)
+        c, s = math.cos(robot[2]), math.sin(robot[2])
+        along = c * (o.entry_pose.position.x - robot[0]) + s * (o.entry_pose.position.y - robot[1])
+        return f'{o.type} {o.id} {along:.2f} m ahead'
+
+    def typed_track_ahead(self, robot, ignore):
+        """The track typed_ahead means, or None."""
+        if self.obstacles is None:
+            return None
+        ahead = self.get_parameter('guard_ahead').value
+        c, s = math.cos(robot[2]), math.sin(robot[2])
+        for o in self.obstacles.obstacles:
+            if o.crossed or not o.confirmed or o.type == 'unknown' or o.id in ignore or \
+                    self.walkable(o):
+                continue
+            dx = o.entry_pose.position.x - robot[0]
+            dy = o.entry_pose.position.y - robot[1]
+            along, lateral = c * dx + s * dy, -s * dx + c * dy
+            if 0.3 < along < ahead and abs(lateral) < 0.5:
+                return o
+        return None
+
+    def start_look(self, open_m=0.8, wait=8.0):
+        """Look round the start cell (4 x 90 deg) if 2+ of the 4 directions are open on the map
+        for open_m; with one way on, the camera will see it walking there anyway."""
+        end = time.monotonic() + wait
+        while self.map is None and time.monotonic() < end:
+            self.sleep(0.5)
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if self.map is None or robot is None:
+            return
+        g = Grid.from_msg(self.map)
+        dirs = [robot[2] + k * math.pi / 2 for k in range(4)]
+        open_ = [free_distance(g, robot[0], robot[1], a, skip=0.35, half_width=0.2) >= open_m
+                 for a in dirs]
+        n = sum(open_)
+        if n >= 2:
+            self.log(f'start: {n} ways open: looking round once')
+            self.look_around(self.get_parameter('explore_look_dwell').value)
+        else:
+            self.log(f'start: {n} way(s) open: no look round')
+
+    def look_around(self, dwell, steps=4):
+        """One full turn on the spot in `steps` steps (90 deg by default), dwell s at each:
+        the camera sees every side of the start cell before the first goal."""
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if (zt is not None and zt[1] > math.radians(7)) or self.raised():
+            # a full turn on a cell: 518 (4x6c round 107) was left 21 deg over on the triangles
+            # by a cancelled crossing, and the look round on the re-explore start was a fall
+            self.log('look round: on a raised or tilted cell, not turning here')
+            return
+        for _ in range(steps):
             self.sleep(dwell)
-            self.turn(math.pi / 2)
+            self.turn(2 * math.pi / steps)
 
     def inspect_unknown(self, type_name, skip=None):
         """Drive up to each obstacle whose type isn't known yet (seen from too far away) and
@@ -636,6 +1506,70 @@ class MissionRunner(Node):
             return None
         return path_length(poses)
 
+    def cross_time(self, otype=None):
+        """Timeout for one crossing: cross_timeout, or on the clock at most
+        clock_cross_max s and never past the time kept back for the walk out (round 2: one
+        cell's Nav2 retries ate the last 200 s of challenge course 4). The stairs and the
+        curtain get the full clock_cross_max while the clock has it: every way out climbs the
+        stairs, and 30 s cut both stairs tries in square-up 1-2 cm off (4x6b round 67 seed 504)."""
+        left = self.time_left()
+        if left is None:
+            return self.cross_timeout
+        cap = self.get_parameter('clock_cross_max').value
+        if otype in ('stairs', 'curtain'):
+            return max(30.0, min(self.cross_timeout, cap, left - 5.0))
+        keep = self.exit_reserve(self._clock_state) if self.exits else 0.0
+        return max(30.0, min(self.cross_timeout, cap, left - keep))
+
+    def time_left(self):
+        """Seconds left of the mission's time limit, or None without one."""
+        if not self.time_limit or self.mission_t0 is None:
+            return None
+        return float(self.time_limit) - (time.monotonic() - self.mission_t0)
+
+    def exit_due(self, state):
+        """A reason to cut an explore leg short when it is time to head for a seen exit,
+        else None (4x6b round 61 seed 504: a 60 s frontier leg, then "11 s left, 103 s
+        needed")."""
+        left = self.time_left()
+        if left is None or not self.exits or getattr(self, 'reexplore_exits', None) is not None:
+            return None
+        # the reserve the explore loop last planned: no planner call from inside a goal wait
+        if 'reserve' in state and left < state['reserve'] + 30.0:
+            return 'time to head for the exit'
+        return None
+
+    def stairs_to_do(self, state):
+        """A confirmed stairs track, not crossed, not given up on: the must-do the way out
+        usually climbs."""
+        if self.done_type('stairs') or self.obstacles is None:
+            return False
+        gave = getattr(self, 'gave_up', set())
+        return any(o.type == 'stairs' and o.confirmed and not o.crossed and
+                   o.id not in state['blocked'] and o.id not in gave and
+                   o.id not in state['crossed'] for o in self.obstacles.obstacles)
+
+    def exit_reserve(self, state):
+        """Seconds to keep back for the walk out: the plan to the nearest exit seen so far at
+        exit_speed, plus exit_margin. Re-planned every 10 s. 0 while no exit is known (the
+        exit has to be found first)."""
+        now = time.monotonic()
+        if not self.exits:
+            return 0.0
+        if now - state.get('reserve_t', -1e9) < 10.0:
+            return state['reserve']
+        lens = [L for L in (self.plan_length(x, y) for x, y in self.exits[:4]) if L is not None]
+        speed = self.get_parameter('exit_speed').value
+        # without a plan: 1.5x the straight line from where the dog is now. From the start it
+        # read 86 s for a 20 s walk from row 5 (4x6c round 103 seed 516)
+        here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or self.start_pose
+        L = min(lens) if lens else min(math.hypot(x - here[0], y - here[1])
+                                       for x, y in self.exits[:4]) * 1.5
+        state['reserve'] = L / speed + self.get_parameter('exit_margin').value
+        state['reserve_planned'] = bool(lens)
+        state['reserve_t'] = now
+        return state['reserve']
+
     def explore_targets(self, bounds, spec, robot, state):
         """All candidate targets: [(cost_estimate, kind, data)] (see explore.py)."""
         out = []
@@ -643,26 +1577,105 @@ class MissionRunner(Node):
         gw_bonus = float(spec.get('gateway_bonus', self.get_parameter('gateway_bonus').value))
         in_bonus = self.get_parameter('inspect_bonus').value
         standoff = self.get_parameter('gateway_standoff').value
+        musts_done = self.done_type('stairs') and self.done_curtain()
+        # where the stairs were: the way out is past them on these courses (stairs near the end)
+        stairs_xy = [pose_xyyaw(t.entry_pose)[:2] for t in
+                     (self.obstacles.obstacles if self.obstacles else [])
+                     if t.type == 'stairs' and t.crossed] if musts_done else []
         for o in (self.obstacles.obstacles if self.obstacles else []):
-            if o.crossed or o.id in state['blocked'] or o.id in state['crossed'] \
-                    or not o.confirmed:
+            if o.crossed or o.id in state['blocked'] or o.id in state['crossed']:
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
                 continue
+            fx = state.setdefault('fail_at', {}).get(o.id)
+            if fx is not None and o.type not in MUST_BONUS and \
+                    math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
+                # failed from here already and not a must-do: not a target until the dog is
+                # somewhere else. With nothing else left it tried two unknowns from the same
+                # spot for the last minute instead of heading out (4x6b round 81 seed 506)
+                continue
+            if o.type == 'curtain' and self.done_curtain():
+                # one curtain per course: another curtain track is the same one seen again from
+                # the far side, or a wall (3x6 round 19 seed 104: 94 s on a second try after
+                # crossing it)
+                continue
+            if not o.confirmed and o.type == 'stairs' and not self.done_type('stairs') and \
+                    state.setdefault('stairs_looks', {}).get(o.id, 0) < 2:
+                # a stairs? seen a few times from afar: go and look from in front. The real
+                # stairs stayed a 3-view "stairs?" and were never tried (4x6c round 112 seed
+                # 512; 514 and 518 every round)
+                vx, vy = robot[0], robot[1]
+                for d0 in (1.4, 1.2, 0.9):
+                    cx, cy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
+                    if self.known_free(cx, cy) and self.goal_clear(cx, cy):
+                        vx, vy = cx, cy
+                        break
+                d = math.hypot(vx - robot[0], vy - robot[1])
+                out.append((d - in_bonus - 1.0, 'inspect',
+                            (o, vx, vy, yaw)))
+                continue
+            if not o.confirmed:
+                t = self.tentative_curtain_look(o, x, y, yaw, robot, state)
+                if t is not None:
+                    out.append(t)
+                continue
             t = self.config.type_by_name(o.type)
             if t is not None and t.cross and cross_ok:
-                sx, sy = x - standoff * math.cos(yaw), y - standoff * math.sin(yaw)
-                if not self.known_free(sx, sy):
+                # a curtain is pushed through from close in (crossing_manager.fitted_standoff)
+                st = min(standoff, 0.55) if t.push_through else standoff
+                if self.map is not None:
+                    # nearer in when the wall behind is close (1.0 m cells, mixed course 4)
+                    g = Grid.from_msg(self.map)
+                    # (from the curtain's own 0.55 m: from the full standoff its spot sat on
+                    # the cell behind and the real curtain waited as "last resort only" in
+                    # round 57, seeds 502 and 505)
+                    st = fit_standoff(g, x, y, yaw, st, min(st, 0.55),
+                                      self.config.robot_length) or st
+                    # nearer in still when the spot that far out isn't seen floor
+                    st = free_standoff(g, x, y, yaw, st, 0.25 if t.push_through else 0.45) \
+                        or st
+                sx, sy = x - st * math.cos(yaw), y - st * math.sin(yaw)
+                # a curtain is never last resort: it is a must-do, pushed through from wherever
+                # the dog gets in front of it (round 58 seed 505: seen, never tried)
+                if not t.push_through and not self.known_free(sx, sy) and \
+                        not bounds.inside(sx, sy, 0.25):
+                    # outside the course (or closer than 0.25 m to its outer wall): a cell seen
+                    # side-on from inside, pointing out through
+                    # the outer wall. Not even a last resort: it looped 7 times between this and
+                    # 3 Nav2 recoveries elsewhere, then 60 s on the crossing (4x6b round 76
+                    # seeds 507 and 508, spots at (0.2,1.0) and (-0.1,3.0))
+                    continue
+                if not t.push_through and not self.known_free(sx, sy):
                     # the line-up spot is in a wall or outside the arena: the track's entry is
                     # off (blocks seen side-on put it 0.6 m out, grid seed 2). Wait for a better
                     # view instead of three 120 s Nav2 tries at a spot nobody can reach.
                     self.get_logger().info(
                         f'explore: {o.type} {o.id} line-up spot ({sx:.1f},{sy:.1f}) is not free '
-                        'floor; not crossing it yet', throttle_duration_sec=10.0)
+                        'floor; last resort only', throttle_duration_sec=10.0)
+                    # still a target, after everything else: exploring stopped with 27 of 30
+                    # cells unseen behind a track whose spot was in the wall (mixed course 4).
+                    # The crossing manager fits the spot to the cell or drives there itself.
+                    d = math.hypot(sx - robot[0], sy - robot[1])
+                    out.append((d + 5.0, 'gateway', (o, sx, sy)))
                     continue
                 d = math.hypot(sx - robot[0], sy - robot[1])
-                out.append((d - gw_bonus, 'gateway', (o, sx, sy)))
+                # the must-dos first (caven 2026-11-10: the stairs and the curtain, then out)
+                must = MUST_BONUS.get(o.type, 0.0) if spec.get('depth_first') and \
+                    not self.done_type(o.type) else 0.0
+                if must and self.track_in_between(robot, sx, sy, o.id):
+                    # something to cross first: no jumping the queue (3x6 seed 104, round 15:
+                    # the curtain behind the washboard, two 60 s tries from the start cell)
+                    must = 0.0
+                # failed once from here (Nav2 never reached its line-up spot): explore
+                # elsewhere first and come back from a new side. Straight back from the same
+                # place failed the same way and cost a minute (4x6b round 77: stairs on 506
+                # and 508, the curtain on 507)
+                fx = state.setdefault('fail_at', {}).get(o.id)
+                later = 0.0
+                if fx is not None and math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
+                    later, must = 5.0, 0.0
+                out.append((d - gw_bonus - must + later, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id in state['inspected'] and cross_ok and \
                     o.depth >= 0.4 and self.config.plan('unknown', o.depth,
                                                         o.entry_step_height, 0.45):
@@ -686,7 +1699,9 @@ class MissionRunner(Node):
                         vx, vy = cx, cy
                         break
                 d = math.hypot(vx - robot[0], vy - robot[1])
-                out.append((d - in_bonus, 'inspect', (o, vx, vy, yaw)))
+                # on the clock, a look at an unknown is a detour behind everything else
+                late = 2.0 if spec.get('depth_first') else 0.0
+                out.append((d - in_bonus + late, 'inspect', (o, vx, vy, yaw)))
         if self.map is not None:
             grid = Grid.from_msg(self.map)
             for f in find_frontiers(grid, self.get_parameter('frontier_clearance').value,
@@ -706,7 +1721,19 @@ class MissionRunner(Node):
                         not self.goal_clear(*f.goal):
                     continue
                 d = math.hypot(f.goal[0] - robot[0], f.goal[1] - robot[1])
-                out.append((d - 0.5 * min(f.size, 2.0), 'frontier', f))
+                edge = 0.0
+                if not bounds.inside(*f.centroid, 0.8) and \
+                        (getattr(self, 'reexplore_exits', None) is not None or
+                         (not self.exits and musts_done and
+                          (not stairs_xy or near_any(f.centroid, stairs_xy, 2.5)))):
+                    # looking for a way out after a failed exit: the outline's open edges
+                    # first. Interior frontiers took the time and the gap showed up with 27 s
+                    # left, or never (4x6b round 88: seeds 500 and 506 out at 300 s, 505)
+                    # Also with the stairs and curtain done and no way out seen yet, near the
+                    # stairs: 516 explored inward and ended 0.5 m from the exit line (4x6c
+                    # round 99), then took an edge frontier 4.4 m away on the far side (r100)
+                    edge = 1.5
+                out.append((d - 0.5 * min(f.size, 2.0) - edge, 'frontier', f))
         return sorted(out, key=lambda t: t[0])
 
     def do_explore(self, spec):
@@ -719,6 +1746,7 @@ class MissionRunner(Node):
             if self.start_pose is None:
                 self.get_logger().error(f'explore: no {self.frame} -> {self.robot_frame} after 15 s')
                 return False
+        self.raised()                   # the floor height, from the start on flat floor
         b = spec.get('bounds', [-15.0, 15.0, -15.0, 15.0])
         bounds = Bounds(self.start_pose, *[float(v) for v in b])
         self.bounds = bounds
@@ -726,30 +1754,112 @@ class MissionRunner(Node):
         start = time.monotonic()
         # no_plan: frontier goals Nav2 found no path to (dropped after 3; a busy planner or a
         # costmap still filling in fails now and then). failed_goals: visited or timed out.
-        state = {'blocked': set(), 'inspected': set(), 'crossed': set(), 'failed_goals': [],
+        state = {'blocked': set(getattr(self, 'gave_up', ())) if
+                 getattr(self, 'reexplore_exits', None) is not None else set(),
+                 'inspected': set(), 'crossed': set(), 'failed_goals': [],
                  'no_plan': [], 'cross_fail': {}, 'looked': [], 'walls_looked': [],
-                 'guarded': set()}
+                 'guarded': set(), 'no_plan_seen': [], 'walked': []}
         retries = 0
         self.set_state('EXPLORE')
         self.log(f'exploring inside {b} (start frame), for up to {timeout:.0f} s')
         if spec.get('look_around', self.get_parameter('explore_look_around').value):
             self.look_around(self.get_parameter('explore_look_dwell').value)
+        elif spec.get('start_look', self.get_parameter('explore_start_look').value):
+            self.start_look()
         while time.monotonic() - start < timeout:
             self.check_pause()
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             if robot is None or self.map is None:
                 self.sleep(0.5)
                 continue
+            left = self.time_left()
+            reserve = self.exit_reserve(state) if left is not None else 0.0
+            # 30 s on top: the check only runs between steps, and a crossing or a route leg
+            # takes 30-60 s (3x6 round 19: three runs turned for the exit with 8-24 s left and
+            # 110-124 s needed)
+            reexplore = getattr(self, 'reexplore_exits', None)
+            if reexplore is not None:
+                # exploring again after a failed exit: the reserve is for exits that just
+                # failed, so handing back to the exit on it returned at once (4x5 round 23:
+                # "exploring again" then "heading for the exit" in the same second, 3 times in
+                # 4 runs). Go back only for a newly seen way out, or at the very end.
+                if len(self.exits) > reexplore or (left is not None and left < 20.0):
+                    why = 'a new way out seen' if len(self.exits) > reexplore else 'time up'
+                    self.log(f'explore: {why} with {left or 0:.0f} s left: trying the exit again')
+                    return True
+            elif left is not None and self.exits and left < reserve + 30.0 and \
+                    left > 45.0 and self.stairs_to_do(state):
+                # the stairs seen and not crossed: on these courses the way out climbs them
+                # (rule: stairs near the end). Heading out first aimed through a side wall,
+                # failed, then the stairs, then out at 300 s (4x6b round 91 seeds 503, 504)
+                self.get_logger().info(
+                    f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out, but the '
+                    'stairs are seen and not crossed: stairs first', throttle_duration_sec=20.0)
+            elif left is not None and self.exits and left < reserve + 30.0:
+                self.log(f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out: '
+                         f'heading for the exit')
+                return True
+            elif left is not None and self.exits and spec.get('depth_first') and \
+                    self.done_type('stairs') and self.done_curtain():
+                # caven 2026-11-11: getting out beats exploring on (the fastest-finish bonus and
+                # the exit itself), until the dog is good enough to explore after the must-dos
+                self.log(f'explore: stairs and curtain done, a way out seen, {left:.0f} s left: '
+                         'heading for the exit')
+                return True
+            # wall looks are detours: only with time to spare
+            spare = left is None or left > reserve + self.get_parameter('look_spare').value
+            # On the clock, at most 3 wall looks from the same spot: each is a turn on the spot,
+            # and a dozen of them in one cell is the dog spinning without getting anywhere
+            # (5x6 seed 230: 90 s of looks within a metre, beside a curtain it never crossed)
+            spots = state.setdefault('look_spots', [])
+            if left is not None and sum(near_any(robot[:2], [p], 0.6) for p in spots) >= 3:
+                spare = False
             targets = self.explore_targets(bounds, spec, robot, state)
-            if not targets and (self.look_at_walls(bounds, robot, state)
-                                or self.look_at_blocked(bounds, robot, state)):
+            if not targets and spare and (self.look_at_walls(bounds, robot, state)
+                                          or self.look_at_blocked(bounds, robot, state)):
+                spots.append(tuple(robot[:2]))
+                continue
+            if not targets and spare and spec.get('scan_walls', False) and \
+                    self.scan_walls(bounds, robot, state):
+                spots.append(tuple(robot[:2]))
                 continue
             if not targets and state['no_plan'] and retries < 2:
                 retries += 1
                 self.log(f'explore: nothing left but {len(state["no_plan"])} goals with no plan; '
-                         f'looking again')
+                         f'clearing the global costmap and looking again')
+                self.clear_global_costmap()
                 state['no_plan'].clear()
                 self.sleep(2.0)
+                continue
+            if not targets and self.walk_through(bounds, robot, state):
+                retries = 0
+                continue
+            if not targets and left is not None and not self.exits and \
+                    state.setdefault('looks', 0) < 3 and left > reserve + 30.0:
+                # on the clock with no way out seen yet: never stop early. Look round from this
+                # floor cell (a turn on a flat platform is safe; challenge course 9 stopped at
+                # 40 s just past the stairs, SLAM paused on them had left the map blank there)
+                state['looks'] += 1
+                if self.last_resort_cross(robot, state):
+                    state['looks'] -= 1         # a new cell: its own looks
+                    retries = 0
+                    continue
+                up = self.raised()
+                self.log(f'explore: nothing left and no exit seen with {left:.0f} s to go: '
+                         f'looking round from this {"terrain" if up else "floor"} cell')
+                self.clear_global_costmap()
+                if up and state['looks'] > 1:
+                    pass        # one full turn on a cell is enough
+                elif up:
+                    # on a cell (round 5 seed 3 ended explore at 95 s facing a wall from one):
+                    # step back off the wall, then round in 30 deg steps with a pause each
+                    self.back_off(0.2)
+                    self.look_around(1.0, steps=12)
+                else:
+                    self.look_around(self.get_parameter('explore_look_dwell').value)
+                state['no_plan'].clear()
+                state['failed_goals'].clear()
+                retries = 0
                 continue
             if not targets:
                 self.log(f'exploration done in {time.monotonic() - start:.0f} s: no frontier, '
@@ -763,6 +1873,7 @@ class MissionRunner(Node):
                 throttle_duration_sec=5.0)
             # Euclidean first, then the real plan length for the best few (walls in between)
             best, best_cost = None, None
+            on_cell = self.track_under(robot) is not None or self.raised()
             for est, kind, data in targets[:4]:
                 if kind == 'gateway':
                     xy = data[1:3]
@@ -790,30 +1901,88 @@ class MissionRunner(Node):
                 if L is None:
                     if kind == 'frontier':
                         state['no_plan'].append(xy)
+                        state['no_plan_seen'].append(xy)
                     continue
                 cost = est + (L - math.hypot(xy[0] - robot[0], xy[1] - robot[1]))
+                if on_cell:
+                    # on a terrain cell every big turn is slow small steps: rather a goal
+                    # ahead or to the side than one behind (4x6b round 60: 600-900 deg turned
+                    # on cells a run, 160 deg turns back for a frontier or a wall look)
+                    err = abs(math.atan2(math.sin(math.atan2(xy[1] - robot[1], xy[0] - robot[0])
+                                                  - robot[2]),
+                                         math.cos(math.atan2(xy[1] - robot[1], xy[0] - robot[0])
+                                                  - robot[2])))
+                    cost += 1.5 * max(0.0, err - math.radians(30))
                 if best is None or cost < best_cost:
                     best, best_cost = (kind, data), cost
             if best is None:
                 if all(k == 'frontier' for _, k, _ in targets[:4]):
                     continue          # all blacklisted now: look again
-                # gateways/inspections with no plan: try the nearest one anyway
-                best = targets[0][1:]
+                # gateways/inspections with no plan: try the nearest one anyway. Nearest by
+                # distance, not by priority: a curtain's must-do bonus picked it over the ramp
+                # between the dog and it, and Nav2 can't get past the ramp (3x6 seed 101)
+                def spot(t):
+                    k, dat = t[1], t[2]
+                    xy = dat[1:3] if k in ('gateway', 'inspect') else dat.goal
+                    return math.hypot(xy[0] - robot[0], xy[1] - robot[1])
+                best = min(targets[:6], key=spot)[1:]
             kind, data = best
+            # only with a planned way out: a guessed one made seed 106 (3x6 round 17) give up
+            # exploring with 158 s left, twice
+            if kind == 'gateway' and left is not None and self.exits and reexplore is None and \
+                    left - 40.0 < self.exit_reserve(state) and state.get('reserve_planned') and \
+                    (data[0].type not in MUST_BONUS or self.done_type(data[0].type)):
+                # a crossing takes 30-60 s and the reserve is only checked between steps: after
+                # one, seed 100 (3x6 round 14) had 41 s left and needed 111 s to get out
+                self.log(f'explore: {left:.0f} s left: no time to cross {data[0].type} '
+                         f'{data[0].id} and get out; heading for the exit')
+                return True
             if kind == 'gateway':
                 o = data[0]
+                if self.walkable(o) and self.walk_over(o, state):
+                    if spec.get('look_around', self.get_parameter('explore_look_around').value):
+                        self.look_around(self.get_parameter('explore_look_dwell').value)
+                    continue
+                routed = state.setdefault('routed_to_lineup', set())
+                if o.type in ('stairs', 'curtain') and o.id not in routed:
+                    # no Nav2 plan to the line-up spot from here: walk the SLAM route first
+                    # instead of spending a 60 s try finding that out (4x6c round 96: 511)
+                    sx, sy = data[1], data[2]
+                    rb = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    left_pre = self.time_left()
+                    if rb is not None and math.hypot(sx - rb[0], sy - rb[1]) > 1.5 and \
+                            (left_pre is None or left_pre > 100.0) and \
+                            self.plan_path(sx, sy) is None:
+                        routed.add(o.id)
+                        self.log(f'explore: {o.type} {o.id}: no plan to its line-up spot '
+                                 f'({sx:.1f},{sy:.1f}); walking the SLAM route first')
+                        # at most 40 s: a long way round to it took 163 s and the run
+                        # (4x6c round 97 seed 512)
+                        t_rw = time.monotonic()
+                        self.route_walk(sx, sy, 'line-up', max_legs=6, tol=0.3,
+                                        stop_if=lambda: time.monotonic() - t_rw > 40.0)
                 self.log(f'explore: crossing {o.type} {o.id}')
                 self.set_state(f'EXPLORE:CROSS:{o.type}')
                 g = CrossObstacle.Goal()
                 g.obstacle_id = o.id
                 g.obstacle_type = o.type
-                r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_timeout)
+                r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time(o.type))
                 ok = r is not None and r.result.success
                 msg = r.result.message if r is not None else 'no result'
+                if r is None:
+                    # the clock ran out in the look round after the crossing: the crossing
+                    # manager had already marked it crossed (4x6b round 87: the stairs on 503
+                    # and the curtain on 501 logged "False no result" after crossing)
+                    self.sleep(1.0)
+                    now = next((t for t in (self.obstacles.obstacles if self.obstacles else [])
+                                if t.id == o.id), None)
+                    if now is not None and now.crossed:
+                        ok, msg = True, 'crossed (timed out in the look round after it)'
                 self.log(f'explore: cross {o.type} {o.id}: {ok} {msg}')
                 if ok:
                     # /obstacles says so only on its next message: don't go back for it
                     state['crossed'].add(o.id)
+                    self.note_crossed(o, msg)
                     # a crossing ends facing the next wall more often than not in 1.2 m cells:
                     # look round the new cell before choosing where to go
                     if spec.get('look_around', self.get_parameter('explore_look_around').value):
@@ -821,22 +1990,64 @@ class MissionRunner(Node):
                 if not ok:
                     if self.override.engaged:
                         raise Paused()
-                    if NEEDS_PERSON in msg:
+                    if NEEDS_PERSON in msg and not self.carry_on_after_stall(o, msg):
                         raise NeedsOperator(msg)
+                    routed = state.setdefault('routed_to_lineup', set())
+                    left_now = self.time_left()
+                    if o.type in ('stairs', 'curtain') and o.id not in routed and \
+                            (r is None or 'pre-stage' in msg) and \
+                            (left_now is None or left_now > 70.0):
+                        # Nav2 never got to the line-up spot (a tight cell, a wall in the
+                        # straight line): walk the route on the SLAM map to it, then try again
+                        # from there. Two 60 s tries from the same place ate the run (4x6c
+                        # round 95: the stairs on 511 and 517)
+                        routed.add(o.id)
+                        sx, sy = data[1], data[2]
+                        self.log(f'explore: {o.type} {o.id}: walking the SLAM route to its '
+                                 f'line-up spot ({sx:.1f},{sy:.1f})')
+                        # at most 45 s: a 9-leg detour round the course ate the run (4x6c
+                        # round 102 seed 512)
+                        t_rw = time.monotonic()
+                        if self.route_walk(sx, sy, 'line-up', max_legs=6, tol=0.3,
+                                           stop_if=lambda: time.monotonic() - t_rw > 45.0):
+                            continue
                     n = state['cross_fail'].get(o.id, 0) + 1
                     state['cross_fail'][o.id] = n
-                    if NOT_PASSABLE in msg or n >= 2:
+                    at = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    if at is not None:
+                        state.setdefault('fail_at', {})[o.id] = at[:2]
+                    # under the clock a crossing that timed out once costs too much to retry
+                    # (round 4 seed 1: 90 s + 56 s on the same cell)
+                    # the curtain is a must-do: one more go after a timeout
+                    # so are the stairs: on these courses every way out climbs them
+                    timed_out = self.time_limit and r is None and \
+                        not (o.type in ('curtain', 'stairs') and n < 2)
+                    if NOT_PASSABLE in msg or NEEDS_PERSON in msg or n >= 2 or timed_out:
                         self.get_logger().warn(f'explore: giving up on {o.type} {o.id}')
                         state['blocked'].add(o.id)
+                        self.gave_up = getattr(self, 'gave_up', set()) | {o.id}
+                        # counted over the whole mission: a re-explore after a failed exit
+                        # starts fresh, and went straight back to the same cell 4 times (4x6
+                        # round 41 seed 402, 25 s Nav2 timeouts each)
+                        tot = self.__dict__.setdefault('gave_up_total', {})
+                        tot[o.id] = tot.get(o.id, 0) + 1
             elif kind == 'inspect':
                 o, vx, vy, yaw = data
                 state['inspected'].add(o.id)
-                self.log(f'explore: looking at unknown obstacle {o.id} from ({vx:.1f},{vy:.1f})')
+                if o.type == 'curtain' and not o.confirmed:
+                    looks = state.setdefault('curtain_looks', {})
+                    looks[o.id] = looks.get(o.id, 0) + 1
+                if o.type == 'stairs' and not o.confirmed:
+                    looks = state.setdefault('stairs_looks', {})
+                    looks[o.id] = looks.get(o.id, 0) + 1
+                self.log(f'explore: looking at {o.type}{"" if o.confirmed else "?"} {o.id} from '
+                         f'({vx:.1f},{vy:.1f})')
                 self.set_state('EXPLORE:INSPECT')
                 if math.hypot(vx - robot[0], vy - robot[1]) < 0.2:
                     ox, oy, _ = pose_xyyaw(o.entry_pose)
                     self.face(ox, oy, min_deg=10.0, dwell=2.5)
-                elif self.goto(vx, vy, math.degrees(yaw), timeout=40.0):
+                elif self.goto(vx, vy, math.degrees(yaw),
+                               timeout=20.0 if spec.get('depth_first') else 40.0):
                     self.sleep(2.5)
             else:
                 f = data
@@ -845,8 +2056,15 @@ class MissionRunner(Node):
                          f'{f.size:.1f} m')
                 self.face(*self.first_leg(*f.goal))
                 ok = self.goto(f.goal[0], f.goal[1], math.degrees(f.facing),
-                               timeout=self.get_parameter('frontier_timeout').value,
-                               stop_if=lambda: self.obstacle_ahead(state['guarded']))
+                               # on the clock a frontier a metre away is not worth 45 s (3x6
+                               # round 18 seed 102: two such timeouts ate the last 90 s)
+                               timeout=min(self.get_parameter('frontier_timeout').value,
+                                           20.0 + 10.0 * math.hypot(f.goal[0] - robot[0],
+                                                                    f.goal[1] - robot[1]))
+                               if self.time_limit else
+                               self.get_parameter('frontier_timeout').value,
+                               stop_if=lambda: self.obstacle_ahead(state['guarded']) or
+                               self.exit_due(state))
                 if ok:
                     self.sleep(1.0)          # let the camera see what is ahead
                 else:
@@ -858,6 +2076,53 @@ class MissionRunner(Node):
                 state['failed_goals'].append(f.goal)
         self.get_logger().warn(f'exploration stopped at the {timeout:.0f} s timeout')
         return True
+
+    def tentative_curtain_look(self, o, x, y, yaw, robot, state):
+        """A curtain the detector has seen once or twice: a must-do, so go square on to it,
+        about a metre back, and let the camera see it (5x6 seed 230: seen in ones and twos from
+        the side while explore turned to face walls beside it, never confirmed, never crossed).
+        Two looks per track at most. An inspect target, or None."""
+        if o.type != 'curtain':
+            return None
+        looks = state.setdefault('curtain_looks', {})
+        if looks.get(o.id, 0) >= 2 or self.done_curtain():
+            return None
+        for d0 in (1.0, 1.2, 0.8):
+            vx, vy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
+            if self.known_free(vx, vy) and self.goal_clear(vx, vy):
+                d = math.hypot(vx - robot[0], vy - robot[1])
+                return (d - self.get_parameter('inspect_bonus').value - MUST_BONUS['curtain'],
+                        'inspect', (o, vx, vy, yaw))
+        return None
+
+    def track_in_between(self, robot, x, y, exclude_id, half_width=0.4):
+        """Is an uncrossed, confirmed, typed track's entry on the straight way from the robot
+        to (x, y), within half_width of the line?"""
+        dx, dy = x - robot[0], y - robot[1]
+        L = math.hypot(dx, dy)
+        if L < 0.3:
+            return False
+        ux, uy = dx / L, dy / L
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            # anything raised counts, typed or not (3x6 round 17 seed 103: an untyped tilted cell
+            # between the start and the curtain; two Nav2 tries at the curtain cost 120 s)
+            if o.id == exclude_id or o.crossed or o.observations < 2 or o.type == 'curtain':
+                continue
+            ex, ey, _ = pose_xyyaw(o.entry_pose)
+            a = (ex - robot[0]) * ux + (ey - robot[1]) * uy
+            b = -(ex - robot[0]) * uy + (ey - robot[1]) * ux
+            if 0.2 < a < L - 0.1 and abs(b) < half_width:
+                return True
+        return False
+
+    def done_curtain(self):
+        return self.done_type('curtain')
+
+    def done_type(self, type_name):
+        if type_name in getattr(self, 'crossed_types', ()):
+            return True
+        return any(o.type == type_name and o.crossed
+                   for o in (self.obstacles.obstacles if self.obstacles else []))
 
     def look_at_blocked(self, bounds, robot, state):
         """Unknown space Nav2 can't plan to is often behind something the detector hasn't
@@ -883,14 +2148,30 @@ class MissionRunner(Node):
                 self.log(f'explore: no way to ({gx:.1f},{gy:.1f}); looking at it from '
                          f'({vx:.1f},{vy:.1f})')
                 self.set_state('EXPLORE:LOOK')
-                if self.goto(vx, vy, yaw, timeout=40.0):
+                if math.hypot(vx - robot[0], vy - robot[1]) < 0.5:
+                    # nearly there: just turn. Nav2 timed out turning the dog on the spot in a
+                    # tight cell (tight grid round 4), and never got the camera onto the cell.
+                    self.face(gx, gy, min_deg=20.0, dwell=2.5)
+                elif self.goto(vx, vy, yaw, timeout=40.0):
                     self.sleep(2.5)
+                else:
+                    self.face(gx, gy, min_deg=20.0, dwell=2.5)
+                return True
+            if d < 3.0:
+                # no spot to drive to: turn (the short way) to face it from here and look. In a
+                # tight course the way on is often a terrain cell beside the dog that the camera
+                # never faced (Gazebo, tight grid round 2: explore ended next to one).
+                self.log(f'explore: no way to ({gx:.1f},{gy:.1f}) and no spot to look from; '
+                         'facing it from here')
+                self.set_state('EXPLORE:LOOK')
+                self.face(gx, gy, min_deg=20.0, dwell=2.5)
                 return True
         return False
 
-    def on_known_obstacle(self, x, y, margin=0.4):
+    def on_known_obstacle(self, x, y, margin=0.4, min_depth=0.0):
         """Is (x, y) on or next to an obstacle the detector has already typed? Its outline has
-        unknown space inside, but there is nothing behind it to look for."""
+        unknown space inside, but there is nothing behind it to look for. min_depth: count a
+        track at least this deep (the detector often sees only the front of a cell)."""
         for o in (self.obstacles.obstacles if self.obstacles else []):
             if o.type == 'unknown' or not o.confirmed:
                 continue
@@ -898,9 +2179,52 @@ class MissionRunner(Node):
             c, s = math.cos(yaw), math.sin(yaw)
             u = c * (x - ex) + s * (y - ey)           # into the obstacle
             v = -s * (x - ex) + c * (y - ey)
-            if -margin <= u <= o.depth + margin and abs(v) <= o.face_width / 2 + margin:
+            depth = o.depth if o.type == 'stairs' else max(o.depth, min_depth)
+            if -margin <= u <= depth + margin and abs(v) <= o.face_width / 2 + margin:
                 return True
         return False
+
+    def scan_walls(self, bounds, robot, state):
+        """Face the nearest wall piece (outline included) the camera never saw from 0.4-2 m,
+        from about a metre in front of it, or from where the dog stands if there is no spot.
+        The objectives (QR codes, scenes) hang on walls. True if it looked at one."""
+        looked = state.setdefault('scanned', [])
+        if len(looked) >= self.get_parameter('scan_look_max').value or self.map is None:
+            return False
+        grid = Grid.from_msg(self.map)
+        found = unseen_barriers(grid, bounds, list(self.views), inner_margin=-0.3,
+                                rng=(0.4, 2.0), unknown_behind=False, min_size=0.3,
+                                # 0.6 m pieces: a 1.2 m piece of a long outer wall counted as seen
+                                # from its middle while the QR code at its end was outside the
+                                # view (mixed courses 16, 30)
+                                max_len=0.6)
+        todo = [b for b in found if not near_any(b.centroid, looked, 0.6)
+                and not self.on_known_obstacle(*b.centroid, margin=0.2, min_depth=1.1)]
+        if not todo:
+            return False
+        todo.sort(key=lambda b: math.hypot(b.centroid[0] - robot[0], b.centroid[1] - robot[1]))
+        b = todo[0]
+        looked.append(b.centroid)
+        (cx, cy), (nx, ny) = b.centroid, b.normal
+        self.set_state('EXPLORE:SCAN')
+        for k in (1.0, 0.8, 1.3, 0.6):
+            vx, vy = cx + k * nx, cy + k * ny
+            if not bounds.inside(vx, vy, 0.2) or not self.goal_clear(vx, vy) or \
+                    self.plan_length(vx, vy, bounds) is None:
+                continue
+            self.log(f'explore: scanning the wall at ({cx:.1f},{cy:.1f}) from ({vx:.1f},{vy:.1f}) '
+                     f'({len(todo)} left)')
+            if math.hypot(vx - robot[0], vy - robot[1]) < 0.4:
+                self.face(cx, cy, min_deg=15.0, dwell=self.get_parameter('scan_dwell').value)
+            elif self.goto(vx, vy, math.degrees(math.atan2(-ny, -nx)), timeout=40.0):
+                self.sleep(self.get_parameter('scan_dwell').value)
+            else:
+                self.face(cx, cy, min_deg=15.0, dwell=self.get_parameter('scan_dwell').value)
+            return True
+        if math.hypot(cx - robot[0], cy - robot[1]) < 2.0:
+            self.log(f'explore: scanning the wall at ({cx:.1f},{cy:.1f}) from here')
+            self.face(cx, cy, min_deg=15.0, dwell=self.get_parameter('scan_dwell').value)
+        return True
 
     def look_at_walls(self, bounds, robot, state):
         """Nothing left to explore. Before ending, face every stretch of wall inside the arena
@@ -948,13 +2272,62 @@ class MissionRunner(Node):
                 self.log(f'explore: wall at ({cx:.1f},{cy:.1f}) has unknown space behind it and '
                          f'was never faced; looking from ({vx:.1f},{vy:.1f})')
                 self.set_state('EXPLORE:LOOK_WALL')
-                if self.goto(vx, vy, yaw, timeout=40.0):
+                if math.hypot(vx - robot[0], vy - robot[1]) < 0.5:
+                    self.face(cx, cy, min_deg=20.0, dwell=self.get_parameter('wall_look_dwell').value)
+                elif self.goto(vx, vy, yaw, timeout=40.0):
                     self.sleep(self.get_parameter('wall_look_dwell').value)
+                else:
+                    self.face(cx, cy, min_deg=20.0, dwell=self.get_parameter('wall_look_dwell').value)
                 return True
             self.log(f'explore: no spot to look at the wall at ({cx:.1f},{cy:.1f}) from: {why}')
+            if math.hypot(cx - robot[0], cy - robot[1]) < 2.5:
+                # in a tight cell every spot is in the inflation: look from where the dog is,
+                # stepping back first when it's close. From 0.5 m the camera (20 deg down) sees
+                # nothing above ~45 cm: a curtain right after a cell stayed a wall on the map
+                # (3x6 round 12 seed 104, explore ended at 129 s)
+                self.set_state('EXPLORE:LOOK_WALL')
+                self.face(cx, cy, min_deg=20.0, dwell=0.5)
+                now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                d = math.hypot(cx - now[0], cy - now[1])
+                if d < 0.95:
+                    self.back_off(min(0.5, 1.0 - d))
+                self.sleep(self.get_parameter('wall_look_dwell').value)
+                return True
         return False
 
     def do_exit(self, spec):
+        """Leave the arena, then walk on clear of it: odometry drifts up to 4 % in the sim, and
+        the fixed course "got out" 0.06 m past the line by the truth (4x6b round 48, MISSION
+        COMPLETE at (3.74,6.06), scored as not out)."""
+        if not self.leave_arena(spec):
+            return False
+        # Nav2 "arrives" still moving: stand first (round 49, "gait switch while moving" here)
+        self.stop()
+        self.sleep(0.8)
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        gait = self.get_parameter('explore_walk_gait').value
+        if robot is not None and gait and self.bounds is not None:
+            ox, oy = self.bounds.outward(robot[0], robot[1])
+            self.face(robot[0] + ox, robot[1] + oy, min_deg=30.0, dwell=0.2)
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            free = 0.8
+            if self.map is not None:
+                free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
+                                     skip=0.35, max_range=1.2, half_width=0.2)
+            d = min(0.8, free - self.config.robot_length / 2 - 0.1)
+            if d > 0.15:
+                self.log(f'exit: out, walking {d:.2f} m on clear of the line')
+                self.walk_straight(d, gait)
+        return True
+
+    def behind_start(self, x, y):
+        """True for a point behind where the dog started (the start edge of the course)."""
+        if self.start_pose is None:
+            return False
+        sx, sy, syaw = self.start_pose
+        return (x - sx) * math.cos(syaw) + (y - sy) * math.sin(syaw) < -0.2
+
+    def leave_arena(self, spec):
         """Leave the arena through the gap seen during explore."""
         spec = spec if isinstance(spec, dict) else {}
         timeout = float(spec.get('timeout', 120.0))
@@ -964,26 +2337,202 @@ class MissionRunner(Node):
         # an exit is good when the plan to it leaves the arena through a gap the dog has seen
         # (explore.crosses_through_gap); shortest first. Others only if none passes.
         grid = Grid.from_msg(self.map) if self.map is not None else None
-        good, other = [], []
-        for x, y in self.exits:
-            poses = self.plan_path(x, y)
-            if poses is None:
-                continue
-            ok = grid is not None and crosses_through_gap(poses, self.bounds, grid)
-            (good if ok else other).append((path_length(poses), x, y))
-        self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
-                 f'(of {len(self.exits)} open areas seen outside the bounds)')
-        ranked = sorted(good) + sorted(other)
-        if not ranked:
-            self.get_logger().error('no plan to any open area outside the arena')
-            return False
-        for _, x, y in ranked[:3]:
+        for attempt in range(2):
+            good, other = [], []
+            for x, y in self.exits:
+                poses = self.plan_path(x, y)
+                if poses is None:
+                    continue
+                ok = grid is not None and crosses_through_gap(poses, self.bounds, grid)
+                # leave from where the plan crosses the outline, not from the open area at its
+                # end: that is often past a corner, and "out" from there is sideways along the
+                # outer wall (mixed courses 17, 27, 28)
+                cross = next(((px, py) for px, py in poses
+                              if not self.bounds.inside(px, py, 0.0)), (x, y))
+                if self.behind_start(*cross):
+                    # the way in is not the way out: 511 (4x6c round 104) tried the start edge
+                    # behind it four times with its stairs and curtain done
+                    continue
+                (good if ok else other).append((path_length(poses), *cross))
+            self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
+                     f'(of {len(self.exits)} open areas seen outside the bounds)')
+            if good or other or attempt:
+                break
+            # ghosts on the costmap block the gap more often than real walls do
+            self.clear_global_costmap()
+            self.sleep(2.0)
+        ranked = []
+        for r in sorted(good) + sorted(other):
+            # one goal per gap: 4x6 round 38 seed 401 sent the same one twice, 47 s each
+            if not near_any(r[1:], [q[1:] for q in ranked], 0.6):
+                ranked.append(r)
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or self.start_pose
+        routed = False
+        if not good:
+            # an exit Nav2 plans to without a seen gap is a gap in the costmap along the outer
+            # wall more often than the way out (challenge course 0 walked into the start wall)
+            # no Nav2 plan out (terrain cells on the way are blocked on its costmap): the
+            # route on the SLAM map, crossing the cells on the way, nearest exit first
+            routed = True
+            for x, y in self.gap_routes(grid, robot)[:3]:
+                self.log(f'exit: no Nav2 plan; taking the route on the SLAM map to ({x:.1f},'
+                         f'{y:.1f})')
+                self.set_state('EXIT')
+                if self.route_walk(x, y, 'exit', max_legs=20) and self.out_of_bounds():
+                    return True
+        for k, (_, x, y) in enumerate(ranked[:3]):
             ox, oy = self.bounds.outward(x, y)
+            if grid is not None:
+                x, y = gap_centre(grid, x, y, ox, oy)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
             self.set_state('EXIT')
-            if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout):
+            # on the clock, the first goal gets at most 40% of what is left: Nav2 sat 69 s on
+            # "starting point in lethal space" with the right gap seen and the SLAM route never
+            # tried (4x6 rounds 33-34 seed 401)
+            left = self.time_left()
+            near = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if k == 0 and left is not None and left < 90.0 and near is not None and \
+                    math.hypot(x - near[0], y - near[1]) < 2.0 and self.walk_out(grid) and \
+                    self.out_of_bounds():
+                # short on time with the gap close: straight out first. Nav2 took 20 s for the
+                # last 1.2 m, the straight walk 17 s, and the dog crossed the line at 300 s
+                # (4x6b round 78 seed 505, stairs and curtain done)
                 return True
+            t_go = timeout if left is None or k else min(timeout, max(20.0, 0.4 * left))
+            if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=t_go) and \
+                    self.out_of_bounds():
+                return True
+            near = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if k == 0 and near is not None and math.hypot(x - near[0], y - near[1]) < 1.5 and \
+                    self.walk_out(grid) and self.out_of_bounds():
+                # the gap a step away and Nav2 stuck short of it: straight out before a SLAM
+                # route that goes round (4x6b round 62 seed 508: 0.9 m from the gap, then two
+                # routes over the cells behind it, 145 s and out of time)
+                return True
+            if k == 0 and not routed and grid is not None:
+                # Nav2 planned through the gap but could not drive it (terrain cells on the
+                # way): the route on the SLAM map, crossing them, before the same goal again.
+                # 4x6 round 33 seed 401 sent the same exit goal 3 times, 45 s each, with the
+                # right gap seen and 100 s on the clock
+                routed = True
+                robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                for gx, gy in self.gap_routes(grid, robot)[:2]:
+                    self.log(f'exit: Nav2 did not get out; taking the route on the SLAM map to '
+                             f'({gx:.1f},{gy:.1f})')
+                    self.set_state('EXIT')
+                    if self.route_walk(gx, gy, 'exit', max_legs=20) and self.out_of_bounds():
+                        return True
+        if self.walk_out(grid) and self.out_of_bounds():
+            return True
+        self.get_logger().error('no plan to any open area outside the arena')
+        return False
+
+    def out_of_bounds(self, margin=0.25):
+        """Is the dog outside the arena outline (by margin)? An exit walk that "arrived" short of
+        it is not out (3x6 round 16 seed 107: MISSION COMPLETE 0.2 m inside the line). 0.5 m
+        was tried after one false "out" (4x6 round 41 seed 405) and kept a dog 0.3 m past the
+        line walking about outside until the clock ran out (round 43 seed 404). 0.35 kept 512
+        (4x6c round 115) 0.3 m past the line, stalled at a wall end, scored out but never done."""
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is None or self.bounds is None:
+            return True
+        out = not self.bounds.inside(robot[0], robot[1], -margin)
+        if not out:
+            self.log(f'exit: still inside the arena at ({robot[0]:.1f},{robot[1]:.1f})')
+        return out
+
+    def gap_routes(self, grid, robot):
+        """Exits whose route on the SLAM map leaves the arena through a gap the LiDAR has seen
+        free, shortest route first. The others go out over a wall or through one it never saw
+        (challenge round 4: three runs set off for open floor past the side wall, x < 0, and
+        stuck on a cell turning towards it)."""
+        if grid is None:
+            return []
+        out = []
+        for x, y in self.exits:
+            if self.behind_start(x, y):
+                continue
+            route = grid_route(grid, robot[:2], (x, y))
+            if not route:
+                continue
+            pts, length, prev = [], 0.0, robot[:2]
+            for wx, wy in route:
+                seg = math.hypot(wx - prev[0], wy - prev[1])
+                n = max(1, int(seg / 0.05))
+                pts += [(prev[0] + (wx - prev[0]) * k / n, prev[1] + (wy - prev[1]) * k / n)
+                        for k in range(1, n + 1)]
+                length += seg
+                prev = (wx, wy)
+            if crosses_through_gap(pts, self.bounds, grid):
+                out.append((0, length, x, y))
+                continue
+            share = gap_share(pts, self.bounds, grid)
+            if share is not None and not share[1] and share[0] >= 0.5:
+                # mostly seen free and no wall where it leaves: the real exit seen at a
+                # glance from far off (round 7 seeds 8, 9: every route out rejected)
+                out.append((1, length, x, y))
+                self.log(f'exit: the SLAM route to ({x:.1f},{y:.1f}) leaves through a gap '
+                         f'{share[0]:.0%} seen free')
+            else:
+                self.log(f'exit: the SLAM route to ({x:.1f},{y:.1f}) leaves through no seen gap')
+        return [(x, y) for _, _, x, y in sorted(out)]
+
+    def edge_tracks(self, margin=0.4):
+        """Ids of tracks at the arena outline: the course base's own edge where the exit gap
+        steps down to the hall floor reads as a course_step (3x6 round 13 seed 100 stopped
+        in the exit gap in front of one, every try)."""
+        if self.obstacles is None or self.bounds is None:
+            return set()
+        return {o.id for o in self.obstacles.obstacles
+                if not self.bounds.inside(o.entry_pose.position.x, o.entry_pose.position.y,
+                                          margin)}
+
+    def walk_out(self, grid):
+        """No Nav2 way out: walk straight out through the nearest seen gap whose line is
+        clear on the SLAM map (Gazebo, tight grid round 7: every cell crossed, the exit 1.3 m
+        ahead, no plan through it)."""
+        gait = self.get_parameter('explore_walk_gait').value
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if not gait or grid is None or robot is None:
+            return False
+        # not again from where one stalled: the exit retries walked into the same wall 4 times
+        # (4x6 round 38 seed 402, 7 collisions)
+        stalled = getattr(self, 'walk_out_stalled', [])
+        if near_any(robot[:2], stalled, 0.5):
+            self.log('exit: a walk out stalled here before: not again')
+            return False
+        targets = []
+        # straight out through the nearest side first: the line to an exit point at an angle
+        # clipped the wall end of the gap (tight grid round 8)
+        ox, oy = self.bounds.outward(robot[0], robot[1])
+        for k in range(1, 20):
+            if not self.bounds.inside(robot[0] + 0.25 * k * ox, robot[1] + 0.25 * k * oy):
+                targets.append((robot[0] + (0.25 * k + 1.0) * ox,
+                                robot[1] + (0.25 * k + 1.0) * oy))
+                break
+        for x, y in sorted(self.exits, key=lambda e: math.hypot(e[0] - robot[0],
+                                                                 e[1] - robot[1]))[:5]:
+            ox, oy = self.bounds.outward(x, y)
+            targets.append((x + 1.0 * ox, y + 1.0 * oy))
+        for tx, ty in targets:
+            d = math.hypot(tx - robot[0], ty - robot[1])
+            yaw = math.atan2(ty - robot[1], tx - robot[0])
+            free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35, max_range=d + 0.5,
+                                 half_width=0.22)
+            if free < d:
+                continue
+            self.log(f'exit: no Nav2 way out; walking {d:.2f} m straight out towards '
+                     f'({tx:.1f},{ty:.1f}) in {gait}')
+            self.set_state('EXIT:WALK')
+            self.face(tx, ty, min_deg=5.0, dwell=1.0)
+            self.walk_straight(d, gait, ignore=self.edge_tracks())
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if now is not None and not self.bounds.inside(now[0], now[1], 0.0):
+                return True
+            if now is not None and math.hypot(now[0] - robot[0], now[1] - robot[1]) < 0.3:
+                self.walk_out_stalled = stalled + [robot[:2]]
+                return False
         return False
 
     def run_step(self, kind, arg):
@@ -1094,6 +2643,24 @@ class MissionRunner(Node):
             failures = 0          # retry: a fresh set of retries
         return False
 
+    def clear_global_costmap(self):
+        """Best effort: ghost obstacles drawn from tilted clouds on a cell can box the dog in.
+        Real obstacles come back from the next clouds."""
+        try:
+            from nav2_msgs.srv import ClearEntireCostmap
+        except ImportError:
+            return
+        if not hasattr(self, '_clear_global'):
+            self._clear_global = self.create_client(
+                ClearEntireCostmap, '/global_costmap/clear_entirely_global_costmap',
+                callback_group=ReentrantCallbackGroup())
+        if not self._clear_global.service_is_ready():
+            return
+        fut = self._clear_global.call_async(ClearEntireCostmap.Request())
+        t0 = time.monotonic()
+        while not fut.done() and time.monotonic() - t0 < 1.0:
+            time.sleep(0.05)
+
     def wait_for_nav2(self):
         """Hold the mission until Nav2 is up. A Nav2 lifecycle manager can hang in bringup (seen
         once in Gazebo: stuck at 'Configuring collision_monitor'); then every goal is rejected and
@@ -1146,12 +2713,45 @@ class MissionRunner(Node):
             self.set_state('FAILED')
             self.done = True
             return
+        self.mission_t0 = time.monotonic()
         for i, step in enumerate(self.steps):
             (kind, arg), = step.items()
             if kind == 'cross' and isinstance(arg, str):
                 arg = {'type': arg}
             self.log(f'step {i + 1}/{len(self.steps)}: {kind} {arg}')
-            if not self.run_with_recovery(i, kind, arg):
+            ok = self.run_with_recovery(i, kind, arg)
+            # no way out found with time still on the clock: explore again (a fresh look, given-up
+            # tracks included) and try the exit once more, rather than stand still until the
+            # end (3x6 seed 101: exploring declared done at 109 s with 190 s left)
+            explore_spec = next((v for st in self.steps[:i] for k, v in st.items()
+                                 if k == 'explore'), None)
+            again = 0
+            # Up to 4 times while 30 s are left: two tries stopped the mission at 220 s and 174 s
+            # with the curtain or the stairs still to do (4x6 round 33 seeds 402, 404).
+            quick = False
+            while not ok and kind == 'exit' and explore_spec is not None and again < 4 and \
+                    (self.time_left() or 0.0) > 30.0:
+                again += 1
+                self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
+                # given-up tracks get a second chance, but not a third
+                self.gave_up = {k for k, c in getattr(self, 'gave_up_total', {}).items()
+                                if c >= 2}
+                robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                if quick and robot is not None and self.track_under(robot) is None:
+                    # the last re-explore found nothing to do at once: the map is the same
+                    # from here, so turn round slowly first for a fresh look (new frontiers,
+                    # the exit gap, a curtain seen side-on)
+                    self.log('exploration ended at once: looking round before trying again')
+                    self.look_around(self.get_parameter('explore_look_dwell').value)
+                self.reexplore_exits = len(self.exits)
+                t_ex = time.monotonic()
+                try:
+                    self.run_with_recovery(i, 'explore', explore_spec)
+                finally:
+                    self.reexplore_exits = None
+                quick = time.monotonic() - t_ex < 10.0
+                ok = self.run_with_recovery(i, kind, arg)
+            if not ok:
                 self.get_logger().error(f'step {i + 1} failed, stopping mission')
                 self.set_state('FAILED')
                 self.done = True

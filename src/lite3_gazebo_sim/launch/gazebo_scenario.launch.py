@@ -79,6 +79,8 @@ def setup(context):
             PythonLaunchDescriptionSource(os.path.join(
                 get_package_share_directory('lite3_navigation'), 'launch', 'navigation.launch.py')),
             launch_arguments={'odom_floor_z': '0.0', 'base_height': '0.30',
+                              # the sim courses' cells (1.0 m); the real course is ~1.1 m
+                              'grid_cell': str((sc.get('arena_info') or {}).get('cell', 1.1)),
                               'start_slam': 'true', 'start_nav2': 'true',
                               'log_level': lc('nav_log_level')}.items()))
     elif nav == 'ground_truth':

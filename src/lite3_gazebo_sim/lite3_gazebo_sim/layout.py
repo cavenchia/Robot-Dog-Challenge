@@ -24,7 +24,7 @@ import random
 
 import yaml
 
-from lite3_obstacle_crossing.names import DETECTED_AS, thing_name
+from lite3_obstacle_crossing.names import DETECTED_AS, SIM_TERRAIN, thing_name
 
 # Footprints in the obstacle frame (x = crossing direction from the entry face, y = left).
 # Same sizes as World.add_stairs / add_terrain_*. Keys are thing names (docs/NAMING.md); the
@@ -34,6 +34,9 @@ SHAPES = {
     'terrain_triangles': dict(depth=1.10, width=1.60, entry_v=0.385, gaits=['rug_general', 'flat_slow']),
     'terrain_troughs': dict(depth=1.10, width=1.10, entry_v=0.0, gaits=['rug_general', 'flat_slow']),
     'terrain_blocks': dict(depth=1.10, width=1.10, entry_v=0.0, gaits=['rug_h_step', 'flat_slow']),
+    # the made-up cells (lite3_crossing_sim/terrain_cells.py): General or H-Step both walk them
+    **{k: dict(depth=1.10, width=1.10, entry_v=0.0, gaits=['rug_general', 'flat_slow'])
+       for k in SIM_TERRAIN},
 }
 
 

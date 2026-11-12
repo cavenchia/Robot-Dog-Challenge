@@ -8,15 +8,19 @@ the entry face, y = left along the face, the model origin at the centre of the f
 """
 
 import math
+import re
 
 from lite3_crossing_sim.world import (CELL_SIDE, TROUGH_TOP, TROUGH_W, block_heights,
                                       trough_starts)
+from lite3_crossing_sim.terrain_cells import NEW_CELLS, boxes as grid_cell_boxes
 from lite3_obstacle_crossing.names import CELL_FILLS, thing_name
 
 # Sensor mounts on base_link (x, y, z, pitch_down_deg). base_link is the body centre, 0.30 m
-# above the feet. Measure these on unit 07 and keep them in step with robot_params.yaml / TF.
-GEMINI_MOUNT = (0.30, 0.0, 0.12, 25.0)     # on the head, looking down at the floor ahead
-MID360_MOUNT = (0.12, 0.0, 0.15, 0.0)      # caged dome at the front of the back, upright
+# above the feet. From the robot's live /tf_static (2026-11-06; fake_lite3's cam_mount matches).
+# The LiDAR was upright here before: its lowest ray (-7 deg) never saw the floor under a
+# curtain, so the cloth never looked hanging (3x6 round 14: three seeds stopped 0.7 m short).
+GEMINI_MOUNT = (0.252, 0.0, 0.074, 20.0)   # on the head, looking down at the floor ahead
+MID360_MOUNT = (0.187, 0.0, 0.125, 15.0)   # dome at the front of the back, tilted down
 
 # Orbbec Gemini 335: 90 x 65 deg depth FOV, 0.26 m minimum range. Real stereo depth noise grows
 # with range; a flat 6 mm is about right at 1-2 m where the detector works.
@@ -42,17 +46,18 @@ def _box(name, size, pose, color, collide=True):
     return f'<visual name="{name}"><pose>{_f(*pose)}</pose>{geom}{mat}</visual>{col}'
 
 
-def stairs_parts(width=0.80):
+def stairs_parts(width=0.80, base=0.0):
     """Aluminium platform: 15 cm step (18 deep), 25 cm top (14 deep), 15 cm step down (18 deep),
-    thin handrail uprights at the corners of the top. Matches World.add_stairs."""
+    thin handrail uprights at the corners of the top, raised by base. Matches World.add_stairs."""
     p = []
-    p.append(_box('step_up', (0.18, width, 0.15), (0.09, 0, 0.075, 0, 0, 0), ALU))
-    p.append(_box('top', (0.14, width, 0.25), (0.25, 0, 0.125, 0, 0, 0), ALU))
-    p.append(_box('step_down', (0.18, width, 0.15), (0.41, 0, 0.075, 0, 0, 0), ALU))
+    b = base
+    p.append(_box('step_up', (0.18, width, 0.15), (0.09, 0, b + 0.075, 0, 0, 0), ALU))
+    p.append(_box('top', (0.14, width, 0.25), (0.25, 0, b + 0.125, 0, 0, 0), ALU))
+    p.append(_box('step_down', (0.18, width, 0.15), (0.41, 0, b + 0.075, 0, 0, 0), ALU))
     i = 0
     for pu in (0.18, 0.30):
         for pv in (width / 2 + 0.03, -width / 2 - 0.03):
-            p.append(_box(f'post{i}', (0.03, 0.03, 1.0), (pu + 0.015, pv, 0.5, 0, 0, 0), ALU))
+            p.append(_box(f'post{i}', (0.03, 0.03, 1.0), (pu + 0.015, pv, b + 0.5, 0, 0, 0), ALU))
             i += 1
     return ''.join(p)
 
@@ -169,6 +174,11 @@ CLOTH = '0.93 0.88 0.78 1'
 WOOD = '0.85 0.72 0.50 1'
 
 
+def platform_parts(size=1.0, height=0.10):
+    """Flat wooden platform over a whole cell; model origin = the cell centre."""
+    return _box('top', (size, size, height), (0, 0, height / 2, 0, 0, 0), OSB)
+
+
 def curtain_parts(gap=1.0, post=0.07, bottom=0.45, top=1.25):
     """Two wooden posts at the doorway sides, a rod and two cloth panels hanging from it down to
     `bottom` (booklet photo). Model origin: the doorway centre; x = crossing direction."""
@@ -194,6 +204,37 @@ def wall_model(i, o):
             f'<link name="link">{box}</link></model>')
 
 
+def grid_cell_parts(kind, width=1.1, depth=1.1, seed=0):
+    """A made-up cell of terrain_cells.NEW_CELLS. Matches World.add_grid_cell."""
+    out = []
+    for name, size, (cu, cv, cz) in grid_cell_boxes(kind, width, depth, seed):
+        tone = OSB if name.startswith(('floor', 'side')) else '0.70 0.55 0.35 1'
+        out.append(_box(name, size, (cu, cv, cz, 0, 0, 0), tone))
+    return ''.join(out)
+
+
+def objective_model(i, o):
+    """A QR code (20 cm square, black on white) or a scene poster (40 x 30 cm) on a wall, 25-55 cm
+    up, facing yaw_deg. Visual only: nothing to walk into."""
+    yaw = math.radians(o.get('yaw_deg', 0.0))
+    if o['type'] == 'qr_code':
+        parts = (_box('card', (0.01, 0.22, 0.22), (0.0, 0, 0.40, 0, 0, 0), '1 1 1 1', False)
+                 + ''.join(_box(f'px{k}', (0.004, 0.06, 0.06),
+                                (0.007, -0.07 + 0.07 * (k % 3), 0.33 + 0.07 * (k // 3), 0, 0, 0),
+                                '0 0 0 1', False) for k in (0, 2, 4, 6, 8)))
+    else:
+        parts = (_box('poster', (0.01, 0.40, 0.30), (0.0, 0, 0.40, 0, 0, 0), '0.95 0.55 0.10 1',
+                      False)
+                 + _box('figure', (0.004, 0.10, 0.22), (0.007, 0, 0.40, 0, 0, 0), '0.2 0.2 0.6 1',
+                        False))
+    return (f'<model name="{o["type"]}_{i}"><static>true</static>'
+            f'<pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}</pose><link name="link">{parts}</link>'
+            f'</model>')
+
+
+SIDE_PARTS = {'left': ('side_l', 'wall_left'), 'right': ('side_r', 'wall_right')}
+
+
 def obstacle_model(i, o):
     """One obstacle as an SDF model named <thing>_<i> (docs/NAMING.md), e.g. terrain_troughs_3."""
     kind = thing_name(o)
@@ -207,12 +248,22 @@ def obstacle_model(i, o):
                                      o.get('empty', 0.3), tuple(o.get('heights', (0.09, 0.19))))
     elif kind == 'terrain_troughs':
         parts = terrain_troughs_parts(o.get('width', 1.1), o.get('depth', 1.1))
+    elif kind in NEW_CELLS:
+        parts = grid_cell_parts(kind, o.get('width', 1.1), o.get('depth', 1.1), o.get('seed', 0))
     elif kind == 'curtain':
-        parts = curtain_parts(o.get('gap', 1.0))
+        parts = curtain_parts(o.get('gap', 1.0), bottom=o.get('bottom', 0.45),
+                              top=o.get('top', 1.25))
+    elif kind == 'floor_platform':
+        parts = platform_parts(o.get('size', 1.0), o.get('height', 0.10))
     elif kind == 'terrain_triangles':
         parts = terrain_triangles_parts(o.get('width', 1.6), o.get('depth', 1.1))
     else:
-        parts = stairs_parts()
+        parts = stairs_parts(base=o.get('base', 0.0))
+    for side in o.get('open_sides', ()):
+        # a terrain cell in a 90 deg turn: no side wall where the way goes on
+        for name in SIDE_PARTS[side]:
+            parts = re.sub(rf'<visual name="{name}">.*?</visual>(<collision name="{name}_c">'
+                           r'.*?</collision>)?', '', parts)
     yaw = math.radians(o.get('yaw_deg', 0.0))
     return (f'<model name="{kind}_{i}"><static>true</static><pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}'
             f'</pose><link name="link">{parts}</link></model>')
@@ -263,10 +314,11 @@ def lite3_model(start, body_height=0.30):
         f'</image><clip><near>{g["near"]}</near><far>{g["far"]}</far></clip>'
         f'<noise><type>gaussian</type><mean>0</mean><stddev>{g["noise"]}</stddev></noise>'
         f'<visibility_mask>1</visibility_mask></camera></sensor>')
-    lx, ly, lz, _ = MID360_MOUNT
+    lx, ly, lz, lp = MID360_MOUNT
     m = MID360
     mid360 = (
-        f'<sensor name="mid360" type="gpu_lidar"><pose>{_f(lx, ly, lz, 0, 0, 0)}</pose>'
+        f'<sensor name="mid360" type="gpu_lidar"><pose>{_f(lx, ly, lz, 0, math.radians(lp), 0)}'
+        f'</pose>'
         f'<topic>lite3/mid360</topic><update_rate>{m["rate"]}</update_rate><lidar><scan>'
         f'<horizontal><samples>{m["h_samples"]}</samples><resolution>1</resolution>'
         f'<min_angle>{-math.pi:.5f}</min_angle><max_angle>{math.pi:.5f}</max_angle></horizontal>'
@@ -288,6 +340,8 @@ def lite3_model(start, body_height=0.30):
 def build_world_sdf(scenario):
     """SDF text for a scenario dict (keys: world, start, optional arena)."""
     obstacles = ''.join(obstacle_model(i, o) for i, o in enumerate(scenario['world']))
+    obstacles += ''.join(objective_model(i, o)
+                         for i, o in enumerate(scenario.get('objectives', [])))
     return f'''<?xml version="1.0"?>
 <sdf version="1.8">
 <world name="course">

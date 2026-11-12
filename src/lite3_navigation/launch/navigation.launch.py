@@ -6,8 +6,10 @@
 
 Starts:
   flat_base                TF base_link -> base_flat: base_link levelled onto odom's z = 0 plane
-  pointcloud_to_laserscan  /livox/points -> /scan in base_flat, a level slice 0.2-0.9 m above the
+  pointcloud_to_laserscan  /livox/points -> /scan in base_flat, a level slice 0.3-0.9 m above the
                            floor (walls, props)
+  terrain_gate             /livox/points, /camera/depth/points without the confirmed low terrain
+                           cells -> /lite3_nav/gated/*, what the costmaps and collision monitor read
   slam_toolbox             online async mapping on base_flat: /map + a level TF map -> odom
   Nav2                     planner (Smac 2D), controller (MPPI omni), smoother, behaviors,
                            bt_navigator (navigate_to_pose, used by crossing_manager and
@@ -34,6 +36,7 @@ from launch_ros.actions import Node
 
 from lite3_navigation.params import rewrite, scan_slice
 
+GATED = '/lite3_nav/gated/'
 RAW_CMD = '/lite3_nav/cmd_vel_raw'
 SMOOTH_CMD = '/lite3_nav/cmd_vel_smoothed'
 NAV2_NODES = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server',
@@ -50,7 +53,10 @@ def setup(context):
     params = os.path.join(tempfile.mkdtemp(prefix='lite3_nav_'), 'nav2_params.yaml')
     slam_params = lc('slam_params_file') or os.path.join(share, 'config', 'slam_toolbox.yaml')
     log = lc('log_level')
-    rewrite(params_in, params, floor_z, base_h, sim, lc('cmd_vel_out'))
+    gate = lc('terrain_gate').lower() == 'true'
+    cam = lc('camera_topic')
+    gated = {lc('lidar_topic'): GATED + 'livox', cam: GATED + 'camera'} if gate else None
+    rewrite(params_in, params, floor_z, base_h, sim, lc('cmd_vel_out'), gated)
     zmin, zmax = scan_slice(floor_z)
     common = {'use_sim_time': sim}
     remap_cmd = [('cmd_vel', RAW_CMD)]
@@ -75,6 +81,16 @@ def setup(context):
         ]
     if lc('start_nav2').lower() == 'true':
         args = ['--ros-args', '--log-level', log]
+        if gate:
+            # confirmed low terrain cells out of the costmap clouds, so Nav2 plans and walks
+            # through them (lite3_obstacle_crossing/terrain_gate.py)
+            actions.append(Node(
+                package='lite3_obstacle_crossing', executable='terrain_gate', name='terrain_gate',
+                output='screen', parameters=[{**common, 'floor_z': floor_z,
+                                              'grid_cell': float(lc('grid_cell')),
+                                              'inputs': list(gated.keys()),
+                                              'outputs': list(gated.values())}],
+                remappings=[('speed_limit', '/speed_limit')]))
         actions += [
             Node(package='nav2_controller', executable='controller_server', output='screen',
                  parameters=[params], remappings=remap_cmd, arguments=args),
@@ -84,8 +100,10 @@ def setup(context):
                  output='screen', parameters=[params], arguments=args),
             Node(package='nav2_behaviors', executable='behavior_server', name='behavior_server',
                  output='screen', parameters=[params], remappings=remap_cmd, arguments=args),
+            # no Spin recovery, no global costmap wipe (behavior_trees/navigate_no_spin.xml)
             Node(package='nav2_bt_navigator', executable='bt_navigator', name='bt_navigator',
-                 output='screen', parameters=[params], arguments=args),
+                 output='screen', parameters=[params, {'default_nav_to_pose_bt_xml': os.path.join(
+                     share, 'behavior_trees', 'navigate_no_spin.xml')}], arguments=args),
             Node(package='nav2_waypoint_follower', executable='waypoint_follower',
                  name='waypoint_follower', output='screen', parameters=[params], arguments=args),
             Node(package='nav2_velocity_smoother', executable='velocity_smoother',
@@ -109,6 +127,11 @@ def generate_launch_description():
         DeclareLaunchArgument('params_file', default_value=''),
         DeclareLaunchArgument('slam_params_file', default_value=''),
         DeclareLaunchArgument('lidar_topic', default_value='/livox/points'),
+        DeclareLaunchArgument('camera_topic', default_value='/camera/depth/points'),
+        # Nav2 plans and walks through confirmed low terrain cells (terrain_gate)
+        DeclareLaunchArgument('terrain_gate', default_value='true'),
+        # course cell size: terrain_gate opens whole cells (0 = only what the detector saw)
+        DeclareLaunchArgument('grid_cell', default_value='1.1'),
         # z of the floor in the odom frame. 0.0 if odom -> base_link z is the body height (sim);
         # -base_height if the robot's odom keeps base_link at z = 0.
         DeclareLaunchArgument('odom_floor_z', default_value='0.0'),

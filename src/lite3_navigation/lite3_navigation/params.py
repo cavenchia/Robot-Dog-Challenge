@@ -68,20 +68,44 @@ def set_cmd_vel_out(params, topic):
     return params
 
 
+def set_cloud_topics(params, mapping):
+    """Point the costmap voxel layers and the collision monitor at other cloud topics
+    ({'/livox/points': '/lite3_nav/gated/livox', ...}): terrain_gate's output."""
+    if not mapping:
+        return params
+    for name in ('local_costmap', 'global_costmap'):
+        cm = _costmap_params(params, name)
+        for plugin in cm.get('plugins', []):
+            layer = cm.get(plugin, {})
+            for src in str(layer.get('observation_sources', '')).split():
+                s = layer.get(src, {})
+                if s.get('topic') in mapping:
+                    s['topic'] = mapping[s['topic']]
+    cm = params.get('collision_monitor', {}).get('ros__parameters', {})
+    for src in cm.get('observation_sources', []):
+        s = cm.get(src, {})
+        if s.get('topic') in mapping:
+            s['topic'] = mapping[s['topic']]
+    return params
+
+
 def rewrite(path_in, path_out, odom_floor_z=0.0, base_height=0.30, use_sim_time=False,
-            cmd_vel_out=None):
+            cmd_vel_out=None, cloud_topics=None):
     with open(path_in) as f:
         params = yaml.safe_load(f)
     params = set_use_sim_time(shift_heights(params, odom_floor_z, base_height), use_sim_time)
     params = set_cmd_vel_out(params, cmd_vel_out)
+    params = set_cloud_topics(params, cloud_topics)
     with open(path_out, 'w') as f:
         yaml.safe_dump(params, f, sort_keys=False)
     return params
 
 
-def scan_slice(odom_floor_z, floor_min=0.20, floor_max=0.90):
+def scan_slice(odom_floor_z, floor_min=0.30, floor_max=0.90):
     """pointcloud_to_laserscan min/max height in base_flat for a slice floor_min..floor_max above
     the floor: walls and props, not the floor, not the low obstacles (those are the costmap's job).
+    0.30, not 0.20: the triangles' 22 cm ridge drew a wall across a run of cells on the SLAM map
+    and the dog stopped on it (Gazebo mixed course 18); walls are 45-55 cm.
 
     base_flat is level and on odom's z = 0 plane, so the slice stays level when the body pitches
     (in base_link a 5 deg pitch moves the slice edge 26 cm at 3 m, into the floor or over the

@@ -1,0 +1,37 @@
+<!--
+  Nav2 navigate_to_pose without the Spin recovery and without clearing the global costmap.
+
+  The Humble default spins the dog on the spot and wipes both costmaps when it gets stuck. On the
+  course the dog is often next to (or on) uneven terrain, where turning on the spot risks a misstep
+  (caven, 2026-11-10), and the global costmap is the only memory of low cell edges the LiDAR can no
+  longer see from close up: after a wipe, Nav2 drove the dog in the flat gait into a 10 cm edge
+  (Gazebo, tight grid round 1). Recovery here is: clear the local costmap, wait, back up 15 cm.
+-->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+            <Wait wait_duration="1"/>
+          </RecoveryNode>
+        </RateController>
+        <RecoveryNode number_of_retries="1" name="FollowPath">
+          <FollowPath path="{path}" controller_id="FollowPath"/>
+          <ClearEntireCostmap name="ClearLocalCostmap-Context"
+                              service_name="local_costmap/clear_entirely_local_costmap"/>
+        </RecoveryNode>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <ClearEntireCostmap name="ClearLocalCostmap-Subtree"
+                              service_name="local_costmap/clear_entirely_local_costmap"/>
+          <Wait wait_duration="2"/>
+          <BackUp backup_dist="0.15" backup_speed="0.05"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

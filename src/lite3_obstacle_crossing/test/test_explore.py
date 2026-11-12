@@ -5,6 +5,7 @@ import math
 import numpy as np
 
 from lite3_obstacle_crossing.explore import (Bounds, Grid, crosses_through_gap, find_frontiers,
+                                              gap_share,
                                              path_inside, path_length)
 
 
@@ -51,6 +52,10 @@ def test_bounds_in_start_frame():
     assert not b.inside(-0.5, 1.0)       # 1.5 m to the left
     ox, oy = b.outward(1.0, 7.9)
     assert abs(ox) < 1e-9 and oy > 0.99
+    # just past the far wall, near the left corner: still out through the far wall
+    # (nearest by distance was the left side, 0.05 m inside it)
+    ox, oy = b.outward(0.05, 8.3)
+    assert abs(ox) < 1e-9 and oy > 0.99
     assert path_inside([(1.0, 1.0), (2.0, 4.0)], b)
     assert not path_inside([(1.0, 1.0), (1.0, 9.0)], b)
 
@@ -72,6 +77,11 @@ def test_exit_only_through_a_seen_gap():
     assert not crosses_through_gap(over, b, g)
     # never leaves the bounds
     assert not crosses_through_gap([(1.0, 1.0), (2.0, 2.0)], b, g)
+    share, occ = gap_share(through, b, g)
+    assert share == 1.0 and not occ
+    sh, oc = gap_share(over, b, g)
+    assert oc or sh < 0.5                    # a wall, or nothing seen there
+    assert gap_share([(1.0, 1.0), (2.0, 2.0)], b, g) is None
 
 
 # ---------------------------------------------------------------- walls never faced (curtains)
@@ -168,3 +178,37 @@ def test_cap_plan_shortens_from_the_end():
     assert [round(s.distance, 2) for s in cap_plan(plan, 1.4)] == [1.0, 0.4]
     assert [round(s.distance, 2) for s in cap_plan(plan, 0.8)] == [0.8]
     assert [round(s.distance, 2) for s in cap_plan(plan, 5.0)] == [1.0, 1.0]
+
+
+def test_grid_route_goes_round_a_wall():
+    from lite3_obstacle_crossing.explore import grid_route
+    d = np.zeros((60, 60), np.int16)
+    d[30, 0:45] = 100                       # a wall from the left, open on the right
+    g = Grid(d, 0.05, 0.0, 0.0)
+    route = grid_route(g, (0.5, 0.5), (0.5, 2.5))
+    assert route is not None and math.hypot(route[-1][0] - 0.5, route[-1][1] - 2.5) < 0.35
+    assert max(x for x, _ in route) > 2.25  # round the end of the wall
+    d[30, :] = 100                          # closed
+    assert grid_route(g, (0.5, 0.5), (0.5, 2.5)) is None
+
+
+def test_free_cells_on_the_map_edge_are_a_frontier():
+    d = np.zeros((40, 20), np.int16)             # all free, nothing unknown inside the array
+    d[:, 0] = 100
+    d[:, -1] = 100
+    g = Grid(d, 0.05, 0.0, 0.0)
+    fs = find_frontiers(g)
+    assert any(f.centroid[1] > 1.8 for f in fs)  # the open far end
+
+
+def test_gap_centre_moves_off_the_wall_end():
+    from lite3_obstacle_crossing.explore import gap_centre
+    # 6 x 8 m map at 5 cm; outline wall along y = 6 from x = 0 to 3, gap from 3 to 4, wall again
+    d = np.zeros((160, 120), dtype=np.int16)
+    d[119:122, 0:60] = 100
+    d[119:122, 80:120] = 100
+    g = Grid(d, 0.05, 0.0, 0.0)
+    x, y = gap_centre(g, 3.0, 6.0, 0.0, 1.0)
+    assert abs(x - 3.5) < 0.1 and abs(y - 6.0) < 1e-6
+    # no open stretch nearby: unchanged
+    assert gap_centre(g, 1.0, 6.0, 0.0, 1.0) == (1.0, 6.0)
