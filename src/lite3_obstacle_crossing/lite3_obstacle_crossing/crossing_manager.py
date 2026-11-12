@@ -1472,8 +1472,10 @@ class CrossingManager(Node):
                     # and 508). The stairs and the curtain are must-dos and keep their tries.
                     # The stairs and curtain after their second attempt: giving them up after
                     # one (4x6c r101-r103) left curtains on 513 and 514 for minutes
-                    unreachable = 'pre-stage pose' in str(e) and \
-                        (o.type not in ('stairs', 'curtain') or n >= 2)
+                    unreachable = ('pre-stage pose' in str(e) or 'walking in blind' in str(e)) \
+                        and (o.type not in ('stairs', 'curtain') or n >= 2)
+                    # (the blind wall check gave the same answer 3 times, 52 s, on a course
+                    # step: 4x6c round 117 seed 510)
                     if n == attempts or late or unreachable:
                         if e.backout > 0.01:
                             self.back_out(e.backout, gh)
