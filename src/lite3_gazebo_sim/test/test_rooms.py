@@ -1,3 +1,5 @@
+import math
+
 """Scene rooms in dead-end cells (preview option, caven 2026-11-12)."""
 from lite3_gazebo_sim.rooms import ROOMS
 from lite3_gazebo_sim.shortcut_course import shortcut_course
@@ -36,11 +38,21 @@ def test_rooms_only_in_dead_ends():
         for o in sc['objectives']:
             assert not (cc[0] - 0.06 <= o['x'] <= cc[0] + 1.06 and
                         cc[1] - 0.06 <= o['y'] <= cc[1] + 1.06), (seed, o)
-        for o in sc['objectives']:
+        objs = sc['objectives']
+        assert sorted(o['type'] for o in objs) == ['qr_code'] * 3 + ['survivor'] * 3
+        info = sc['arena_info']
+        banned = {(0, 0), (int(info['exit'][0]), info['rows'] - 1), cc}
+        st = next(o for o in sc['world'] if o['type'] == 'stairs')
+        y = math.radians(st['yaw_deg'])
+        banned.add((int(st['x'] + 0.25 * math.cos(y)), int(st['y'] + 0.25 * math.sin(y))))
+        cells = [(int(o['x']), int(o['y'])) for o in objs]
+        assert len(set(cells)) == len(cells)          # one panel per cell
+        assert not banned & set(cells), (seed, banned, cells)
+        for o in objs:
             for r in sc['rooms']:
-                assert not (r['cell'][0] - 0.01 <= o['x'] <= r['cell'][0] + 1.01 and
-                            r['cell'][1] - 0.01 <= o['y'] <= r['cell'][1] + 1.01), (seed, o)
-        assert [o['type'] for o in sc['objectives']].count('survivor') == 3
+                if (int(o['x']), int(o['y'])) == tuple(r['cell']):
+                    # a side wall: the panel faces across the room, not out of the back wall
+                    assert (o['yaw_deg'] - r['yaw_deg']) % 180 != 0, (seed, o, r)
 
 
 def test_no_rooms_by_default():

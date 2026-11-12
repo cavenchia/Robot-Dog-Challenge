@@ -215,7 +215,7 @@ def grid_cell_parts(kind, width=1.1, depth=1.1, seed=0):
 
 def objective_model(i, o):
     """A QR code (20 cm square, black on white) or a scene poster (40 x 30 cm) on a wall, 25-55 cm
-    up, facing yaw_deg. Visual only: nothing to walk into."""
+    up (or centred at the optional z), facing yaw_deg. Visual only: nothing to walk into."""
     yaw = math.radians(o.get('yaw_deg', 0.0))
     if o['type'] == 'qr_code':
         parts = (_box('card', (0.01, 0.22, 0.22), (0.0, 0, 0.40, 0, 0, 0), '1 1 1 1', False)
@@ -228,7 +228,8 @@ def objective_model(i, o):
                  + _box('figure', (0.004, 0.10, 0.22), (0.007, 0, 0.40, 0, 0, 0), '0.2 0.2 0.6 1',
                         False))
     return (f'<model name="{o["type"]}_{i}"><static>true</static>'
-            f'<pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}</pose><link name="link">{parts}</link>'
+            f'<pose>{_f(o["x"], o["y"], o.get("z", 0.40) - 0.40, 0, 0, yaw)}</pose>'
+            f'<link name="link">{parts}</link>'
             f'</model>')
 
 
