@@ -168,7 +168,8 @@ def place_objectives(sc, rng, n_qr=2, n_scene=2):
             if (cx, cy) in taken or (cx, cy) not in reach or (cx, cy) in curtain_cells:
                 continue
             for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                if walled((cx, cy), d):
+                # nor on the neighbouring cell's face of a curtain-cell wall
+                if walled((cx, cy), d) and (cx + d[0], cy + d[1]) not in curtain_cells:
                     spots.append(((cx, cy), d))
     rng.shuffle(spots)
     # one panel per cell while there are cells to spare; on crowded courses (few floor cells)
