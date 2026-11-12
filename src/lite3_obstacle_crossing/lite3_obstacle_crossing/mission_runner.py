@@ -1546,6 +1546,13 @@ class MissionRunner(Node):
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
                 continue
+            fx = state.setdefault('fail_at', {}).get(o.id)
+            if fx is not None and o.type not in MUST_BONUS and \
+                    math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
+                # failed from here already and not a must-do: not a target until the dog is
+                # somewhere else. With nothing else left it tried two unknowns from the same
+                # spot for the last minute instead of heading out (4x6b round 81 seed 506)
+                continue
             if o.type == 'curtain' and self.done_curtain():
                 # one curtain per course: another curtain track is the same one seen again from
                 # the far side, or a wall (3x6 round 19 seed 104: 94 s on a second try after
