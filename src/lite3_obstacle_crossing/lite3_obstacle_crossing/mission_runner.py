@@ -2808,7 +2808,8 @@ class MissionRunner(Node):
         self.clear_global_costmap()
         state['no_plan'].clear()
         state['failed_goals'].clear()
-        self.look_around(self.get_parameter('explore_look_dwell').value)
+        # no look round: it knows where it is going, the frontiers back here (caven
+        # 2026-11-12). The explore loop picks the nearest of them next.
         return True
 
     def slit(self, grid, x, y, min_w=0.5):
