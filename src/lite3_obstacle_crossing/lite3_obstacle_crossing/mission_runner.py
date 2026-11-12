@@ -1664,7 +1664,14 @@ class MissionRunner(Node):
                         not self.goal_clear(*f.goal):
                     continue
                 d = math.hypot(f.goal[0] - robot[0], f.goal[1] - robot[1])
-                out.append((d - 0.5 * min(f.size, 2.0), 'frontier', f))
+                edge = 0.0
+                if getattr(self, 'reexplore_exits', None) is not None and \
+                        not bounds.inside(*f.centroid, 0.8):
+                    # looking for a way out after a failed exit: the outline's open edges
+                    # first. Interior frontiers took the time and the gap showed up with 27 s
+                    # left, or never (4x6b round 88: seeds 500 and 506 out at 300 s, 505)
+                    edge = 1.5
+                out.append((d - 0.5 * min(f.size, 2.0) - edge, 'frontier', f))
         return sorted(out, key=lambda t: t[0])
 
     def do_explore(self, spec):
