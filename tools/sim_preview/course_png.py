@@ -117,6 +117,8 @@ def draw(ax, sc, title):
                 bbox=dict(fc='white', ec='none', alpha=0.75, pad=0.5))
     draw_rooms(ax, sc)
     for o in sc.get('objectives', []):
+        if o['type'].startswith('room_'):
+            continue
         ax.plot(o['x'], o['y'], marker='s' if o['type'] == 'qr_code' else '*',
                 color='#6a1b9a' if o['type'] == 'qr_code' else '#c62828', ms=6, zorder=7)
     ax.text(0.5, 0.15, 'START', ha='center', fontsize=8, weight='bold', color='#1b5e20', zorder=7)
