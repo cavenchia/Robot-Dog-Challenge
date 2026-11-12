@@ -212,3 +212,15 @@ def test_gap_centre_moves_off_the_wall_end():
     assert abs(x - 3.5) < 0.1 and abs(y - 6.0) < 1e-6
     # no open stretch nearby: unchanged
     assert gap_centre(g, 1.0, 6.0, 0.0, 1.0) == (1.0, 6.0)
+
+
+def test_gap_stretch_tells_a_board_joint_from_the_exit():
+    from lite3_obstacle_crossing.explore import gap_stretch
+    # wall along y = 6 with the 1 m exit at x 3-4 and a 5 cm joint between boards at x = 1
+    d = np.zeros((160, 120), dtype=np.int16)
+    d[119:122, 0:60] = 100
+    d[119:122, 80:120] = 100
+    d[119:122, 20] = 0
+    g = Grid(d, 0.05, 0.0, 0.0)
+    assert gap_stretch(g, 3.5, 6.0, 0.0, 1.0)[2] > 0.8
+    assert gap_stretch(g, 1.0, 6.0, 0.0, 1.0)[2] < 0.2

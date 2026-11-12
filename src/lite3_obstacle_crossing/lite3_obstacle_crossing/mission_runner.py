@@ -78,7 +78,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 from . import lite3_commands as cmds
 from . import location_report
 from .explore import (FREE_MAX, OCC_MIN, Bounds, Grid, crosses_through_gap, find_frontiers, gap_share,
-                      gap_centre, grid_route,
+                      gap_centre, gap_stretch, grid_route,
                       fit_standoff, free_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers)
@@ -2633,6 +2633,8 @@ class MissionRunner(Node):
                     # the way in is not the way out: 511 (4x6c round 104) tried the start edge
                     # behind it four times with its stairs and curtain done
                     continue
+                if not ok and self.slit(grid, *cross):
+                    continue
                 (good if ok else other).append((path_length(poses), *cross))
             self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
                      f'(of {len(self.exits)} open areas seen outside the bounds)')
@@ -2722,6 +2724,21 @@ class MissionRunner(Node):
             self.log(f'exit: still inside the arena at ({robot[0]:.1f},{robot[1]:.1f})')
         return out
 
+    def slit(self, grid, x, y, min_w=0.5):
+        """The outline at (x, y) is open for less than min_w: a joint or a slot between the
+        wall boards the LiDAR saw through, not the exit (4x6b_boards round 138 seed 512 left
+        three times at side walls, "0 ways out through a seen gap", with the open floor beyond
+        them seen through the board joints)."""
+        if grid is None:
+            return False
+        ox, oy = self.bounds.outward(x, y)
+        w = gap_stretch(grid, x, y, ox, oy)[2]
+        if w < min_w:
+            self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for only {w:.2f} m: '
+                     'a gap between wall boards, not the exit')
+            return True
+        return False
+
     def gap_routes(self, grid, robot):
         """Exits whose route on the SLAM map leaves the arena through a gap the LiDAR has seen
         free, shortest route first. The others go out over a wall or through one it never saw
@@ -2748,7 +2765,9 @@ class MissionRunner(Node):
                 out.append((0, length, x, y))
                 continue
             share = gap_share(pts, self.bounds, grid)
-            if share is not None and not share[1] and share[0] >= 0.5:
+            cross = next(((px, py) for px, py in pts if not self.bounds.inside(px, py)), None)
+            if share is not None and not share[1] and share[0] >= 0.5 and \
+                    not (cross and self.slit(grid, *cross)):
                 # mostly seen free and no wall where it leaves: the real exit seen at a
                 # glance from far off (round 7 seeds 8, 9: every route out rejected)
                 out.append((1, length, x, y))
