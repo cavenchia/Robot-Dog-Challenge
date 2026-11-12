@@ -535,6 +535,20 @@ class CrossingManager(Node):
         t = self.config.type_by_name(o.type)
         back_max = 0.75 if o.type == 'stairs' or (t is not None and t.push_through) else 0.35
         if back and d > back_max:
+            # on flat floor with room to turn all round: turn, walk to it facing forward, and
+            # let square-up turn back onto the obstacle. Refusing left terrain cells on "too far
+            # to back up blind" 2-3 times a run (4x6b round 89 seeds 507 and 508)
+            g = Grid.from_msg(self.map)
+            room = min(free_distance(g, robot[0], robot[1], robot[2] + k * math.pi / 6,
+                                     skip=0.0, max_range=1.0, half_width=0.05)
+                       for k in range(12))
+            under = self.on_terrain()     # within a body length of o's own face counts
+            if (under is None or under.id == o.id) and room >= half + 0.15 and \
+                    self.unseen_on_line(robot[0], robot[1], heading, d) == 0:
+                self.get_logger().info(f'pre-stage pose {d:.2f} m behind, {room:.2f} m of room '
+                                       'all round on flat floor: turning to walk to it')
+                back = False
+        if back and d > back_max:
             # backing blind (no camera behind) put the dog on a tilted cell, and the turn
             # round to face the obstacle there was a fall (4x5 local seed 302: 0.69 m back)
             self.get_logger().info(f'pre-stage pose {d:.2f} m behind: too far to back up blind')
