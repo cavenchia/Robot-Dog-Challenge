@@ -391,7 +391,7 @@ class MissionRunner(Node):
         self.log(f'scan: going to scan {o["name"]} ({o["type"]}) from ({sx:.1f},{sy:.1f})')
         self.set_state(f'SCAN:{o["name"]}')
         if math.hypot(sx - robot[0], sy - robot[1]) > 0.25:
-            self.goto(sx, sy, math.degrees(syaw), timeout=12.0)
+            self.goto(sx, sy, math.degrees(syaw), timeout=8.0)
         self.face(o['x'], o['y'], min_deg=8.0, dwell=0.5)
         it = self.item_live(k)
         if it is not None and abs(it['bearing_deg']) > 8.0:
@@ -434,6 +434,13 @@ class MissionRunner(Node):
             self.scan_pub.publish(String(data=json.dumps(dict(ev, event='failed'))))
             return False
         self.scanned.add(k)
+        # where it is from this look, about a metre off and square on: the running estimate
+        # from afar was 0.35-0.8 m out (4x6c round 132)
+        it, p = self.item_live(k), lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if it is not None and p is not None:
+            b = p[2] + math.radians(it['bearing_deg'])
+            o['x'] = p[0] + 0.25 * math.cos(p[2]) + it['range'] * math.cos(b)
+            o['y'] = p[1] + 0.25 * math.sin(p[2]) + it['range'] * math.sin(b)
         # the SLAM map frame: on the robot it starts where the dog stands (the start frame);
         # in the sim it is the course's world frame, so reports compare with the yaml
         rx, ry = o['x'], o['y']
