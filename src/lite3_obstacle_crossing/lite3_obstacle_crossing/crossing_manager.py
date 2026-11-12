@@ -553,6 +553,19 @@ class CrossingManager(Node):
             # round to face the obstacle there was a fall (4x5 local seed 302: 0.69 m back)
             self.get_logger().info(f'pre-stage pose {d:.2f} m behind: too far to back up blind')
             return False
+        # arriving side-on: square-up turns the dog there. Not where it has no room to turn:
+        # it ended sideways against the wall by the stairs, hit it on the turn and stayed
+        # stuck (4x6b round 90 seeds 501, 502 and 503; round 84 seed 506)
+        arrive = heading + math.pi if back else heading
+        if abs(wrap_angle(arrive - oyaw)) > math.radians(45.0):
+            g = Grid.from_msg(self.map)
+            room = min(free_distance(g, sx, sy, k * math.pi / 6, skip=0.0, max_range=1.0,
+                                     half_width=0.05) for k in range(12))
+            if room < half + 0.05:
+                self.get_logger().info(f'no direct drive to the pre-stage pose: it would arrive '
+                                       f'{math.degrees(abs(wrap_angle(arrive - oyaw))):.0f} deg '
+                                       f'off with {room:.2f} m of room to turn')
+                return False
         self.get_logger().warn(f'{"backing" if back else "driving"} the {d:.2f} m to the '
                                'pre-stage pose straight')
         self.set_state('DIRECT', gh)
