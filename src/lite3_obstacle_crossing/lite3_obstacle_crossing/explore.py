@@ -438,17 +438,23 @@ def gap_centre(g: Grid, x, y, ox, oy, **kw):
     return gap_stretch(g, x, y, ox, oy, **kw)[:2]
 
 
-def gap_stretch(g: Grid, x, y, ox, oy, search=0.3, extent=1.5, band=0.3, step=0.05):
+def gap_stretch(g: Grid, x, y, ox, oy, search=0.3, extent=1.5, band=0.3, step=0.05,
+                seen=False):
     """The middle of the open stretch of the outline through (x, y), outward (ox, oy): the
     plan's crossing point is often at the gap's wall end (4x6b rounds 62-63 seed 508: "leaving
     at (3.0,6.0)" with the wall ending at x = 3.0, Nav2 "no progress" every time). Open means no
-    occupied cell within band either side of the outline. Returns (x, y, width of the open
-    stretch); (x, y, 0) if (x, y) isn't open."""
+    occupied cell within band either side of the outline (seen: and the outline cell itself
+    known free floor). Returns (x, y, width of the open stretch); (x, y, 0) if (x, y) isn't
+    open."""
     tx, ty = -oy, ox
     H, W = g.data.shape
 
     def open_at(k):
         px, py = x + k * step * tx, y + k * step * ty
+        if seen:
+            i, j = g.cell(px, py)
+            if not (0 <= i < H and 0 <= j < W and 0 <= g.data[i, j] < FREE_MAX):
+                return False
         d = -band
         while d <= band:
             i, j = g.cell(px + d * ox, py + d * oy)
@@ -581,3 +587,21 @@ def grid_route(g: Grid, start, goal, clearance=0.27, step=0.10, unknown_cost=8.0
         keep.append(cells[k1])
         k0 = k1
     return [xy(*c) for c in keep]
+
+
+def seen_exit_gap(g: Grid, bounds: Bounds, exits, min_w=0.5):
+    """Is any of the open areas outside the bounds behind an opening in the outline at least
+    min_w wide whose floor the LiDAR has seen? From each, back in along the outward normal to
+    the outline. Open floor seen through the joints between wall boards doesn't count."""
+    for ex, ey in exits:
+        ox, oy = bounds.outward(ex, ey)
+        x, y, k = ex, ey, 0
+        while not bounds.inside(x, y) and k < 80:
+            x, y, k = x - 0.05 * ox, y - 0.05 * oy, k + 1
+        if k >= 80:
+            continue
+        # just outside the line: the gap itself, not the floor in front of it
+        x, y = x + 0.1 * ox, y + 0.1 * oy
+        if gap_stretch(g, x, y, ox, oy, seen=True)[2] >= min_w:
+            return True
+    return False
