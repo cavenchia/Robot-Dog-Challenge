@@ -164,8 +164,8 @@ arena_info:
 expect: {arena: true}
 layout_seed: curtain_shortcut_4x6
 objectives:
-- {type: qr_code, x: 3.965, y: 5.5, yaw_deg: 180.0}
+- {type: qr_code, x: 2.035, y: 4.5, yaw_deg: 0.0}
 - {type: qr_code, x: 3.965, y: 4.5, yaw_deg: 180.0}
 - {type: qr_code, x: 3.035, y: 4.5, yaw_deg: 0.0}
 - {type: survivor, x: 3.965, y: 2.5, yaw_deg: 180.0}
-- {type: survivor, x: 3.035, y: 5.5, yaw_deg: 0.0}
+- {type: survivor, x: 2.5, y: 5.965, yaw_deg: -90.0}

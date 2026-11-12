@@ -47,6 +47,7 @@ or skips it if the operator chose skip (for example after driving the dog over t
 The dog finds obstacles itself: nothing in the mission says where an obstacle is.
 """
 
+import json
 import math
 import re
 import time
@@ -75,6 +76,7 @@ from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
+from . import location_report
 from .explore import (FREE_MAX, OCC_MIN, Bounds, Grid, crosses_through_gap, find_frontiers, gap_share,
                       gap_centre, grid_route,
                       fit_standoff, free_standoff,
@@ -188,6 +190,14 @@ class MissionRunner(Node):
         self.declare_parameter('exit_margin', 60.0)         # s kept back on top of the walk (45 s: 4 runs in 3x6 round 13 were at the gap at 300 s)
         self.declare_parameter('clock_cross_max', 60.0)     # s per crossing on the clock (a good one takes 25-45 s; round 6 seed 9 lost 2 x 90 s)
         self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
+        # scan stops (caven 2026-11-12): a QR code, survivor or room counts only once the dog
+        # has walked up to it and held still square on for scan_hold s, saying it is sending
+        # the image to the VLM server. Only the convenient ones: scan spot within scan_detour m.
+        self.declare_parameter('scan_hold', 3.0)
+        self.declare_parameter('scan_detour', 2.0)          # m, straight line to the scan spot
+        self.declare_parameter('scan_spare', 35.0)          # s on top of the exit reserve
+        self.declare_parameter('team_id', 'group14')
+        self.declare_parameter('report_cell', 1.1)          # m, course cell for the report
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
         self.declare_parameter('wall_look_dist', 1.5)       # m in front of the wall
         self.declare_parameter('wall_look_dwell', 2.5)      # s looking
@@ -261,6 +271,13 @@ class MissionRunner(Node):
         self.planner = (ActionClient(self, ComputePathToPose, gp('planner_action'),
                                      callback_group=cb) if ComputePathToPose else None)
         self.views = []            # (x, y, yaw) the dog has been at: what the camera has faced
+        # QR codes / survivors / rooms the camera has seen ({id: dict}), and the scanned ones
+        self.items, self.scanned, self.scan_tries = {}, set(), {}
+        self.items_seen_t, self.items_now = 0.0, []
+        self.create_subscription(String, '/objectives/seen', self.on_items, 10,
+                                 callback_group=cb)
+        self.scan_pub = self.create_publisher(String, '/mission/scan', 10)
+        self.report_pub = self.create_publisher(String, '/mission/location_report', 10)
         self.create_timer(0.5, self.record_view, callback_group=cb)
         self.start_pose = None
         self.exits = []            # frontier goals outside the arena bounds (the way out)
@@ -282,6 +299,121 @@ class MissionRunner(Node):
             if math.hypot(p[0] - x, p[1] - y) < 0.15 and dyaw < math.radians(10.0):
                 return
         self.views.append(p)
+
+    def on_items(self, m):
+        """What the camera's recogniser sees now (objective_camera in the sim): put each item
+        in the map frame with the current pose and keep a running average."""
+        try:
+            seen = json.loads(m.data)
+        except ValueError:
+            return
+        p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if p is None:
+            return
+        self.items_now, self.items_seen_t = seen, time.monotonic()
+        cx, cy = p[0] + 0.25 * math.cos(p[2]), p[1] + 0.25 * math.sin(p[2])
+        for it in seen:
+            b = p[2] + math.radians(it['bearing_deg'])
+            x, y = cx + it['range'] * math.cos(b), cy + it['range'] * math.sin(b)
+            f = p[2] + math.radians(it['face_deg'])
+            k = it['id']
+            o = self.items.get(k)
+            if o is None:
+                self.items[k] = dict(id=k, type=it['type'], name=it['name'], x=x, y=y,
+                                     face=f, n=1)
+                self.log(f'seen {it["name"]} ({it["type"]}) at ({x:.1f},{y:.1f}), '
+                         f'{it["range"]:.1f} m off')
+            else:
+                n = min(o['n'], 9)
+                o['x'] = (o['x'] * n + x) / (n + 1)
+                o['y'] = (o['y'] * n + y) / (n + 1)
+                o['n'] += 1
+
+    def item_in_view(self, k, max_bearing=25.0, max_range=2.2):
+        if time.monotonic() - self.items_seen_t > 1.5:
+            return False
+        return any(it['id'] == k and abs(it['bearing_deg']) <= max_bearing and
+                   it['range'] <= max_range for it in self.items_now)
+
+    def scan_spot(self, o):
+        """Where to stand to scan item o: a metre or so out from its wall, square on (a little
+        to the side if that is not free floor). (x, y, yaw) or None."""
+        for da in (0.0, 0.35, -0.35):
+            a = o['face'] + da
+            for d in (1.0, 1.3, 0.8):
+                x, y = o['x'] + d * math.cos(a), o['y'] + d * math.sin(a)
+                if self.known_free(x, y) and self.goal_clear(x, y) and \
+                        self.in_sight(x, y, o['x'], o['y']):
+                    return x, y, a + math.pi
+        return None
+
+    def scan_convenient(self, robot, max_d=None):
+        """Scan the nearest item seen and not yet scanned whose scan spot is within
+        scan_detour m (caven 2026-11-12: rush out, but stop for those along the way). True if
+        it tried one."""
+        max_d = self.get_parameter('scan_detour').value if max_d is None else max_d
+        best = None
+        for k, o in self.items.items():
+            if k in self.scanned or self.scan_tries.get(k, 0) >= 2:
+                continue
+            sp = self.scan_spot(o)
+            if sp is None:
+                continue
+            d = math.hypot(sp[0] - robot[0], sp[1] - robot[1])
+            if d <= max_d and (best is None or d < best[0]):
+                best = (d, o, sp)
+        if best is None:
+            return False
+        _, o, (sx, sy, syaw) = best
+        k = o['id']
+        self.scan_tries[k] = self.scan_tries.get(k, 0) + 1
+        L = self.plan_length(sx, sy)
+        if L is None or L > max_d + 1.0:
+            self.log(f'scan: {o["name"]} scan spot ({sx:.1f},{sy:.1f}) is {L or 0:.1f} m away '
+                     'by Nav2: not on the way')
+            return True
+        self.log(f'scan: going to scan {o["name"]} ({o["type"]}) from ({sx:.1f},{sy:.1f})')
+        self.set_state(f'SCAN:{o["name"]}')
+        if math.hypot(sx - robot[0], sy - robot[1]) > 0.25:
+            self.goto(sx, sy, math.degrees(syaw), timeout=20.0)
+        self.face(o['x'], o['y'], min_deg=8.0, dwell=0.5)
+        self.do_scan(o)
+        return True
+
+    def do_scan(self, o):
+        """Hold still facing item o for scan_hold s, saying the image goes to the VLM server.
+        A success only if it stayed in view all along."""
+        k = o['id']
+        if not self.item_in_view(k):
+            self.log(f'scan: {o["name"]} not square in view from here: no scan')
+            return False
+        self.stop()
+        t = time.monotonic() - (self.mission_t0 or time.monotonic())
+        ev = dict(id=k, name=o['name'], type=o['type'], t=round(t, 1))
+        self.log(f'SCAN: {o["name"]} ({o["type"]}) in view: holding still '
+                 f'{self.get_parameter("scan_hold").value:.0f} s, sending the image to the VLM '
+                 'server')
+        self.scan_pub.publish(String(data=json.dumps(dict(ev, event='sending'))))
+        end = time.monotonic() + self.get_parameter('scan_hold').value
+        lost = 0
+        while time.monotonic() < end:
+            self.check_pause()
+            self.stop()
+            if not self.item_in_view(k):
+                lost += 1
+            time.sleep(0.1)
+        if lost > 10:
+            self.log(f'scan: {o["name"]} out of view during the hold: not scanned')
+            self.scan_pub.publish(String(data=json.dumps(dict(ev, event='failed'))))
+            return False
+        self.scanned.add(k)
+        rep = location_report.make_report(self.get_parameter('team_id').value, o['type'],
+                                          o['name'], o['x'], o['y'], t,
+                                          self.get_parameter('report_cell').value)
+        self.scan_pub.publish(String(data=json.dumps(dict(ev, event='scanned'))))
+        self.report_pub.publish(String(data=json.dumps(rep)))
+        self.log(location_report.to_text(rep))
+        return True
 
     def set_state(self, s):
         self.state_pub.publish(String(data=s))
@@ -1808,6 +1940,9 @@ class MissionRunner(Node):
             # 30 s on top: the check only runs between steps, and a crossing or a route leg
             # takes 30-60 s (3x6 round 19: three runs turned for the exit with 8-24 s left and
             # 110-124 s needed)
+            if (left is None or left > reserve + self.get_parameter('scan_spare').value) and \
+                    self.scan_convenient(robot):
+                continue
             reexplore = getattr(self, 'reexplore_exits', None)
             if reexplore is not None:
                 # exploring again after a failed exit: the reserve is for exits that just
@@ -2415,6 +2550,15 @@ class MissionRunner(Node):
             return False
         # an exit is good when the plan to it leaves the arena through a gap the dog has seen
         # (explore.crosses_through_gap); shortest first. Others only if none passes.
+        # on the way out: only an item right here, and only with time to spare
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        left = self.time_left()
+        for _ in range(2):
+            if robot is None or (left is not None and left < 60.0) or \
+                    not self.scan_convenient(robot, max_d=1.2):
+                break
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            left = self.time_left()
         grid = Grid.from_msg(self.map) if self.map is not None else None
         for attempt in range(2):
             good, other = [], []

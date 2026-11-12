@@ -137,8 +137,7 @@ def score_arena(sc, report):
     # objectives (QR codes, scenes): the camera faced each one from close enough
     objs = sc.get('objectives', [])
     if objs:
-        seen = [k for k, o in enumerate(objs)
-                if objective_seen(o, report.get('views', []), _walls(sc))]
+        seen = scanned_objectives(sc, report)
         details['objectives'] = f'{len(seen)}/{len(objs)} scanned'
         for k, o in enumerate(objs):
             if k not in seen:
@@ -196,8 +195,7 @@ def challenge_summary(sc, report, problems, details):
     status = report.get('status', {})
     out = 'did not leave through the exit' not in ' '.join(problems)
     objs = sc.get('objectives', [])
-    seen = [o['type'] for o in objs
-            if objective_seen(o, report.get('views', []), _walls(sc))]
+    seen = [objs[k]['type'] for k in scanned_objectives(sc, report)]
     hits = int(status.get('collisions') or 0)
     pts = {'terrain': POINTS['terrain'] * sum(1 for k in done if k not in ('stairs', 'curtain')),
            'stairs': POINTS['stairs'] * done.count('stairs'),
@@ -250,6 +248,24 @@ def _crosses(a, b, w):
 # for the VLM server, whose answer (3-8 s, one query at a time per group) comes back while the
 # dog walks on, plus the depth for the survivor's location
 DWELL = {'qr_code': 3.0, 'survivor': 3.0}
+
+
+def scanned_objectives(sc, report, hold=2.9):
+    """Indices of the objectives successfully scanned (caven 2026-11-12): the mission said it
+    was sending the image of that item (/mission/scan "sending"), then "scanned" at least hold s
+    later, and at both moments the dog's true pose had the item in the camera's view, square
+    on, within 2 m, no wall in between. Holding still near one is not enough any more."""
+    objs, walls = sc.get('objectives', []), _walls(sc)
+    out = []
+    for k, o in enumerate(objs):
+        send = [e for e in report.get('scans', []) if e['id'] == k and e['event'] == 'sending']
+        done = [e for e in report.get('scans', []) if e['id'] == k and e['event'] == 'scanned']
+        if any(d['wall_t'] - s_['wall_t'] >= hold and
+               objective_seen(o, [s_['pose']], walls, dwell=0.0) and
+               objective_seen(o, [d['pose']], walls, dwell=0.0)
+               for s_ in send for d in done if d['wall_t'] >= s_['wall_t']):
+            out.append(k)
+    return out
 
 
 def objective_seen(o, views, walls, max_dist=2.0, half_fov=35.0, max_incidence=60.0,
@@ -348,6 +364,15 @@ def score(sc, report):
     return not problems, problems, details
 
 
+def scan_event(data, status, wall_t):
+    """A /mission/scan message with the dog's true pose when it came."""
+    e = json.loads(data)
+    e['wall_t'] = wall_t
+    e['pose'] = (status.get('x', 0.0), status.get('y', 0.0), status.get('yaw_deg', 0.0)) \
+        if status else (0.0, 0.0, 0.0)
+    return e
+
+
 def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), time_limit=None):
     """Launch one scenario and record what happened. Needs a sourced workspace and rclpy."""
     import rclpy
@@ -355,7 +380,7 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
     from std_msgs.msg import String
 
     report = {'stagings': [], 'detections': {}, 'status': {}, 'complete': False, 'track': [],
-              'views': []}
+              'views': [], 'scans': []}
     started = not rclpy.ok()
     if started:
         rclpy.init()
@@ -414,6 +439,10 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
                 'mission_time' not in report:
             report['mission_time'] = round(time.monotonic() - t_mission[0], 1)
 
+    def on_scan(m):
+        report['scans'].append(scan_event(m.data, report['status'], time.monotonic()))
+
+    node.create_subscription(String, '/mission/scan', on_scan, 10)
     node.create_subscription(String, '/mission/state', on_mission, 10)
     node.create_subscription(String, '/sim/status', on_status, 10)
     node.create_subscription(String, '/crossing_manager/state', on_state, 50)
