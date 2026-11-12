@@ -615,8 +615,21 @@ class CrossingManager(Node):
         inside_since, hold_target = None, None
         seen = blind = False
         tol_yaw = math.radians(p['square_tol_yaw_deg'])
+        still_pose, still_since, moving = None, time.monotonic(), False
         while True:
             self.check_cancel(gh)
+            # turning and not moving at all: the tail or nose is against a wall. Waiting out the
+            # timeout held the same pose for 17 s, every try (4x6b round 84 seed 506: the
+            # stairs 0/4, a collision on each turn at their foot)
+            now_pose = self.robot(p['odom_frame'])
+            if now_pose is not None:
+                if still_pose is None or math.hypot(now_pose[0] - still_pose[0],
+                                                    now_pose[1] - still_pose[1]) > 0.01 or \
+                        abs(wrap_angle(now_pose[2] - still_pose[2])) > math.radians(1.0):
+                    still_pose, still_since = now_pose, time.monotonic()
+                elif moving and time.monotonic() - still_since > 5.0:
+                    self.send_vel()
+                    raise Retryable('square-up blocked: not moving for 5 s')
             if time.monotonic() - start > p['square_timeout']:
                 # close enough on a wide cell: a dog that can't side-step the last 15 cm (a
                 # wall beside it in the start cell, a flickering blocks track) crosses from
@@ -676,12 +689,15 @@ class CrossingManager(Node):
                 # onto where it was seen first; waiting still cost 8-40 s per crossing (3x6
                 # round 14 seed 107: stairs at -89 deg, then a cell at -55 deg, both timed out)
                 inside_since = None
+                if not moving:
+                    moving, still_since = True, time.monotonic()
                 self.send_vel(0.0, 0.0, clamp(p['square_kyaw'] * eyaw, p['square_max_wz']))
                 time.sleep(period)
                 continue
             if o is None or robot is None or not fresh:
                 self.send_vel()       # wait still until the obstacle is seen again
                 inside_since = None
+                moving = False
                 time.sleep(period)
                 continue
             target = self.staging_pose(o, self.standoff)
@@ -701,10 +717,17 @@ class CrossingManager(Node):
                                             not self.track_settled(hold_target, target)):
                     inside_since, hold_target = time.monotonic(), target
                 self.send_vel()
+                moving = False
                 if time.monotonic() - inside_since > p['square_hold_time']:
                     return o
             else:
                 inside_since = None
+                # only a real turn or step counts: a 1 cm creep near the tolerance is slow
+                big = abs(eyaw) > math.radians(10.0) or abs(ex) > 0.1 or abs(ey) > 0.1
+                if big and not moving:
+                    moving, still_since = True, time.monotonic()
+                elif not big:
+                    moving = False
                 self.send_vel(clamp(p['square_kx'] * ex, p['square_max_vx']),
                               clamp(p['square_ky'] * ey, p['square_max_vy']),
                               clamp(p['square_kyaw'] * eyaw, p['square_max_wz']))
