@@ -1429,8 +1429,10 @@ class CrossingManager(Node):
                     # the same place fails the same way. Hand it back to the mission, which
                     # explores elsewhere first (4x6b round 79: 60-90 s on one cell on 503, 507
                     # and 508). The stairs and the curtain are must-dos and keep their tries.
-                    unreachable = 'pre-stage pose' in str(e) and \
-                        o.type not in ('stairs', 'curtain')
+                    # The stairs and curtain too since the mission walks its SLAM route to
+                    # the spot and tries again: their second attempt here was another 25 s
+                    # Nav2 timeout from the same place (4x6c round 100 seed 511)
+                    unreachable = 'pre-stage pose' in str(e)
                     if n == attempts or late or unreachable:
                         if e.backout > 0.01:
                             self.back_out(e.backout, gh)
