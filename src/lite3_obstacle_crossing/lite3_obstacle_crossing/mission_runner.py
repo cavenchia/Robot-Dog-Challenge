@@ -1515,6 +1515,16 @@ class MissionRunner(Node):
             return 'time to head for the exit'
         return None
 
+    def stairs_to_do(self, state):
+        """A confirmed stairs track, not crossed, not given up on: the must-do the way out
+        usually climbs."""
+        if self.done_type('stairs') or self.obstacles is None:
+            return False
+        gave = getattr(self, 'gave_up', set())
+        return any(o.type == 'stairs' and o.confirmed and not o.crossed and
+                   o.id not in state['blocked'] and o.id not in gave and
+                   o.id not in state['crossed'] for o in self.obstacles.obstacles)
+
     def exit_reserve(self, state):
         """Seconds to keep back for the walk out: the plan to the nearest exit seen so far at
         exit_speed, plus exit_margin. Re-planned every 10 s. 0 while no exit is known (the
@@ -1725,6 +1735,14 @@ class MissionRunner(Node):
                     why = 'a new way out seen' if len(self.exits) > reexplore else 'time up'
                     self.log(f'explore: {why} with {left or 0:.0f} s left: trying the exit again')
                     return True
+            elif left is not None and self.exits and left < reserve + 30.0 and \
+                    left > 45.0 and self.stairs_to_do(state):
+                # the stairs seen and not crossed: on these courses the way out climbs them
+                # (rule: stairs near the end). Heading out first aimed through a side wall,
+                # failed, then the stairs, then out at 300 s (4x6b round 91 seeds 503, 504)
+                self.get_logger().info(
+                    f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out, but the '
+                    'stairs are seen and not crossed: stairs first', throttle_duration_sec=20.0)
             elif left is not None and self.exits and left < reserve + 30.0:
                 self.log(f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out: '
                          f'heading for the exit')
