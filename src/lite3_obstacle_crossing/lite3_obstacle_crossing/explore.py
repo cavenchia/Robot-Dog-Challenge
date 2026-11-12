@@ -612,7 +612,9 @@ def seen_exit_gap(g: Grid, bounds: Bounds, exits, min_w=0.5):
             continue
         # the narrowest seen-free run from just inside the line to 0.3 m out: the bounds sit
         # a little off the real wall, and the floor in front of a wall is wide open
-        if min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=True)[2]
-               for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)) >= min_w:
+        # and a wall-only run as wide: floor seen through the board joints of a side wall
+        # made 516 head out with the stairs unseen (4x6b_boards round 147)
+        if all(min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=sn)[2]
+                   for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)) >= min_w for sn in (True, False)):
             return True
     return False
