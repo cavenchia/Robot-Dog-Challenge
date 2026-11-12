@@ -1874,6 +1874,15 @@ class MissionRunner(Node):
                 r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time(o.type))
                 ok = r is not None and r.result.success
                 msg = r.result.message if r is not None else 'no result'
+                if r is None:
+                    # the clock ran out in the look round after the crossing: the crossing
+                    # manager had already marked it crossed (4x6b round 87: the stairs on 503
+                    # and the curtain on 501 logged "False no result" after crossing)
+                    self.sleep(1.0)
+                    now = next((t for t in (self.obstacles.obstacles if self.obstacles else [])
+                                if t.id == o.id), None)
+                    if now is not None and now.crossed:
+                        ok, msg = True, 'crossed (timed out in the look round after it)'
                 self.log(f'explore: cross {o.type} {o.id}: {ok} {msg}')
                 if ok:
                     # /obstacles says so only on its next message: don't go back for it
