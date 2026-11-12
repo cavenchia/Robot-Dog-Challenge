@@ -1603,7 +1603,15 @@ class MissionRunner(Node):
                     # something to cross first: no jumping the queue (3x6 seed 104, round 15:
                     # the curtain behind the washboard, two 60 s tries from the start cell)
                     must = 0.0
-                out.append((d - gw_bonus - must, 'gateway', (o, sx, sy)))
+                # failed once from here (Nav2 never reached its line-up spot): explore
+                # elsewhere first and come back from a new side. Straight back from the same
+                # place failed the same way and cost a minute (4x6b round 77: stairs on 506
+                # and 508, the curtain on 507)
+                fx = state.setdefault('fail_at', {}).get(o.id)
+                later = 0.0
+                if fx is not None and math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
+                    later, must = 5.0, 0.0
+                out.append((d - gw_bonus - must + later, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id in state['inspected'] and cross_ok and \
                     o.depth >= 0.4 and self.config.plan('unknown', o.depth,
                                                         o.entry_step_height, 0.45):
@@ -1875,6 +1883,9 @@ class MissionRunner(Node):
                         raise NeedsOperator(msg)
                     n = state['cross_fail'].get(o.id, 0) + 1
                     state['cross_fail'][o.id] = n
+                    at = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    if at is not None:
+                        state.setdefault('fail_at', {})[o.id] = at[:2]
                     # under the clock a crossing that timed out once costs too much to retry
                     # (round 4 seed 1: 90 s + 56 s on the same cell)
                     # the curtain is a must-do: one more go after a timeout
