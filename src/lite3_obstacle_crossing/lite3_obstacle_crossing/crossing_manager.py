@@ -1168,6 +1168,7 @@ class CrossingManager(Node):
         """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
         p = self.p
         self.cross_type = o.type
+        self.planned_type = o.type
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
         first = self.fitted_standoff(o)
@@ -1309,6 +1310,7 @@ class CrossingManager(Node):
         self.set_state('SQUARE_UP', gh)
         o = self.square_up(o.id, gh)
         # The plan uses the depth seen from close up, which is the most accurate.
+        self.planned_type = o.type      # what it was crossed as, for the result
         plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
         if not plan:
             raise Retryable(f'no crossing plan for type {o.type} seen close up '
@@ -1500,7 +1502,10 @@ class CrossingManager(Node):
                 self.hold(self.p['look_time'], gh)
             self.set_state('DONE', gh, 1.0)
             result.success = True
-            result.message = f'crossed obstacle {o.id} ({o.type})'
+            # the type it was crossed as: a rubble cell crossed in General relabelled itself
+            # stairs on the way over, and the mission took the stairs as done (4x6c round 123
+            # seed 512)
+            result.message = f'crossed obstacle {o.id} ({getattr(self, "planned_type", o.type)})'
             gh.succeed()
         except Aborted as e:
             self.send_vel()
