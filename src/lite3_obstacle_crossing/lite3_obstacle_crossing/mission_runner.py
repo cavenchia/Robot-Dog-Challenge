@@ -2414,8 +2414,12 @@ class MissionRunner(Node):
                 path = self.plan_path(*f.goal) if len(stalls) >= 3 else None
                 # 3 stalls, not 2: after 2 it skipped both of 513's last frontiers, the only
                 # ways on (4x6c round 121)
+                here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                # the stall spot under the dog's own feet blocks nothing: every way starts
+                # there, so all 12 frontiers were skipped for 130 s (r146 seed 518)
                 bad = next((q for q in (path or [])
-                            if sum(math.hypot(q[0] - sx, q[1] - sy) < 0.3
+                            if (here is None or math.hypot(q[0] - here[0], q[1] - here[1]) > 0.6)
+                            and sum(math.hypot(q[0] - sx, q[1] - sy) < 0.3
                                    for sx, sy in stalls) >= 3), None)
                 if bad is not None:
                     # Nav2 walked it into the same corner four times on the way west, a
