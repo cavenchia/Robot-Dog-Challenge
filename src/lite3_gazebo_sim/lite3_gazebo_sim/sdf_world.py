@@ -215,7 +215,7 @@ def grid_cell_parts(kind, width=1.1, depth=1.1, seed=0):
 
 def objective_model(i, o):
     """A QR code (20 cm square, black on white) or a scene poster (40 x 30 cm) on a wall, 25-55 cm
-    up, facing yaw_deg. Visual only: nothing to walk into."""
+    up (or centred at the optional z), facing yaw_deg. Visual only: nothing to walk into."""
     yaw = math.radians(o.get('yaw_deg', 0.0))
     if o['type'] == 'qr_code':
         parts = (_box('card', (0.01, 0.22, 0.22), (0.0, 0, 0.40, 0, 0, 0), '1 1 1 1', False)
@@ -228,8 +228,21 @@ def objective_model(i, o):
                  + _box('figure', (0.004, 0.10, 0.22), (0.007, 0, 0.40, 0, 0, 0), '0.2 0.2 0.6 1',
                         False))
     return (f'<model name="{o["type"]}_{i}"><static>true</static>'
-            f'<pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}</pose><link name="link">{parts}</link>'
+            f'<pose>{_f(o["x"], o["y"], o.get("z", 0.40) - 0.40, 0, 0, yaw)}</pose>'
+            f'<link name="link">{parts}</link>'
             f'</model>')
+
+
+def room_model(i, r):
+    """A scene room (rooms.py) in a dead-end cell: its props against the back wall, solid (the
+    LiDAR and the costmap see them). Named <room type>_<i>, e.g. room_kitchen_0."""
+    from .rooms import ROOMS
+    base = r.get('base', 0.10)
+    parts = ''.join(_box(name, size, (u, v, base + z, 0, 0, 0), colour)
+                    for name, size, (u, v, z), colour in ROOMS[r['type']])
+    return (f'<model name="{r["type"]}_{i}"><static>true</static>'
+            f'<pose>{_f(r["x"], r["y"], 0, 0, 0, math.radians(r.get("yaw_deg", 0.0)))}</pose>'
+            f'<link name="link">{parts}</link></model>')
 
 
 SIDE_PARTS = {'left': ('side_l', 'wall_left'), 'right': ('side_r', 'wall_right')}
@@ -342,6 +355,7 @@ def build_world_sdf(scenario):
     obstacles = ''.join(obstacle_model(i, o) for i, o in enumerate(scenario['world']))
     obstacles += ''.join(objective_model(i, o)
                          for i, o in enumerate(scenario.get('objectives', [])))
+    obstacles += ''.join(room_model(i, r) for i, r in enumerate(scenario.get('rooms', [])))
     return f'''<?xml version="1.0"?>
 <sdf version="1.8">
 <world name="course">

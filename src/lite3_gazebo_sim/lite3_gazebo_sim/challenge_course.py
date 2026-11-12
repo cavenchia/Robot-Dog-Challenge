@@ -286,13 +286,17 @@ def main(argv=None):
                     help='curtain-shortcut course (caven 2026-11-11, the rule for new seeds): '
                          'the way out is 60-80 %% of the cells without the curtain, 30-50 %% '
                          'through it, the stairs near the end of both (shortcut_course.py)')
+    ap.add_argument('--rooms', type=int, default=0,
+                    help='with --shortcut: N scene rooms (rooms.py), each in a dead-end cell '
+                         '(preview, caven 2026-11-12; 0 = the courses as before)')
     a = ap.parse_args(argv)
     seed = a.seed if a.seed is not None else random.randrange(100000)
     n = a.obstacles if a.obstacles is not None else round(a.cols * a.rows * 2 / 3)
     if a.shortcut:
         from .shortcut_course import shortcut_course
         sc = shortcut_course(seed, cols=a.cols, rows=a.rows,
-                             n_obstacles=a.obstacles if a.obstacles is not None else 17)
+                             n_obstacles=a.obstacles if a.obstacles is not None else 17,
+                             rooms=a.rooms)
     else:
         sc = challenge(seed, cols=a.cols, rows=a.rows, n_obstacles=n, grid=a.grid,
                       open_share=0.5 if a.grid else 0.25, turns=not a.straight_only)
