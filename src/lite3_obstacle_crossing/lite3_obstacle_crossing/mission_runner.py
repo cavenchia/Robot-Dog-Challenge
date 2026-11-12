@@ -1310,6 +1310,13 @@ class MissionRunner(Node):
             if d < 0.2:
                 self.log(f'{label}: the next leg is blocked {free:.2f} m ahead')
                 return False
+            dead = getattr(self, 'stalled_legs', [])
+            if any(math.hypot(robot[0] - a, robot[1] - b) < 0.3 and
+                   math.hypot(wx - c, wy - e) < 0.3 for a, b, c, e in dead):
+                # this leg stalled from here before: into a wall the map doesn't show. 521
+                # walked it 7 times, a collision each (fresh check, round 144)
+                self.log(f'{label}: the leg to ({wx:.1f},{wy:.1f}) stalled from here before')
+                return False
             self.log(f'{label}: leg of {d:.2f} m to ({wx:.1f},{wy:.1f}), {len(route)} left '
                      f'on the route to ({gx:.1f},{gy:.1f})')
             self.set_state('ROUTE')
@@ -1324,6 +1331,8 @@ class MissionRunner(Node):
             after = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or before
             if math.hypot(after[0] - before[0], after[1] - before[1]) < 0.05:
                 stalls += 1
+                self.__dict__.setdefault('stalled_legs', []).append(
+                    (before[0], before[1], wx, wy))
                 # stopped by a typed track that track_ahead doesn't line up with (met from
                 # the side): cross it the proper way once, else give the route up (3x6 round
                 # 11: the same leg stopped 8 times in front of the stairs)
@@ -2756,7 +2765,8 @@ class MissionRunner(Node):
                 self.log(f'exit: no Nav2 plan; taking the route on the SLAM map to ({x:.1f},'
                          f'{y:.1f})')
                 self.set_state('EXIT')
-                if self.route_walk(x, y, 'exit', max_legs=20) and self.out_of_bounds():
+                self.route_walk(x, y, 'exit', max_legs=20, stop_if=self.past_line)
+                if self.out_of_bounds():
                     return True
         for k, (_, x, y) in enumerate(ranked[:3]):
             ox, oy = self.bounds.outward(x, y)
@@ -2805,12 +2815,20 @@ class MissionRunner(Node):
                     self.log(f'exit: Nav2 did not get out; taking the route on the SLAM map to '
                              f'({gx:.1f},{gy:.1f})')
                     self.set_state('EXIT')
-                    if self.route_walk(gx, gy, 'exit', max_legs=20) and self.out_of_bounds():
+                    self.route_walk(gx, gy, 'exit', max_legs=20, stop_if=self.past_line)
+                    if self.out_of_bounds():
                         return True
         if self.walk_out(grid) and self.out_of_bounds():
             return True
         self.get_logger().error('no plan to any open area outside the arena')
         return False
+
+    def past_line(self, margin=0.25):
+        """Quietly: outside the outline by margin (stops an exit route once out: 531 walked
+        on round the outside of the course to the route's end, fresh check round 144)."""
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        return robot is not None and self.bounds is not None and \
+            not self.bounds.inside(robot[0], robot[1], -margin)
 
     def out_of_bounds(self, margin=0.25):
         """Is the dog outside the arena outline (by margin)? An exit walk that "arrived" short of
