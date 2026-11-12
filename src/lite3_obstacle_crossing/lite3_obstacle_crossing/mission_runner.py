@@ -1536,8 +1536,11 @@ class MissionRunner(Node):
             return state['reserve']
         lens = [L for L in (self.plan_length(x, y) for x, y in self.exits[:4]) if L is not None]
         speed = self.get_parameter('exit_speed').value
-        L = min(lens) if lens else max(math.hypot(x - self.start_pose[0], y - self.start_pose[1])
-                                       for x, y in self.exits[:1]) * 1.5
+        # without a plan: 1.5x the straight line from where the dog is now. From the start it
+        # read 86 s for a 20 s walk from row 5 (4x6c round 103 seed 516)
+        here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or self.start_pose
+        L = min(lens) if lens else min(math.hypot(x - here[0], y - here[1])
+                                       for x, y in self.exits[:4]) * 1.5
         state['reserve'] = L / speed + self.get_parameter('exit_margin').value
         state['reserve_planned'] = bool(lens)
         state['reserve_t'] = now
