@@ -2776,7 +2776,7 @@ class MissionRunner(Node):
                     # at a corner: out through the side with the wider seen opening. The
                     # nearest side sent the course "towards (5.2,4.2)", into the side wall,
                     # with the gap round the corner (4x6b_boards rounds 138-139)
-                    ox, oy = max(sides, key=lambda n: gap_stretch(grid, x, y, *n, seen=True)[2])
+                    ox, oy = max(sides, key=lambda n: self.open_widths(grid, x, y, *n)[0])
                 x, y = gap_centre(grid, x, y, ox, oy)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
@@ -2913,6 +2913,17 @@ class MissionRunner(Node):
         # 2026-11-12). The explore loop picks the nearest of them next.
         return True
 
+    @staticmethod
+    def open_widths(grid, x, y, ox, oy):
+        """(narrowest, all) open widths along the outline through (x, y), outward (ox, oy),
+        from 0.2 m in to 0.3 m out; only wall cells close it. At a corner the side to leave
+        by: the nearest-side rule and then the widest seen run both sent the course "towards
+        (5.0,6.0)" along the top wall from the gap's corner (rounds 136-146; it got out
+        anyway)."""
+        ws = [gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05)[2]
+              for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)]
+        return min(ws), ws
+
     def slit(self, grid, x, y, min_w=0.4):
         """The outline at (x, y) is open (no wall cell) for less than min_w along it: floor beyond a
         wall seen through a joint or a slot in the boards (fans of free cells on the SLAM map
@@ -2928,9 +2939,7 @@ class MissionRunner(Node):
         # Through the real gap it is open all the way.
         # Unknown cells don't close it, only walls do: the real gap seen at a slant from the
         # stairs top had its far floor unseen and was rejected 42 times (518, round 142)
-        ws = [gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05)[2]
-              for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)]
-        w = min(ws)
+        w, ws = self.open_widths(grid, x, y, ox, oy)
         self.get_logger().info(f'exit: outline at ({x:.2f},{y:.2f}) out ({ox:.1f},{oy:.1f}): '
                                f'open {[round(v, 2) for v in ws]}')
         if w < min_w:
