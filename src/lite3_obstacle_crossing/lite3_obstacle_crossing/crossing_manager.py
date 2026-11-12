@@ -613,6 +613,7 @@ class CrossingManager(Node):
         res_fut = handle.get_result_async()
         start = time.monotonic()
         near_since = None
+        prog, prog_t = None, time.monotonic()
         while not res_fut.done():
             try:
                 self.check_cancel(gh)
@@ -622,6 +623,17 @@ class CrossingManager(Node):
             # close enough for square-up: Nav2 sat 25 s within 5-20 cm of the spot, twice in
             # one run (4x6c round 99 seed 510), and the time ran out on the stairs
             r = self.robot(self.p['global_frame'])
+            if r is not None:
+                # no progress: 7 of one run's line-ups started with a full 25 s Nav2 timeout
+                # with the dog standing still in front of a wall (4x6c round 105 seed 510)
+                if prog is None or math.hypot(r[0] - prog[0], r[1] - prog[1]) > 0.05 or \
+                        abs(wrap_angle(r[2] - prog[2])) > math.radians(5.0):
+                    prog, prog_t = r, time.monotonic()
+                elif time.monotonic() - prog_t > 8.0:
+                    self.get_logger().warn('Nav2: no progress for 8 s, cancelling')
+                    handle.cancel_goal_async()
+                    self.hold(0.5, gh)
+                    return False
             if r is not None and math.hypot(target[0] - r[0], target[1] - r[1]) < 0.15 and \
                     abs(wrap_angle(target[2] - r[2])) < math.radians(30.0):
                 near_since = near_since or time.monotonic()
