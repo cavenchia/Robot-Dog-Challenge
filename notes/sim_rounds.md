@@ -260,3 +260,7 @@ New fixed set from round 95 (caven 2026-11-12, "use the other seeds"): the cours
 | 114 | 40b0101 | course + 510-518 | **3/10** | 3/10 | **0** | ~32 | course (127 s, fastest of the block), 511 (181 s, 335 deg turned), 517 (252 s). 0 "not turning here" hits on C (the r113 loop is gone). 512 (-30) stuck 100 s at a wall end beside its stairs, 5 hits. 510's stairs lost a 29-28 vote to triangles. Unreachable line-up spots (curtain 4 times, cells 6) are now the main killer |
 
 Block 95-114 (course + 510-518, 20 rounds): **61/200**. Per seed: course 18/20, 517 14, 512 10, 511 8, 510 6, 513 3, 515 1, 516 1, 514 0, 518 0. 1 fall (r107, 518). 514 and 518 never tracked their stairs in any round (518's are at (0.5,3.25); the dog rarely goes west of x 2). Remaining weak spots: line-up spots Nav2 can't reach, stairs never seen or mislabelled, exits through no seen gap.
+
+New block from round 115 (caven 2026-11-12, "run 10 more rounds x 3"): rounds 115-144, same fixed set, a 20-seed fresh check (seeds 520-539, all inside the course rule, PNG in 4x6c/fresh1/seeds/) in each block, a video after each 10.
+
+| 115 | be98d95 | course + 510-518 | **4/10** | 4/10 | **0** | ~44 | course (115 s), 511 (252 s, 80 pts), 513 (277 s; one "looking at stairs?" fired), 517 (208 s). 512 was 0.3 m past the line (scorer: out at 282 s) but the mission's 0.35 m margin kept it "still inside" and it never finished. 516 (50) did both must-dos by 297 s. 514's 30 last goals all sat by its real stairs, judged "wall 0.35 m". Now: out means 0.25 m past the outline |
