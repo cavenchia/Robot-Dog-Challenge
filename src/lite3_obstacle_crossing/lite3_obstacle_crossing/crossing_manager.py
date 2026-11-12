@@ -1178,10 +1178,16 @@ class CrossingManager(Node):
                 # 508)
                 break
             standoff = max(first + i * p['nav_retry_backoff'], p['cross_standoff'] + 0.05)
+            t_nav = time.monotonic()
             ok = self.navigate(self.staging_pose(o, standoff), gh)
             if ok:
                 self.standoff = standoff      # square up and approach from where Nav2 got to
                 break
+            if time.monotonic() - t_nav < 6.0:
+                # refused within seconds: the dog's own footprint sits in lethal cost (a ghost
+                # of the cell it just stepped off). Nine such tries in a row on the stairs, 1-4
+                # s each, every one "3 recoveries" (4x6b round 85 seed 501)
+                self.clear_local_costmap()
             self.get_logger().warn(f'Nav2 failed (try {i + 1}/{p["nav_retries"] + 1}), '
                                    'backing off')
             o = self.track_by_id(o.id) or o
