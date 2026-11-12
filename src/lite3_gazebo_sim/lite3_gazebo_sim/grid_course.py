@@ -118,8 +118,8 @@ def _cell_of(o):
 
 
 def place_objectives(sc, rng, n_qr=2, n_scene=2):
-    """QR codes and scenes on walls facing into floor cells (not obstacle cells, not the start
-    cell): [{type: qr_code|survivor, x, y, yaw_deg}], the pose of the panel's face, yaw pointing
+    """QR codes and scenes on walls facing into floor and terrain cells (not the stairs,
+    curtain, start or exit tiles): [{type: qr_code|survivor, x, y, yaw_deg}], the pose of the panel's face, yaw pointing
     out of the wall into the cell. The sim only renders them; the scorer checks the camera faced
     each one from close enough (no QR decoding in the sim)."""
     info = sc['arena_info']
@@ -131,6 +131,21 @@ def place_objectives(sc, rng, n_qr=2, n_scene=2):
             x, y = _cell_of(o)
             taken.add((int(x // cell), int(y // cell)))
     taken.add((0, 0))
+    # caven, 2026-11-12: QR codes and survivors hang on the walls of flat and terrain cells,
+    # never on (either face of) a wall of the stairs, curtain, start or exit tiles
+    # (the curtain's x, y is the middle of its cell, not an entry face)
+    banned = {(int(o['x'] // cell), int(o['y'] // cell))
+              for o in sc['world'] if o['type'] == 'curtain'}
+    for o in sc['world']:
+        if o['type'] == 'stairs':
+            x, y = _cell_of(o)
+            banned.add((int(x // cell), int(y // cell)))
+    sx, sy = sc.get('start', (0.5, 0.5))[:2]
+    banned.add((int(sx // cell), int(sy // cell)))
+    if info.get('exit'):
+        ex, ey = info['exit'][:2]
+        banned.add((min(max(int(ex // cell), 0), cols - 1), min(max(int(ey // cell), 0), rows - 1)))
+    terrain = {c for c in taken if c not in banned}
 
     def walled(c, d):
         x0, y0 = c[0] * cell, c[1] * cell
@@ -161,10 +176,15 @@ def place_objectives(sc, rng, n_qr=2, n_scene=2):
     spots = []
     for cx in range(cols):
         for cy in range(rows):
-            if (cx, cy) in taken or (cx, cy) not in reach:
+            c = (cx, cy)
+            # floor cells the dog reaches, and the terrain cells on the route or next to them
+            ok = c in reach or (c in terrain and any(
+                (cx + d[0], cy + d[1]) in reach for d in ((1, 0), (-1, 0), (0, 1), (0, -1))))
+            if c in banned or not ok:
                 continue
             for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                if walled((cx, cy), d):
+                # nor on the neighbouring cell's face of a banned tile's wall
+                if walled(c, d) and (cx + d[0], cy + d[1]) not in banned:
                     spots.append(((cx, cy), d))
     rng.shuffle(spots)
     # one panel per cell while there are cells to spare; on crowded courses (few floor cells)

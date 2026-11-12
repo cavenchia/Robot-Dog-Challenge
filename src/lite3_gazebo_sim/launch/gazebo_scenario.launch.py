@@ -70,6 +70,9 @@ def setup(context):
                  '/lite3/mid360/points@sensor_msgs/msg/PointCloud2[ignition.msgs.PointCloudPacked',
              ]),
         Node(package='lite3_gazebo_sim', executable='cloud_relay', output='screen'),
+        # the camera's QR / scene recogniser (the sim renders none to read)
+        Node(package='lite3_gazebo_sim', executable='objective_camera', output='screen',
+             parameters=[{'scenario': scenario_path}]),
         Node(package='lite3_gazebo_sim', executable='gz_lite3', output='screen',
              parameters=[{'world': world, 'arena': json.dumps(sc.get('arena') or {}),
                           'start': [float(v) for v in sc['start']], **sim_params}]),

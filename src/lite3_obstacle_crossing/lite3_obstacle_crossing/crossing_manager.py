@@ -1168,6 +1168,8 @@ class CrossingManager(Node):
         """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
         p = self.p
         self.cross_type = o.type
+        self.planned_type = o.type
+        self.planned_gaits = {'rug_h_step'}
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
         first = self.fitted_standoff(o)
@@ -1309,12 +1311,14 @@ class CrossingManager(Node):
         self.set_state('SQUARE_UP', gh)
         o = self.square_up(o.id, gh)
         # The plan uses the depth seen from close up, which is the most accurate.
+        self.planned_type = o.type      # what it was crossed as, for the result
         plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
         if not plan:
             raise Retryable(f'no crossing plan for type {o.type} seen close up '
                             f'(step {o.entry_step_height:.2f} m)')
 
         plan = self.multi_cell(o, plan)
+        self.planned_gaits = {getattr(seg, 'gait', '') for seg in plan}
         if attempt >= 2 and o.type != 'curtain':
             plan = self.vary_retry(o, plan, attempt, gh)
 
@@ -1500,7 +1504,18 @@ class CrossingManager(Node):
                 self.hold(self.p['look_time'], gh)
             self.set_state('DONE', gh, 1.0)
             result.success = True
-            result.message = f'crossed obstacle {o.id} ({o.type})'
+            # the type it was crossed as: a rubble cell crossed in General relabelled itself
+            # stairs on the way over, and the mission took the stairs as done (4x6c round 123
+            # seed 512)
+            # The final type still counts when the gait could climb it: the stairs picked as
+            # triangles and relabelled after (4x6c round 110 seed 510) went over in H-Step
+            done_as = o.type if 'rug_h_step' in getattr(self, 'planned_gaits', {'rug_h_step'}) \
+                else getattr(self, 'planned_type', o.type)
+            if getattr(self, 'planned_type', '') == 'stairs' and o.type != 'stairs':
+                # planned as the stairs, relabelled triangles on the way over (the top step
+                # averaged under 11.5 cm): still the stairs (4x6c round 127 seed 510, no exit)
+                done_as = 'stairs'
+            result.message = f'crossed obstacle {o.id} ({done_as})'
             gh.succeed()
         except Aborted as e:
             self.send_vel()

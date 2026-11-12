@@ -248,6 +248,18 @@ def crosses_through_gap(poses, bounds: Bounds, g: Grid, band=0.3):
         v = g.data[i, j]
         if v < 0 or v >= FREE_MAX:
             return False
+    # and the opening is as wide as a doorway along the outline: a map leaked over an outer
+    # wall (the dog tilted on a cell) left 0.2-0.4 m "gaps" in side walls, taken as the way
+    # out four times in 4x6c rounds 125-127 (513, 517, 518)
+    ox, oy = bounds.outward(cx, cy)
+    tx, ty = -oy, ox
+    for k in (-0.35, -0.2, 0.2, 0.35):
+        i, j = g.cell(cx + k * tx, cy + k * ty)
+        if not (0 <= i < H and 0 <= j < W):
+            return False
+        v = g.data[i, j]
+        if v < 0 or v >= FREE_MAX:
+            return False
     return True
 
 

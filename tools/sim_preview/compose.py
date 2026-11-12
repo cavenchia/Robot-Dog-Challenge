@@ -17,6 +17,53 @@ from matplotlib.collections import LineCollection  # noqa: E402
 from matplotlib.patches import Polygon, FancyArrow  # noqa: E402
 from PIL import Image  # noqa: E402
 
+_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src')
+sys.path[:0] = [os.path.join(_SRC, 'lite3_gazebo_sim'), os.path.join(_SRC, 'lite3_obstacle_crossing')]
+from lite3_gazebo_sim.practice import DWELL, _walls, objective_seen, wrap_deg  # noqa: E402
+
+OBJ_NAME = {'qr_code': 'QR code', 'survivor': 'survivor'}
+OBJ_MARK = {'qr_code': 's', 'survivor': 'o'}
+
+
+def mission_scans(rec):
+    """([(t, index, objective, name)], [(t, name)]) from the mission's /mission/scan messages:
+    the first successful scan of each item the scorer credits (seen, walked up to, held square
+    on for 3 s while sending the image to the VLM server; caven 2026-11-12), and every
+    "sending" moment for the HUD."""
+    objs = rec['scenario'].get('objectives', [])
+    credited = set(rec.get('credited', []))
+    done, sending, got = [], [], set()
+    for t, e in rec.get('scans', []):
+        if e['event'] == 'sending':
+            sending.append((t, e['name']))
+        elif e['event'] == 'scanned' and e['id'] in credited and e['id'] not in got \
+                and e['id'] < len(objs):
+            got.add(e['id'])
+            done.append((t, e['id'], objs[e['id']], e['name']))
+    return done, sending
+
+
+def scan_events(sc, track):
+    """[(t, index, objective)] for each objective the scorer credits, at the moment it does:
+    the dog held one view (within 0.1 m and 10 deg, as practice.py records them) for the
+    objective's dwell, facing it. The scene-check stops."""
+    objs, walls = sc.get('objectives', []), _walls(sc)
+    views = []
+    for t, x, y, yd, _ in track:
+        if not views or math.hypot(x - views[-1][0], y - views[-1][1]) > 0.1 or \
+                abs(wrap_deg(yd - views[-1][2])) > 10.0:
+            views.append([x, y, yd, t, t])
+        else:
+            views[-1][4] = t
+    out = []
+    for i, o in enumerate(objs):
+        need = DWELL.get(o['type'], 0.0)
+        for v in views:
+            if objective_seen(o, [v], walls):
+                out.append((v[3] + need, i, o))
+                break
+    return sorted(out, key=lambda e: e[0])
+
 GAIT_COL = {'flat_slow': '#2a6fdb', 'flat_medium': '#2a6fdb', 'flat_fast': '#2a6fdb',
             'rug_h_step': '#e8710a', 'rug_general': '#1e9e5a', 'flat_crawl': '#7a5af5'}
 GAIT_NAME = {'flat_slow': 'flat (walk)', 'rug_h_step': 'H-Step (stairs)',
@@ -162,10 +209,14 @@ def main():
     t_end = track[-1][0] if track else rec['duration']
     t_start = track[0][0] if track else 0
     x0, x1, y0, y1 = view_bounds(sc, track)
+    if 'scans' in rec:
+        scans, sending = mission_scans(rec)
+    else:       # recordings from before 2026-11-12: the held-view rule
+        scans, sending = [e + (OBJ_NAME.get(e[2]['type'], ''),) for e in scan_events(sc, track)], []
 
     W, H, DPI = 7.2, 7.2, 100
     fig = plt.figure(figsize=(W, H), dpi=DPI)
-    ax = fig.add_axes([0.07, 0.17, 0.9, 0.76])
+    ax = fig.add_axes([0.07, 0.20, 0.9, 0.73])
     ax.set_xlim(x0, x1)
     ax.set_ylim(y0, y1)
     ax.set_aspect('equal', adjustable='box')
@@ -175,6 +226,9 @@ def main():
     ax.set_xlabel('x (m)', fontsize=7, color='#666')
     ax.set_ylabel('y (m)', fontsize=7, color='#666')
     draw_world(ax, sc)
+    scan_list = ax.text(0.015, 0.985, '', transform=ax.transAxes, fontsize=7.5,
+                        family='monospace', va='top', ha='left', zorder=12, color='#1b5e20',
+                        bbox=dict(fc='white', ec='#2e7d32', alpha=0.88, pad=3))
     fig.suptitle(title, fontsize=12, fontweight='bold', x=0.07, ha='left', y=0.975)
     costmap_im = [None]
     trail = LineCollection([], linewidths=2.6, zorder=5)
@@ -182,7 +236,7 @@ def main():
     dog = Polygon([[0, 0]] * 3, fc='#111', ec='white', lw=0.8, zorder=8)
     ax.add_patch(dog)
     dyn = []
-    hud = fig.text(0.07, 0.105, '', fontsize=9, family='monospace', va='top', color='#222')
+    hud = fig.text(0.07, 0.148, '', fontsize=9, family='monospace', va='top', color='#222')
     # legend
     lx = 0.07
     for g in ('flat_slow', 'rug_h_step', 'rug_general'):
@@ -190,6 +244,8 @@ def main():
                  fontweight='bold')
         lx += {'flat_slow': 0.14, 'rug_h_step': 0.17, 'rug_general': 0.2}[g]
     fig.text(lx, 0.025, '\u2501\u25b6 detected entry  \u2605 approach spot  \u25a0 costmap', fontsize=8, color='#444')
+    fig.text(0.07, 0.005, '\u25a1 QR code  \u25cb survivor  (green once scanned: walked up, held square on 3 s, image sent)',
+             fontsize=8, color='#444')
 
     def cost_at(t):
         cm = [c for c in rec['costmaps'] if c['t'] <= t]
@@ -253,6 +309,19 @@ def main():
                 m, = ax.plot(st['x'], st['y'], marker='*', ms=13, color=GAIT_COL.get(
                     st['gait'], '#333'), mec='black', mew=0.6, zorder=9)
                 dyn.append(m)
+        done = [e for e in scans if e[0] <= t]
+        got = {e[1] for e in done}
+        for i, o in enumerate(sc.get('objectives', [])):
+            ok_ = i in got
+            m, = ax.plot(o['x'], o['y'], marker=OBJ_MARK.get(o['type'], 'D'), ms=8,
+                         mfc='#2e7d32' if ok_ else 'white', mec='#2e7d32' if ok_ else '#888',
+                         mew=1.2, zorder=9)
+            dyn.append(m)
+        if done and t - done[-1][0] < 4.0:
+            o = done[-1][2]
+            ring, = ax.plot(o['x'], o['y'], marker='o', ms=20, mfc='none', mec='#2e7d32',
+                            mew=2.0, zorder=9)
+            dyn.append(ring)
         ms = at(rec['mission'], t)
         cs = at(rec['states'], t)
         gait = pts[-1][4] if pts else ''
@@ -267,7 +336,24 @@ def main():
             line2 = ('problem: ' + probs[0])[:86] if probs else 'all crossings on the spot, ' \
                 'right gaits, no false detections'
             line3 = ('         ' + probs[1])[:86] if len(probs) > 1 else ''
-        hud.set_text(line1 + '\n' + line2 + '\n' + line3)
+        n_obj = len(sc.get('objectives', []))
+        now_send = [e for e in sending if e[0] <= t < e[0] + 3.2]
+        if now_send and not final:
+            line4 = f'SCANNING {now_send[-1][1]}: holding still, sending image to the VLM server'
+        elif done:
+            te, _, o, nm = done[-1]
+            line4 = (f'scanned: {len(done)}/{n_obj}   last: {nm} '
+                     f'({OBJ_NAME.get(o["type"], o["type"])}) at ({o["x"]:.1f},{o["y"]:.1f}), '
+                     f't = {te:.0f} s')
+        else:
+            line4 = f'scanned: 0/{n_obj}'
+        rows = ['Identified (first scan):'] + [
+            f'{i + 1}. {nm:<11} {OBJ_NAME.get(o["type"], o["type"]):<10} '
+            f'({o["x"]:.1f},{o["y"]:.1f}) {te:3.0f} s' for i, (te, _, o, nm) in enumerate(done)]
+        if len(rows) == 1:
+            rows.append('  none yet')
+        scan_list.set_text('\n'.join(rows))
+        hud.set_text(line1 + '\n' + line2 + '\n' + line3 + '\n' + line4)
         fig.canvas.draw()
         buf = np.asarray(fig.canvas.buffer_rgba())[:, :, :3].copy()
         return buf

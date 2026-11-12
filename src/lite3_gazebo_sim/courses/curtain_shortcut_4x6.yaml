@@ -106,7 +106,7 @@ world:
 - {type: wall, x1: 3.97, y1: 3.5, x2: 4.0, y2: 3.5, height: 0.6}
 - {type: floor_platform, x: 3.5, y: 4.5, size: 1.0, height: 0.1}
 - {type: floor_platform, x: 3.5, y: 5.5, size: 1.0, height: 0.1}
-- {type: curtain, x: 3.5, y: 1.5, yaw_deg: 90.0, gap: 0.92, top: 0.9, bottom: 0.55}
+- {type: curtain, x: 3.5, y: 1.5, yaw_deg: 90.0, gap: 0.92, top: 0.9, bottom: 0.3}
 start: [0.5, 0.5, 90.0]
 sim_params:
   odom_scale_error: 0.02
@@ -164,9 +164,8 @@ arena_info:
 expect: {arena: true}
 layout_seed: curtain_shortcut_4x6
 objectives:
-- {type: qr_code, x: 3.965, y: 5.5, yaw_deg: 180.0}
+- {type: qr_code, x: 2.035, y: 4.5, yaw_deg: 0.0}
 - {type: qr_code, x: 3.965, y: 4.5, yaw_deg: 180.0}
-- {type: qr_code, x: 3.965, y: 1.5, yaw_deg: 180.0}
+- {type: qr_code, x: 3.035, y: 4.5, yaw_deg: 0.0}
 - {type: survivor, x: 3.965, y: 2.5, yaw_deg: 180.0}
-- {type: survivor, x: 3.035, y: 5.5, yaw_deg: 0.0}
-- {type: survivor, x: 3.035, y: 1.5, yaw_deg: 0.0}
+- {type: survivor, x: 2.5, y: 5.965, yaw_deg: -90.0}
