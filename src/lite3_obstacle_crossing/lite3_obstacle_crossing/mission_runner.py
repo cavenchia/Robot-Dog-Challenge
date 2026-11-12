@@ -78,7 +78,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 from . import lite3_commands as cmds
 from . import location_report
 from .explore import (FREE_MAX, OCC_MIN, Bounds, Grid, crosses_through_gap, find_frontiers, gap_share,
-                      gap_centre, gap_stretch, grid_route, seen_exit_gap,
+                      gap_centre, gap_stretch, grid_route, seen_exit_gap, outward_sides,
                       fit_standoff, free_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers)
@@ -2689,6 +2689,12 @@ class MissionRunner(Node):
         for k, (_, x, y) in enumerate(ranked[:3]):
             ox, oy = self.bounds.outward(x, y)
             if grid is not None:
+                sides = outward_sides(self.bounds, x, y)
+                if len(sides) > 1:
+                    # at a corner: out through the side with the wider seen opening. The
+                    # nearest side sent the course "towards (5.2,4.2)", into the side wall,
+                    # with the gap round the corner (4x6b_boards rounds 138-139)
+                    ox, oy = max(sides, key=lambda n: gap_stretch(grid, x, y, *n, seen=True)[2])
                 x, y = gap_centre(grid, x, y, ox, oy)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')

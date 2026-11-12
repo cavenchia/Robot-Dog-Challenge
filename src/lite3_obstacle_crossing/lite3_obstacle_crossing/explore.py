@@ -85,6 +85,16 @@ class Bounds:
         return c * lu - s * lv, s * lu + c * lv
 
 
+def outward_sides(bounds: Bounds, x, y, near=0.6):
+    """Unit vectors (map frame) out through every side of the outline within near of (x, y)
+    (two at a corner), nearest first."""
+    u, v = bounds.local(x, y)
+    d = [(abs(u - bounds.xmin), (-1.0, 0.0)), (abs(bounds.xmax - u), (1.0, 0.0)),
+         (abs(v - bounds.ymin), (0.0, -1.0)), (abs(bounds.ymax - v), (0.0, 1.0))]
+    c, s = math.cos(bounds.start[2]), math.sin(bounds.start[2])
+    return [(c * lu - s * lv, s * lu + c * lv) for dd, (lu, lv) in sorted(d) if dd <= near]
+
+
 def _shift(mask, di, dj):
     out = np.zeros_like(mask)
     H, W = mask.shape
