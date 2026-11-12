@@ -1315,7 +1315,12 @@ class CrossingManager(Node):
         # floor: a map -> odom correction in the middle of the square-up moved the robot against
         # the (averaged) obstacle track and left it up to 13 cm off the approach spot in Gazebo,
         # and tilted scans on the obstacle would draw false walls.
-        self.slam_pause(True)
+        t = self.config.type_by_name(o.type)
+        if t is None or not t.push_through:
+            # not for a curtain: the dog stays level on the floor through it, and SLAM
+            # catching up after 1.5-2 m on odometry rotated the map 10-21 deg (fresh check
+            # round 144: 537, 539, both mid curtain), then the exits were off
+            self.slam_pause(True)
         self.set_state('SQUARE_UP', gh)
         o = self.square_up(o.id, gh)
         # The plan uses the depth seen from close up, which is the most accurate.

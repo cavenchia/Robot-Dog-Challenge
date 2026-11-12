@@ -254,7 +254,8 @@ class FakeLite3(Node):
         xs = np.array([x + c * u - s * v for u, v in BODY])
         ys = np.array([y + s * u + c * v for u, v in BODY])
         ground = float(np.mean(self.foot_h)) if self.foot_h is not None else 0.0
-        return int(np.sum(self.world.height(xs, ys) > ground + COLLIDE_HEIGHT))
+        return int(np.sum((self.world.height(xs, ys) > ground + COLLIDE_HEIGHT) |
+                          self.world.is_wall(xs, ys)))
 
     def _away(self, x, y, yaw, dx, dy):
         """Does (dx, dy) lead away from the body points that are in something?"""
@@ -262,7 +263,7 @@ class FakeLite3(Node):
         xs = np.array([x + c * u - s * v for u, v in BODY])
         ys = np.array([y + s * u + c * v for u, v in BODY])
         ground = float(np.mean(self.foot_h)) if self.foot_h is not None else 0.0
-        m = self.world.height(xs, ys) > ground + COLLIDE_HEIGHT
+        m = (self.world.height(xs, ys) > ground + COLLIDE_HEIGHT) | self.world.is_wall(xs, ys)
         if not np.any(m):
             return False
         hx, hy = float(np.mean(xs[m])) - x, float(np.mean(ys[m])) - y
