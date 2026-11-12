@@ -1073,13 +1073,21 @@ class MissionRunner(Node):
             self.face(mx, my, min_deg=30.0, dwell=0.3)
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
         d = math.hypot(past[0] - robot[0], past[1] - robot[1]) if robot else 2.0
-        self.log(f'walking over {o.type} {o.id} with Nav2 to ({past[0]:.1f},{past[1]:.1f})')
         self.set_state(f'EXPLORE:WALK_OVER:{o.type}')
-        ok = self.goto(past[0], past[1], math.degrees(yaw), timeout=min(18.0, 10.0 + 5.0 * d))
-        # Nav2 "arrives" still moving: stand still before anyone switches gait (a route walk
-        # set its gait right after, "gait switch while moving")
-        self.stop()
-        self.sleep(0.6)
+        if self.plan_path(*past) is None:
+            # no Nav2 plan over it: straight to the crossing manager. Nav2 tries ended in "3
+            # recoveries, no way there" after 10-35 s each (4x6b_boards round 138 seed 512,
+            # caven 2026-11-12: cross those cells rather than hand them to Nav2)
+            self.log(f'walk over {o.type} {o.id}: no Nav2 plan to ({past[0]:.1f},'
+                     f'{past[1]:.1f}): crossing it instead')
+            ok = False
+        else:
+            self.log(f'walking over {o.type} {o.id} with Nav2 to ({past[0]:.1f},{past[1]:.1f})')
+            ok = self.goto(past[0], past[1], math.degrees(yaw), timeout=min(18.0, 10.0 + 5.0 * d))
+            # Nav2 "arrives" still moving: stand still before anyone switches gait (a route walk
+            # set its gait right after, "gait switch while moving")
+            self.stop()
+            self.sleep(0.6)
         if not ok:
             ok = self.walk_over_straight(o, past)
         if ok:
