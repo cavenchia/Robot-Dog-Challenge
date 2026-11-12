@@ -1891,6 +1891,18 @@ class MissionRunner(Node):
                     if spec.get('look_around', self.get_parameter('explore_look_around').value):
                         self.look_around(self.get_parameter('explore_look_dwell').value)
                     continue
+                routed = state.setdefault('routed_to_lineup', set())
+                if o.type in ('stairs', 'curtain') and o.id not in routed:
+                    # no Nav2 plan to the line-up spot from here: walk the SLAM route first
+                    # instead of spending a 60 s try finding that out (4x6c round 96: 511)
+                    sx, sy = data[1], data[2]
+                    rb = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    if rb is not None and math.hypot(sx - rb[0], sy - rb[1]) > 1.5 and \
+                            self.plan_path(sx, sy) is None:
+                        routed.add(o.id)
+                        self.log(f'explore: {o.type} {o.id}: no plan to its line-up spot '
+                                 f'({sx:.1f},{sy:.1f}); walking the SLAM route first')
+                        self.route_walk(sx, sy, 'line-up', max_legs=6, tol=0.3)
                 self.log(f'explore: crossing {o.type} {o.id}')
                 self.set_state(f'EXPLORE:CROSS:{o.type}')
                 g = CrossObstacle.Goal()
