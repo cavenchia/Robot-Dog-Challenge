@@ -183,8 +183,13 @@ SOFT = ('was never crossed', 'never scanned', 'approach spot off', 'detected ',
 
 # booklet points (notes/challenge-docs/challenge-summary.md, still TBC). The sim has no room
 # types or hazards, and its scene panels are survivors; the drone and time bonus are left out.
-POINTS = {'survivor': 10, 'qr_code': 5, 'terrain': 5, 'stairs': 20, 'curtain': 10,
+POINTS = {'survivor': 10, 'qr_code': 5, 'room': 10, 'terrain': 5, 'stairs': 20, 'curtain': 10,
           'collision': -10}
+
+
+def _pkind(t):
+    """Points kind of an objective type: room_kitchen etc. score as 'room'."""
+    return 'room' if t.startswith('room_') else t
 
 
 def challenge_summary(sc, report, problems, details):
@@ -202,10 +207,11 @@ def challenge_summary(sc, report, problems, details):
            'curtain': POINTS['curtain'] * done.count('curtain'),
            'qr_code': POINTS['qr_code'] * seen.count('qr_code'),
            'survivor': POINTS['survivor'] * seen.count('survivor'),
+           'room': POINTS['room'] * sum(1 for t in seen if t.startswith('room_')),
            'collision': POINTS['collision'] * hits}
     best = (POINTS['terrain'] * sum(1 for k in kinds if k not in ('stairs', 'curtain'))
             + POINTS['stairs'] * kinds.count('stairs') + POINTS['curtain'] * kinds.count('curtain')
-            + sum(POINTS.get(o['type'], 0) for o in objs))
+            + sum(POINTS.get(_pkind(o['type']), 0) for o in objs))
     total = sum(pts.values())
     details['challenge'] = (
         f'{total}/{best} points: {len(done)}/{len(gts)} obstacles crossed, '
@@ -248,6 +254,7 @@ def _crosses(a, b, w):
 # for the VLM server, whose answer (3-8 s, one query at a time per group) comes back while the
 # dog walks on, plus the depth for the survivor's location
 DWELL = {'qr_code': 3.0, 'survivor': 3.0}
+DWELL_ROOM = 3.0          # room_<type>: a photo of the room, like a survivor scene
 
 
 def scanned_objectives(sc, report, hold=2.9):
@@ -275,7 +282,8 @@ def objective_seen(o, views, walls, max_dist=2.0, half_fov=35.0, max_incidence=6
     in between? views: [(x, y, yaw_deg)] or [(x, y, yaw_deg, t_from, t_to)]; with times, the
     dog must have held that view for `dwell` s (default DWELL for o's type)."""
     fy = math.radians(o.get('yaw_deg', 0.0))
-    need = DWELL.get(o['type'], 0.0) if dwell is None else dwell
+    need = DWELL.get(o['type'], DWELL_ROOM if o['type'].startswith('room_') else 0.0) \
+        if dwell is None else dwell
     for v in views:
         x, y, yaw = v[:3]
         if len(v) >= 5 and v[4] - v[3] < need:

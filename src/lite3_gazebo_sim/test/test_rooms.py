@@ -38,7 +38,9 @@ def test_rooms_only_in_dead_ends():
         for o in sc['objectives']:
             assert not (cc[0] - 0.06 <= o['x'] <= cc[0] + 1.06 and
                         cc[1] - 0.06 <= o['y'] <= cc[1] + 1.06), (seed, o)
-        objs = sc['objectives']
+        assert sorted(o['type'] for o in sc['objectives'] if o['type'].startswith('room_')) == \
+            sorted(r['type'] for r in sc['rooms'])
+        objs = [o for o in sc['objectives'] if not o['type'].startswith('room_')]
         assert sorted(o['type'] for o in objs) == ['qr_code'] * 3 + ['survivor'] * 3
         info = sc['arena_info']
         banned = {(0, 0), (int(info['exit'][0]), info['rows'] - 1), cc}

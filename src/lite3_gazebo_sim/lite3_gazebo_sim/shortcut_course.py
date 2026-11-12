@@ -19,7 +19,7 @@ import random
 
 from .arena import DIRS, _centre
 from .grid_course import ALL_TERRAIN, BLOCK_EMPTY, BLOCK_HEIGHTS, WALL_H, place_objectives
-from .rooms import ROOM_TYPES
+from .rooms import PANEL_U, ROOM_TYPES
 
 from lite3_obstacle_crossing.names import SIM_TERRAIN
 
@@ -400,5 +400,13 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
     spots = _panel_spots(sc, rng, L['edges'], room_at, cell, cols, rows,
                          {start, exit_cell, stairs, cur}, cur, 6)
     objs = [dict(o, type=k) for k, o in zip(['qr_code'] * 3 + ['survivor'] * 3, spots)]
+    # each room is a scan item too (room 10 points, booklet): photographed at its main prop,
+    # from the open side
+    for r in sc['rooms']:
+        y = math.radians(r['yaw_deg'])
+        u = PANEL_U[r['type']]
+        objs.append({'type': r['type'], 'x': round(r['x'] + u * math.cos(y), 3),
+                     'y': round(r['y'] + u * math.sin(y), 3),
+                     'yaw_deg': r['yaw_deg']})
     sc['objectives'] = objs
     return sc

@@ -286,9 +286,10 @@ def main(argv=None):
                     help='curtain-shortcut course (caven 2026-11-11, the rule for new seeds): '
                          'the way out is 60-80 %% of the cells without the curtain, 30-50 %% '
                          'through it, the stairs near the end of both (shortcut_course.py)')
-    ap.add_argument('--rooms', type=int, default=0,
-                    help='with --shortcut: N scene rooms (rooms.py), each in a dead-end cell '
-                         '(preview, caven 2026-11-12; 0 = the courses as before)')
+    ap.add_argument('--rooms', type=int, default=3,
+                    help='with --shortcut: N scene rooms (rooms.py), each in a dead-end cell, '
+                         'scanned for room points (caven 2026-11-12, default 3; 0 = the courses '
+                         'before the rooms)')
     a = ap.parse_args(argv)
     seed = a.seed if a.seed is not None else random.randrange(100000)
     n = a.obstacles if a.obstacles is not None else round(a.cols * a.rows * 2 / 3)
