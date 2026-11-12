@@ -2247,6 +2247,14 @@ class MissionRunner(Node):
             # "starting point in lethal space" with the right gap seen and the SLAM route never
             # tried (4x6 rounds 33-34 seed 401)
             left = self.time_left()
+            near = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if k == 0 and left is not None and left < 90.0 and near is not None and \
+                    math.hypot(x - near[0], y - near[1]) < 2.0 and self.walk_out(grid) and \
+                    self.out_of_bounds():
+                # short on time with the gap close: straight out first. Nav2 took 20 s for the
+                # last 1.2 m, the straight walk 17 s, and the dog crossed the line at 300 s
+                # (4x6b round 78 seed 505, stairs and curtain done)
+                return True
             t_go = timeout if left is None or k else min(timeout, max(20.0, 0.4 * left))
             if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=t_go) and \
                     self.out_of_bounds():
