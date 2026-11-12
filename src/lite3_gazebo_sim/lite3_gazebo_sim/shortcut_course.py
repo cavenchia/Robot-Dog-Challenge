@@ -19,6 +19,7 @@ import random
 
 from .arena import DIRS, _centre
 from .grid_course import ALL_TERRAIN, BLOCK_EMPTY, BLOCK_HEIGHTS, WALL_H, place_objectives
+from .rooms import PANEL_U, ROOM_TYPES
 
 from lite3_obstacle_crossing.names import SIM_TERRAIN
 
@@ -79,9 +80,11 @@ def _straight(p, i):
     return a[0] + b[0] == 2 * c[0] and a[1] + b[1] == 2 * c[1]
 
 
-def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), tries=50000):
+def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), tries=50000,
+           dead_ends=0):
     """Maze edges with the curtain cell joined in, plus the two ways out. Returns a dict or
-    raises."""
+    raises. dead_ends > 0: also needs that many dead-end cells (one open side) free for scene
+    rooms ('rooms' in the dict, in the order found)."""
     n = cols * rows
     lo_l, hi_l = math.ceil(long_share[0] * n), math.floor(long_share[1] * n)
     lo_s, hi_s = math.ceil(short_share[0] * n), math.floor(short_share[1] * n)
@@ -113,15 +116,25 @@ def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), t
                 continue
             if cur in (long_[-k - 1], long_[-k + 1]):
                 continue
-            return {'edges': edges, 'adj': adj, 'start': start, 'exit': exit_cell,
-                    'curtain': cur, 'stairs': s, 'long': long_, 'short': short}
+            L = {'edges': edges, 'adj': adj, 'start': start, 'exit': exit_cell,
+                 'curtain': cur, 'stairs': s, 'long': long_, 'short': short}
+            if dead_ends:
+                busy = {start, exit_cell, cur, s, long_[-k - 1], long_[-k + 1]}
+                ends = [c for c in sorted(adj) if len(adj[c]) == 1 and c not in busy]
+                if len(ends) < dead_ends:
+                    continue
+                L['dead_ends'] = ends
+            return L
     raise RuntimeError('no shortcut layout found')
 
 
 def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(0.6, 0.8),
-                    short_share=(0.3, 0.5)):
+                    short_share=(0.3, 0.5), rooms=0):
+    """rooms > 0 (preview, caven 2026-11-12, not yet a course rule): that many scene rooms
+    (rooms.py), each in a dead-end cell, a different room type each, and the survivor panels in
+    them instead of on random walls. rooms=0 gives exactly the courses it always did."""
     rng = random.Random(seed * 7919 + 11)
-    L = layout(rng, cols, rows, long_share, short_share)
+    L = layout(rng, cols, rows, long_share, short_share, dead_ends=rooms)
     adj, start, exit_cell, cur, stairs = L['adj'], L['start'], L['exit'], L['curtain'], L['stairs']
     short, long_ = L['short'], L['long']
     parent = {start: None}
@@ -143,6 +156,14 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
 
     si = long_.index(stairs)
     flat = {start, exit_cell, cur, long_[si - 1], long_[si + 1]}
+    room_at = {}
+    if rooms:
+        ends = list(L['dead_ends'])
+        rng.shuffle(ends)
+        kinds_r = list(ROOM_TYPES)
+        rng.shuffle(kinds_r)
+        room_at = {c: kinds_r[i % len(kinds_r)] for i, c in enumerate(ends[:rooms])}
+        flat |= set(room_at)
     free = [c for c in parent if c not in flat and c != stairs]
     rng.shuffle(free)
     terrain = free[:max(0, n_obstacles - 2)]
@@ -271,5 +292,25 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
         'expect': {'arena': True},
         'layout_seed': seed,
     }
-    sc['objectives'] = place_objectives(sc, rng, n_qr=3, n_scene=3)
+    if not rooms:
+        sc['objectives'] = place_objectives(sc, rng, n_qr=3, n_scene=3)
+        return sc
+    sc['rooms'], scenes = [], []
+    for c, kind in sorted(room_at.items()):
+        (n,) = adj[c]
+        d = (n[0] - c[0], n[1] - c[1])            # the open side: the room faces it
+        cx, cy = _centre(c, cell)
+        back = cell / 2 - 0.025                   # inner face of the back wall (5 cm walls)
+        bx, by = cx - d[0] * back, cy - d[1] * back
+        yaw = DIRS[d]
+        sc['rooms'].append({'type': kind, 'cell': list(c), 'x': round(bx, 3), 'y': round(by, 3),
+                            'yaw_deg': yaw, 'base': PLATFORM_H})
+        u = PANEL_U[kind] + 0.006
+        scenes.append({'type': 'survivor', 'room': kind, 'x': round(bx + d[0] * u, 3),
+                       'y': round(by + d[1] * u, 3), 'yaw_deg': yaw})
+    # QR codes stay on walls of plain floor cells, not in the rooms
+    held = [{'type': 'room', 'x': r['x'], 'y': r['y'], 'yaw_deg': r['yaw_deg'], 'depth': cell}
+            for r in sc['rooms']]
+    sc['objectives'] = place_objectives(dict(sc, world=sc['world'] + held), rng, n_qr=3,
+                                        n_scene=0) + scenes
     return sc

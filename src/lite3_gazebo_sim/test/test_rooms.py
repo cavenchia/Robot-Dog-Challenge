@@ -1,0 +1,38 @@
+"""Scene rooms in dead-end cells (preview option, caven 2026-11-12)."""
+from lite3_gazebo_sim.rooms import ROOMS
+from lite3_gazebo_sim.shortcut_course import shortcut_course
+
+
+def _walled(sc, c, d):
+    x0, y0 = c
+    for w in (o for o in sc['world'] if o['type'] == 'wall'):
+        if d[0]:
+            x = x0 + (1 if d[0] > 0 else 0)
+            if abs(w['x1'] - x) < 1e-3 and abs(w['x2'] - x) < 1e-3 and \
+                    min(w['y1'], w['y2']) <= y0 + 0.05 and max(w['y1'], w['y2']) >= y0 + 0.95:
+                return True
+        else:
+            y = y0 + (1 if d[1] > 0 else 0)
+            if abs(w['y1'] - y) < 1e-3 and abs(w['y2'] - y) < 1e-3 and \
+                    min(w['x1'], w['x2']) <= x0 + 0.05 and max(w['x1'], w['x2']) >= x0 + 0.95:
+                return True
+    return False
+
+
+def test_rooms_only_in_dead_ends():
+    for seed in range(600, 610):
+        sc = shortcut_course(seed, rooms=3)
+        assert len(sc['rooms']) == 3
+        assert len({r['type'] for r in sc['rooms']}) == 3
+        for r in sc['rooms']:
+            assert r['type'] in ROOMS
+            c = tuple(r['cell'])
+            sides = [d for d in ((1, 0), (-1, 0), (0, 1), (0, -1)) if not _walled(sc, c, d)]
+            assert len(sides) == 1, (seed, c, sides)
+        scenes = [o for o in sc['objectives'] if o['type'] == 'survivor']
+        assert sorted(o['room'] for o in scenes) == sorted(r['type'] for r in sc['rooms'])
+
+
+def test_no_rooms_by_default():
+    sc = shortcut_course(500)
+    assert 'rooms' not in sc

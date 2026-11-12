@@ -12,6 +12,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compose  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.patches import Polygon  # noqa: E402
 
 
 def cell_of(o):
@@ -65,6 +66,27 @@ def check(sc):
     return no_stairs is None, lng, sht, cols * rows
 
 
+def _rgb(colour):
+    return tuple(float(v) for v in colour.split()[:3])
+
+
+def draw_rooms(ax, sc):
+    """Scene rooms (rooms.py) from above: each prop's footprint, tallest on top, and the type."""
+    if not sc.get('rooms'):
+        return
+    from lite3_gazebo_sim.rooms import ROOMS
+    for r in sc['rooms']:
+        o = {'x': r['x'], 'y': r['y'], 'yaw_deg': r['yaw_deg']}
+        ax.add_patch(plt.Rectangle((r['cell'][0] + 0.03, r['cell'][1] + 0.03), 0.94, 0.94,
+                                   fc='#e8f0ff', ec='#3f6fb5', lw=1.5, ls='--', zorder=1.5))
+        for _, (du, dv, dz), (u, v, z), col in sorted(ROOMS[r['type']], key=lambda p: p[2][2]):
+            ax.add_patch(Polygon(compose.rect(o, u - du / 2, u + du / 2, v - dv / 2, v + dv / 2),
+                                 fc=_rgb(col), ec='#333', lw=0.4, zorder=2.5))
+        ax.text(r['cell'][0] + 0.5, r['cell'][1] + 0.86, r['type'].replace('room_', '').upper(),
+                ha='center', fontsize=6.5, weight='bold', zorder=6, color='#163d7a',
+                bbox=dict(fc='white', ec='none', alpha=0.8, pad=0.5))
+
+
 def draw(ax, sc, title):
     for o in sc['world']:
         if o['type'] == 'floor_platform':
@@ -93,6 +115,7 @@ def draw(ax, sc, title):
         ax.text(x + 0.5, y + 0.82, t.upper() if big else t.replace('terrain_', ''),
                 ha='center', fontsize=8 if big else 6, weight='bold', zorder=6, color='#222',
                 bbox=dict(fc='white', ec='none', alpha=0.75, pad=0.5))
+    draw_rooms(ax, sc)
     for o in sc.get('objectives', []):
         ax.plot(o['x'], o['y'], marker='s' if o['type'] == 'qr_code' else '*',
                 color='#6a1b9a' if o['type'] == 'qr_code' else '#c62828', ms=6, zorder=7)
@@ -122,9 +145,14 @@ def main():
         sc = yaml.safe_load(open(f))
         r = draw(ax, sc, os.path.splitext(os.path.basename(f))[0])
         print(f, 'stairs forced' if r[0] else 'STAIRS AVOIDABLE', len(r[1] or []), len(r[2]))
-    fig.legend(handles=[plt.Line2D([], [], color='#2a6fdb', lw=3, label='way out without the curtain'),
+    extra = []
+    if any(yaml.safe_load(open(f)).get('rooms') for f in files):
+        extra = [plt.Line2D([], [], color='#3f6fb5', lw=1.5, ls='--', label='scene room (dead end)'),
+                 plt.Line2D([], [], color='#c62828', marker='*', lw=0, ms=8, label='survivor'),
+                 plt.Line2D([], [], color='#6a1b9a', marker='s', lw=0, ms=6, label='QR code')]
+    fig.legend(handles=extra + [plt.Line2D([], [], color='#2a6fdb', lw=3, label='way out without the curtain'),
                         plt.Line2D([], [], color='#d81b60', lw=3, label='way out through the curtain')],
-               loc='lower center', ncol=2, frameon=False, fontsize=10)
+               loc='lower center', ncol=2 + len(extra), frameon=False, fontsize=10)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(out, bbox_inches='tight')
 

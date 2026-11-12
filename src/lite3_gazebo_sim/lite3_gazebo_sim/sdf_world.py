@@ -232,6 +232,18 @@ def objective_model(i, o):
             f'</model>')
 
 
+def room_model(i, r):
+    """A scene room (rooms.py) in a dead-end cell: its props against the back wall, solid (the
+    LiDAR and the costmap see them). Named <room type>_<i>, e.g. room_kitchen_0."""
+    from .rooms import ROOMS
+    base = r.get('base', 0.10)
+    parts = ''.join(_box(name, size, (u, v, base + z, 0, 0, 0), colour)
+                    for name, size, (u, v, z), colour in ROOMS[r['type']])
+    return (f'<model name="{r["type"]}_{i}"><static>true</static>'
+            f'<pose>{_f(r["x"], r["y"], 0, 0, 0, math.radians(r.get("yaw_deg", 0.0)))}</pose>'
+            f'<link name="link">{parts}</link></model>')
+
+
 SIDE_PARTS = {'left': ('side_l', 'wall_left'), 'right': ('side_r', 'wall_right')}
 
 
@@ -342,6 +354,7 @@ def build_world_sdf(scenario):
     obstacles = ''.join(obstacle_model(i, o) for i, o in enumerate(scenario['world']))
     obstacles += ''.join(objective_model(i, o)
                          for i, o in enumerate(scenario.get('objectives', [])))
+    obstacles += ''.join(room_model(i, r) for i, r in enumerate(scenario.get('rooms', [])))
     return f'''<?xml version="1.0"?>
 <sdf version="1.8">
 <world name="course">
