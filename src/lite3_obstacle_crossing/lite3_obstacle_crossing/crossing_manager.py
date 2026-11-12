@@ -1322,7 +1322,13 @@ class CrossingManager(Node):
                     break
                 except Retryable as e:
                     late = time.monotonic() - self.t_goal > self.p['cross_budget']
-                    if n == attempts or late:
+                    # a terrain cell whose line-up spot Nav2 can't reach: the next attempt from
+                    # the same place fails the same way. Hand it back to the mission, which
+                    # explores elsewhere first (4x6b round 79: 60-90 s on one cell on 503, 507
+                    # and 508). The stairs and the curtain are must-dos and keep their tries.
+                    unreachable = 'pre-stage pose' in str(e) and \
+                        o.type not in ('stairs', 'curtain')
+                    if n == attempts or late or unreachable:
                         if e.backout > 0.01:
                             self.back_out(e.backout, gh)
                         raise Aborted(f'gave up after {n} attempts'
