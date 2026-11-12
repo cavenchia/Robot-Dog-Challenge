@@ -385,6 +385,9 @@ class MissionRunner(Node):
             if stopped:
                 self.log(f'{name} stopped: {stopped[0]}')
                 if stopped[0].startswith('no progress'):
+                    here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    if here is not None:
+                        self.__dict__.setdefault('stall_spots', []).append(here[:2])
                     cancel()
                     self.stop()
                     self.sleep(0.5)
@@ -1860,6 +1863,7 @@ class MissionRunner(Node):
                     self.look_around(self.get_parameter('explore_look_dwell').value)
                 state['no_plan'].clear()
                 state['failed_goals'].clear()
+                self.stall_spots = []      # last resort: every way is open again
                 retries = 0
                 continue
             if not targets:
@@ -2065,6 +2069,19 @@ class MissionRunner(Node):
                 self.set_state('EXPLORE:FRONTIER')
                 self.log(f'explore: frontier at ({f.centroid[0]:.1f},{f.centroid[1]:.1f}), '
                          f'{f.size:.1f} m')
+                stalls = getattr(self, 'stall_spots', [])
+                path = self.plan_path(*f.goal) if len(stalls) >= 2 else None
+                bad = next((q for q in (path or [])
+                            if sum(math.hypot(q[0] - sx, q[1] - sy) < 0.3
+                                   for sx, sy in stalls) >= 2), None)
+                if bad is not None:
+                    # Nav2 walked it into the same corner four times on the way west, a
+                    # collision and a back-off each, 90 s (4x6c round 120 seed 518)
+                    self.log(f'explore: the way to the frontier runs through '
+                             f'({bad[0]:.1f},{bad[1]:.1f}), where the dog stalled twice: '
+                             'skipping it')
+                    state['failed_goals'].append(f.goal)
+                    continue
                 self.face(*self.first_leg(*f.goal))
                 ok = self.goto(f.goal[0], f.goal[1], math.degrees(f.facing),
                                # on the clock a frontier a metre away is not worth 45 s (3x6
