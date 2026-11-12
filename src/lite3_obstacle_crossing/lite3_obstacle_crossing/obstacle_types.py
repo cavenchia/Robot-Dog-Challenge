@@ -289,7 +289,10 @@ class Tracker:
                 # one curtain vote in 20 looks typed the hurdles a curtain; the dog spent
                 # most of the run lining up on it (4x6c round 125 seed 518, lower curtain)
                 named.pop('curtain', None)
-            if named.get('stairs', 0) < 3 and best.type_votes.get('unknown', 0) >= 10:
+            if (named.get('stairs', 0) < 3 and best.type_votes.get('unknown', 0) >= 10) or \
+                    best.type_votes.get('unknown', 0) >= 4 * named.get('stairs', 0):
+                # and {unknown 42, stairs 8}: a block field crossed as stairs, stalled, needed
+                # a person (4x6c round 126 seed 510). Real stairs read {stairs 2, unknown 5}
                 # one stairs vote in 17 looks typed the troughs stairs; the dog spent its
                 # last 100 s on them (4x6c round 122 seed 518)
                 named.pop('stairs', None)
