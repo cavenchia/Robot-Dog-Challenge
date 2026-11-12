@@ -275,6 +275,11 @@ class MissionRunner(Node):
         # QR codes / survivors / rooms the camera has seen ({id: dict}), and the scanned ones
         self.items, self.scanned, self.scan_tries = {}, set(), {}
         self.items_seen_t, self.items_now = 0.0, []
+        # SLAM delocalisation (lite3_navigation loc_guard): stand still a moment
+        self.declare_parameter('loc_settle', 3.0)
+        self.loc_jump = None
+        self.create_subscription(String, '/localization/jump', self.on_loc_jump, 10,
+                                 callback_group=cb)
         self.create_subscription(String, '/objectives/seen', self.on_items, 10,
                                  callback_group=cb)
         self.scan_pub = self.create_publisher(String, '/mission/scan', 10)
@@ -468,6 +473,26 @@ class MissionRunner(Node):
     def check_pause(self):
         if self.override.engaged:
             raise Paused()
+        j, self.loc_jump = self.loc_jump, None
+        if j is not None:
+            # the map jumped under the dog (a bad scan match): stand still so SLAM matches
+            # from a still robot before it moves on (caven 2026-11-12, another team's run)
+            settle = self.get_parameter('loc_settle').value
+            self.get_logger().error(
+                f'LOCALISATION JUMP: the map moved {j.get("dist", 0):.2f} m, '
+                f'{j.get("dyaw_deg", 0):.0f} deg at once: standing still {settle:.0f} s')
+            end = time.monotonic() + settle
+            while time.monotonic() < end:
+                if self.override.engaged:
+                    raise Paused()
+                self.stop()
+                time.sleep(0.1)
+
+    def on_loc_jump(self, m):
+        try:
+            self.loc_jump = json.loads(m.data)
+        except ValueError:
+            self.loc_jump = {}
 
     def stop(self):
         if not self.override.engaged:
@@ -1815,6 +1840,11 @@ class MissionRunner(Node):
                 # failed from here already and not a must-do: not a target until the dog is
                 # somewhere else. With nothing else left it tried two unknowns from the same
                 # spot for the last minute instead of heading out (4x6b round 81 seed 506)
+                continue
+            if o.type in ('curtain', 'curtain?') and not bounds.inside(x, y, 0.3):
+                # a curtain hangs between two cells, never in the outer wall: a panel on the
+                # side wall read as one cost 510 105 s and a collision, with the real one
+                # tracked (4x6b_boards round 141)
                 continue
             if o.type == 'curtain' and self.done_curtain():
                 # one curtain per course: another curtain track is the same one seen again from

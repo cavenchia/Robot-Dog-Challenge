@@ -75,6 +75,9 @@ def setup(context):
                               'angle_increment': 0.00873,       # 0.5 deg
                               'scan_time': 0.1, 'range_min': 0.45, 'range_max': 15.0,
                               'use_inf': True, 'inf_epsilon': 1.0}]),
+            # map -> odom jumps (delocalisation) on /localization/jump: the mission stops
+            Node(package='lite3_navigation', executable='loc_guard', name='loc_guard',
+                 output='screen', parameters=[common]),
             Node(package='slam_toolbox', executable='async_slam_toolbox_node', name='slam_toolbox',
                  output='screen', parameters=[slam_params, common],
                  arguments=['--ros-args', '--log-level', log]),
