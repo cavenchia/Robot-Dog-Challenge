@@ -1600,6 +1600,21 @@ class MissionRunner(Node):
                 # the far side, or a wall (3x6 round 19 seed 104: 94 s on a second try after
                 # crossing it)
                 continue
+            if not o.confirmed and o.type == 'stairs' and not self.done_type('stairs') and \
+                    state.setdefault('stairs_looks', {}).get(o.id, 0) < 2:
+                # a stairs? seen a few times from afar: go and look from in front. The real
+                # stairs stayed a 3-view "stairs?" and were never tried (4x6c round 112 seed
+                # 512; 514 and 518 every round)
+                vx, vy = robot[0], robot[1]
+                for d0 in (1.4, 1.2, 0.9):
+                    cx, cy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
+                    if self.known_free(cx, cy) and self.goal_clear(cx, cy):
+                        vx, vy = cx, cy
+                        break
+                d = math.hypot(vx - robot[0], vy - robot[1])
+                out.append((d - in_bonus - 1.0, 'inspect',
+                            (o, vx, vy, yaw)))
+                continue
             if not o.confirmed:
                 t = self.tentative_curtain_look(o, x, y, yaw, robot, state)
                 if t is not None:
@@ -2021,6 +2036,9 @@ class MissionRunner(Node):
                 state['inspected'].add(o.id)
                 if o.type == 'curtain' and not o.confirmed:
                     looks = state.setdefault('curtain_looks', {})
+                    looks[o.id] = looks.get(o.id, 0) + 1
+                if o.type == 'stairs' and not o.confirmed:
+                    looks = state.setdefault('stairs_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
                 self.log(f'explore: looking at {o.type}{"" if o.confirmed else "?"} {o.id} from '
                          f'({vx:.1f},{vy:.1f})')
