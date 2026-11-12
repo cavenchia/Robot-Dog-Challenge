@@ -2657,7 +2657,7 @@ class MissionRunner(Node):
                     # the way in is not the way out: 511 (4x6c round 104) tried the start edge
                     # behind it four times with its stairs and curtain done
                     continue
-                if not ok and self.slit(grid, *cross):
+                if self.slit(grid, *cross):
                     continue
                 (good if ok else other).append((path_length(poses), *cross))
             self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
@@ -2777,6 +2777,10 @@ class MissionRunner(Node):
         ux, uy = math.cos(yaw), math.sin(yaw)
         if (robot[0] - x) * ux + (robot[1] - y) * uy < 0.3:
             return False                      # not past it
+        if self.track_under(robot) is not None or self.raised():
+            # not from a terrain cell: the curtain's flat gait on one fell (4x6b_boards round
+            # 140 seed 516, "4 cm edge in gait flat_slow")
+            return False
         grid = Grid.from_msg(self.map)
         dead = state.setdefault('dead_goals', [])
         back = [f.goal for f in find_frontiers(grid, self.get_parameter('frontier_clearance').value,
@@ -2812,15 +2816,17 @@ class MissionRunner(Node):
         # 2026-11-12). The explore loop picks the nearest of them next.
         return True
 
-    def slit(self, grid, x, y, min_w=0.5):
-        """The outline at (x, y) is open for less than min_w: a joint or a slot between the
-        wall boards the LiDAR saw through, not the exit (4x6b_boards round 138 seed 512 left
-        three times at side walls, "0 ways out through a seen gap", with the open floor beyond
-        them seen through the board joints)."""
+    def slit(self, grid, x, y, min_w=0.4):
+        """The outline at (x, y) is seen free for less than min_w along it: floor beyond a
+        wall seen through a joint or a slot in the boards (fans of free cells on the SLAM map
+        past the side walls), not the exit (4x6b_boards rounds 138-140: side-wall exits on most
+        seeds, 511 "15 ways out through a seen gap" at the west wall). Only the outline cells
+        themselves count (band 0.1 m): with 0.3 m a room panel beside the real 1 m gap made it
+        "open for only 0.35 m" (518, round 140)."""
         if grid is None:
             return False
         ox, oy = self.bounds.outward(x, y)
-        w = gap_stretch(grid, x, y, ox, oy)[2]
+        w = gap_stretch(grid, x, y, ox, oy, band=0.1, seen=True)[2]
         if w < min_w:
             self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for only {w:.2f} m: '
                      'a gap between wall boards, not the exit')
@@ -2849,13 +2855,14 @@ class MissionRunner(Node):
                         for k in range(1, n + 1)]
                 length += seg
                 prev = (wx, wy)
+            cross = next(((px, py) for px, py in pts if not self.bounds.inside(px, py)), None)
+            if cross and self.slit(grid, *cross):
+                continue
             if crosses_through_gap(pts, self.bounds, grid):
                 out.append((0, length, x, y))
                 continue
             share = gap_share(pts, self.bounds, grid)
-            cross = next(((px, py) for px, py in pts if not self.bounds.inside(px, py)), None)
-            if share is not None and not share[1] and share[0] >= 0.5 and \
-                    not (cross and self.slit(grid, *cross)):
+            if share is not None and not share[1] and share[0] >= 0.5:
                 # mostly seen free and no wall where it leaves: the real exit seen at a
                 # glance from far off (round 7 seeds 8, 9: every route out rejected)
                 out.append((1, length, x, y))
