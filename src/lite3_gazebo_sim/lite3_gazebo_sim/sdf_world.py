@@ -194,12 +194,59 @@ def curtain_parts(gap=1.0, post=0.07, bottom=0.45, top=1.25):
     return ''.join(p)
 
 
+# board walls (caven 2026-11-12, photo of the course and the samplelayout_inside bag): OSB boards
+# about 1 m long with a joint gap between boards, two handle slots near the top and a short
+# upright slot near each end. The bag shows LiDAR rays passing through all three: handle slots
+# at 0.47-0.50 m, the upright slots at 0.25-0.35 m, and joints over the full height.
+BOARD_LEN = 1.0
+BOARD_GAP = 0.015
+HANDLE = (0.15, 0.04, 0.07)       # width, height, centre below the top
+HANDLE_AT = (0.2, 0.8)            # along the board, as a share of its length
+SLOT = (0.03, 0.12, 0.06)         # width, height (centred at half height), centre from the end
+
+
+def board_holes(length, h):
+    """[(u0, u1, z0, z1)] holes in one board, u from its start."""
+    hw, hh, hd = HANDLE
+    sw, sh, sd = SLOT
+    out = [(f * length - hw / 2, f * length + hw / 2, h - hd - hh / 2, h - hd + hh / 2)
+           for f in HANDLE_AT]
+    out += [(c - sw / 2, c + sw / 2, h / 2 - sh / 2, h / 2 + sh / 2) for c in (sd, length - sd)]
+    return out
+
+
+def board_boxes(length, h, holes):
+    """Boxes (u0, u1, z0, z1) covering the board [0, length] x [0, h] except the holes."""
+    zs = sorted({0.0, h} | {z for hl in holes for z in hl[2:]})
+    out = []
+    for z0, z1 in zip(zs, zs[1:]):
+        cut = sorted((a, b) for a, b, c, d in holes if c < z1 - 1e-9 and d > z0 + 1e-9)
+        u = 0.0
+        for a, b in cut + [(length, length)]:
+            if a > u + 1e-9:
+                out.append((u, a, z0, z1))
+            u = max(u, b)
+    return out
+
+
 def wall_model(i, o):
     x1, y1, x2, y2 = o['x1'], o['y1'], o['x2'], o['y2']
     h, t = o.get('height', 0.6), o.get('thick', 0.05)
     n = math.hypot(x2 - x1, y2 - y1)
     yaw = math.atan2(y2 - y1, x2 - x1)
-    box = _box('w', (n + t, t, h), (0, 0, h / 2, 0, 0, 0), WALL_WOOD)
+    if o.get('boards') and n >= 0.5:      # short stubs (beside the stairs) stay one piece
+        nb = max(1, round(n / BOARD_LEN))
+        pitch = n / nb
+        L = pitch - BOARD_GAP
+        parts = []
+        for k in range(nb):
+            u0 = -n / 2 + k * pitch + BOARD_GAP / 2
+            for j, (a, b, z0, z1) in enumerate(board_boxes(L, h, board_holes(L, h))):
+                parts.append(_box(f'b{k}_{j}', (b - a, t, z1 - z0),
+                                  (u0 + (a + b) / 2, 0, (z0 + z1) / 2, 0, 0, 0), WALL_WOOD))
+        box = ''.join(parts)
+    else:
+        box = _box('w', (n + t, t, h), (0, 0, h / 2, 0, 0, 0), WALL_WOOD)
     return (f'<model name="wall_{i}"><static>true</static>'
             f'<pose>{_f((x1 + x2) / 2, (y1 + y2) / 2, 0, 0, 0, yaw)}</pose>'
             f'<link name="link">{box}</link></model>')
