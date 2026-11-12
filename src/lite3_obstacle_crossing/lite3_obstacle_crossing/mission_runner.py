@@ -162,7 +162,7 @@ class MissionRunner(Node):
         self.declare_parameter('explore_look_around', False)
         # caven 2026-11-11: at the start, turn round once only when two or more ways are open
         # (the LiDAR sees all round; the camera, which types obstacles, only ahead)
-        self.declare_parameter('explore_start_look', True)
+        self.declare_parameter('explore_start_look', False)   # 27 s full turn at the start; the 360 deg LiDAR maps the start cell anyway (caven, 2026-11-12)
         # Last resort before explore ends with goals Nav2 has no plan to: walk straight towards
         # the nearest one in this gait, over whatever low terrain is in the way (the SLAM map
         # only has walls). In a tight grid the way on is often a cell the detector never typed,

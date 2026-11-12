@@ -55,6 +55,7 @@ FEET = [(0.24, 0.13), (0.24, -0.13), (-0.24, 0.13), (-0.24, -0.13)]
 # stalls against it like the real one would
 BODY = [(u, v) for u in (-0.30, -0.15, 0.0, 0.15, 0.30) for v in (-0.17, 0.0, 0.17)]
 COLLIDE_HEIGHT = 0.30
+WALL_FOOT = 0.30          # a foot step up this high is a wall, not a step: blocked
 
 
 def rpy_to_quat(r, p, y):
@@ -307,6 +308,24 @@ class FakeLite3(Node):
                 self.last_collision = now_c
                 dx = dy = 0.0
                 vx = vy = wz = 0.0
+            elif (dx or dy or wz) and self.foot_h is not None:
+                # a foot moving onto a wall top (30 cm+ up) is a foot against the wall: the
+                # real dog is stopped there, it doesn't climb 54 cm and fall (4x6c round 116
+                # seed 515: a 0.15 m back-off pinned by a wall end scored as a fall)
+                ox, oy, oyaw = self.x, self.y, self.yaw
+                self.x, self.y, self.yaw = ox + dx, oy + dy, oyaw + wz * self.dt
+                up = float(np.max(self._feet_heights() - self.foot_h))
+                self.x, self.y, self.yaw = ox, oy, oyaw
+                if up > WALL_FOOT:
+                    now_c = time.monotonic()
+                    if now_c - self.last_collision > 3.0:
+                        self.collisions += 1
+                        self.warnings.append(f'collision at ({self.x:.2f},{self.y:.2f})')
+                        self.get_logger().warn(f'collision at ({self.x:.2f},{self.y:.2f}) '
+                                               '(a foot against a wall)')
+                    self.last_collision = now_c
+                    dx = dy = 0.0
+                    vx = vy = wz = 0.0
             self.x += dx
             self.y += dy
             self.yaw += wz * self.dt

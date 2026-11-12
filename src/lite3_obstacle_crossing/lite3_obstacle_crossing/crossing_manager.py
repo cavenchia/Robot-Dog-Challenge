@@ -675,6 +675,7 @@ class CrossingManager(Node):
         start = time.monotonic()
         inside_since, hold_target = None, None
         seen = blind = False
+        self.square_blind = False
         tol_yaw = math.radians(p['square_tol_yaw_deg'])
         still_pose, still_since, moving = None, time.monotonic(), False
         while True:
@@ -719,6 +720,7 @@ class CrossingManager(Node):
                 self.get_logger().warn(f'obstacle {o.id} not in view from the pre-stage pose: '
                                        'squaring up on where it was last seen')
                 blind = True
+                self.square_blind = True
             o = self.track_by_id(obstacle_id)
             robot = self.robot(p['global_frame'])
             fresh = o is not None and (blind or self.is_fresh(o))
@@ -1318,6 +1320,18 @@ class CrossingManager(Node):
 
         # 3. Straight in to the crossing start.
         approach = self.standoff - p['cross_standoff']
+        if approach > 0.01 and getattr(self, 'square_blind', False) and self.map is not None:
+            # lined up on where a track was last seen: check the walk in on the map first. A
+            # merged cell squared up blind 0.65 m out walked into the wall 1.3 s into the
+            # approach, twice, 60 s and 2 collisions (4x6c round 116 seed 510)
+            g = self.robot(p['global_frame'])
+            if g is not None:
+                half = self.config.robot_length / 2
+                free = free_distance(Grid.from_msg(self.map), *g, skip=0.2,
+                                     max_range=half + approach + 0.3, half_width=0.15)
+                if free < half + approach + 0.05 and not self.curtain_at(g, free):
+                    raise Retryable(f'{o.type} {o.id} not in view and a wall '
+                                    f'{free - half:.2f} m ahead: not walking in blind')
         if approach > 0.01:
             self.drive_straight(approach, p['approach_speed'], gh, 'APPROACH',
                                 approach / p['approach_speed'] * 3 + 5, False)
