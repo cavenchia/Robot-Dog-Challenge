@@ -286,6 +286,12 @@ class Tracker:
                 # s and 2-4 collisions on a "stairs" that was a platform cell)
                 named.pop('stairs', None)
             best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
+            if best.type == 'terrain_triangles' and \
+                    named.get('stairs', 0) >= 0.8 * named['terrain_triangles']:
+                # near a tie the stairs win: the stairs are a must-do and the triangles are not,
+                # and the real stairs went untried as triangles {triangles 27, stairs 22} and
+                # {stairs 23, triangles 22} (4x6c round 117 seed 510, fresh check seed 536)
+                best.type = 'stairs'
             if best.inherited and best.crossed and best.type in DISTINCT_TYPES and \
                     not self.in_crossed_region(best.x, best.y, types=(best.type,)):
                 # a curtain or the stairs is its own cell, not the far side of the terrain cell
