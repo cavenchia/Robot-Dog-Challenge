@@ -2006,16 +2006,18 @@ class MissionRunner(Node):
             spare_s += 45.0 * ((not self.done_type('stairs')) + (not self.done_curtain()))
             # the stairs seen and no exit gap: cross them now, whatever the time, till the
             # time-out (caven 2026-11-12). No scans or detours first.
-            stairs_now = self.stairs_to_do(state) and not self.exit_gap_seen()
+            # Only once time is short (where it would head for the exit): with time to spare
+            # the usual ranking, scans and detours (caven 2026-11-12)
+            stairs_now = left is not None and left < reserve + 30.0 and \
+                self.stairs_to_do(state) and not self.exit_gap_seen()
             if not stairs_now and (left is None or left > reserve + spare_s) and \
                     self.scan_convenient(robot, max_d=1.0 if ready else None):
                 continue
             reexplore = getattr(self, 'reexplore_exits', None)
             if stairs_now:
-                if left is not None and left < reserve + 30.0:
-                    self.get_logger().info(
-                        f'explore: {left:.0f} s left, no exit gap seen: crossing the stairs '
-                        'first, whatever the time', throttle_duration_sec=20.0)
+                self.get_logger().info(
+                    f'explore: {left:.0f} s left, no exit gap seen: crossing the stairs '
+                    'first, whatever the time', throttle_duration_sec=20.0)
             elif reexplore is not None:
                 # exploring again after a failed exit: the reserve is for exits that just
                 # failed, so handing back to the exit on it returned at once (4x5 round 23:
