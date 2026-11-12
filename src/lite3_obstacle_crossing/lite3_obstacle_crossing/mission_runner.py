@@ -1983,6 +1983,9 @@ class MissionRunner(Node):
             ready = left is not None and self.exits and self.done_type('stairs') and \
                 self.done_curtain()
             spare_s = self.get_parameter('scan_spare').value
+            # the stairs and the curtain still to do are time the reserve doesn't count: 515
+            # scanned twice before its stairs and got out at exactly 300 s (4x6c round 133)
+            spare_s += 45.0 * ((not self.done_type('stairs')) + (not self.done_curtain()))
             if (left is None or left > reserve + spare_s) and \
                     self.scan_convenient(robot, max_d=1.0 if ready else None):
                 continue
