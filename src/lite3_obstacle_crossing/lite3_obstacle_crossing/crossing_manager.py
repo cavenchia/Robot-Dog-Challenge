@@ -1511,6 +1511,10 @@ class CrossingManager(Node):
             # triangles and relabelled after (4x6c round 110 seed 510) went over in H-Step
             done_as = o.type if 'rug_h_step' in getattr(self, 'planned_gaits', {'rug_h_step'}) \
                 else getattr(self, 'planned_type', o.type)
+            if getattr(self, 'planned_type', '') == 'stairs' and o.type != 'stairs':
+                # planned as the stairs, relabelled triangles on the way over (the top step
+                # averaged under 11.5 cm): still the stairs (4x6c round 127 seed 510, no exit)
+                done_as = 'stairs'
             result.message = f'crossed obstacle {o.id} ({done_as})'
             gh.succeed()
         except Aborted as e:
