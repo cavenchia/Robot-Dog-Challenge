@@ -101,7 +101,7 @@ def test_scan_slice_is_above_the_floor_and_below_the_walls_top():
     lo, hi = scan_slice(odom_floor_z=-0.30)          # robot: FAST-LIO starts base_link at z = 0
     assert lo == pytest.approx(0.0) and hi == pytest.approx(0.60)
     lo, hi = scan_slice(odom_floor_z=0.0)            # sim: odom z = 0 is the floor
-    assert lo == pytest.approx(0.30) and hi == pytest.approx(0.90)
+    assert lo == pytest.approx(0.30) and hi == pytest.approx(0.42)
 
 
 def test_slam_uses_our_frames():

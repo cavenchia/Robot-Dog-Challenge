@@ -2026,7 +2026,7 @@ class MissionRunner(Node):
                     f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out, but the '
                     'stairs are seen and not crossed: stairs first', throttle_duration_sec=20.0)
             elif left is not None and self.exits and left < reserve + 30.0 and \
-                    not self.done_type('stairs') and left > 45.0 and not self.exit_gap_seen():
+                    not self.done_type('stairs') and not self.exit_gap_seen():
                 # no gap in the outline seen and no stairs: heading "out" goes for open floor
                 # seen through the wall boards and back, a minute of dithering (caven
                 # 2026-11-12 on 512: be decisive, explore the other branch instead)

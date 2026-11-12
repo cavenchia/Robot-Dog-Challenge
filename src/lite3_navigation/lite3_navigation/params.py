@@ -101,11 +101,17 @@ def rewrite(path_in, path_out, odom_floor_z=0.0, base_height=0.30, use_sim_time=
     return params
 
 
-def scan_slice(odom_floor_z, floor_min=0.30, floor_max=0.90):
+def scan_slice(odom_floor_z, floor_min=0.30, floor_max=0.42):
     """pointcloud_to_laserscan min/max height in base_flat for a slice floor_min..floor_max above
     the floor: walls and props, not the floor, not the low obstacles (those are the costmap's job).
     0.30, not 0.20: the triangles' 22 cm ridge drew a wall across a run of cells on the SLAM map
     and the dog stopped on it (Gazebo mixed course 18); walls are 45-55 cm.
+    0.42, not 0.90: the course walls are 45 cm above the cell floor and the LiDAR about 43 cm,
+    so a point higher than the wall beyond it (the hall) was reached by a ray over the wall,
+    and SLAM cleared the wall cells under it: open floor "seen" through side walls, exits
+    tried through them (4x6b_boards rounds 138-139: "gap 100% seen free" over the boards on
+    518, side-wall exits on most seeds). Below the LiDAR, a point beyond a wall is only seen
+    through a real opening.
 
     base_flat is level and on odom's z = 0 plane, so the slice stays level when the body pitches
     (in base_link a 5 deg pitch moves the slice edge 26 cm at 3 m, into the floor or over the
