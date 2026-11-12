@@ -1963,7 +1963,11 @@ class MissionRunner(Node):
                         sx, sy = data[1], data[2]
                         self.log(f'explore: {o.type} {o.id}: walking the SLAM route to its '
                                  f'line-up spot ({sx:.1f},{sy:.1f})')
-                        if self.route_walk(sx, sy, 'line-up', max_legs=6, tol=0.3):
+                        # at most 45 s: a 9-leg detour round the course ate the run (4x6c
+                        # round 102 seed 512)
+                        t_rw = time.monotonic()
+                        if self.route_walk(sx, sy, 'line-up', max_legs=6, tol=0.3,
+                                           stop_if=lambda: time.monotonic() - t_rw > 45.0):
                             continue
                     n = state['cross_fail'].get(o.id, 0) + 1
                     state['cross_fail'][o.id] = n
