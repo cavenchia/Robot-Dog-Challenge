@@ -502,7 +502,7 @@ class CrossingManager(Node):
                 self.get_logger().info(f'wall behind: lining up {self.standoff:.2f} m out')
                 if d < 0.15:
                     return True     # square-up covers the last few cm
-                free = d + half
+                free = d + half + 0.05
         # 10 cm of the nose may overlap what the SLAM map marks: its cells are inflated by the
         # map's resolution and the stairs' first riser read 1.0 m ahead of a spot 0.8 m away
         # (4x6 round 32 seed 403, refused until the clock ran out)
@@ -556,6 +556,13 @@ class CrossingManager(Node):
         # arriving side-on: square-up turns the dog there. Not where it has no room to turn:
         # it ended sideways against the wall by the stairs, hit it on the turn and stayed
         # stuck (4x6b round 90 seeds 501, 502 and 503; round 84 seed 506)
+        if back and free < d + half + 0.05:
+            # backing blind: none of the 10 cm overlap allowed going forward. A 0.15 m back-up
+            # into the wall behind wedged the dog for the rest of the run, 5 hits (4x6c round
+            # 101, the fixed course)
+            self.get_logger().info(f'no blind back-up to the pre-stage pose: wall {free:.2f} m '
+                                   f'behind, {d:.2f} m to go')
+            return False
         arrive = heading + math.pi if back else heading
         if abs(wrap_angle(arrive - oyaw)) > math.radians(45.0):
             g = Grid.from_msg(self.map)
