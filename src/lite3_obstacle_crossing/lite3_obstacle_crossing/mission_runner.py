@@ -506,6 +506,16 @@ class MissionRunner(Node):
             self.sleep(dwell)
             return
         stuck_on = abs(err) > step and not self.step_off_terrain(robot)
+        if stuck_on and self.map is not None:
+            # a wall inside the turning circle: every turn there was a hit (4x6c round 109
+            # seed 514: 5 hits turning on the blocks in the same spot, 513 one more)
+            room = min(free_distance(Grid.from_msg(self.map), robot[0], robot[1],
+                                     robot[2] + k * math.pi / 6, skip=0.0, max_range=1.0,
+                                     half_width=0.05) for k in range(12))
+            if room < self.config.robot_length / 2 + 0.03:
+                self.get_logger().info(f'on a terrain cell with a wall {room:.2f} m off: not '
+                                       'turning here', throttle_duration_sec=10.0)
+                stuck_on = False
         if stuck_on and (self.in_turn_cell() or self.may_turn_on(robot)):
             # a terrain cell in a 90 deg turn (caven 2026-11-11: obstacles sit in the turns
             # too): the way on is to the side, so turn in small steps with a pause between
