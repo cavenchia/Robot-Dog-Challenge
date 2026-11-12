@@ -390,8 +390,17 @@ class MissionRunner(Node):
         t_scan = time.monotonic()
         self.log(f'scan: going to scan {o["name"]} ({o["type"]}) from ({sx:.1f},{sy:.1f})')
         self.set_state(f'SCAN:{o["name"]}')
-        if math.hypot(sx - robot[0], sy - robot[1]) > 0.25:
-            self.goto(sx, sy, math.degrees(syaw), timeout=8.0)
+        if math.hypot(sx - robot[0], sy - robot[1]) > 0.25 and \
+                not self.goto(sx, sy, math.degrees(syaw), timeout=8.0):
+            p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if p is None or math.hypot(sx - p[0], sy - p[1]) > 0.35 or \
+                    not self.item_in_view(k, max_bearing=60.0):
+                # Nav2 didn't get there: turning on the spot after it cost 19 s and found
+                # nothing square on (4x6w round 137 seed 510)
+                self.log(f'scan: {o["name"]}: could not reach the scan spot: no scan')
+                self.scan_tries[k] = 2
+                self.scan_spent = getattr(self, 'scan_spent', 0.0) + time.monotonic() - t_scan
+                return True
         self.face(o['x'], o['y'], min_deg=8.0, dwell=0.5)
         it = self.item_live(k)
         if it is not None and abs(it['bearing_deg']) > 8.0:
