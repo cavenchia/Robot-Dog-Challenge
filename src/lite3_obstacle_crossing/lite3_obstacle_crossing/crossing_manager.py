@@ -1169,6 +1169,7 @@ class CrossingManager(Node):
         p = self.p
         self.cross_type = o.type
         self.planned_type = o.type
+        self.planned_gaits = {'rug_h_step'}
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
         first = self.fitted_standoff(o)
@@ -1317,6 +1318,7 @@ class CrossingManager(Node):
                             f'(step {o.entry_step_height:.2f} m)')
 
         plan = self.multi_cell(o, plan)
+        self.planned_gaits = {getattr(seg, 'gait', '') for seg in plan}
         if attempt >= 2 and o.type != 'curtain':
             plan = self.vary_retry(o, plan, attempt, gh)
 
@@ -1505,7 +1507,11 @@ class CrossingManager(Node):
             # the type it was crossed as: a rubble cell crossed in General relabelled itself
             # stairs on the way over, and the mission took the stairs as done (4x6c round 123
             # seed 512)
-            result.message = f'crossed obstacle {o.id} ({getattr(self, "planned_type", o.type)})'
+            # The final type still counts when the gait could climb it: the stairs picked as
+            # triangles and relabelled after (4x6c round 110 seed 510) went over in H-Step
+            done_as = o.type if 'rug_h_step' in getattr(self, 'planned_gaits', {'rug_h_step'}) \
+                else getattr(self, 'planned_type', o.type)
+            result.message = f'crossed obstacle {o.id} ({done_as})'
             gh.succeed()
         except Aborted as e:
             self.send_vel()
