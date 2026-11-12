@@ -1922,6 +1922,21 @@ class MissionRunner(Node):
                         raise Paused()
                     if NEEDS_PERSON in msg and not self.carry_on_after_stall(o, msg):
                         raise NeedsOperator(msg)
+                    routed = state.setdefault('routed_to_lineup', set())
+                    left_now = self.time_left()
+                    if o.type in ('stairs', 'curtain') and o.id not in routed and \
+                            (r is None or 'pre-stage' in msg) and \
+                            (left_now is None or left_now > 70.0):
+                        # Nav2 never got to the line-up spot (a tight cell, a wall in the
+                        # straight line): walk the route on the SLAM map to it, then try again
+                        # from there. Two 60 s tries from the same place ate the run (4x6c
+                        # round 95: the stairs on 511 and 517)
+                        routed.add(o.id)
+                        sx, sy = data[1], data[2]
+                        self.log(f'explore: {o.type} {o.id}: walking the SLAM route to its '
+                                 f'line-up spot ({sx:.1f},{sy:.1f})')
+                        if self.route_walk(sx, sy, 'line-up', max_legs=6, tol=0.3):
+                            continue
                     n = state['cross_fail'].get(o.id, 0) + 1
                     state['cross_fail'][o.id] = n
                     at = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
