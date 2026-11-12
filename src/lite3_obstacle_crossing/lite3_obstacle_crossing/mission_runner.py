@@ -2780,7 +2780,11 @@ class MissionRunner(Node):
                     # at a corner: out through the side with the wider seen opening. The
                     # nearest side sent the course "towards (5.2,4.2)", into the side wall,
                     # with the gap round the corner (4x6b_boards rounds 138-139)
-                    ox, oy = max(sides, key=lambda n: self.open_widths(grid, x, y, *n)[0])
+                    # Wall-only widths still chose east at the course's corner: the floor past
+                    # the side wall is unknown, so nothing closes it (r147). Seen-free first.
+                    ox, oy = max(sides, key=lambda n: (
+                        min(self.open_widths(grid, x, y, *n, seen=True)[0], 0.6),
+                        self.open_widths(grid, x, y, *n)[0]))
                 x, y = gap_centre(grid, x, y, ox, oy)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
@@ -2918,13 +2922,13 @@ class MissionRunner(Node):
         return True
 
     @staticmethod
-    def open_widths(grid, x, y, ox, oy):
+    def open_widths(grid, x, y, ox, oy, seen=False):
         """(narrowest, all) open widths along the outline through (x, y), outward (ox, oy),
         from 0.2 m in to 0.3 m out; only wall cells close it. At a corner the side to leave
         by: the nearest-side rule and then the widest seen run both sent the course "towards
         (5.0,6.0)" along the top wall from the gap's corner (rounds 136-146; it got out
         anyway)."""
-        ws = [gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05)[2]
+        ws = [gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=seen)[2]
               for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)]
         return min(ws), ws
 
