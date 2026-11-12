@@ -1,26 +1,26 @@
 world:
-- {type: wall, x1: 0, y1: 0, x2: 4.0, y2: 0, height: 0.6}
-- {type: wall, x1: 0, y1: 0, x2: 0, y2: 6.0, height: 0.6}
-- {type: wall, x1: 4.0, y1: 0, x2: 4.0, y2: 6.0, height: 0.6}
-- {type: wall, x1: 0, y1: 6.0, x2: 3.0, y2: 6.0, height: 0.6}
-- {type: wall, x1: -3.0, y1: -3.0, x2: 7.0, y2: -3.0, height: 0.6}
-- {type: wall, x1: -3.0, y1: 9.0, x2: 7.0, y2: 9.0, height: 0.6}
-- {type: wall, x1: -3.0, y1: -3.0, x2: -3.0, y2: 9.0, height: 0.6}
-- {type: wall, x1: 7.0, y1: -3.0, x2: 7.0, y2: 9.0, height: 0.6}
-- {type: wall, x1: 0.0, y1: 1.0, x2: 1.0, y2: 1.0, height: 0.6}
-- {type: wall, x1: 1.0, y1: 2.0, x2: 1.0, y2: 3.0, height: 0.6}
-- {type: wall, x1: 1.0, y1: 3.0, x2: 1.0, y2: 4.0, height: 0.6}
-- {type: wall, x1: 1.0, y1: 4.0, x2: 1.0, y2: 5.0, height: 0.6}
-- {type: wall, x1: 1.0, y1: 1.0, x2: 2.0, y2: 1.0, height: 0.6}
-- {type: wall, x1: 1.0, y1: 2.0, x2: 2.0, y2: 2.0, height: 0.6}
-- {type: wall, x1: 2.0, y1: 3.0, x2: 2.0, y2: 4.0, height: 0.6}
-- {type: wall, x1: 2.0, y1: 4.0, x2: 2.0, y2: 5.0, height: 0.6}
-- {type: wall, x1: 1.0, y1: 5.0, x2: 2.0, y2: 5.0, height: 0.6}
-- {type: wall, x1: 3.0, y1: 1.0, x2: 3.0, y2: 2.0, height: 0.6}
-- {type: wall, x1: 2.0, y1: 2.0, x2: 3.0, y2: 2.0, height: 0.6}
-- {type: wall, x1: 3.0, y1: 3.0, x2: 3.0, y2: 4.0, height: 0.6}
-- {type: wall, x1: 3.0, y1: 4.0, x2: 3.0, y2: 5.0, height: 0.6}
-- {type: wall, x1: 3.0, y1: 5.0, x2: 3.0, y2: 6.0, height: 0.6}
+- {type: wall, x1: 0, y1: 0, x2: 4.0, y2: 0, height: 0.55}
+- {type: wall, x1: 0, y1: 0, x2: 0, y2: 6.0, height: 0.55}
+- {type: wall, x1: 4.0, y1: 0, x2: 4.0, y2: 6.0, height: 0.55}
+- {type: wall, x1: 0, y1: 6.0, x2: 3.0, y2: 6.0, height: 0.55}
+- {type: wall, x1: -3.0, y1: -3.0, x2: 7.0, y2: -3.0, height: 0.55}
+- {type: wall, x1: -3.0, y1: 9.0, x2: 7.0, y2: 9.0, height: 0.55}
+- {type: wall, x1: -3.0, y1: -3.0, x2: -3.0, y2: 9.0, height: 0.55}
+- {type: wall, x1: 7.0, y1: -3.0, x2: 7.0, y2: 9.0, height: 0.55}
+- {type: wall, x1: 0.0, y1: 1.0, x2: 1.0, y2: 1.0, height: 0.55}
+- {type: wall, x1: 1.0, y1: 2.0, x2: 1.0, y2: 3.0, height: 0.55}
+- {type: wall, x1: 1.0, y1: 3.0, x2: 1.0, y2: 4.0, height: 0.55}
+- {type: wall, x1: 1.0, y1: 4.0, x2: 1.0, y2: 5.0, height: 0.55}
+- {type: wall, x1: 1.0, y1: 1.0, x2: 2.0, y2: 1.0, height: 0.55}
+- {type: wall, x1: 1.0, y1: 2.0, x2: 2.0, y2: 2.0, height: 0.55}
+- {type: wall, x1: 2.0, y1: 3.0, x2: 2.0, y2: 4.0, height: 0.55}
+- {type: wall, x1: 2.0, y1: 4.0, x2: 2.0, y2: 5.0, height: 0.55}
+- {type: wall, x1: 1.0, y1: 5.0, x2: 2.0, y2: 5.0, height: 0.55}
+- {type: wall, x1: 3.0, y1: 1.0, x2: 3.0, y2: 2.0, height: 0.55}
+- {type: wall, x1: 2.0, y1: 2.0, x2: 3.0, y2: 2.0, height: 0.55}
+- {type: wall, x1: 3.0, y1: 3.0, x2: 3.0, y2: 4.0, height: 0.55}
+- {type: wall, x1: 3.0, y1: 4.0, x2: 3.0, y2: 5.0, height: 0.55}
+- {type: wall, x1: 3.0, y1: 5.0, x2: 3.0, y2: 6.0, height: 0.55}
 - {type: floor_platform, x: 0.5, y: 0.5, size: 1.0, height: 0.1}
 - type: terrain_troughs
   x: 1.0
@@ -28,20 +28,46 @@ world:
   yaw_deg: 180.0
   width: 0.9
   depth: 1.0
-  open_sides: [right]
-- {type: terrain_triangles, x: 0.5, y: 2.0, yaw_deg: 90.0, width: 0.9, depth: 1.0}
-- {type: terrain_washboard, x: 0.5, y: 3.0, yaw_deg: 90.0, width: 0.9, depth: 1.0,
-  seed: 50}
-- {type: terrain_ramp, x: 0.5, y: 4.0, yaw_deg: 90.0, width: 0.9, depth: 1.0, seed: 999}
+  open_sides: [left, right]
+- type: terrain_triangles
+  x: 0.5
+  y: 2.0
+  yaw_deg: 90.0
+  width: 0.9
+  depth: 1.0
+  open_sides: [left, right]
+- type: terrain_washboard
+  x: 0.5
+  y: 3.0
+  yaw_deg: 90.0
+  width: 0.9
+  depth: 1.0
+  seed: 50
+  open_sides: [left, right]
+- type: terrain_ramp
+  x: 0.5
+  y: 4.0
+  yaw_deg: 90.0
+  width: 0.9
+  depth: 1.0
+  seed: 999
+  open_sides: [left, right]
 - type: terrain_logs
   x: 0.5
   y: 5.0
   yaw_deg: 90.0
   width: 0.9
   depth: 1.0
-  open_sides: [right]
+  open_sides: [left, right]
   seed: 226
-- {type: terrain_logs, x: 1.0, y: 0.5, yaw_deg: 0.0, width: 0.9, depth: 1.0, seed: 47}
+- type: terrain_logs
+  x: 1.0
+  y: 0.5
+  yaw_deg: 0.0
+  width: 0.9
+  depth: 1.0
+  seed: 47
+  open_sides: [left, right]
 - {type: floor_platform, x: 1.5, y: 1.5, size: 1.0, height: 0.1}
 - type: terrain_blocks
   x: 2.0
@@ -49,20 +75,34 @@ world:
   yaw_deg: 180.0
   width: 0.9
   depth: 1.0
-  open_sides: [right]
+  open_sides: [left, right]
   seed: 570
   heights: [0.1, 0.15]
   empty: 0.3
 - {type: floor_platform, x: 1.5, y: 3.5, size: 1.0, height: 0.1}
-- {type: terrain_hurdles, x: 1.5, y: 4.0, yaw_deg: 90.0, width: 0.9, depth: 1.0, seed: 879}
-- {type: terrain_platform, x: 1.0, y: 5.5, yaw_deg: 0.0, width: 0.9, depth: 1.0, seed: 136}
+- type: terrain_hurdles
+  x: 1.5
+  y: 4.0
+  yaw_deg: 90.0
+  width: 0.9
+  depth: 1.0
+  seed: 879
+  open_sides: [left, right]
+- type: terrain_platform
+  x: 1.0
+  y: 5.5
+  yaw_deg: 0.0
+  width: 0.9
+  depth: 1.0
+  seed: 136
+  open_sides: [left, right]
 - type: terrain_checker
   x: 2.0
   y: 0.5
   yaw_deg: 0.0
   width: 0.9
   depth: 1.0
-  open_sides: [left]
+  open_sides: [left, right]
   seed: 296
 - type: terrain_platform
   x: 2.5
@@ -70,7 +110,7 @@ world:
   yaw_deg: 90.0
   width: 0.9
   depth: 1.0
-  open_sides: [left]
+  open_sides: [left, right]
   seed: 429
 - type: terrain_stones
   x: 3.0
@@ -78,17 +118,24 @@ world:
   yaw_deg: 180.0
   width: 0.9
   depth: 1.0
-  open_sides: [right]
+  open_sides: [left, right]
   seed: 147
 - {type: floor_platform, x: 2.5, y: 3.5, size: 1.0, height: 0.1}
-- {type: terrain_rubble, x: 2.5, y: 4.0, yaw_deg: 90.0, width: 0.9, depth: 1.0, seed: 553}
+- type: terrain_rubble
+  x: 2.5
+  y: 4.0
+  yaw_deg: 90.0
+  width: 0.9
+  depth: 1.0
+  seed: 553
+  open_sides: [left, right]
 - type: terrain_tilted
   x: 2.5
   y: 5.0
   yaw_deg: 90.0
   width: 0.9
   depth: 1.0
-  open_sides: [left]
+  open_sides: [left, right]
   seed: 120
 - type: terrain_gravel
   x: 3.0
@@ -96,17 +143,17 @@ world:
   yaw_deg: 0.0
   width: 0.9
   depth: 1.0
-  open_sides: [left]
+  open_sides: [left, right]
   seed: 584
 - {type: floor_platform, x: 3.5, y: 1.5, size: 1.0, height: 0.1}
 - {type: floor_platform, x: 3.5, y: 2.5, size: 1.0, height: 0.1}
 - {type: floor_platform, x: 3.5, y: 3.5, size: 1.0, height: 0.1}
 - {type: stairs, x: 3.5, y: 3.25, yaw_deg: 90.0, base: 0.1}
-- {type: wall, x1: 3.03, y1: 3.5, x2: 3.0, y2: 3.5, height: 0.6}
-- {type: wall, x1: 3.97, y1: 3.5, x2: 4.0, y2: 3.5, height: 0.6}
+- {type: wall, x1: 3.03, y1: 3.5, x2: 3.0, y2: 3.5, height: 0.55}
+- {type: wall, x1: 3.97, y1: 3.5, x2: 4.0, y2: 3.5, height: 0.55}
 - {type: floor_platform, x: 3.5, y: 4.5, size: 1.0, height: 0.1}
 - {type: floor_platform, x: 3.5, y: 5.5, size: 1.0, height: 0.1}
-- {type: curtain, x: 3.5, y: 1.5, yaw_deg: 90.0, gap: 0.92, top: 0.9, bottom: 0.55}
+- {type: curtain, x: 3.5, y: 1.5, yaw_deg: 90.0, gap: 0.92, top: 0.9, bottom: 0.3}
 start: [0.5, 0.5, 90.0]
 sim_params:
   odom_scale_error: 0.02
@@ -164,9 +211,8 @@ arena_info:
 expect: {arena: true}
 layout_seed: curtain_shortcut_4x6
 objectives:
-- {type: qr_code, x: 3.965, y: 5.5, yaw_deg: 180.0}
+- {type: qr_code, x: 2.035, y: 4.5, yaw_deg: 0.0}
 - {type: qr_code, x: 3.965, y: 4.5, yaw_deg: 180.0}
-- {type: qr_code, x: 3.965, y: 1.5, yaw_deg: 180.0}
+- {type: qr_code, x: 3.035, y: 4.5, yaw_deg: 0.0}
 - {type: survivor, x: 3.965, y: 2.5, yaw_deg: 180.0}
-- {type: survivor, x: 3.035, y: 5.5, yaw_deg: 0.0}
-- {type: survivor, x: 3.035, y: 1.5, yaw_deg: 0.0}
+- {type: survivor, x: 2.5, y: 5.965, yaw_deg: -90.0}

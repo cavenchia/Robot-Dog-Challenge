@@ -137,8 +137,7 @@ def score_arena(sc, report):
     # objectives (QR codes, scenes): the camera faced each one from close enough
     objs = sc.get('objectives', [])
     if objs:
-        seen = [k for k, o in enumerate(objs)
-                if objective_seen(o, report.get('views', []), _walls(sc))]
+        seen = scanned_objectives(sc, report)
         details['objectives'] = f'{len(seen)}/{len(objs)} scanned'
         for k, o in enumerate(objs):
             if k not in seen:
@@ -184,8 +183,13 @@ SOFT = ('was never crossed', 'never scanned', 'approach spot off', 'detected ',
 
 # booklet points (notes/challenge-docs/challenge-summary.md, still TBC). The sim has no room
 # types or hazards, and its scene panels are survivors; the drone and time bonus are left out.
-POINTS = {'survivor': 10, 'qr_code': 5, 'terrain': 5, 'stairs': 20, 'curtain': 10,
+POINTS = {'survivor': 10, 'qr_code': 5, 'room': 10, 'terrain': 5, 'stairs': 20, 'curtain': 10,
           'collision': -10}
+
+
+def _pkind(t):
+    """Points kind of an objective type: room_kitchen etc. score as 'room'."""
+    return 'room' if t.startswith('room_') else t
 
 
 def challenge_summary(sc, report, problems, details):
@@ -196,18 +200,18 @@ def challenge_summary(sc, report, problems, details):
     status = report.get('status', {})
     out = 'did not leave through the exit' not in ' '.join(problems)
     objs = sc.get('objectives', [])
-    seen = [o['type'] for o in objs
-            if objective_seen(o, report.get('views', []), _walls(sc))]
+    seen = [objs[k]['type'] for k in scanned_objectives(sc, report)]
     hits = int(status.get('collisions') or 0)
     pts = {'terrain': POINTS['terrain'] * sum(1 for k in done if k not in ('stairs', 'curtain')),
            'stairs': POINTS['stairs'] * done.count('stairs'),
            'curtain': POINTS['curtain'] * done.count('curtain'),
            'qr_code': POINTS['qr_code'] * seen.count('qr_code'),
            'survivor': POINTS['survivor'] * seen.count('survivor'),
+           'room': POINTS['room'] * sum(1 for t in seen if t.startswith('room_')),
            'collision': POINTS['collision'] * hits}
     best = (POINTS['terrain'] * sum(1 for k in kinds if k not in ('stairs', 'curtain'))
             + POINTS['stairs'] * kinds.count('stairs') + POINTS['curtain'] * kinds.count('curtain')
-            + sum(POINTS.get(o['type'], 0) for o in objs))
+            + sum(POINTS.get(_pkind(o['type']), 0) for o in objs))
     total = sum(pts.values())
     details['challenge'] = (
         f'{total}/{best} points: {len(done)}/{len(gts)} obstacles crossed, '
@@ -250,6 +254,25 @@ def _crosses(a, b, w):
 # for the VLM server, whose answer (3-8 s, one query at a time per group) comes back while the
 # dog walks on, plus the depth for the survivor's location
 DWELL = {'qr_code': 3.0, 'survivor': 3.0}
+DWELL_ROOM = 3.0          # room_<type>: a photo of the room, like a survivor scene
+
+
+def scanned_objectives(sc, report, hold=2.9):
+    """Indices of the objectives successfully scanned (caven 2026-11-12): the mission said it
+    was sending the image of that item (/mission/scan "sending"), then "scanned" at least hold s
+    later, and at both moments the dog's true pose had the item in the camera's view, square
+    on, within 2 m, no wall in between. Holding still near one is not enough any more."""
+    objs, walls = sc.get('objectives', []), _walls(sc)
+    out = []
+    for k, o in enumerate(objs):
+        send = [e for e in report.get('scans', []) if e['id'] == k and e['event'] == 'sending']
+        done = [e for e in report.get('scans', []) if e['id'] == k and e['event'] == 'scanned']
+        if any(d['wall_t'] - s_['wall_t'] >= hold and
+               objective_seen(o, [s_['pose']], walls, dwell=0.0) and
+               objective_seen(o, [d['pose']], walls, dwell=0.0)
+               for s_ in send for d in done if d['wall_t'] >= s_['wall_t']):
+            out.append(k)
+    return out
 
 
 def objective_seen(o, views, walls, max_dist=2.0, half_fov=35.0, max_incidence=60.0,
@@ -259,7 +282,8 @@ def objective_seen(o, views, walls, max_dist=2.0, half_fov=35.0, max_incidence=6
     in between? views: [(x, y, yaw_deg)] or [(x, y, yaw_deg, t_from, t_to)]; with times, the
     dog must have held that view for `dwell` s (default DWELL for o's type)."""
     fy = math.radians(o.get('yaw_deg', 0.0))
-    need = DWELL.get(o['type'], 0.0) if dwell is None else dwell
+    need = DWELL.get(o['type'], DWELL_ROOM if o['type'].startswith('room_') else 0.0) \
+        if dwell is None else dwell
     for v in views:
         x, y, yaw = v[:3]
         if len(v) >= 5 and v[4] - v[3] < need:
@@ -348,6 +372,15 @@ def score(sc, report):
     return not problems, problems, details
 
 
+def scan_event(data, status, wall_t):
+    """A /mission/scan message with the dog's true pose when it came."""
+    e = json.loads(data)
+    e['wall_t'] = wall_t
+    e['pose'] = (status.get('x', 0.0), status.get('y', 0.0), status.get('yaw_deg', 0.0)) \
+        if status else (0.0, 0.0, 0.0)
+    return e
+
+
 def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), time_limit=None):
     """Launch one scenario and record what happened. Needs a sourced workspace and rclpy."""
     import rclpy
@@ -355,7 +388,7 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
     from std_msgs.msg import String
 
     report = {'stagings': [], 'detections': {}, 'status': {}, 'complete': False, 'track': [],
-              'views': []}
+              'views': [], 'scans': []}
     started = not rclpy.ok()
     if started:
         rclpy.init()
@@ -414,6 +447,10 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
                 'mission_time' not in report:
             report['mission_time'] = round(time.monotonic() - t_mission[0], 1)
 
+    def on_scan(m):
+        report['scans'].append(scan_event(m.data, report['status'], time.monotonic()))
+
+    node.create_subscription(String, '/mission/scan', on_scan, 10)
     node.create_subscription(String, '/mission/state', on_mission, 10)
     node.create_subscription(String, '/sim/status', on_status, 10)
     node.create_subscription(String, '/crossing_manager/state', on_state, 50)

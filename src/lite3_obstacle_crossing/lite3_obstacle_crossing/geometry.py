@@ -64,7 +64,7 @@ class DetectorParams:
     floor_near_min_points: int = 40
     floor_near_fraction: float = 0.25
     tall_height: float = 0.40          # a cell reaching higher than this is a wall/post (m)
-    hang_min_height: float = 0.25      # a cell with nothing below this is hanging (m)
+    hang_min_height: float = 0.16      # a cell with nothing below this is hanging (m); 0.25 until the sim cloth was lowered to 20 cm (caven, 2026-11-12); 0.12 took 13-15 cm box and stairs steps for curtains
     hang_floor_behind: float = 1.5     # ... if floor is seen this close behind it (m)
     hang_occluder_dist: float = 1.2    # ... and nothing raised this close in front of it (m)
     attach_margin: float = 0.08        # tall cells this close count towards max_height (m)

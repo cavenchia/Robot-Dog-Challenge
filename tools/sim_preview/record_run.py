@@ -22,7 +22,7 @@ from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
-from lite3_gazebo_sim.practice import score, FLAT_GAITS
+from lite3_gazebo_sim.practice import score, scan_event, scanned_objectives, FLAT_GAITS
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 CHASE = dict(w=640, h=360, rate=5, fov=1.2)
@@ -90,8 +90,9 @@ def main():
     node = rclpy.create_node('viz_recorder')
     t0 = time.monotonic()
     now = lambda: round(time.monotonic() - t0, 2)  # noqa: E731
-    rec = dict(track=[], states=[], mission=[], detections=[], costmaps=[], frames=[])
-    report = {'stagings': [], 'detections': {}, 'status': {}, 'complete': False, 'track': []}
+    rec = dict(track=[], states=[], mission=[], detections=[], costmaps=[], frames=[], scans=[])
+    report = {'stagings': [], 'detections': {}, 'status': {}, 'complete': False, 'track': [],
+              'scans': []}
     prev_state, armed = [''], [False]
     chase_pub = node.create_publisher(Pose, '/model/viz_chase/set_pose', 10)
     cyaw = [None]
@@ -189,6 +190,12 @@ def main():
 
     latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                          reliability=ReliabilityPolicy.RELIABLE)
+    def on_scan(m):
+        e = scan_event(m.data, report['status'], time.monotonic())
+        report['scans'].append(e)
+        rec['scans'].append((now(), dict(e)))
+
+    node.create_subscription(String, '/mission/scan', on_scan, 10)
     node.create_subscription(String, '/sim/status', on_status, 10)
     node.create_subscription(String, '/crossing_manager/state', on_state, 50)
     node.create_subscription(String, '/mission/state', on_mission, latched)
@@ -270,7 +277,8 @@ def main():
     rec.update(scenario=sc, ok=ok, problems=problems, stagings=report['stagings'],
                scored=details['stagings'], duration=report['duration'],
                complete=report['complete'], final_status=report['status'],
-               coverage=details.get('coverage'))
+               coverage=details.get('coverage'),
+               credited=scanned_objectives(sc, report))
     with open(os.path.join(a.out, 'recording.json'), 'w') as f:
         json.dump(rec, f)
     print('PASS' if ok else 'FAIL', report['duration'], problems, flush=True)

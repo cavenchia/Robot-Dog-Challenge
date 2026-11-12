@@ -31,6 +31,7 @@ MID360 = dict(h_samples=360, v_samples=60, v_min_deg=-7.0, v_max_deg=52.0, near=
               rate=10, noise=0.01)
 
 OSB = '0.80 0.62 0.38 1'
+WALL_WOOD = '0.86 0.72 0.52 1'   # course walls are wooden boards (caven 2026-11-12), no grey walls
 ALU = '0.78 0.80 0.82 1'
 
 
@@ -198,7 +199,7 @@ def wall_model(i, o):
     h, t = o.get('height', 0.6), o.get('thick', 0.05)
     n = math.hypot(x2 - x1, y2 - y1)
     yaw = math.atan2(y2 - y1, x2 - x1)
-    box = _box('w', (n + t, t, h), (0, 0, h / 2, 0, 0, 0), '0.92 0.92 0.90 1')
+    box = _box('w', (n + t, t, h), (0, 0, h / 2, 0, 0, 0), WALL_WOOD)
     return (f'<model name="wall_{i}"><static>true</static>'
             f'<pose>{_f((x1 + x2) / 2, (y1 + y2) / 2, 0, 0, 0, yaw)}</pose>'
             f'<link name="link">{box}</link></model>')
@@ -215,7 +216,9 @@ def grid_cell_parts(kind, width=1.1, depth=1.1, seed=0):
 
 def objective_model(i, o):
     """A QR code (20 cm square, black on white) or a scene poster (40 x 30 cm) on a wall, 25-55 cm
-    up, facing yaw_deg. Visual only: nothing to walk into."""
+    up (or centred at the optional z), facing yaw_deg. Visual only: nothing to walk into."""
+    if o['type'].startswith('room_'):
+        return ''                 # a room is scanned at its props (room_model), nothing to hang
     yaw = math.radians(o.get('yaw_deg', 0.0))
     if o['type'] == 'qr_code':
         parts = (_box('card', (0.01, 0.22, 0.22), (0.0, 0, 0.40, 0, 0, 0), '1 1 1 1', False)
@@ -228,8 +231,21 @@ def objective_model(i, o):
                  + _box('figure', (0.004, 0.10, 0.22), (0.007, 0, 0.40, 0, 0, 0), '0.2 0.2 0.6 1',
                         False))
     return (f'<model name="{o["type"]}_{i}"><static>true</static>'
-            f'<pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}</pose><link name="link">{parts}</link>'
+            f'<pose>{_f(o["x"], o["y"], o.get("z", 0.40) - 0.40, 0, 0, yaw)}</pose>'
+            f'<link name="link">{parts}</link>'
             f'</model>')
+
+
+def room_model(i, r):
+    """A scene room (rooms.py) in a dead-end cell: its props against the back wall, solid (the
+    LiDAR and the costmap see them). Named <room type>_<i>, e.g. room_kitchen_0."""
+    from .rooms import ROOMS
+    base = r.get('base', 0.10)
+    parts = ''.join(_box(name, size, (u, v, base + z, 0, 0, 0), colour)
+                    for name, size, (u, v, z), colour in ROOMS[r['type']])
+    return (f'<model name="{r["type"]}_{i}"><static>true</static>'
+            f'<pose>{_f(r["x"], r["y"], 0, 0, 0, math.radians(r.get("yaw_deg", 0.0)))}</pose>'
+            f'<link name="link">{parts}</link></model>')
 
 
 SIDE_PARTS = {'left': ('side_l', 'wall_left'), 'right': ('side_r', 'wall_right')}
@@ -277,10 +293,10 @@ def arena_model(arena):
     h, t = arena.get('height', 0.6), 0.05
     cx, cy, lx, ly = (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0
     walls = [
-        _box('north', (lx + 2 * t, t, h), (cx, y1 + t / 2, h / 2, 0, 0, 0), '0.6 0.6 0.65 1'),
-        _box('south', (lx + 2 * t, t, h), (cx, y0 - t / 2, h / 2, 0, 0, 0), '0.6 0.6 0.65 1'),
-        _box('east', (t, ly, h), (x1 + t / 2, cy, h / 2, 0, 0, 0), '0.6 0.6 0.65 1'),
-        _box('west', (t, ly, h), (x0 - t / 2, cy, h / 2, 0, 0, 0), '0.6 0.6 0.65 1'),
+        _box('north', (lx + 2 * t, t, h), (cx, y1 + t / 2, h / 2, 0, 0, 0), WALL_WOOD),
+        _box('south', (lx + 2 * t, t, h), (cx, y0 - t / 2, h / 2, 0, 0, 0), WALL_WOOD),
+        _box('east', (t, ly, h), (x1 + t / 2, cy, h / 2, 0, 0, 0), WALL_WOOD),
+        _box('west', (t, ly, h), (x0 - t / 2, cy, h / 2, 0, 0, 0), WALL_WOOD),
     ]
     return f'<model name="arena"><static>true</static><link name="link">{"".join(walls)}</link></model>'
 
@@ -342,6 +358,7 @@ def build_world_sdf(scenario):
     obstacles = ''.join(obstacle_model(i, o) for i, o in enumerate(scenario['world']))
     obstacles += ''.join(objective_model(i, o)
                          for i, o in enumerate(scenario.get('objectives', [])))
+    obstacles += ''.join(room_model(i, r) for i, r in enumerate(scenario.get('rooms', [])))
     return f'''<?xml version="1.0"?>
 <sdf version="1.8">
 <world name="course">

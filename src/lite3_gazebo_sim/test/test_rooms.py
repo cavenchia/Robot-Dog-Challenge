@@ -1,0 +1,62 @@
+import math
+
+"""Scene rooms in dead-end cells (preview option, caven 2026-11-12)."""
+from lite3_gazebo_sim.rooms import ROOMS
+from lite3_gazebo_sim.shortcut_course import shortcut_course
+
+
+def _walled(sc, c, d):
+    x0, y0 = c
+    for w in (o for o in sc['world'] if o['type'] == 'wall'):
+        if d[0]:
+            x = x0 + (1 if d[0] > 0 else 0)
+            if abs(w['x1'] - x) < 1e-3 and abs(w['x2'] - x) < 1e-3 and \
+                    min(w['y1'], w['y2']) <= y0 + 0.05 and max(w['y1'], w['y2']) >= y0 + 0.95:
+                return True
+        else:
+            y = y0 + (1 if d[1] > 0 else 0)
+            if abs(w['y1'] - y) < 1e-3 and abs(w['y2'] - y) < 1e-3 and \
+                    min(w['x1'], w['x2']) <= x0 + 0.05 and max(w['x1'], w['x2']) >= x0 + 0.95:
+                return True
+    return False
+
+
+def test_rooms_only_in_dead_ends():
+    for seed in range(600, 640):
+        sc = shortcut_course(seed, rooms=3)
+        assert len(sc['rooms']) == 3
+        assert len({r['type'] for r in sc['rooms']}) == 3
+        for r in sc['rooms']:
+            assert r['type'] in ROOMS
+            c = tuple(r['cell'])
+            sides = [d for d in ((1, 0), (-1, 0), (0, 1), (0, -1)) if not _walled(sc, c, d)]
+            assert len(sides) == 1, (seed, c, sides)
+        cur = next(o for o in sc['world'] if o['type'] == 'curtain')
+        cc = (int(cur['x']), int(cur['y']))
+        for r in sc['rooms']:
+            assert abs(r['cell'][0] - cc[0]) + abs(r['cell'][1] - cc[1]) > 1, (seed, r)
+        for o in sc['objectives']:
+            assert not (cc[0] - 0.06 <= o['x'] <= cc[0] + 1.06 and
+                        cc[1] - 0.06 <= o['y'] <= cc[1] + 1.06), (seed, o)
+        assert sorted(o['type'] for o in sc['objectives'] if o['type'].startswith('room_')) == \
+            sorted(r['type'] for r in sc['rooms'])
+        objs = [o for o in sc['objectives'] if not o['type'].startswith('room_')]
+        assert sorted(o['type'] for o in objs) == ['qr_code'] * 3 + ['survivor'] * 3
+        info = sc['arena_info']
+        banned = {(0, 0), (int(info['exit'][0]), info['rows'] - 1), cc}
+        st = next(o for o in sc['world'] if o['type'] == 'stairs')
+        y = math.radians(st['yaw_deg'])
+        banned.add((int(st['x'] + 0.25 * math.cos(y)), int(st['y'] + 0.25 * math.sin(y))))
+        cells = [(int(o['x']), int(o['y'])) for o in objs]
+        assert len(set(cells)) == len(cells)          # one panel per cell
+        assert not banned & set(cells), (seed, banned, cells)
+        for o in objs:
+            for r in sc['rooms']:
+                if (int(o['x']), int(o['y'])) == tuple(r['cell']):
+                    # a side wall: the panel faces across the room, not out of the back wall
+                    assert (o['yaw_deg'] - r['yaw_deg']) % 180 != 0, (seed, o, r)
+
+
+def test_no_rooms_by_default():
+    sc = shortcut_course(500)
+    assert 'rooms' not in sc

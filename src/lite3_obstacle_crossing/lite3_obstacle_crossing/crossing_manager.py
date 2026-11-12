@@ -675,6 +675,7 @@ class CrossingManager(Node):
         start = time.monotonic()
         inside_since, hold_target = None, None
         seen = blind = False
+        self.square_blind = False
         tol_yaw = math.radians(p['square_tol_yaw_deg'])
         still_pose, still_since, moving = None, time.monotonic(), False
         while True:
@@ -719,6 +720,7 @@ class CrossingManager(Node):
                 self.get_logger().warn(f'obstacle {o.id} not in view from the pre-stage pose: '
                                        'squaring up on where it was last seen')
                 blind = True
+                self.square_blind = True
             o = self.track_by_id(obstacle_id)
             robot = self.robot(p['global_frame'])
             fresh = o is not None and (blind or self.is_fresh(o))
@@ -1031,7 +1033,15 @@ class CrossingManager(Node):
             self.get_logger().info(f'wall {free:.2f} m ahead at the far edge of the {o.type}: '
                                    f'a cell in a turn, crossing {turn_stop:.2f} m to its middle')
             return cap_plan(plan, turn_stop)
-        if allowed < far:
+        if allowed < far and o.type == 'stairs':
+            # always all the way off the stairs: the "wall" behind them is their own top step
+            # or rail in the scan slice (the course's stairs, 0.95 m: it stopped 0.65 m in, on
+            # the stairs, and never found a plan out from there; the cell after the stairs is
+            # always flat floor, caven 2026-11-11)
+            self.get_logger().warn(f'wall {free:.2f} m ahead behind the stairs: crossing the '
+                                   f'{far:.2f} m off them anyway')
+            allowed = far
+        elif allowed < far:
             # off it, but never nose into the wall: "wall 0.50 m ahead ... crossing 0.45 m"
             # put the nose 0.28 m into it, every round at the same course_step (4x6b seed 502,
             # rounds 58, 62, 68, 71)
@@ -1166,6 +1176,8 @@ class CrossingManager(Node):
         """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
         p = self.p
         self.cross_type = o.type
+        self.planned_type = o.type
+        self.planned_gaits = {'rug_h_step'}
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
         first = self.fitted_standoff(o)
@@ -1307,17 +1319,31 @@ class CrossingManager(Node):
         self.set_state('SQUARE_UP', gh)
         o = self.square_up(o.id, gh)
         # The plan uses the depth seen from close up, which is the most accurate.
+        self.planned_type = o.type      # what it was crossed as, for the result
         plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
         if not plan:
             raise Retryable(f'no crossing plan for type {o.type} seen close up '
                             f'(step {o.entry_step_height:.2f} m)')
 
         plan = self.multi_cell(o, plan)
+        self.planned_gaits = {getattr(seg, 'gait', '') for seg in plan}
         if attempt >= 2 and o.type != 'curtain':
             plan = self.vary_retry(o, plan, attempt, gh)
 
         # 3. Straight in to the crossing start.
         approach = self.standoff - p['cross_standoff']
+        if approach > 0.01 and getattr(self, 'square_blind', False) and self.map is not None:
+            # lined up on where a track was last seen: check the walk in on the map first. A
+            # merged cell squared up blind 0.65 m out walked into the wall 1.3 s into the
+            # approach, twice, 60 s and 2 collisions (4x6c round 116 seed 510)
+            g = self.robot(p['global_frame'])
+            if g is not None:
+                half = self.config.robot_length / 2
+                free = free_distance(Grid.from_msg(self.map), *g, skip=0.2,
+                                     max_range=half + approach + 0.3, half_width=0.15)
+                if free < half + approach + 0.05 and not self.curtain_at(g, free):
+                    raise Retryable(f'{o.type} {o.id} not in view and a wall '
+                                    f'{free - half:.2f} m ahead: not walking in blind')
         if approach > 0.01:
             self.drive_straight(approach, p['approach_speed'], gh, 'APPROACH',
                                 approach / p['approach_speed'] * 3 + 5, False)
@@ -1458,8 +1484,10 @@ class CrossingManager(Node):
                     # and 508). The stairs and the curtain are must-dos and keep their tries.
                     # The stairs and curtain after their second attempt: giving them up after
                     # one (4x6c r101-r103) left curtains on 513 and 514 for minutes
-                    unreachable = 'pre-stage pose' in str(e) and \
-                        (o.type not in ('stairs', 'curtain') or n >= 2)
+                    unreachable = ('pre-stage pose' in str(e) or 'walking in blind' in str(e)) \
+                        and (o.type not in ('stairs', 'curtain') or n >= 2)
+                    # (the blind wall check gave the same answer 3 times, 52 s, on a course
+                    # step: 4x6c round 117 seed 510)
                     if n == attempts or late or unreachable:
                         if e.backout > 0.01:
                             self.back_out(e.backout, gh)
@@ -1484,7 +1512,18 @@ class CrossingManager(Node):
                 self.hold(self.p['look_time'], gh)
             self.set_state('DONE', gh, 1.0)
             result.success = True
-            result.message = f'crossed obstacle {o.id} ({o.type})'
+            # the type it was crossed as: a rubble cell crossed in General relabelled itself
+            # stairs on the way over, and the mission took the stairs as done (4x6c round 123
+            # seed 512)
+            # The final type still counts when the gait could climb it: the stairs picked as
+            # triangles and relabelled after (4x6c round 110 seed 510) went over in H-Step
+            done_as = o.type if 'rug_h_step' in getattr(self, 'planned_gaits', {'rug_h_step'}) \
+                else getattr(self, 'planned_type', o.type)
+            if getattr(self, 'planned_type', '') == 'stairs' and o.type != 'stairs':
+                # planned as the stairs, relabelled triangles on the way over (the top step
+                # averaged under 11.5 cm): still the stairs (4x6c round 127 seed 510, no exit)
+                done_as = 'stairs'
+            result.message = f'crossed obstacle {o.id} ({done_as})'
             gh.succeed()
         except Aborted as e:
             self.send_vel()
