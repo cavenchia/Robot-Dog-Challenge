@@ -1550,6 +1550,7 @@ class MissionRunner(Node):
         gw_bonus = float(spec.get('gateway_bonus', self.get_parameter('gateway_bonus').value))
         in_bonus = self.get_parameter('inspect_bonus').value
         standoff = self.get_parameter('gateway_standoff').value
+        musts_done = self.done_type('stairs') and self.done_curtain()
         for o in (self.obstacles.obstacles if self.obstacles else []):
             if o.crossed or o.id in state['blocked'] or o.id in state['crossed']:
                 continue
@@ -1675,11 +1676,14 @@ class MissionRunner(Node):
                     continue
                 d = math.hypot(f.goal[0] - robot[0], f.goal[1] - robot[1])
                 edge = 0.0
-                if getattr(self, 'reexplore_exits', None) is not None and \
-                        not bounds.inside(*f.centroid, 0.8):
+                if not bounds.inside(*f.centroid, 0.8) and \
+                        (getattr(self, 'reexplore_exits', None) is not None or
+                         (not self.exits and musts_done)):
                     # looking for a way out after a failed exit: the outline's open edges
                     # first. Interior frontiers took the time and the gap showed up with 27 s
                     # left, or never (4x6b round 88: seeds 500 and 506 out at 300 s, 505)
+                    # Also with the stairs and curtain done and no way out seen yet: 516
+                    # (4x6c round 99) explored inward and ended 0.5 m from the exit line
                     edge = 1.5
                 out.append((d - 0.5 * min(f.size, 2.0) - edge, 'frontier', f))
         return sorted(out, key=lambda t: t[0])
