@@ -2004,11 +2004,19 @@ class MissionRunner(Node):
             # the stairs and the curtain still to do are time the reserve doesn't count: 515
             # scanned twice before its stairs and got out at exactly 300 s (4x6c round 133)
             spare_s += 45.0 * ((not self.done_type('stairs')) + (not self.done_curtain()))
-            if (left is None or left > reserve + spare_s) and \
+            # the stairs seen and no exit gap: cross them now, whatever the time, till the
+            # time-out (caven 2026-11-12). No scans or detours first.
+            stairs_now = self.stairs_to_do(state) and not self.exit_gap_seen()
+            if not stairs_now and (left is None or left > reserve + spare_s) and \
                     self.scan_convenient(robot, max_d=1.0 if ready else None):
                 continue
             reexplore = getattr(self, 'reexplore_exits', None)
-            if reexplore is not None:
+            if stairs_now:
+                if left is not None and left < reserve + 30.0:
+                    self.get_logger().info(
+                        f'explore: {left:.0f} s left, no exit gap seen: crossing the stairs '
+                        'first, whatever the time', throttle_duration_sec=20.0)
+            elif reexplore is not None:
                 # exploring again after a failed exit: the reserve is for exits that just
                 # failed, so handing back to the exit on it returned at once (4x5 round 23:
                 # "exploring again" then "heading for the exit" in the same second, 3 times in
@@ -2125,6 +2133,10 @@ class MissionRunner(Node):
                 f'obstacles to cross, {kinds.count("inspect")} to look at; best {kinds[0]}',
                 throttle_duration_sec=5.0)
             # Euclidean first, then the real plan length for the best few (walls in between)
+            if stairs_now:
+                st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs']
+                if st:
+                    targets = st[:1]
             best, best_cost = None, None
             on_cell = self.track_under(robot) is not None or self.raised()
             for est, kind, data in targets[:4]:
