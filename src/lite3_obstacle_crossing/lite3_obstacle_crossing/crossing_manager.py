@@ -1195,7 +1195,15 @@ class CrossingManager(Node):
             # stopped 45 deg short and square-up waited out the minute (round 53, the fixed course)
             wide = push and off < math.radians(30)
             lo, lat_max = (0.0, 0.35) if wide else (0.15, 0.25)
-            if lo <= along <= first + 0.6 and abs(lat) < lat_max:
+            cramped = False
+            if off >= math.radians(30) and self.map is not None:
+                # room to turn round: the spot turn 0.4 m off the bottom wall hit it (4x6c
+                # round 108, the fixed course curtain)
+                g = Grid.from_msg(self.map)
+                cramped = min(free_distance(g, robot[0], robot[1], k * math.pi / 6, skip=0.0,
+                                            max_range=1.0, half_width=0.05)
+                              for k in range(12)) < self.config.robot_length / 2 + 0.05
+            if lo <= along <= first + 0.6 and abs(lat) < lat_max and not cramped:
                 if off >= math.radians(30):
                     # in line but side-on: the next cell is round a 90 deg corner from a 1 m
                     # cell (4x5 round 20 seed 309: start cell, Nav2 and the direct drive both
