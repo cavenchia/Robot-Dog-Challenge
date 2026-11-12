@@ -292,3 +292,8 @@ From round 130: scan stops (caven 2026-11-12). Objectives count only when the do
 Block 125-134 so far (125-133, fixed set): 15/90. Rounds 130-133 were the first with scan stops.
 
 From round 134: dead-end scene rooms in the training maps (caven 2026-11-12, "use the new room layouts"), rooms are scan items worth 10, sim walls wooden. Seeds 510-518 and fresh 520-539 regenerated with 3 rooms each in sim_batches/challenge/4x6r/ (new worlds: not comparable with earlier rounds).
+| 134 | 2f3ad77 | fresh check 2: seeds 520-539 with 3 scene rooms each (4x6r) | **8/20** | 8/20 | **0** | ~46 | 520, 522, 523, 526, 527, 530, 535, 539 passed (fresh check 1 was 4/20). 17 scans, 4 of them rooms, reports mostly within 0.3 m (530's room 0.7 m). Misses: out of time with both must-dos done (524, 528, 533, 536), stairs never seen (521's track 1.3 m off outside the course, 525, 529, 534), false east side gaps (527 lost 85 s, 532, 534), 531 and 538's curtains seen late or typed terrain_cell. |
+
+Block 125-134: **15/90** on the fixed set (125-133), fresh check **8/20** on the new room maps. Video: sim_previews/4x6c/block8_course (the course on 2f3ad77 with a survivor scan) and block8_rooms_seed512 (a room scan). Main gaps: stairs never seen, exits through false side gaps (the map leaks over a side wall), time.
+
+New block from round 135 (rounds 135-144): fixed course + room seeds 510-518 with single 0.55 m board walls (caven 2026-11-12), sim_batches/challenge/4x6w/.
