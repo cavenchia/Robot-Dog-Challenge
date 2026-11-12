@@ -1808,6 +1808,13 @@ class MissionRunner(Node):
                     self.done_type('stairs') and self.done_curtain():
                 # caven 2026-11-11: getting out beats exploring on (the fastest-finish bonus and
                 # the exit itself), until the dog is good enough to explore after the must-dos
+                if left > reserve + 90.0 and state.get('exit_scans', 0) < 3 and \
+                        self.scan_walls(bounds, robot, state, max_d=1.6):
+                    # time to spare: face the walls next to the dog first (QR codes and room
+                    # scenes hang on them; it walked out past all of them, caven 2026-11-12).
+                    # Only within 1.6 m, at most 3, so the way out stays the plan
+                    state['exit_scans'] = state.get('exit_scans', 0) + 1
+                    continue
                 self.log(f'explore: stairs and curtain done, a way out seen, {left:.0f} s left: '
                          'heading for the exit')
                 return True
@@ -2226,7 +2233,7 @@ class MissionRunner(Node):
                 return True
         return False
 
-    def scan_walls(self, bounds, robot, state):
+    def scan_walls(self, bounds, robot, state, max_d=None):
         """Face the nearest wall piece (outline included) the camera never saw from 0.4-2 m,
         from about a metre in front of it, or from where the dog stands if there is no spot.
         The objectives (QR codes, scenes) hang on walls. True if it looked at one."""
@@ -2242,6 +2249,9 @@ class MissionRunner(Node):
                                 max_len=0.6)
         todo = [b for b in found if not near_any(b.centroid, looked, 0.6)
                 and not self.on_known_obstacle(*b.centroid, margin=0.2, min_depth=1.1)]
+        if max_d is not None:
+            todo = [b for b in todo if math.hypot(b.centroid[0] - robot[0],
+                                                  b.centroid[1] - robot[1]) < max_d]
         if not todo:
             return False
         todo.sort(key=lambda b: math.hypot(b.centroid[0] - robot[0], b.centroid[1] - robot[1]))

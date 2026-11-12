@@ -131,6 +131,10 @@ def place_objectives(sc, rng, n_qr=2, n_scene=2):
             x, y = _cell_of(o)
             taken.add((int(x // cell), int(y // cell)))
     taken.add((0, 0))
+    # never on the curtain cell's walls (caven, 2026-11-12)
+    # (the curtain's x, y is the middle of its cell, not an entry face)
+    curtain_cells = {(int(o['x'] // cell), int(o['y'] // cell))
+                     for o in sc['world'] if o['type'] == 'curtain'}
 
     def walled(c, d):
         x0, y0 = c[0] * cell, c[1] * cell
@@ -161,7 +165,7 @@ def place_objectives(sc, rng, n_qr=2, n_scene=2):
     spots = []
     for cx in range(cols):
         for cy in range(rows):
-            if (cx, cy) in taken or (cx, cy) not in reach:
+            if (cx, cy) in taken or (cx, cy) not in reach or (cx, cy) in curtain_cells:
                 continue
             for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 if walled((cx, cy), d):
