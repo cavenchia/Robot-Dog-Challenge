@@ -18,7 +18,7 @@ import math
 import random
 
 from .arena import DIRS, _centre
-from .grid_course import ALL_TERRAIN, BLOCK_EMPTY, BLOCK_HEIGHTS, WALL_H, place_objectives
+from .grid_course import ALL_TERRAIN, BLOCK_EMPTY, BLOCK_HEIGHTS, place_objectives
 from .rooms import PANEL_U, ROOM_TYPES
 
 from lite3_obstacle_crossing.names import SIM_TERRAIN
@@ -26,6 +26,9 @@ from lite3_obstacle_crossing.names import SIM_TERRAIN
 PLATFORM_H = 0.10
 TIME_LIMIT = 300.0
 CURTAIN_TOP = 0.90
+# walls ~45 cm above the cell floor, ~55 cm above the ground (measured 2026-11-03), one OSB
+# board thick: no separate cell side walls (caven 2026-11-12)
+COURSE_WALL_H = 0.55
 CURTAIN_BOTTOM = 0.30      # see challenge_course.py (caven, 2026-11-12)
 D4 = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
@@ -83,13 +86,6 @@ def _straight(p, i):
 def _panel_spots(sc, rng, edges, room_at, cell, cols, rows, banned, cur, n):
     """n panel poses (QR code or survivor) on the walls (see shortcut_course), random, one per
     cell."""
-    terrain = {}
-    for o in sc['world']:
-        if o['type'] not in ('wall', 'floor_platform', 'curtain', 'stairs'):
-            y = math.radians(o['yaw_deg'])
-            h = o.get('depth', cell) / 2
-            terrain[(int((o['x'] + h * math.cos(y)) // cell),
-                     int((o['y'] + h * math.sin(y)) // cell))] = o
     spots = []
     for cx in range(cols):
         for cy in range(rows):
@@ -113,16 +109,6 @@ def _panel_spots(sc, rng, edges, room_at, cell, cols, rows, banned, cur, n):
                     along = _room_side_slot(room_at[c], d, m)
                     if along is None:
                         continue
-                elif c in terrain:
-                    o = terrain[c]
-                    ty = math.radians(o['yaw_deg'])
-                    fwd = (round(math.cos(ty)), round(math.sin(ty)))
-                    if d not in (fwd, (-fwd[0], -fwd[1])):
-                        left = (-fwd[1], fwd[0])
-                        side = 'left' if d == left else 'right'
-                        if side not in o.get('open_sides', []):
-                            # on the inner face of the cell's own 45 cm side wall, below its top
-                            off, z = o.get('width', cell - 0.1) / 2 - 0.02 - 0.006, 0.30
                 # along: shift along the wall, measured from the room's back wall towards the
                 # open side (rooms only)
                 if along:
@@ -273,7 +259,7 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
 
     def w(x1, y1, x2, y2):
         world.append({'type': 'wall', 'x1': round(x1, 3), 'y1': round(y1, 3), 'x2': round(x2, 3),
-                      'y2': round(y2, 3), 'height': WALL_H})
+                      'y2': round(y2, 3), 'height': COURSE_WALL_H})
 
     W, H = cols * cell, rows * cell
     w(0, 0, W, 0)
@@ -336,8 +322,9 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
                 o.update(x=round(cx + half * ux, 3), y=round(cy + half * uy, 3),
                          yaw_deg=round(math.degrees(math.atan2(-uy, -ux)), 1))
                 sides = ['left']
-            if sides:
-                o['open_sides'] = sides
+            # one board per wall, like the real course (caven 2026-11-12): the cell's own side
+            # walls go, the course walls (or the open side) stand in their place
+            o['open_sides'] = ['left', 'right']
         if kind == 'terrain_blocks':
             o.update(seed=rng.randrange(1000), heights=BLOCK_HEIGHTS, empty=BLOCK_EMPTY)
         elif kind in SIM_TERRAIN:

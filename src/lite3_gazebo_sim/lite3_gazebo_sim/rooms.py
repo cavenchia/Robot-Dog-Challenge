@@ -24,8 +24,8 @@ YELLOW = '0.98 0.82 0.10 1'
 GREEN = '0.30 0.65 0.35 1'
 
 # name -> list of (part name, (du, dv, dz) size, (u, v, z) centre, colour). Sizes in metres; the
-# cell is 1.0 m with 5 cm walls (0.95 m inside), walls are 0.6 m from the ground = 0.5 m above
-# the 10 cm platform, so a prop 0.9 m wide and 0.5 m tall is as large as the wall behind it.
+# cell is 1.0 m with 5 cm walls (0.95 m inside). Heights below are drawn for a 0.5 m wall and
+# scaled to the real 0.45 m after the table, so the biggest prop is as large as its wall.
 ROOMS = {
     'room_medical': [            # hospital bed along the back wall, red-cross headboard, cabinet
         ('headboard', (0.04, 0.90, 0.50), (0.02, 0.0, 0.25), WHITE),
@@ -70,6 +70,11 @@ ROOMS = {
         ('cable_drum', (0.25, 0.25, 0.25), (0.60, 0.33, 0.125), GREEN),
     ],
 }
+# the props were drawn for walls 0.5 m above the platform; the walls are 0.45 m above the cell
+# floor (0.55 m from the ground, caven 2026-11-12), so no prop stands above the wall
+WALL_ABOVE_FLOOR = 0.45
+ROOMS = {k: [(n, (s[0], s[1], s[2] * 0.9), (c[0], c[1], c[2] * 0.9), col) for n, s, c, col in parts]
+         for k, parts in ROOMS.items()}
 ROOM_TYPES = tuple(ROOMS)
 
 # where the survivor panel goes: the front face of the room's biggest prop, u from the back wall
