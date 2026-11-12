@@ -60,3 +60,18 @@ def test_rooms_only_in_dead_ends():
 def test_no_rooms_by_default():
     sc = shortcut_course(500)
     assert 'rooms' not in sc
+
+
+def test_board_walls_have_joints_and_slots():
+    from lite3_gazebo_sim.sdf_world import board_boxes, board_holes, wall_model
+    L, h = 0.985, 0.55
+    boxes = board_boxes(L, h, board_holes(L, h))
+    area = sum((b - a) * (d - c) for a, b, c, d in boxes)
+    holes = sum((b - a) * (d - c) for a, b, c, d in board_holes(L, h))
+    assert abs(area + holes - L * h) < 1e-9          # boxes cover the board except the holes
+    sc = shortcut_course(602, rooms=3)
+    course = [o for o in sc['world'] if o['type'] == 'wall' and o.get('boards')]
+    hall = [o for o in sc['world'] if o['type'] == 'wall' and not o.get('boards')]
+    assert len(hall) == 4 and course
+    four = {'type': 'wall', 'x1': 0, 'y1': 0, 'x2': 4, 'y2': 0, 'height': h, 'boards': True}
+    assert wall_model(0, four).count('"b3_') > 0       # a 4 m wall is 4 boards

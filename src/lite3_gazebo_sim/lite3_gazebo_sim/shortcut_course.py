@@ -29,6 +29,7 @@ CURTAIN_TOP = 0.90
 # walls ~45 cm above the cell floor, ~55 cm above the ground (measured 2026-11-03), one OSB
 # board thick: no separate cell side walls (caven 2026-11-12)
 COURSE_WALL_H = 0.55
+BOARD_T = 0.02             # OSB board thickness
 CURTAIN_BOTTOM = 0.30      # see challenge_course.py (caven, 2026-11-12)
 D4 = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
@@ -101,7 +102,7 @@ def _panel_spots(sc, rng, edges, room_at, cell, cols, rows, banned, cur, n):
                     continue                  # the far face of a curtain-cell wall
                 ccx, ccy = (cx + 0.5) * cell, (cy + 0.5) * cell
                 yaw = math.degrees(math.atan2(-d[1], -d[0]))
-                off, z, along = cell / 2 - 0.035, 0.40, 0.0
+                off, z, along = cell / 2 - BOARD_T / 2 - 0.006, 0.40, 0.0
                 if c in room_at:
                     (m,) = [q for q in D4 if frozenset((c, (cx + q[0], cy + q[1]))) in edges]
                     if d in (m, (-m[0], -m[1])):
@@ -257,9 +258,13 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
 
     world = []
 
-    def w(x1, y1, x2, y2):
-        world.append({'type': 'wall', 'x1': round(x1, 3), 'y1': round(y1, 3), 'x2': round(x2, 3),
-                      'y2': round(y2, 3), 'height': COURSE_WALL_H})
+    def w(x1, y1, x2, y2, hall=False):
+        o = {'type': 'wall', 'x1': round(x1, 3), 'y1': round(y1, 3), 'x2': round(x2, 3),
+             'y2': round(y2, 3), 'height': COURSE_WALL_H}
+        if not hall:
+            # one OSB board thick, with joints and slots the LiDAR sees through (sdf_world)
+            o.update(thick=BOARD_T, boards=True)
+        world.append(o)
 
     W, H = cols * cell, rows * cell
     w(0, 0, W, 0)
@@ -271,10 +276,10 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
     if ex0 + cell < W:
         w(ex0 + cell, H, W, H)
     a = 3.0
-    w(-a, -a, W + a, -a)
-    w(-a, H + a, W + a, H + a)
-    w(-a, -a, -a, H + a)
-    w(W + a, -a, W + a, H + a)
+    w(-a, -a, W + a, -a, True)
+    w(-a, H + a, W + a, H + a, True)
+    w(-a, -a, -a, H + a, True)
+    w(W + a, -a, W + a, H + a, True)
     for cx in range(cols):
         for cy in range(rows):
             for d in ((1, 0), (0, 1)):
@@ -377,7 +382,7 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
         (n,) = adj[c]
         d = (n[0] - c[0], n[1] - c[1])            # the open side: the room faces it
         cx, cy = _centre(c, cell)
-        back = cell / 2 - 0.025                   # inner face of the back wall (5 cm walls)
+        back = cell / 2 - BOARD_T / 2              # inner face of the back wall
         sc['rooms'].append({'type': kind, 'cell': list(c),
                             'x': round(cx - d[0] * back, 3), 'y': round(cy - d[1] * back, 3),
                             'yaw_deg': DIRS[d], 'base': PLATFORM_H})
