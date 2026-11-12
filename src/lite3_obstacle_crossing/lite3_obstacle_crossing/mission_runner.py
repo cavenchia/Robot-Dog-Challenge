@@ -2870,7 +2870,11 @@ class MissionRunner(Node):
         if grid is None:
             return False
         ox, oy = self.bounds.outward(x, y)
-        w = gap_stretch(grid, x, y, ox, oy, band=0.1, seen=True)[2]
+        # at several steps out: the bounds sit a little off the real wall line, and on the
+        # floor in front of it the run is wide (516, round 141: the west wall a "seen gap").
+        # Through the real gap it is open all the way.
+        w = min(gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=True)[2]
+                for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3))
         if w < min_w:
             self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for only {w:.2f} m: '
                      'a gap between wall boards, not the exit')
