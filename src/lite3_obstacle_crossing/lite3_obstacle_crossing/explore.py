@@ -610,8 +610,9 @@ def seen_exit_gap(g: Grid, bounds: Bounds, exits, min_w=0.5):
             x, y, k = x - 0.05 * ox, y - 0.05 * oy, k + 1
         if k >= 80:
             continue
-        # just outside the line: the gap itself, not the floor in front of it
-        x, y = x + 0.1 * ox, y + 0.1 * oy
-        if gap_stretch(g, x, y, ox, oy, seen=True)[2] >= min_w:
+        # the narrowest seen-free run from just inside the line to 0.3 m out: the bounds sit
+        # a little off the real wall, and the floor in front of a wall is wide open
+        if min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=True)[2]
+               for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)) >= min_w:
             return True
     return False

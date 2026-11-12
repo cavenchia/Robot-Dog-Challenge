@@ -1782,6 +1782,11 @@ class MissionRunner(Node):
             return None
         # the reserve the explore loop last planned: no planner call from inside a goal wait
         if 'reserve' in state and left < state['reserve'] + 30.0:
+            if not self.done_type('stairs') and not self.stairs_to_do(state) and \
+                    not self.exit_gap_seen():
+                # nothing to head for: the explore loop explores on anyway, so cutting legs
+                # only turned 518 round between frontiers 18-37 s at a time (round 141)
+                return None
             return 'time to head for the exit'
         return None
 
@@ -2799,10 +2804,17 @@ class MissionRunner(Node):
         return out
 
     def exit_gap_seen(self):
-        """A way out through an opening in the outline whose floor the LiDAR has seen."""
+        """A way out through an opening in the outline whose floor the LiDAR has seen.
+        Re-checked at most every 2 s (it is asked from inside goal waits too)."""
         if self.map is None or self.bounds is None or not self.exits:
             return False
-        return seen_exit_gap(Grid.from_msg(self.map), self.bounds, self.exits)
+        now = time.monotonic()
+        c = getattr(self, '_gap_seen', None)
+        if c is not None and now - c[0] < 2.0:
+            return c[1]
+        r = seen_exit_gap(Grid.from_msg(self.map), self.bounds, self.exits)
+        self._gap_seen = (now, r)
+        return r
 
     def recross_curtain(self, bounds, robot, state):
         """A dead end past the curtain: nothing reachable left on this side, but unexplored
