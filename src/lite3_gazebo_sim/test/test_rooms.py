@@ -20,7 +20,7 @@ def _walled(sc, c, d):
 
 
 def test_rooms_only_in_dead_ends():
-    for seed in range(600, 610):
+    for seed in range(600, 640):
         sc = shortcut_course(seed, rooms=3)
         assert len(sc['rooms']) == 3
         assert len({r['type'] for r in sc['rooms']}) == 3
@@ -29,6 +29,13 @@ def test_rooms_only_in_dead_ends():
             c = tuple(r['cell'])
             sides = [d for d in ((1, 0), (-1, 0), (0, 1), (0, -1)) if not _walled(sc, c, d)]
             assert len(sides) == 1, (seed, c, sides)
+        cur = next(o for o in sc['world'] if o['type'] == 'curtain')
+        cc = (int(cur['x']), int(cur['y']))
+        for r in sc['rooms']:
+            assert abs(r['cell'][0] - cc[0]) + abs(r['cell'][1] - cc[1]) > 1, (seed, r)
+        for o in sc['objectives']:
+            assert not (cc[0] - 0.01 <= o['x'] <= cc[0] + 1.01 and
+                        cc[1] - 0.01 <= o['y'] <= cc[1] + 1.01), (seed, o)
         scenes = [o for o in sc['objectives'] if o['type'] == 'survivor']
         assert sorted(o['room'] for o in scenes) == sorted(r['type'] for r in sc['rooms'])
 

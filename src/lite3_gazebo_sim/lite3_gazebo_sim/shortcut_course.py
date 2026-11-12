@@ -120,7 +120,9 @@ def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), t
                  'curtain': cur, 'stairs': s, 'long': long_, 'short': short}
             if dead_ends:
                 busy = {start, exit_cell, cur, s, long_[-k - 1], long_[-k + 1]}
-                ends = [c for c in sorted(adj) if len(adj[c]) == 1 and c not in busy]
+                # no room against the curtain cell's walls (caven 2026-11-12)
+                ends = [c for c in sorted(adj) if len(adj[c]) == 1 and c not in busy
+                        and abs(c[0] - cur[0]) + abs(c[1] - cur[1]) != 1]
                 if len(ends) < dead_ends:
                     continue
                 L['dead_ends'] = ends
@@ -308,9 +310,12 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
         u = PANEL_U[kind] + 0.006
         scenes.append({'type': 'survivor', 'room': kind, 'x': round(bx + d[0] * u, 3),
                        'y': round(by + d[1] * u, 3), 'yaw_deg': yaw})
-    # QR codes stay on walls of plain floor cells, not in the rooms
+    # QR codes stay on walls of plain floor cells: not in the rooms, not in the curtain cell
+    # (caven 2026-11-12)
     held = [{'type': 'room', 'x': r['x'], 'y': r['y'], 'yaw_deg': r['yaw_deg'], 'depth': cell}
             for r in sc['rooms']]
+    held.append({'type': 'room', 'x': cur[0] * cell, 'y': (cur[1] + 0.5) * cell, 'yaw_deg': 0.0,
+                 'depth': cell})
     sc['objectives'] = place_objectives(dict(sc, world=sc['world'] + held), rng, n_qr=3,
                                         n_scene=0) + scenes
     return sc
