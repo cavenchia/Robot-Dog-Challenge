@@ -729,6 +729,25 @@ class CrossingManager(Node):
                 continue
             target = self.staging_pose(o, self.standoff)
             ex, ey, eyaw = to_robot_frame(robot, target)
+            if ex < -0.05 and self.map is not None:
+                # the line-up spot is behind the dog and the wall behind is nearer: line up as
+                # far back as fits. Backing on into it hit the wall behind the start cell 6
+                # times in 2 minutes (4x6c round 97 seed 516)
+                half = self.config.robot_length / 2
+                behind = free_distance(Grid.from_msg(self.map), robot[0], robot[1],
+                                       robot[2] + math.pi, skip=0.0, max_range=half + 0.6,
+                                       half_width=0.15)
+                room = max(0.0, behind - half - 0.08)
+                if -ex > room + 0.03:
+                    st = max(p['cross_standoff'], self.standoff - (-ex - room))
+                    if st < self.standoff - 0.01:
+                        self.get_logger().info(f'square-up: wall {behind - half:.2f} m behind '
+                                               f'the tail, lining up {st:.2f} m out')
+                        self.standoff = st
+                        target = self.staging_pose(o, self.standoff)
+                        ex, ey, eyaw = to_robot_frame(robot, target)
+                    if ex < -room:
+                        ex = 0.0    # no room to go back further: square up where it is
             if abs(ey) > 0.35:
                 # a re-detected entry far to the side: side-stepping 0.5 m blind hit the wall
                 # beside the dog (4x6b round 69 seed 504). Line up again instead.

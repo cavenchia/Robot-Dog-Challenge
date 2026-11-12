@@ -1897,12 +1897,18 @@ class MissionRunner(Node):
                     # instead of spending a 60 s try finding that out (4x6c round 96: 511)
                     sx, sy = data[1], data[2]
                     rb = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    left_pre = self.time_left()
                     if rb is not None and math.hypot(sx - rb[0], sy - rb[1]) > 1.5 and \
+                            (left_pre is None or left_pre > 100.0) and \
                             self.plan_path(sx, sy) is None:
                         routed.add(o.id)
                         self.log(f'explore: {o.type} {o.id}: no plan to its line-up spot '
                                  f'({sx:.1f},{sy:.1f}); walking the SLAM route first')
-                        self.route_walk(sx, sy, 'line-up', max_legs=6, tol=0.3)
+                        # at most 40 s: a long way round to it took 163 s and the run
+                        # (4x6c round 97 seed 512)
+                        t_rw = time.monotonic()
+                        self.route_walk(sx, sy, 'line-up', max_legs=6, tol=0.3,
+                                        stop_if=lambda: time.monotonic() - t_rw > 40.0)
                 self.log(f'explore: crossing {o.type} {o.id}')
                 self.set_state(f'EXPLORE:CROSS:{o.type}')
                 g = CrossObstacle.Goal()
