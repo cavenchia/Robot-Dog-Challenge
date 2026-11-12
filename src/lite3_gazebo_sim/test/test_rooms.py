@@ -75,3 +75,10 @@ def test_board_walls_have_joints_and_slots():
     assert len(hall) == 4 and course
     four = {'type': 'wall', 'x1': 0, 'y1': 0, 'x2': 4, 'y2': 0, 'height': h, 'boards': True}
     assert wall_model(0, four).count('"b3_') > 0       # a 4 m wall is 4 boards
+
+
+def test_short_board_wall_is_one_piece():
+    from lite3_gazebo_sim.sdf_world import wall_model
+    stub = {'type': 'wall', 'x1': 3.0, 'y1': 3.5, 'x2': 3.03, 'y2': 3.5, 'height': 0.55,
+            'boards': True, 'thick': 0.02}
+    assert '<visual name="w">' in wall_model(0, stub)

@@ -234,7 +234,7 @@ def wall_model(i, o):
     h, t = o.get('height', 0.6), o.get('thick', 0.05)
     n = math.hypot(x2 - x1, y2 - y1)
     yaw = math.atan2(y2 - y1, x2 - x1)
-    if o.get('boards'):
+    if o.get('boards') and n >= 0.5:      # short stubs (beside the stairs) stay one piece
         nb = max(1, round(n / BOARD_LEN))
         pitch = n / nb
         L = pitch - BOARD_GAP
