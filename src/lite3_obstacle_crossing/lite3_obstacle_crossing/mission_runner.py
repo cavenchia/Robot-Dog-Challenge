@@ -474,7 +474,14 @@ class MissionRunner(Node):
         if self.override.engaged:
             raise Paused()
         j, self.loc_jump = self.loc_jump, None
+        if j is not None and time.monotonic() - getattr(self, 'loc_still_t', -1e9) < 20.0:
+            # one stand-still per 20 s: a run of jumps every 2-3 s stopped 510 five times
+            # (round 142)
+            self.get_logger().warn('localisation jump again: already stood still',
+                                   throttle_duration_sec=5.0)
+            j = None
         if j is not None:
+            self.loc_still_t = time.monotonic()
             # the map jumped under the dog (a bad scan match): stand still so SLAM matches
             # from a still robot before it moves on (caven 2026-11-12, another team's run)
             settle = self.get_parameter('loc_settle').value
@@ -489,6 +496,12 @@ class MissionRunner(Node):
                 time.sleep(0.1)
 
     def on_loc_jump(self, m):
+        if getattr(self, 'crossing', False) or \
+                time.monotonic() - getattr(self, 'cross_end_t', -1e9) < 8.0:
+            # SLAM is paused over a crossing and re-matches when it resumes: that catch-up is
+            # expected, not a delocalisation (several a run, 3 s after "SLAM resumed", round
+            # 142)
+            return
         try:
             self.loc_jump = json.loads(m.data)
         except ValueError:
@@ -525,6 +538,16 @@ class MissionRunner(Node):
     def run_action(self, client, goal, name, timeout, stop_if=None):
         """Send a goal and wait for the result. Cancels it on timeout or manual override.
         Returns the result wrapper or None."""
+        if name == 'cross_obstacle':
+            try:
+                self.crossing = True
+                return self._run_action(client, goal, name, timeout, stop_if)
+            finally:
+                self.crossing = False
+                self.cross_end_t = time.monotonic()
+        return self._run_action(client, goal, name, timeout, stop_if)
+
+    def _run_action(self, client, goal, name, timeout, stop_if=None):
         if not client.wait_for_server(timeout_sec=10.0):
             self.get_logger().error(f'{name} action server not available')
             return None
@@ -2873,7 +2896,7 @@ class MissionRunner(Node):
         return True
 
     def slit(self, grid, x, y, min_w=0.4):
-        """The outline at (x, y) is seen free for less than min_w along it: floor beyond a
+        """The outline at (x, y) is open (no wall cell) for less than min_w along it: floor beyond a
         wall seen through a joint or a slot in the boards (fans of free cells on the SLAM map
         past the side walls), not the exit (4x6b_boards rounds 138-140: side-wall exits on most
         seeds, 511 "15 ways out through a seen gap" at the west wall). Only the outline cells
@@ -2885,7 +2908,9 @@ class MissionRunner(Node):
         # at several steps out: the bounds sit a little off the real wall line, and on the
         # floor in front of it the run is wide (516, round 141: the west wall a "seen gap").
         # Through the real gap it is open all the way.
-        w = min(gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=True)[2]
+        # Unknown cells don't close it, only walls do: the real gap seen at a slant from the
+        # stairs top had its far floor unseen and was rejected 42 times (518, round 142)
+        w = min(gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05)[2]
                 for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3))
         if w < min_w:
             self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for only {w:.2f} m: '

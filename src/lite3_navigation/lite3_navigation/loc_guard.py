@@ -4,14 +4,16 @@ mid-run).
   ros2 run lite3_navigation loc_guard
 
 Watches map -> odom (slam_toolbox's correction) at `rate` Hz. Odometry is smooth, so a real
-correction moves map -> odom by centimetres between updates; a jump of more than jump_dist m or
-jump_deg deg at once is a scan match gone wrong (or a loop closure snapping the map). Each one
-is logged loudly and published on /localization/jump (std_msgs/String, JSON):
+correction moves map -> odom by centimetres between updates; a jump of more than jump_dist m
+(0.5) or jump_deg deg (15) at once is a scan match gone wrong. In the sim slam_toolbox corrects
+by 0.2-0.65 m now and then on the terrain cells (4x6b_boards round 142: 4-12 a run at 0.2 m),
+so 0.2 m stopped the dog every few seconds. Each jump is logged loudly and published on
+/localization/jump (std_msgs/String, JSON):
 
   {"t": 123.4, "dx": 0.31, "dy": -0.05, "dyaw_deg": 12.0, "dist": 0.31}
 
-The mission stops and stands still for settle_s on it, so SLAM matches from a still robot
-before it moves on (mission_runner.on_loc_jump). The sim never delocalises: test_loc_guard
+The mission stops and stands still for loc_settle s on it (at most once per 20 s), so SLAM
+matches from a still robot before it moves on (mission_runner.on_loc_jump). test_loc_guard
 injects jumps. Thresholds are parameters, to tune on the dog from rosbags.
 """
 
@@ -50,8 +52,8 @@ class LocGuard(Node):
         d = self.declare_parameter
         self.map = d('map_frame', 'map').value
         self.odom = d('odom_frame', 'odom').value
-        d('jump_dist', 0.20)
-        d('jump_deg', 10.0)
+        d('jump_dist', 0.50)
+        d('jump_deg', 15.0)
         rate = float(d('rate', 10.0).value)
         self.buffer = tf2_ros.Buffer()
         self.listener = tf2_ros.TransformListener(self.buffer, self)
