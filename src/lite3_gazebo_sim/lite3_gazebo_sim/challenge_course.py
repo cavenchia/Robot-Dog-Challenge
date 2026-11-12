@@ -31,7 +31,7 @@ from lite3_obstacle_crossing.names import SIM_TERRAIN
 PLATFORM_H = 0.10          # course base above the floor, measured 2026-11-03
 TIME_LIMIT = 300.0         # s, caven 2026-11-10
 CURTAIN_TOP = 0.90         # upper bar above the ground (caven, 2026-11-10)
-CURTAIN_BOTTOM = 0.55      # a guess: 45 cm above the cell floor, as in the arenas that passed
+CURTAIN_BOTTOM = 0.30      # 20 cm above the cell floor: from the cell edge (LiDAR ~0.6 m off) it sees ~half a tile past the cloth (caven, 2026-11-12; 14 cm fell below what the detector can tell from a step)
 
 
 def challenge(seed, cols=5, rows=6, cell=1.0, n_obstacles=20, open_share=0.25, tries=400,

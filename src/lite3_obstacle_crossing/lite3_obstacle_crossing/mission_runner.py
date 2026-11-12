@@ -2070,15 +2070,17 @@ class MissionRunner(Node):
                 self.log(f'explore: frontier at ({f.centroid[0]:.1f},{f.centroid[1]:.1f}), '
                          f'{f.size:.1f} m')
                 stalls = getattr(self, 'stall_spots', [])
-                path = self.plan_path(*f.goal) if len(stalls) >= 2 else None
+                path = self.plan_path(*f.goal) if len(stalls) >= 3 else None
+                # 3 stalls, not 2: after 2 it skipped both of 513's last frontiers, the only
+                # ways on (4x6c round 121)
                 bad = next((q for q in (path or [])
                             if sum(math.hypot(q[0] - sx, q[1] - sy) < 0.3
-                                   for sx, sy in stalls) >= 2), None)
+                                   for sx, sy in stalls) >= 3), None)
                 if bad is not None:
                     # Nav2 walked it into the same corner four times on the way west, a
                     # collision and a back-off each, 90 s (4x6c round 120 seed 518)
                     self.log(f'explore: the way to the frontier runs through '
-                             f'({bad[0]:.1f},{bad[1]:.1f}), where the dog stalled twice: '
+                             f'({bad[0]:.1f},{bad[1]:.1f}), where the dog stalled 3 times: '
                              'skipping it')
                     state['failed_goals'].append(f.goal)
                     continue

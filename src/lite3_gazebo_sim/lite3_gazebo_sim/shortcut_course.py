@@ -25,7 +25,7 @@ from lite3_obstacle_crossing.names import SIM_TERRAIN
 PLATFORM_H = 0.10
 TIME_LIMIT = 300.0
 CURTAIN_TOP = 0.90
-CURTAIN_BOTTOM = 0.55
+CURTAIN_BOTTOM = 0.30      # see challenge_course.py (caven, 2026-11-12)
 D4 = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 

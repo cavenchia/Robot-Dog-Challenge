@@ -310,7 +310,7 @@ class ObstacleDetector(Node):
                 # camera: from under a metre the camera (20 deg down) sees only below the cloth,
                 # so in-view LiDAR curtains were dropped and the rest stayed untyped, and the dog
                 # stood 0.5 m from a curtain it never knew was there (3x6 round 14, 3 seeds)
-                hang = [cd.clearance >= 0.25 for cd in cands]
+                hang = [cd.clearance >= self.params.hang_min_height for cd in cands]
                 keep = [h or not self.in_primary_view(cd.entry_xy, robot_xy, robot_yaw)
                         for cd, h in zip(cands, hang)]
                 cands = [cd for cd, k in zip(cands, keep) if k]

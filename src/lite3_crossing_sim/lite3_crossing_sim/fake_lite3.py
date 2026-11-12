@@ -312,9 +312,12 @@ class FakeLite3(Node):
                 # a foot moving onto a wall top (30 cm+ up) is a foot against the wall: the
                 # real dog is stopped there, it doesn't climb 54 cm and fall (4x6c round 116
                 # seed 515: a 0.15 m back-off pinned by a wall end scored as a fall)
+                # against the feet where they are now, not self.foot_h: a stale foot_h (set
+                # before a teleport or reset) latched every move at the start (4x6c r121 511)
                 ox, oy, oyaw = self.x, self.y, self.yaw
+                now_h = self._feet_heights()
                 self.x, self.y, self.yaw = ox + dx, oy + dy, oyaw + wz * self.dt
-                up = float(np.max(self._feet_heights() - self.foot_h))
+                up = float(np.max(self._feet_heights() - now_h))
                 self.x, self.y, self.yaw = ox, oy, oyaw
                 if up > WALL_FOOT:
                     now_c = time.monotonic()
