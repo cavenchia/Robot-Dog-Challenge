@@ -975,6 +975,7 @@ class MissionRunner(Node):
         and a crossed track can be re-detected under a new id (4x6b round 70 seed 503: stairs
         and curtain done, yet "looking at unknown 27" until the reserve sent it out at 65 s)."""
         self.__dict__.setdefault('crossed_types', set()).add(o.type)
+        self.__dict__.setdefault('crossed_ids', set()).add(o.id)
         if msg:
             # the crossing manager's own type at the end ("crossed obstacle 11 (stairs)"):
             # the stairs picked as triangles and relabelled course_step afterwards left the
@@ -1961,6 +1962,16 @@ class MissionRunner(Node):
                         t_rw = time.monotonic()
                         self.route_walk(sx, sy, 'line-up', max_legs=6, tol=0.3,
                                         stop_if=lambda: time.monotonic() - t_rw > 40.0)
+                        self.sleep(1.0)       # /obstacles catches up with a crossing on the way
+                        now = next((t for t in (self.obstacles.obstacles if self.obstacles
+                                                else []) if t.id == o.id), None)
+                        if o.id in state['crossed'] or o.id in getattr(self, 'crossed_ids', ()) or \
+                                (now is not None and now.crossed):
+                            # the route crossed it on the way: a second try at the curtain
+                            # behind the dog cost 24 s and failed (4x6c round 119 seed 515)
+                            state['crossed'].add(o.id)
+                            self.log(f'explore: {o.type} {o.id} crossed on the route')
+                            continue
                 self.log(f'explore: crossing {o.type} {o.id}')
                 self.set_state(f'EXPLORE:CROSS:{o.type}')
                 g = CrossObstacle.Goal()
