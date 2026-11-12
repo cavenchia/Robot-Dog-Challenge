@@ -194,9 +194,9 @@ class MissionRunner(Node):
         # has walked up to it and held still square on for scan_hold s, saying it is sending
         # the image to the VLM server. Only the convenient ones: scan spot within scan_detour m.
         self.declare_parameter('scan_hold', 3.0)
-        self.declare_parameter('scan_detour', 2.0)          # m, straight line to the scan spot
-        self.declare_parameter('scan_spare', 35.0)          # s on top of the exit reserve
-        self.declare_parameter('scan_budget', 40.0)         # s of scan detours per run at most
+        self.declare_parameter('scan_detour', 1.2)          # m, straight line to the scan spot (2.0 cost 30-45 s a run, 4x6c r130-131)
+        self.declare_parameter('scan_spare', 60.0)          # s on top of the exit reserve
+        self.declare_parameter('scan_budget', 25.0)         # s of scan detours per run at most
         self.declare_parameter('team_id', 'group14')
         self.declare_parameter('report_cell', 1.1)          # m, course cell for the report
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
@@ -434,14 +434,9 @@ class MissionRunner(Node):
             self.scan_pub.publish(String(data=json.dumps(dict(ev, event='failed'))))
             return False
         self.scanned.add(k)
-        # start frame: origin where the dog started, x ahead at the start (the SLAM map frame
-        # need not be; in the sim it is the world frame)
+        # the SLAM map frame: on the robot it starts where the dog stands (the start frame);
+        # in the sim it is the course's world frame, so reports compare with the yaml
         rx, ry = o['x'], o['y']
-        if self.start_pose is not None:
-            x0, y0, a0 = self.start_pose
-            dx, dy = rx - x0, ry - y0
-            rx = dx * math.cos(a0) + dy * math.sin(a0)
-            ry = -dx * math.sin(a0) + dy * math.cos(a0)
         rep = location_report.make_report(self.get_parameter('team_id').value, o['type'],
                                           o['name'], rx, ry, t,
                                           self.get_parameter('report_cell').value)
@@ -1980,9 +1975,9 @@ class MissionRunner(Node):
             # stairs, then time ran out inside)
             ready = left is not None and self.exits and self.done_type('stairs') and \
                 self.done_curtain()
-            spare_s = self.get_parameter('scan_spare').value + (25.0 if ready else 0.0)
+            spare_s = self.get_parameter('scan_spare').value
             if (left is None or left > reserve + spare_s) and \
-                    self.scan_convenient(robot, max_d=1.5 if ready else None):
+                    self.scan_convenient(robot, max_d=1.0 if ready else None):
                 continue
             reexplore = getattr(self, 'reexplore_exits', None)
             if reexplore is not None:

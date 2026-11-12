@@ -13,8 +13,8 @@ Fields (placeholder):
   team      group id (booklet: group14; the VLM server may want group14_a141)
   item      'qr_code' | 'survivor' | 'room'
   name      what the recogniser called it ('QR-2', 'Survivor-1'; the QR text on the robot)
-  x, y      where the item is, in metres, in the start frame: origin where the dog started,
-            x straight ahead at the start, y to its left (the SLAM map frame)
+  x, y      where the item is, in metres, in the SLAM map frame (on the robot SLAM starts
+            where the dog stands: x straight ahead at the start, y to its left)
   cell      (col, row) of the course grid cell it was seen in, counted from the start cell
             (cell size from the mission, 1.1 m on the real course)
   t         seconds since the mission started
@@ -48,5 +48,5 @@ def make_report(team, obj_type, name, x, y, t, cell_size=1.1, content=None):
 
 def to_text(r):
     return (f'LOCATION REPORT | {r["team"]} | {r["item"]} | {r["name"]} | '
-            f'x={r["x"]:.2f} m y={r["y"]:.2f} m (start frame), cell {tuple(r["cell"])} | '
+            f'x={r["x"]:.2f} m y={r["y"]:.2f} m (map frame), cell {tuple(r["cell"])} | '
             f't={r["t"]:.1f} s' + (f' | {r["content"]}' if r.get('content') else ''))

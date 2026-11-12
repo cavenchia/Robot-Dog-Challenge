@@ -17,8 +17,9 @@ Only for a **successful scan**, the first time per item:
 
 The sim scorer (`practice.scanned_objectives`) and the videos credit an item only when
 steps 3-5 happened with the dog really facing it. Items are scanned when they are convenient:
-the scan spot within `scan_detour` (2 m) of the dog and at least `scan_spare` (35 s) on top of
-the exit reserve; on the way out only within 1.2 m and with 60 s left.
+the scan spot within `scan_detour` (1.2 m) of the dog, at least `scan_spare` (60 s) on top of
+the exit reserve and at most `scan_budget` (25 s) of scan detours a run; once the stairs and
+the curtain are done only within 1.0 m, and on the way out only within 1.2 m with 60 s left.
 
 ## The format
 
@@ -35,7 +36,7 @@ Published on `/mission/location_report` (std_msgs/String, JSON):
 and logged as
 
 ```
-LOCATION REPORT | group14 | qr_code | QR-2 | x=3.96 m y=4.50 m (start frame), cell (4, 4) | t=120.4 s
+LOCATION REPORT | group14 | qr_code | QR-2 | x=3.96 m y=4.50 m (map frame), cell (4, 4) | t=120.4 s
 ```
 
 | field | meaning |
@@ -43,7 +44,7 @@ LOCATION REPORT | group14 | qr_code | QR-2 | x=3.96 m y=4.50 m (start frame), ce
 | team | `team_id` parameter (group14; the VLM server may want group14_a141) |
 | item | qr_code, survivor or room |
 | name | what the recogniser called it (QR text on the robot, `QR-2` in the sim) |
-| x, y | the item's position in metres, start frame: origin where the dog started, x ahead at the start, y to its left |
+| x, y | the item's position in metres in the SLAM map frame. On the robot SLAM starts where the dog stands, so this is the start frame (x ahead at the start, y to its left); in the sim it is the course's world frame |
 | cell | course cell (col, row) from the start cell, `report_cell` m cells (1.1 on the real course) |
 | t | seconds since the mission started |
 | content | QR text or the VLM answer, once there is one |
