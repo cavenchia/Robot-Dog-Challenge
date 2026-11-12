@@ -91,7 +91,9 @@ NEEDS_PERSON = 'needs a person'     # crossing_manager says this when it stopped
 NOT_PASSABLE = 'did not give way'   # crossing_manager: a curtain that wasn't one
 # depth_first explore: metres of walking a must-do crossing is worth over the nearest target
 # (caven 2026-11-10: the stairs and the curtain are musts, terrain cells are on-the-way points)
-MUST_BONUS = {'stairs': 3.0, 'curtain': 2.0}
+# curtain 3.0 (was 2.0): 514 took a terrain gateway north at 24 s with the curtain tracked
+# from 18 s, went deep and never got back to it (4x6b_boards round 148)
+MUST_BONUS = {'stairs': 3.0, 'curtain': 3.0}
 
 
 class Paused(Exception):
@@ -1853,6 +1855,40 @@ class MissionRunner(Node):
         state['reserve_t'] = now
         return state['reserve']
 
+    def stairs_hints(self, state):
+        """Stairs glimpsed once and lost: unconfirmed tracks typed stairs, or unknown with a
+        stairs-high first step and top, kept after the detector drops them, so the dog goes
+        and looks from in front once. The stairs sit in a walled cell and show only from its
+        open side; 511's "stairs?" (0.18 m off the real ones) lived one cloud and the stairs
+        were never seen again, the same on 514 with an "unknown?" (4x6b_boards rounds 147-148).
+        Returns the remembered ones the detector no longer reports."""
+        if self.done_type('stairs') or self.obstacles is None:
+            return []
+        keep = state.setdefault('hints', {})
+        ids = state.setdefault('hint_ids', set())
+        now = {o.id: o for o in self.obstacles.obstacles}
+        known = [pose_xyyaw(o.entry_pose)[:2] for o in now.values()
+                 if o.confirmed and o.type not in ('unknown', 'stairs')]
+        for o in now.values():
+            if o.confirmed or o.crossed or o.id in keep:
+                continue
+            stairsy = o.type == 'stairs' or (
+                o.type == 'unknown' and o.entry_step_height >= 0.13 and o.max_height >= 0.2)
+            if not stairsy:
+                continue
+            x, y, _ = pose_xyyaw(o.entry_pose)
+            if near_any((x, y), known, 0.6) or near_any(
+                    (x, y), [pose_xyyaw(h.entry_pose)[:2] for h in keep.values()], 0.5):
+                continue
+            keep[o.id] = o
+            ids.add(o.id)
+            self.log(f'explore: remembering {o.type}? {o.id} at ({x:.1f},{y:.1f}) as maybe the '
+                     'stairs: will look from in front')
+        if len(keep) > 6:
+            for k in list(keep)[:-6]:
+                keep.pop(k)
+        return [h for k, h in keep.items() if k not in now]
+
     def explore_targets(self, bounds, spec, robot, state):
         """All candidate targets: [(cost_estimate, kind, data)] (see explore.py)."""
         out = []
@@ -1865,7 +1901,8 @@ class MissionRunner(Node):
         stairs_xy = [pose_xyyaw(t.entry_pose)[:2] for t in
                      (self.obstacles.obstacles if self.obstacles else [])
                      if t.type == 'stairs' and t.crossed] if musts_done else []
-        for o in (self.obstacles.obstacles if self.obstacles else []):
+        for o in (self.obstacles.obstacles if self.obstacles else []) + \
+                self.stairs_hints(state):
             if o.crossed or o.id in state['blocked'] or o.id in state['crossed']:
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
@@ -1888,8 +1925,10 @@ class MissionRunner(Node):
                 # the far side, or a wall (3x6 round 19 seed 104: 94 s on a second try after
                 # crossing it)
                 continue
-            if not o.confirmed and o.type == 'stairs' and not self.done_type('stairs') and \
-                    state.setdefault('stairs_looks', {}).get(o.id, 0) < 2:
+            hint = o.id in state.get('hint_ids', ())
+            if not o.confirmed and (o.type == 'stairs' or hint) and \
+                    not self.done_type('stairs') and \
+                    state.setdefault('stairs_looks', {}).get(o.id, 0) < (1 if hint else 2):
                 # a stairs? seen a few times from afar: go and look from in front. The real
                 # stairs stayed a 3-view "stairs?" and were never tried (4x6c round 112 seed
                 # 512; 514 and 518 every round)
@@ -2393,7 +2432,8 @@ class MissionRunner(Node):
                 if o.type == 'curtain' and not o.confirmed:
                     looks = state.setdefault('curtain_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
-                if o.type == 'stairs' and not o.confirmed:
+                if (o.type == 'stairs' or o.id in state.get('hint_ids', ())) and \
+                        not o.confirmed:
                     looks = state.setdefault('stairs_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
                 self.log(f'explore: looking at {o.type}{"" if o.confirmed else "?"} {o.id} from '
