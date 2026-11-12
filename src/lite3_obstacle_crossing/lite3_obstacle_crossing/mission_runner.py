@@ -1235,6 +1235,12 @@ class MissionRunner(Node):
     def look_around(self, dwell, steps=4):
         """One full turn on the spot in `steps` steps (90 deg by default), dwell s at each:
         the camera sees every side of the start cell before the first goal."""
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if (zt is not None and zt[1] > math.radians(7)) or self.raised():
+            # a full turn on a cell: 518 (4x6c round 107) was left 21 deg over on the triangles
+            # by a cancelled crossing, and the look round on the re-explore start was a fall
+            self.log('look round: on a raised or tilted cell, not turning here')
+            return
         for _ in range(steps):
             self.sleep(dwell)
             self.turn(2 * math.pi / steps)
