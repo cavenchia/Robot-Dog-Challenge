@@ -75,7 +75,7 @@ from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
-from .explore import (FREE_MAX, Bounds, Grid, crosses_through_gap, find_frontiers, gap_share,
+from .explore import (FREE_MAX, OCC_MIN, Bounds, Grid, crosses_through_gap, find_frontiers, gap_share,
                       gap_centre, grid_route,
                       fit_standoff, free_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
@@ -1484,6 +1484,36 @@ class MissionRunner(Node):
         patch = g.data[i - k:i + k + 1, j - k:j + k + 1]
         return bool(np.all((patch >= 0) & (patch < FREE_MAX)))
 
+    def in_sight(self, vx, vy, x, y, near=0.3):
+        """Is no wall on the SLAM map between (vx, vy) and (x, y), up to near m short of it?
+        True when there is no map yet."""
+        if self.map is None:
+            return True
+        g = Grid.from_msg(self.map)
+        d = math.hypot(x - vx, y - vy)
+        if d <= near:
+            return True
+        for u in np.arange(0.15, d - near, g.res):
+            i, j = g.cell(vx + (x - vx) * u / d, vy + (y - vy) * u / d)
+            if 0 <= i < g.data.shape[0] and 0 <= j < g.data.shape[1] and g.data[i, j] >= OCC_MIN:
+                return False
+        return True
+
+    def look_spot(self, x, y, yaw, dists):
+        """A free spot to look at (x, y) from, facing it: dists back along yaw first, then
+        from 45 and 90 deg either side, with no wall in between. (vx, vy, facing) or None.
+        Straight back along the track's entry is often behind a wall: the course's lowered
+        curtain was looked at from the next cell, through the wall, and never typed (4x6c
+        round 128)."""
+        for da in (0.0, 0.785, -0.785, 1.571, -1.571):
+            a = yaw + da
+            for d0 in dists:
+                cx, cy = x - d0 * math.cos(a), y - d0 * math.sin(a)
+                if self.known_free(cx, cy) and self.goal_clear(cx, cy) and \
+                        self.in_sight(cx, cy, x, y):
+                    return cx, cy, a
+        return None
+
     def goal_clear(self, x, y):
         """Is the global costmap free round (x, y)? True when there is no costmap yet."""
         m = self.costmap
@@ -1610,15 +1640,13 @@ class MissionRunner(Node):
                 # a stairs? seen a few times from afar: go and look from in front. The real
                 # stairs stayed a 3-view "stairs?" and were never tried (4x6c round 112 seed
                 # 512; 514 and 518 every round)
-                vx, vy = robot[0], robot[1]
-                for d0 in (1.4, 1.2, 0.9):
-                    cx, cy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
-                    if self.known_free(cx, cy) and self.goal_clear(cx, cy):
-                        vx, vy = cx, cy
-                        break
+                vx, vy, fy = robot[0], robot[1], yaw
+                spot = self.look_spot(x, y, yaw, (1.4, 1.2, 0.9))
+                if spot is not None:
+                    vx, vy, fy = spot
                 d = math.hypot(vx - robot[0], vy - robot[1])
                 out.append((d - in_bonus - 1.0, 'inspect',
-                            (o, vx, vy, yaw)))
+                            (o, vx, vy, fy)))
                 continue
             if not o.confirmed:
                 t = self.tentative_curtain_look(o, x, y, yaw, robot, state)
@@ -1697,16 +1725,14 @@ class MissionRunner(Node):
             elif o.type == 'unknown' and o.id not in state['inspected']:
                 # 1.6 m back is often inside a wall or outside the arena in 1.2 m cells: the
                 # farthest spot that is free floor on the SLAM map, else look from where it is
-                vx, vy = robot[0], robot[1]
-                for d0 in (self.inspect_standoff, 1.2, 0.9, 0.7):
-                    cx, cy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
-                    if self.known_free(cx, cy) and self.goal_clear(cx, cy):
-                        vx, vy = cx, cy
-                        break
+                vx, vy, fy = robot[0], robot[1], yaw
+                spot = self.look_spot(x, y, yaw, (self.inspect_standoff, 1.2, 0.9, 0.7))
+                if spot is not None:
+                    vx, vy, fy = spot
                 d = math.hypot(vx - robot[0], vy - robot[1])
                 # on the clock, a look at an unknown is a detour behind everything else
                 late = 2.0 if spec.get('depth_first') else 0.0
-                out.append((d - in_bonus + late, 'inspect', (o, vx, vy, yaw)))
+                out.append((d - in_bonus + late, 'inspect', (o, vx, vy, fy)))
         if self.map is not None:
             grid = Grid.from_msg(self.map)
             for f in find_frontiers(grid, self.get_parameter('frontier_clearance').value,
@@ -2137,13 +2163,13 @@ class MissionRunner(Node):
         looks = state.setdefault('curtain_looks', {})
         if looks.get(o.id, 0) >= 2 or self.done_curtain():
             return None
-        for d0 in (1.0, 1.2, 0.8):
-            vx, vy = x - d0 * math.cos(yaw), y - d0 * math.sin(yaw)
-            if self.known_free(vx, vy) and self.goal_clear(vx, vy):
-                d = math.hypot(vx - robot[0], vy - robot[1])
-                return (d - self.get_parameter('inspect_bonus').value - MUST_BONUS['curtain'],
-                        'inspect', (o, vx, vy, yaw))
-        return None
+        spot = self.look_spot(x, y, yaw, (1.0, 1.2, 0.8))
+        if spot is None:
+            return None
+        vx, vy, fy = spot
+        d = math.hypot(vx - robot[0], vy - robot[1])
+        return (d - self.get_parameter('inspect_bonus').value - MUST_BONUS['curtain'],
+                'inspect', (o, vx, vy, fy))
 
     def track_in_between(self, robot, x, y, exclude_id, half_width=0.4):
         """Is an uncrossed, confirmed, typed track's entry on the straight way from the robot
