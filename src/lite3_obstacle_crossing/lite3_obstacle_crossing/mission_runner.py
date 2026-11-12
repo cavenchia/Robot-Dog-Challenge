@@ -2928,8 +2928,11 @@ class MissionRunner(Node):
         # Through the real gap it is open all the way.
         # Unknown cells don't close it, only walls do: the real gap seen at a slant from the
         # stairs top had its far floor unseen and was rejected 42 times (518, round 142)
-        w = min(gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05)[2]
-                for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3))
+        ws = [gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05)[2]
+              for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)]
+        w = min(ws)
+        self.get_logger().info(f'exit: outline at ({x:.2f},{y:.2f}) out ({ox:.1f},{oy:.1f}): '
+                               f'open {[round(v, 2) for v in ws]}')
         if w < min_w:
             self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for only {w:.2f} m: '
                      'a gap between wall boards, not the exit')
