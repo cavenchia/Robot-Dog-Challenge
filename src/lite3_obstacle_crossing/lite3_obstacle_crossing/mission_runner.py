@@ -2278,6 +2278,13 @@ class MissionRunner(Node):
                 self.walk_straight(d, gait)
         return True
 
+    def behind_start(self, x, y):
+        """True for a point behind where the dog started (the start edge of the course)."""
+        if self.start_pose is None:
+            return False
+        sx, sy, syaw = self.start_pose
+        return (x - sx) * math.cos(syaw) + (y - sy) * math.sin(syaw) < -0.2
+
     def leave_arena(self, spec):
         """Leave the arena through the gap seen during explore."""
         spec = spec if isinstance(spec, dict) else {}
@@ -2300,6 +2307,10 @@ class MissionRunner(Node):
                 # outer wall (mixed courses 17, 27, 28)
                 cross = next(((px, py) for px, py in poses
                               if not self.bounds.inside(px, py, 0.0)), (x, y))
+                if self.behind_start(*cross):
+                    # the way in is not the way out: 511 (4x6c round 104) tried the start edge
+                    # behind it four times with its stairs and curtain done
+                    continue
                 (good if ok else other).append((path_length(poses), *cross))
             self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
                      f'(of {len(self.exits)} open areas seen outside the bounds)')
@@ -2397,6 +2408,8 @@ class MissionRunner(Node):
             return []
         out = []
         for x, y in self.exits:
+            if self.behind_start(x, y):
+                continue
             route = grid_route(grid, robot[:2], (x, y))
             if not route:
                 continue
