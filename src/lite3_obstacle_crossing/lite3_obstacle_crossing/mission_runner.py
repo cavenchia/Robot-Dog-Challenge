@@ -2948,8 +2948,8 @@ class MissionRunner(Node):
             self.log(f'exit: still inside the arena at ({robot[0]:.1f},{robot[1]:.1f})')
         return out
 
-    def wait_map_covers_robot(self, margin=0.6, timeout=10.0):
-        """Hold the first Nav2 goal until the SLAM map reaches margin m round the dog: a goal
+    def wait_map_covers_robot(self, margin=0.15, timeout=4.0):
+        """Hold the first Nav2 goal until the SLAM map covers the dog (margin m): a goal
         sent with the dog off the edge of the young map made planner_server segfault on "Robot
         is out of bounds of the costmap", six times over 80 s (4x6b_boards round 162 seed 512)."""
         end = time.monotonic() + timeout
