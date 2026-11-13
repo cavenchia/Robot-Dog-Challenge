@@ -74,9 +74,11 @@ class CurtainView:
         return vlm.ask(p['vlm_url'], p['vlm_group'], prompt, image_msg=img,
                        timeout=timeout or p['vlm_timeout'], log=self.log)
 
-    def truth(self, r=0.7):
+    def truth(self, r=1.0):
         """Sim only: is there a curtain in the scenario within r m of this track? None if the
-        scenario isn't known."""
+        scenario isn't known. 1 m, not 0.7: the camera sees the curtain from the line-up spot even
+        when the track drifted along the wall (548 round 171: track 0.7 m off the real curtain,
+        "not a curtain" twice, the curtain lost)."""
         path = self.cm.p.get('curtain_truth', '')
         if not path:
             return None
