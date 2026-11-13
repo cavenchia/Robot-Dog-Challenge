@@ -2899,12 +2899,16 @@ class MissionRunner(Node):
                     # the side wall is unknown, so nothing closes it (r147). Seen-free first.
                     # Then the far wall (the way the dog started facing): the course left
                     # "towards (4.8,6.0)" along its top wall from the real corner gap (r166)
+                    # 510 still left east from its north corner gap with both seen open past
+                    # 0.6 m only on the east (r168): the far wall wins once 0.3 m of it is seen
                     sy = self.start_pose[2] if self.start_pose is not None else 0.0
-                    ox, oy = max(sides, key=lambda n: (
-                        min(self.open_widths(grid, x, y, *n, seen=True,
-                                             bounds=self.bounds)[0], 0.6),
-                        math.cos(sy) * n[0] + math.sin(sy) * n[1] > 0.7,
-                        self.open_widths(grid, x, y, *n, bounds=self.bounds)[0]))
+
+                    def side_key(n):
+                        seen = self.open_widths(grid, x, y, *n, seen=True, bounds=self.bounds)[0]
+                        far = math.cos(sy) * n[0] + math.sin(sy) * n[1] > 0.7
+                        return (far and seen >= 0.3, min(seen, 0.6), far,
+                                self.open_widths(grid, x, y, *n, bounds=self.bounds)[0])
+                    ox, oy = max(sides, key=side_key)
                 x, y = gap_centre(grid, x, y, ox, oy)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
