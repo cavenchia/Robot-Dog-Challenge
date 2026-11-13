@@ -476,6 +476,8 @@ class CrossingManager(Node):
         robot = self.robot(self.p['global_frame'])
         if robot is None or self.map is None:
             return False
+        if self.direct_failed_here(o.id, robot):
+            return False
         sx, sy, _ = self.staging_pose(o, standoff or self.p['nav_standoff'])
         d = math.hypot(sx - robot[0], sy - robot[1])
         if d > self.p['direct_max']:
@@ -581,8 +583,22 @@ class CrossingManager(Node):
             self.drive_straight(d, self.p['approach_speed'], gh, 'DIRECT',
                                 d / self.p['approach_speed'] * 3 + 5, not back, reverse=back)
         except Retryable:
+            self.direct_failed(o.id, robot)
             return False
         return True
+
+    def direct_failed(self, oid, robot):
+        self.__dict__.setdefault('direct_bad', {}).setdefault(oid, []).append(robot[:2])
+
+    def direct_failed_here(self, oid, robot, r=0.4):
+        """A straight drive or turn towards this obstacle already stalled from here: the SLAM
+        map called the line clear and a wall was in it. 517's curtain: the same walk into the
+        same wall twice per try, 4 collisions (4x6b_boards round 149)."""
+        bad = getattr(self, 'direct_bad', {}).get(oid, [])
+        if any(math.hypot(robot[0] - x, robot[1] - y) < r for x, y in bad):
+            self.get_logger().info(f'no straight drive to {oid}: it stalled from here before')
+            return True
+        return False
 
     # ---------------------------------------------------------------- phases
     def navigate(self, target, gh):
@@ -1236,7 +1252,8 @@ class CrossingManager(Node):
                                      skip=0.3, max_range=along + 0.3, half_width=0.2)
                 go = along - first
                 if free >= go + self.config.robot_length / 2 and \
-                        self.unseen_on_line(robot[0], robot[1], eyaw, go) <= 1:
+                        self.unseen_on_line(robot[0], robot[1], eyaw, go) <= 1 and \
+                        not self.direct_failed_here(o.id, robot):
                     self.get_logger().warn(f'on its axis {along:.2f} m out, SLAM clear: '
                                            f'walking the {go:.2f} m to the line-up spot')
                     self.set_state('DIRECT', gh)
@@ -1248,6 +1265,7 @@ class CrossingManager(Node):
                         # on would walk into the side wall (4x6 round 40 seed 405, 0 deg turned
                         # all run, "stalled at 0.00 m")
                         self.get_logger().warn('could not turn onto its axis: leaving it to Nav2')
+                        self.direct_failed(o.id, robot)
                         go = None
                     try:
                         if go is None:
@@ -1257,6 +1275,8 @@ class CrossingManager(Node):
                         ok = True
                     except Retryable as e:
                         self.get_logger().warn(f'walk to the line-up spot stopped: {e}')
+                        if go is not None:
+                            self.direct_failed(o.id, robot)
                         o = self.track_by_id(o.id) or o
         if not ok and robot is not None:
             # under a metre to go: drive it ourselves first. Three Nav2 tries took 41 s for
