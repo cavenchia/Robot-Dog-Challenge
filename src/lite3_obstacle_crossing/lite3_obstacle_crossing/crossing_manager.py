@@ -1198,6 +1198,14 @@ class CrossingManager(Node):
         self.cross_type = o.type
         self.planned_type = o.type
         self.planned_gaits = {'rug_h_step'}
+        # 0. A terrain cell whose TERRAIN_START (terrain.py) picks its own start pose (near the
+        # inner wall, pre-angled for a corner): walk there and let TERRAIN cross from there, no
+        # square-up. The default returns None and everything below runs as before.
+        from .terrain import TERRAIN_TYPES
+        if o.type in TERRAIN_TYPES:
+            done = self.terrain_own_start(o, gh)
+            if done is not None:
+                return done
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
         first = self.fitted_standoff(o)
@@ -1384,6 +1392,9 @@ class CrossingManager(Node):
         if o.type == 'stairs':
             from .stairs import STAIRS, StairsRun
             STAIRS(StairsRun(self, gh, o, plan))
+        elif o.type in TERRAIN_TYPES:
+            # TERRAIN (terrain.py), squared up as usual; its default runs this same plan
+            self.run_terrain(o, plan, gh)
         else:
             self.run_plan(o, plan, gh)
 
@@ -1391,6 +1402,65 @@ class CrossingManager(Node):
         self.chain_on(o, start, total, gh)
 
         # 5. Back to flat ground gait.
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+        self.to_flat(gh)
+        self.slam_pause(False)
+        self.clear_local_costmap()
+        return o
+
+    def run_terrain(self, o, plan, gh, start=None):
+        """Hand the crossing to TERRAIN (terrain.py, docs/TERRAIN_FUNCTION.md). A bug in it
+        (anything but Retryable/Aborted) gives up on this cell rather than killing the node."""
+        from .terrain import TERRAIN, TerrainCell, TerrainRun
+        try:
+            side = TerrainCell(self, o).exit_side()
+        except Exception:               # the map read is only a hint
+            side = None
+        try:
+            TERRAIN(TerrainRun(self, gh, o, plan, start=start, exit_side=side))
+        except Aborted:
+            raise
+        except Exception as e:
+            self.send_vel()
+            raise Aborted(f'TERRAIN failed on {o.type} {o.id}: {e!r}')
+
+    def terrain_own_start(self, o, gh):
+        """TERRAIN_START's own start pose: walk there with Nav2 and cross with TERRAIN. None
+        (and nothing done) when it wants the usual square-up, or Nav2 can't get there."""
+        from .terrain import TERRAIN_START, TerrainCell
+        p = self.p
+        try:
+            pose = TERRAIN_START(TerrainCell(self, o))
+        except Exception as e:
+            self.get_logger().error(f'TERRAIN_START failed on {o.type} {o.id}: {e!r}; '
+                                    'squaring up as usual')
+            return None
+        if pose is None:
+            return None
+        x, y, yaw = (float(v) for v in pose)
+        self.get_logger().info(f'TERRAIN_START: own start ({x:.2f}, {y:.2f}, '
+                               f'{math.degrees(yaw):.0f} deg) for {o.type} {o.id}')
+        self.set_state('NAV_TO_TERRAIN_START', gh)
+        if not self.navigate((x, y, yaw), gh):
+            self.get_logger().warn('Nav2 could not reach the TERRAIN_START pose: squaring up '
+                                   'as usual')
+            return None
+        self.turn_to(yaw, gh)
+        self.to_flat(gh)
+        self.slam_pause(True)
+        o = self.track_by_id(o.id) or o
+        plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
+        if not plan:
+            raise Retryable(f'no crossing plan for type {o.type} (step '
+                            f'{o.entry_step_height:.2f} m)')
+        plan = self.multi_cell(o, plan)
+        self.planned_type = o.type
+        self.planned_gaits = {getattr(seg, 'gait', '') for seg in plan}
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+        plan = self.cap_at_wall(o, plan)    # the far wall of a corner cell, along the start yaw
+        self.run_terrain(o, plan, gh, start=(x, y, yaw))
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         self.to_flat(gh)
