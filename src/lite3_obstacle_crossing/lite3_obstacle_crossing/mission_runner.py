@@ -2877,8 +2877,9 @@ class MissionRunner(Node):
                     # Wall-only widths still chose east at the course's corner: the floor past
                     # the side wall is unknown, so nothing closes it (r147). Seen-free first.
                     ox, oy = max(sides, key=lambda n: (
-                        min(self.open_widths(grid, x, y, *n, seen=True)[0], 0.6),
-                        self.open_widths(grid, x, y, *n)[0]))
+                        min(self.open_widths(grid, x, y, *n, seen=True,
+                                             bounds=self.bounds)[0], 0.6),
+                        self.open_widths(grid, x, y, *n, bounds=self.bounds)[0]))
                 x, y = gap_centre(grid, x, y, ox, oy)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
@@ -3016,13 +3017,14 @@ class MissionRunner(Node):
         return True
 
     @staticmethod
-    def open_widths(grid, x, y, ox, oy, seen=False):
+    def open_widths(grid, x, y, ox, oy, seen=False, bounds=None):
         """(narrowest, all) open widths along the outline through (x, y), outward (ox, oy),
         from 0.2 m in to 0.3 m out; only wall cells close it. At a corner the side to leave
         by: the nearest-side rule and then the widest seen run both sent the course "towards
         (5.0,6.0)" along the top wall from the gap's corner (rounds 136-146; it got out
         anyway)."""
-        ws = [gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=seen)[2]
+        ws = [gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=seen,
+                          bounds=bounds)[2]
               for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)]
         return min(ws), ws
 
@@ -3041,7 +3043,7 @@ class MissionRunner(Node):
         # Through the real gap it is open all the way.
         # Unknown cells don't close it, only walls do: the real gap seen at a slant from the
         # stairs top had its far floor unseen and was rejected 42 times (518, round 142)
-        w, ws = self.open_widths(grid, x, y, ox, oy)
+        w, ws = self.open_widths(grid, x, y, ox, oy, bounds=self.bounds)
         self.get_logger().info(f'exit: outline at ({x:.2f},{y:.2f}) out ({ox:.1f},{oy:.1f}): '
                                f'open {[round(v, 2) for v in ws]}')
         if w < min_w:
@@ -3053,7 +3055,12 @@ class MissionRunner(Node):
         # read 1.7-2.4 m (course east wall r149, 514 r146, 511 r147, 518 r146)
         # Around the wall line itself (0.1 m either side): the course's east wall read
         # [3.05 x4, 2.55, 1.5] and slipped under 1.5 by its far-out reading (r154)
-        if min(ws[1:4]) > 1.4 and not getattr(self, 'unseen_exit_ok', False):
+        # The last-resort fallback lets this one through only at the very end: on its second
+        # pass 4 s after 33 "wall missing" rejections the course left east through its side
+        # wall (4x6b_boards round 159)
+        left = self.time_left()
+        if min(ws[1:4]) > 1.4 and not (getattr(self, 'unseen_exit_ok', False) and
+                                       left is not None and left < 30.0):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
             self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for {min(ws[1:4]):.2f} m even at its '
                      'narrowest: wall missing from the map, not the one-cell exit')
@@ -3061,7 +3068,8 @@ class MissionRunner(Node):
         # open only because the wall there was never seen: 511 left "towards (5.2,0.0)" through
         # its SE, S and SW walls, read 2-3 m open with no wall cell (4x6b_boards round 147).
         # The real gap's outline is seen floor (the course base edge).
-        sw = max(gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=True)[2]
+        sw = max(gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=True,
+                             bounds=self.bounds)[2]
                  for k in (0.0, 0.05))
         if sw < 0.3 and not getattr(self, 'unseen_exit_ok', False):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1

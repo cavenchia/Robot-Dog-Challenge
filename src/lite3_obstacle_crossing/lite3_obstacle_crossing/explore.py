@@ -449,7 +449,7 @@ def gap_centre(g: Grid, x, y, ox, oy, **kw):
 
 
 def gap_stretch(g: Grid, x, y, ox, oy, search=0.3, extent=1.5, band=0.3, step=0.05,
-                seen=False):
+                seen=False, bounds=None, corner=0.1):
     """The middle of the open stretch of the outline through (x, y), outward (ox, oy): the
     plan's crossing point is often at the gap's wall end (4x6b rounds 62-63 seed 508: "leaving
     at (3.0,6.0)" with the wall ending at x = 3.0, Nav2 "no progress" every time). Open means no
@@ -458,9 +458,21 @@ def gap_stretch(g: Grid, x, y, ox, oy, search=0.3, extent=1.5, band=0.3, step=0.
     open."""
     tx, ty = -oy, ox
     H, W = g.data.shape
+    side = None
+    if bounds is not None:
+        # with the bounds: the stretch ends at the side's own corners (+ corner m). A gap in
+        # the corner ran on past it into the open hall and read 1.9 m, "wall missing", and the
+        # real exit was rejected (4x6b_boards round 159 seed 514)
+        c, s_ = math.cos(bounds.start[2]), math.sin(bounds.start[2])
+        lu = c * ox + s_ * oy
+        side = (1, bounds.ymin, bounds.ymax) if abs(lu) > 0.7 else (0, bounds.xmin, bounds.xmax)
 
     def open_at(k):
         px, py = x + k * step * tx, y + k * step * ty
+        if side is not None:
+            t = bounds.local(px, py)[side[0]]
+            if not side[1] - corner <= t <= side[2] + corner:
+                return False
         if seen:
             i, j = g.cell(px, py)
             if not (0 <= i < H and 0 <= j < W and 0 <= g.data[i, j] < FREE_MAX):
@@ -614,11 +626,12 @@ def seen_exit_gap(g: Grid, bounds: Bounds, exits, min_w=0.5):
         # a little off the real wall, and the floor in front of a wall is wide open
         # and a wall-only run as wide: floor seen through the board joints of a side wall
         # made 516 head out with the stairs unseen (4x6b_boards round 147)
-        ws = [min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=sn)[2]
+        ws = [min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=sn,
+                              bounds=bounds)[2]
                   for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)) for sn in (True, False)]
         # wider than a cell at its narrowest: wall missing from the map, not the one-cell exit
         # (511 headed out with the stairs unseen, 4x6b_boards round 149)
-        near = min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05)[2]
+        near = min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05, bounds=bounds)[2]
                    for k in (-0.1, 0.0, 0.1))
         if min(ws) >= min_w and near <= 1.4:
             return True
