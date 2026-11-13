@@ -1535,8 +1535,7 @@ class MissionRunner(Node):
         for o in (self.obstacles.obstacles if self.obstacles else []):
             if o.type == 'stairs' and not o.crossed and o.id not in gave_up:
                 return True
-        looks = getattr(self, 'hint_looks', {})
-        return any(looks.get(k, 0) < 2 for k in getattr(self, 'hints', {}))
+        return False        # glimpses are looked at anyway; a false one stopped every scan
 
     def stairs_scan(self, robot, left, reserve):
         """Look round once at each junction until the stairs are seen. The stairs show only
@@ -1552,7 +1551,9 @@ class MissionRunner(Node):
                 near_any(robot[:2], done, 0.9) or self.map is None or self.raised():
             return False
         grid = Grid.from_msg(self.map)
-        sides = sum(free_distance(grid, robot[0], robot[1], robot[2] + k * math.pi / 2) > 0.9
+        # 0.7 m: from a spot off the cell centre, 0.9 m missed every junction after the start
+        # one (round 172: one scan per run, all at the start)
+        sides = sum(free_distance(grid, robot[0], robot[1], robot[2] + k * math.pi / 2) > 0.7
                     for k in range(4))
         if sides < 3:
             return False
