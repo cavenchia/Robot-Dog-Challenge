@@ -184,6 +184,9 @@ class MissionRunner(Node):
                                                      'terrain_triangles', 'course_step'])
         self.declare_parameter('guard_ahead', 0.9)  # stop a frontier goal at a new track this close
         self.declare_parameter('explore_look_dwell', 1.5)
+        # stairs scan: until the stairs are seen, one look round at each junction (3+ open
+        # sides on the map), at most stairs_scan_max per run, spaced 0.9 m apart
+        self.declare_parameter('stairs_scan_max', 5)
         # Before ending explore: look squarely at walls with unknown space behind them that the
         # camera never faced (a curtain is a wall to SLAM; see explore.unseen_barriers).
         # explore {scan_walls: true}: before ending, face every wall the camera hasn't seen from
@@ -1526,6 +1529,39 @@ class MissionRunner(Node):
         else:
             self.log(f'start: {n} way(s) open: no look round')
 
+    def stairs_seen(self):
+        """A stairs track (sure or not) or a remembered glimpse not yet crossed."""
+        gave_up = getattr(self, 'gave_up', set())
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            if o.type == 'stairs' and not o.crossed and o.id not in gave_up:
+                return True
+        looks = getattr(self, 'hint_looks', {})
+        return any(looks.get(k, 0) < 2 for k in getattr(self, 'hints', {}))
+
+    def stairs_scan(self, robot, left, reserve):
+        """Look round once at each junction until the stairs are seen. The stairs show only
+        from their open side, inside a walled cell, and went unseen on about half the runs:
+        frontier walks face where they go and pass the cell beside them (sets 1-3, r145-170).
+        A junction is a spot with 3+ open sides on the map; a look is 4 x 90 deg, ~10 s."""
+        if self.done_type('stairs') or self.stairs_seen():
+            return False
+        if left is not None and left < reserve + 60.0:
+            return False
+        done = self.__dict__.setdefault('stairs_scans', [])
+        if len(done) >= int(self.get_parameter('stairs_scan_max').value) or \
+                near_any(robot[:2], done, 0.9) or self.map is None or self.raised():
+            return False
+        grid = Grid.from_msg(self.map)
+        sides = sum(free_distance(grid, robot[0], robot[1], robot[2] + k * math.pi / 2) > 0.9
+                    for k in range(4))
+        if sides < 3:
+            return False
+        done.append(tuple(robot[:2]))
+        self.log(f'explore: stairs not seen yet: looking round at the junction '
+                 f'({robot[0]:.1f},{robot[1]:.1f}), {sides} open sides (scan {len(done)})')
+        self.look_around(0.8, steps=4)
+        return True
+
     def look_around(self, dwell, steps=4):
         """One full turn on the spot in `steps` steps (90 deg by default), dwell s at each:
         the camera sees every side of the start cell before the first goal."""
@@ -2166,6 +2202,8 @@ class MissionRunner(Node):
             # the usual ranking, scans and detours (caven 2026-11-12)
             stairs_now = left is not None and left < reserve + 30.0 and \
                 self.stairs_to_do(state) and not self.exit_gap_seen()
+            if not stairs_now and self.stairs_scan(robot, left, reserve):
+                continue
             if not stairs_now and (left is None or left > reserve + spare_s) and \
                     self.scan_convenient(robot, max_d=1.0 if ready else None):
                 continue

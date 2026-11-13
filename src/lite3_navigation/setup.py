@@ -25,6 +25,7 @@ setup(
         'console_scripts': [
             'flat_base = lite3_navigation.flat_base:main',
             'loc_guard = lite3_navigation.loc_guard:main',
+            'scan_gate = lite3_navigation.scan_gate:main',
             'body_crop = lite3_navigation.body_crop:main',
             'lab_launch_report = lite3_navigation.lab_launch_report:main',
         ],

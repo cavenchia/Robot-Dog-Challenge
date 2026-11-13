@@ -91,8 +91,13 @@ def setup(context):
             # map -> odom jumps (delocalisation) on /localization/jump: the mission stops
             Node(package='lite3_navigation', executable='loc_guard', name='loc_guard',
                  output='screen', parameters=[common]),
+            # SLAM's scans pass a gate the crossings close (slam_toolbox's own pause didn't
+            # hold map -> odom still, scan_gate.py)
+            Node(package='lite3_navigation', executable='scan_gate', name='scan_gate',
+                 output='screen', parameters=[common],
+                 remappings=[('scan_in', '/scan'), ('scan_out', '/scan_slam')]),
             Node(package='slam_toolbox', executable='async_slam_toolbox_node', name='slam_toolbox',
-                 output='screen', parameters=[slam_params, common],
+                 output='screen', parameters=[slam_params, common, {'scan_topic': '/scan_slam'}],
                  arguments=['--ros-args', '--log-level', log]),
         ]
     if lc('start_nav2').lower() == 'true':

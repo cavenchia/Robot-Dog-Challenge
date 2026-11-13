@@ -45,7 +45,7 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import OccupancyGrid
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Imu
-from std_msgs.msg import String, UInt32
+from std_msgs.msg import Bool, String, UInt32
 import tf2_ros
 
 from nav2_msgs.action import NavigateToPose
@@ -242,6 +242,9 @@ class CrossingManager(Node):
         self.override = OverrideListener(self, self.cb, on_change=self.on_override)
         self.slam_paused = False
         self.slam_client = None
+        self.hold_pub = self.create_publisher(
+            Bool, '/slam/hold', QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                                           reliability=ReliabilityPolicy.RELIABLE))
         if self.p['slam_pause_service']:
             try:
                 from slam_toolbox.srv import Pause
@@ -996,7 +999,12 @@ class CrossingManager(Node):
                                                               'did not answer'))
 
     def slam_pause(self, pause):
-        """Pause or resume SLAM. The service toggles, so only call it when the state changes."""
+        """Pause or resume SLAM. The service toggles, so only call it when the state changes.
+        The scan gate (lite3_navigation scan_gate) is closed too: the pause service alone did
+        not hold map -> odom still through the curtain (30 of 42 jumps came while "paused")."""
+        if pause != getattr(self, 'slam_held', False):
+            self.slam_held = pause
+            self.hold_pub.publish(Bool(data=bool(pause)))
         if self.slam_client is None or pause == self.slam_paused:
             return
         if not self.slam_client.service_is_ready():
