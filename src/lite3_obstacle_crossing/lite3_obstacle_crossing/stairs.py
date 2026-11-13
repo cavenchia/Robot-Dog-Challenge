@@ -103,7 +103,8 @@ DOWN_SPEED = 0.05        # m/s going down (slower than up)
 TOP_PAUSE = 1.5          # s standing still on top before going down
 CLIMB_DEG = 6.0          # |pitch| above this = "on the slope"
 LEVEL_DEG = 3.0          # |pitch| below this = "level again"
-MAX_ROLL_DEG = 15.0      # sideways lean that makes us give up
+ROLL_LIMIT_DEG = 12.0    # sideways lean: stop and let it settle (pitch is NOT limited)
+ROLL_SETTLE_S = 3.0      # how long to wait for the roll to settle before moving on
 PITCH_UP_SIGN = 1        # +1 if nose-up pitch reads positive on this dog; flip to -1 if not
 MAX_UP_M = 1.2           # safety caps on each phase (metres along the stairs)
 MAX_TOP_M = 0.5
@@ -132,19 +133,29 @@ def _phase(run, name, speed, max_m, done, start):
         roll_deg = _deg(roll)
         went = _along(run, start)
         run.log.info(f'{name}: pitch {pitch_deg:+.1f} roll {roll_deg:+.1f} went {went:.2f} m')
-        if abs(roll_deg) > MAX_ROLL_DEG:
+        if abs(roll_deg) > ROLL_LIMIT_DEG:
+            # leaning sideways: freeze and let the dog steady itself, never abort
             run.stop()
-            if went < 0.3:
-                run.retry(f'{name}: rolling {roll_deg:.0f} deg', went)
-            run.abort(f'{name}: rolling {roll_deg:.0f} deg on the stairs')
+            run.log.warn(f'{name}: roll {roll_deg:+.1f} deg, holding still to settle')
+            t_hold = time.time()
+            while time.time() - t_hold < ROLL_SETTLE_S:
+                r, _ = run.tilt() or (0.0, 0.0)
+                if abs(_deg(r)) < ROLL_LIMIT_DEG * 0.6:
+                    break
+                run.stop()
+                time.sleep(1.0 / RATE)
+            else:
+                if went < 0.3:   # still on the flat floor: back out and line up again
+                    run.retry(f'{name}: rolling {roll_deg:.0f} deg at the start', went)
+            continue
         if done(pitch_deg, roll_deg):
             run.stop()
             return went
         if went > max_m or time.time() - t0 > max_m / max(speed, 0.02) * 3 + 10:
+            # never saw the pitch change: don't abort, just move on to the next phase
             run.stop()
-            if went < 0.3:
-                run.retry(f'{name}: no progress', went)
-            run.abort(f'{name}: never saw the change after {went:.2f} m')
+            run.log.warn(f'{name}: no pitch change after {went:.2f} m, moving on')
+            return went
         run.velocity(speed, 0.0, 0.0)
         time.sleep(1.0 / RATE)
 
@@ -169,7 +180,7 @@ def iyaad_stairs(run):
     _phase(run, 'STAIRS:DOWN', DOWN_SPEED, MAX_UP_M + MAX_TOP_M + MAX_DOWN_M,
            lambda pd, rd: abs(pd) < LEVEL_DEG, start)
     run.state('STAIRS:EXIT')
-    run.walk(EXIT_M, DOWN_SPEED)
+    run.walk(EXIT_M, DOWN_SPEED, check_tilt=False)   # no 35 deg pitch cut-off
 
 
 def STAIRS(run):

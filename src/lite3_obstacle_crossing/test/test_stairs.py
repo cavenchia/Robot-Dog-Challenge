@@ -96,11 +96,14 @@ def test_iyaad_stairs_goes_up_pauses_and_comes_down(monkeypatch):
 def test_iyaad_stairs_retries_when_it_rolls_early(monkeypatch):
     import pytest
     import lite3_obstacle_crossing.stairs as st
-    monkeypatch.setattr(st.time, 'sleep', lambda s: None)
+    clock = [0.0]
+    monkeypatch.setattr(st.time, 'sleep', lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(st.time, 'time', lambda: clock[0])
 
     class Retry(Exception):
         pass
     monkeypatch.setattr(st.StairsRun, 'retry', lambda self, why, went=0.0: (_ for _ in ()).throw(Retry(why)))
     cm = ClimbingManager(roll_deg=25)
+    cm.hold = lambda s, gh: None
     with pytest.raises(Retry):
         STAIRS(StairsRun(cm, None, SimpleNamespace(entry_step_height=0.15, depth=0.6), []))
