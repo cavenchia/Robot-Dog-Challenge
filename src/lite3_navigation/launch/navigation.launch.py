@@ -23,6 +23,12 @@ then this file.
 cmd_vel: controller/behaviors -> /lite3_nav/cmd_vel_raw -> velocity_smoother ->
 /lite3_nav/cmd_vel_smoothed -> collision_monitor -> cmd_vel_out (/cmd_vel). The internal topics have
 their own names so a lab twist_mux listening on /cmd_vel_nav can't pick up an unchecked command.
+collision_monitor:=false skips it (the smoother then publishes cmd_vel_out itself): a field
+fallback if the monitor stops the dog for no reason.
+
+body_crop (body_crop:=true): the collision monitor's LiDAR source without the dog's own body
+(/lite3_nav/cm/livox). On the real dog, returns off its own head/legs sat inside the footprint and
+the monitor zeroed every command (2026-11-13).
 """
 
 import os
@@ -35,6 +41,8 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from lite3_navigation.params import rewrite, scan_slice
+
+CM_LIDAR = '/lite3_nav/cm/livox'
 
 GATED = '/lite3_nav/gated/'
 RAW_CMD = '/lite3_nav/cmd_vel_raw'
@@ -56,7 +64,12 @@ def setup(context):
     gate = lc('terrain_gate').lower() == 'true'
     cam = lc('camera_topic')
     gated = {lc('lidar_topic'): GATED + 'livox', cam: GATED + 'camera'} if gate else None
-    rewrite(params_in, params, floor_z, base_h, sim, lc('cmd_vel_out'), gated)
+    use_cm = lc('collision_monitor').lower() == 'true'
+    crop = use_cm and lc('body_crop').lower() == 'true'
+    lidar_in = gated[lc('lidar_topic')] if gated else lc('lidar_topic')
+    rewrite(params_in, params, floor_z, base_h, sim, lc('cmd_vel_out'), gated,
+            {lidar_in: CM_LIDAR} if crop else None)
+    nav2_nodes = [n for n in NAV2_NODES if use_cm or n != 'collision_monitor']
     zmin, zmax = scan_slice(floor_z)
     common = {'use_sim_time': sim}
     remap_cmd = [('cmd_vel', RAW_CMD)]
@@ -111,15 +124,25 @@ def setup(context):
                  name='waypoint_follower', output='screen', parameters=[params], arguments=args),
             Node(package='nav2_velocity_smoother', executable='velocity_smoother', respawn=True, respawn_delay=2.0,
                  name='velocity_smoother', output='screen', parameters=[params], arguments=args,
-                 remappings=[('cmd_vel', RAW_CMD), ('cmd_vel_smoothed', SMOOTH_CMD)]),
-            Node(package='nav2_collision_monitor', executable='collision_monitor', respawn=True, respawn_delay=2.0,
-                 name='collision_monitor', output='screen', parameters=[params], arguments=args),
+                 remappings=[('cmd_vel', RAW_CMD), ('cmd_vel_smoothed',
+                                                     SMOOTH_CMD if use_cm else lc('cmd_vel_out'))]),
+        ]
+        if use_cm:
+            actions.append(Node(
+                package='nav2_collision_monitor', executable='collision_monitor', respawn=True,
+                respawn_delay=2.0, name='collision_monitor', output='screen', parameters=[params],
+                arguments=args))
+        if crop:
+            actions.append(Node(
+                package='lite3_navigation', executable='body_crop', name='body_crop',
+                output='screen', parameters=[{**common, 'input': lidar_in, 'output': CM_LIDAR}]))
+        actions += [
             Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
                  name='lifecycle_manager_navigation', output='screen',
                  # a server that dies (planner_server segfaulted on "Robot is out of bounds of
                  # the costmap" 2 s into the run and Nav2 stayed down all run, 4x6b_boards
                  # rounds 158-160 seed 512) is respawned above and brought back up here
-                 parameters=[{**common, 'autostart': True, 'node_names': NAV2_NODES,
+                 parameters=[{**common, 'autostart': True, 'node_names': nav2_nodes,
                               'bond_timeout': 10.0, 'attempt_respawn_reconnection': True,
                               'bond_respawn_max_duration': 30.0}]),
         ]
@@ -145,6 +168,10 @@ def generate_launch_description():
         DeclareLaunchArgument('base_height', default_value='0.30'),
         DeclareLaunchArgument('cmd_vel_out', default_value='/cmd_vel',
                               description='where Nav2 (collision_monitor) sends the final command'),
+        DeclareLaunchArgument('collision_monitor', default_value='true',
+                              description='false: no collision monitor, the smoother drives cmd_vel_out'),
+        DeclareLaunchArgument('body_crop', default_value='true',
+                              description="collision monitor LiDAR without the dog's own body"),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])

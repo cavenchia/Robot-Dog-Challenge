@@ -53,6 +53,10 @@ class Rules:
             return False
         base = self.drop[:len(DROP_PACKAGES)]
         extra = self.drop[len(DROP_PACKAGES):]
+        # a plain Node running an (empty) component container for Nav2, e.g. the lab's
+        # rclcpp_components/component_container_isolated named nav2_container (unit 07, 2026-11-13)
+        if (package or '') == 'rclcpp_components' and 'nav2' in (name or ''):
+            return True
         return any(r.fullmatch(package or '') for r in base) or \
             any(r.fullmatch(n) for r in extra for n in (package, executable, name) if n)
 
