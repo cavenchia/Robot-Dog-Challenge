@@ -123,7 +123,7 @@ def _along(run, start):
     return 0.0 if p is None or start is None else math.hypot(p[0] - start[0], p[1] - start[1])
 
 
-def _phase(run, name, speed, max_m, done, start):
+def _phase(run, name, speed, max_m, done, start, trk):
     """Walk forward at `speed` until done(pitch_deg, roll_deg) is true. Gives up past max_m."""
     run.state(name)
     t0 = time.time()
@@ -131,7 +131,9 @@ def _phase(run, name, speed, max_m, done, start):
         roll, pitch = run.tilt() or (0.0, 0.0)
         pitch_deg = PITCH_UP_SIGN * _deg(pitch)
         roll_deg = _deg(roll)
-        went = _along(run, start)
+        went_t = trk['est']                      # metres we have commanded so far (upper bound)
+        went_o = _along(run, start)              # odometry; ignore it if it jumps (bad odom)
+        went = went_o if abs(went_o - went_t) < 0.5 + 0.5 * went_t else went_t
         run.log.info(f'{name}: pitch {pitch_deg:+.1f} roll {roll_deg:+.1f} went {went:.2f} m')
         if abs(roll_deg) > ROLL_LIMIT_DEG:
             # leaning sideways: freeze and let the dog steady itself, never abort
@@ -157,6 +159,7 @@ def _phase(run, name, speed, max_m, done, start):
             run.log.warn(f'{name}: no pitch change after {went:.2f} m, moving on')
             return went
         run.velocity(speed, 0.0, 0.0)
+        trk['est'] += speed / RATE
         time.sleep(1.0 / RATE)
 
 
@@ -164,23 +167,29 @@ def iyaad_stairs(run):
     run.gait('rug_h_step')
     p = run.odom_pose()
     start = (p[0], p[1]) if p else None
+    trk = {'est': 0.0}
 
     # 1. UP: walk until the nose is clearly up (on the steps)...
-    _phase(run, 'STAIRS:UP_START', UP_SPEED, 0.8, lambda pd, rd: pd > CLIMB_DEG, start)
+    _phase(run, 'STAIRS:UP_START', UP_SPEED, 0.8, lambda pd, rd: pd > CLIMB_DEG, start, trk)
     # ...then keep climbing until the body is level again = on the top tread
-    _phase(run, 'STAIRS:UP', UP_SPEED, MAX_UP_M, lambda pd, rd: abs(pd) < LEVEL_DEG, start)
+    _phase(run, 'STAIRS:UP', UP_SPEED, MAX_UP_M, lambda pd, rd: abs(pd) < LEVEL_DEG, start, trk)
 
     # 2. TOP: stop, settle, then creep until the nose tips down (front legs over the edge)
     run.state('STAIRS:TOP_PAUSE')
     run.stop(TOP_PAUSE)
     _phase(run, 'STAIRS:TOP', TOP_SPEED, MAX_UP_M + MAX_TOP_M,
-           lambda pd, rd: pd < -CLIMB_DEG, start)
+           lambda pd, rd: pd < -CLIMB_DEG, start, trk)
 
     # 3. DOWN: slow until level at the bottom, then walk on so the back legs clear
     _phase(run, 'STAIRS:DOWN', DOWN_SPEED, MAX_UP_M + MAX_TOP_M + MAX_DOWN_M,
-           lambda pd, rd: abs(pd) < LEVEL_DEG, start)
+           lambda pd, rd: abs(pd) < LEVEL_DEG, start, trk)
     run.state('STAIRS:EXIT')
-    run.walk(EXIT_M, DOWN_SPEED, check_tilt=False)   # no 35 deg pitch cut-off
+    # timed walk (no odometry, no 35 deg pitch cut-off)
+    t_end = time.time() + EXIT_M / DOWN_SPEED
+    while time.time() < t_end:
+        run.velocity(DOWN_SPEED, 0.0, 0.0)
+        time.sleep(1.0 / RATE)
+    run.stop()
 
 
 def STAIRS(run):
