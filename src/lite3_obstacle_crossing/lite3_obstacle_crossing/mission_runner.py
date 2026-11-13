@@ -3058,9 +3058,11 @@ class MissionRunner(Node):
         # The last-resort fallback lets this one through only at the very end: on its second
         # pass 4 s after 33 "wall missing" rejections the course left east through its side
         # wall (4x6b_boards round 159)
+        # Or with the stairs crossed (they sit just before the exit): 518's real north gap read
+        # 2.2 m with the wall beside it unmapped and was refused for good (round 161)
         left = self.time_left()
-        if min(ws[1:4]) > 1.4 and not (getattr(self, 'unseen_exit_ok', False) and
-                                       left is not None and left < 30.0):
+        if min(ws[1:4]) > 1.4 and not (getattr(self, 'unseen_exit_ok', False) and (
+                (left is not None and left < 30.0) or self.done_type('stairs'))):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
             self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for {min(ws[1:4]):.2f} m even at its '
                      'narrowest: wall missing from the map, not the one-cell exit')
