@@ -49,9 +49,21 @@ def test_sim_check_answers_from_the_truth(tmp_path):
     assert CURTAIN_CHECK(CurtainView(cm, real)) is True
     assert CURTAIN_CHECK(CurtainView(cm, fake)) is False
     assert abs(CurtainView(cm, real).distance() - 0.9) < 1e-6
-    # always wrong at error rate 1
+    # always wrong at error rate 1: two "no"s on the real one give it up
     cm.p['curtain_check_error'] = 1.0
     assert sim_check(CurtainView(cm, real)) is False
+    assert CURTAIN_CHECK(CurtainView(cm, real)) is False
+    # one wrong "no" is asked again: find an error rate whose first ask on this spot is wrong
+    # and the second right
+    import random
+    x = next(x / 10 for x in range(10, 20)
+             if random.Random(f'{x / 10:.1f},2.5,0').random()
+             < random.Random(f'{x / 10:.1f},2.5,1').random())
+    r0, r1 = (random.Random(f'{x:.1f},2.5,{n}').random() for n in (0, 1))
+    spot = SimpleNamespace(type='curtain', id=3, entry=(x, 2.5, 0.0))
+    cm.p['curtain_check_error'] = (r0 + r1) / 2
+    assert sim_check(CurtainView(cm, spot), 0) is False
+    assert CURTAIN_CHECK(CurtainView(cm, spot)) is True
     # no scenario known: can't tell
     cm.p['curtain_truth'] = ''
     assert sim_check(CurtainView(cm, real)) is None

@@ -3082,8 +3082,15 @@ class MissionRunner(Node):
         # wall again (round 162); exploring on finds the real gap (518, round 161, reached the
         # final cell that way)
         left = self.time_left()
-        if min(ws[1:4]) > 1.4 and not (getattr(self, 'unseen_exit_ok', False) and
-                                       left is not None and left < 30.0):
+        # The far wall (facing the way the dog started) with the stairs crossed is let through:
+        # the exit is at the far end and a map jump during the curtain widened the real gap
+        # there to 1.8-2.0 m, refused 300-380 times (course r164, 543 r165, 518 r161/r163). Side
+        # walls stay refused (the course's east wall, r159/r162/r163).
+        far = False
+        if self.start_pose is not None:
+            far = math.cos(self.start_pose[2]) * ox + math.sin(self.start_pose[2]) * oy > 0.7
+        if min(ws[1:4]) > 1.4 and not (far and self.done_type('stairs')) and \
+                not (getattr(self, 'unseen_exit_ok', False) and left is not None and left < 30.0):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
             self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for {min(ws[1:4]):.2f} m even at its '
                      'narrowest: wall missing from the map, not the one-cell exit')

@@ -114,16 +114,17 @@ def vlm_check(view):
     return v
 
 
-def sim_check(view):
+def sim_check(view, n=0):
     """The sim's stand-in for the VLM: the ground truth, wrong curtain_check_error of the time,
-    after curtain_check_time s standing still."""
+    after curtain_check_time s standing still. n: which ask this is (each one can be wrong on its
+    own)."""
     p = view.cm.p
     view.hold(float(p.get('curtain_check_time', 5.0)))
     truth = view.truth()
     if truth is None:
         return None
     x, y, _ = view.entry()
-    rng = random.Random(f'{x:.1f},{y:.1f}')      # the same answer for the same spot each run
+    rng = random.Random(f'{x:.1f},{y:.1f},{n}')   # the same answers for the same spot each run
     wrong = rng.random() < float(p.get('curtain_check_error', 0.05))
     v = truth != wrong
     view.log.info(f'CURTAIN_CHECK (sim): truth {truth}, answer {v}'
@@ -132,12 +133,19 @@ def sim_check(view):
 
 
 def default_check(view):
+    """One ask; a "no" is asked again and only two "no"s give the curtain up: one wrong answer
+    lost 541 its curtain for the whole run (fresh check round 165)."""
     m = view.mode()
     if m == 'off':
         return None
-    if m == 'sim':
-        return sim_check(view)
-    return vlm_check(view)
+    ask = (lambda n: sim_check(view, n)) if m == 'sim' else (lambda n: vlm_check(view))
+    v = ask(0)
+    if v is False:
+        view.log.info('CURTAIN_CHECK: "no": asking once more before giving it up')
+        v2 = ask(1)
+        if v2 is not False:
+            return v2 if v2 is not None else None
+    return v
 
 
 def default_curtain(run):
