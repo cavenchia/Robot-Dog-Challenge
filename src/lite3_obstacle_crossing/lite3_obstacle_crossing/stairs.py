@@ -133,7 +133,10 @@ def _phase(run, name, speed, max_m, done, start, trk):
         roll_deg = _deg(roll)
         went_t = trk['est']                      # metres we have commanded so far (upper bound)
         went_o = _along(run, start)              # odometry; ignore it if it jumps (bad odom)
-        went = went_o if abs(went_o - went_t) < 0.5 + 0.5 * went_t else went_t
+        if start is None or run.odom_pose() is None:
+            went = went_t                        # no odometry: count commanded distance
+        else:
+            went = went_o if abs(went_o - went_t) < 0.5 + 0.5 * went_t else went_t
         run.log.info(f'{name}: pitch {pitch_deg:+.1f} roll {roll_deg:+.1f} went {went:.2f} m')
         if abs(roll_deg) > ROLL_LIMIT_DEG:
             # leaning sideways: freeze and let the dog steady itself, never abort

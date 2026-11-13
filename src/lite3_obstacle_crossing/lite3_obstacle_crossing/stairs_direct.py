@@ -128,12 +128,17 @@ def main(argv=None):
     try:
         log.info('waiting for odometry and the IMU...')
         t0 = time.monotonic()
-        while not (cm.imu_seen and cm.robot('odom') is not None):
+        while not cm.imu_seen:
             if time.monotonic() - t0 > 15.0:
-                log.error('no odom TF or /imu/data after 15 s: is the robot software running?')
+                log.error('no /imu/data after 15 s: start the launch (lite3_deploy --robot --launch live)')
                 code = 2
                 return code
             time.sleep(0.1)
+        t1 = time.monotonic()
+        while cm.robot('odom') is None and time.monotonic() - t1 < 5.0:
+            time.sleep(0.1)
+        if cm.robot('odom') is None:
+            log.warn('no odom TF (launch not running?): distances are counted from the speed commands')
         r, p = cm.tilt
         log.info(f'tilt now: roll {math.degrees(r):+.1f} pitch {math.degrees(p):+.1f} deg')
         log.warn('STAIRS starts in 5 s. Dog squared up in front of the stairs, remote in '
