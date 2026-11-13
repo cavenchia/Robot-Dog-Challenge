@@ -88,7 +88,7 @@ class TeleopOverride(Node):
         sys.stdout.write(f'\r\x1b[K{text}\r\n')
         self.status()
 
-    def handle(self, key):
+    def on_key(self, key):
         v = key_to_velocity(key, self.lin, self.ang)
         if v is not None:
             if self.ctl.remote_mode:
@@ -151,7 +151,7 @@ def read_keys(node, stop):
             ch = os.read(fd, 1).decode(errors='ignore')
             if ch in ('\x03', '\x04'):      # Ctrl-C, Ctrl-D
                 break
-            node.handle(ch.lower() if ch.isalpha() else ch)
+            node.on_key(ch.lower() if ch.isalpha() else ch)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
