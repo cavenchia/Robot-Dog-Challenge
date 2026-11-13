@@ -2042,7 +2042,11 @@ class MissionRunner(Node):
                 # cells (gateways, same cost) before looking at 295 s (r176). Only past the
                 # curtain: before it the glimpses were nearly all false and 541 spent its first
                 # 25 s on four of them (r177: 2/10 with the bonus everywhere)
-                lead = 2.0 if hint and self.done_curtain() and not self.stairs_seen() else 0.0
+                # A glimpse typed "stairs?" first: 543 looked at two false "unknown?" ones and
+                # crossed two cells before its real "stairs?" 6, 171 s after remembering it
+                # (r179); the "unknown?" ones were nearly all false.
+                lead = (2.5 if o.type == 'stairs' else 1.0) \
+                    if hint and self.done_curtain() and not self.stairs_seen() else 0.0
                 out.append((d - in_bonus - 1.0 - lead, 'inspect',
                             (o, vx, vy, fy)))
                 continue
