@@ -1,0 +1,158 @@
+"""Run ONLY the STAIRS function (stairs.py), with no detector, Nav2 or crossing_manager goal.
+
+Use it when the dog is already squared up in front of the stairs (about 0.45 m from the first
+step, facing them) and you just want to test your STAIRS code on the real legs.
+
+    source ~/ros2_ws/install/setup.bash
+    python3 -m lite3_obstacle_crossing.stairs_direct
+
+It needs the robot's drivers (tf odom -> base_link, /imu/data, /cmd_vel, /simple_cmd) and the
+dog in auto mode (lite3_auto). It does not need the crossing launch. Ctrl-C stops it, and the
+remote in manual is the real emergency stop.
+
+What it borrows from crossing_manager: drive_straight (for run.walk). Everything else is a
+small stand-in, so the STAIRS code sees the same `run` it sees in a real crossing.
+"""
+import math
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+import rclpy
+import tf2_ros
+from geometry_msgs.msg import Twist
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.node import Node
+from sensor_msgs.msg import Imu
+from transfer_interfaces.msg import MotionSimpleCMD
+
+from . import lite3_commands as cmds
+from .crossing_manager import Aborted, CrossingManager, Retryable
+from .geometry import quat_to_roll_pitch
+from .ros_utils import lookup_xyyaw, simple_cmd_qos, velocity_qos
+from .stairs import STAIRS, StairsRun
+
+
+class DirectManager(Node):
+    """Just enough of CrossingManager for StairsRun."""
+
+    # the same straight-drive routine the real crossing uses (stall + tilt checks)
+    drive_straight = CrossingManager.drive_straight
+
+    def __init__(self):
+        super().__init__('stairs_direct')
+        self.p = {
+            'global_frame': 'map', 'odom_frame': 'odom', 'robot_frame': 'base_link',
+            'cross_timeout_factor': 3.0, 'cross_timeout_extra': 10.0, 'cmd_rate': 20.0,
+            'heading_kp': 1.0, 'lateral_kp': 0.5, 'max_correction_wz': 0.25,
+            'max_correction_vy': 0.05, 'max_tilt_deg': 35.0, 'stall_time': 8.0,
+            'stall_progress': 0.02, 'settle_time': 1.0, 'gait_switch_wait': 1.5,
+        }
+        self.map = None
+        self.cross_type = 'stairs'      # drive_straight skips its wall-at-the-nose check
+        self.tilt = (0.0, 0.0)
+        self.imu_seen = False
+        self.current_gait = None
+        self.last_along = 0.0
+        self.state = 'IDLE'
+        self.tf_buffer = tf2_ros.Buffer()
+        self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
+        self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', velocity_qos(False))
+        self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
+        self.create_subscription(Imu, '/imu/data', self.on_imu, 50)
+
+    def on_imu(self, msg):
+        q = msg.orientation
+        self.tilt = quat_to_roll_pitch(q.x, q.y, q.z, q.w)
+        self.imu_seen = True
+
+    # --- what StairsRun calls ------------------------------------------------------
+    def robot(self, frame):
+        return lookup_xyyaw(self.tf_buffer, frame, self.p['robot_frame'])
+
+    def set_state(self, s, gh=None, progress=0.0):
+        if s != self.state:
+            self.get_logger().info(f'state {self.state} -> {s}')
+        self.state = s
+
+    def send_vel(self, vx=0.0, vy=0.0, wz=0.0):
+        t = Twist()
+        t.linear.x, t.linear.y, t.angular.z = float(vx), float(vy), float(wz)
+        self.cmd_pub.publish(t)
+
+    def check_cancel(self, gh):
+        if not rclpy.ok():
+            raise Aborted('shutdown (Ctrl-C)')
+
+    def hold(self, seconds, gh):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.check_cancel(gh)
+            self.send_vel()
+            time.sleep(1.0 / self.p['cmd_rate'])
+
+    def switch_gait(self, name, gh):
+        self.set_state(f'SWITCH_GAIT:{name}', gh)
+        self.hold(self.p['settle_time'], gh)
+        if not cmds.wait_for_subscriber(self.simple_pub, 3.0, self.get_logger(), self):
+            raise Aborted('/simple_cmd has no subscriber, gait not sent')
+        self.get_logger().info(f'/simple_cmd {name}')
+        self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, cmds.GAITS[name]))
+        self.current_gait = name
+        self.hold(self.p['gait_switch_wait'], gh)
+
+
+def main(argv=None):
+    rclpy.init(args=argv)
+    cm = DirectManager()
+    ex = SingleThreadedExecutor()
+    ex.add_node(cm)
+    threading.Thread(target=ex.spin, daemon=True).start()
+    log = cm.get_logger()
+    code = 0
+    try:
+        log.info('waiting for odometry and the IMU...')
+        t0 = time.monotonic()
+        while not (cm.imu_seen and cm.robot('odom') is not None):
+            if time.monotonic() - t0 > 15.0:
+                log.error('no odom TF or /imu/data after 15 s: is the robot software running?')
+                return 2
+            time.sleep(0.1)
+        r, p = cm.tilt
+        log.info(f'tilt now: roll {math.degrees(r):+.1f} pitch {math.degrees(p):+.1f} deg')
+        log.warn('STAIRS starts in 5 s. Dog squared up in front of the stairs, remote in '
+                 'hand. Ctrl-C to cancel.')
+        cm.hold(5.0, None)
+        obstacle = SimpleNamespace(entry_step_height=0.15, depth=0.6)
+        STAIRS(StairsRun(cm, None, obstacle, []))
+        log.info('STAIRS returned: finished. Standing, back to flat_slow.')
+        cm.send_vel()
+        cm.switch_gait('flat_slow', None)
+    except Retryable as e:
+        log.warn(f'STAIRS asked for a retry: {e}')
+        code = 1
+    except Aborted as e:
+        log.error(f'STAIRS stopped: {e}')
+        code = 1
+    except KeyboardInterrupt:
+        log.warn('Ctrl-C')
+        code = 1
+    finally:
+        for _ in range(5):
+            try:
+                cm.send_vel()
+            except Exception:
+                break
+            time.sleep(0.05)
+        try:
+            ex.shutdown()
+            cm.destroy_node()
+            rclpy.shutdown()
+        except Exception:
+            pass
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main())
