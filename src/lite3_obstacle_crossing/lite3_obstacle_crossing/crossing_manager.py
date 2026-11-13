@@ -1377,8 +1377,32 @@ class CrossingManager(Node):
         self.hold(p['settle_time'], gh)
         plan = self.cap_at_wall(o, plan)
 
-        # 4. Cross, one segment per gait.
+        # 4. Cross, one segment per gait. The stairs go through STAIRS (stairs.py), which a
+        # teammate can replace; its default runs this same plan (docs/STAIRS_FUNCTION.md)
         start = self.robot(p['global_frame'])
+        total = sum(seg.distance for seg in plan)
+        if o.type == 'stairs':
+            from .stairs import STAIRS, StairsRun
+            STAIRS(StairsRun(self, gh, o, plan))
+        else:
+            self.run_plan(o, plan, gh)
+
+        # 4b. Another cell straight on (back to back): keep going, don't stop on it in flat gait
+        self.chain_on(o, start, total, gh)
+
+        # 5. Back to flat ground gait.
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+        self.to_flat(gh)
+        self.slam_pause(False)
+        self.clear_local_costmap()
+        return o
+
+    def run_plan(self, o, plan, gh):
+        """Drive the crossing plan, one segment per gait, from the crossing start (squared up,
+        cross_standoff in front of the entry edge). Raises Retryable (backed off and tried
+        again) or Aborted (given up on); returns when the body is over the far side."""
+        p = self.p
         total = sum(seg.distance for seg in plan)
         done = 0.0
         for i, seg in enumerate(plan):
@@ -1425,17 +1449,6 @@ class CrossingManager(Node):
                 raise Retryable(str(e), went_in)
             done += seg.distance
             self.set_state('CROSS', gh, done / total)
-
-        # 4b. Another cell straight on (back to back): keep going, don't stop on it in flat gait
-        self.chain_on(o, start, total, gh)
-
-        # 5. Back to flat ground gait.
-        self.set_state('SETTLE', gh)
-        self.hold(p['settle_time'], gh)
-        self.to_flat(gh)
-        self.slam_pause(False)
-        self.clear_local_costmap()
-        return o
 
     def vary_retry(self, o, plan, attempt, gh):
         """A retry that changes something (caven 2026-11-11), not the same attempt again: the

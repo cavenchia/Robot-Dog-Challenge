@@ -1,0 +1,10 @@
+# Stairs only, for working on the STAIRS function (docs/STAIRS_FUNCTION.md): the stairs 2.6 m
+# ahead, turned 10 deg, so the approach and square-up run first and then STAIRS crosses.
+# x, y = centre of the stairs' entry face in the map frame; yaw_deg = crossing direction.
+world:
+  - {type: stairs, x: 2.6, y: 0.0, yaw_deg: 10}
+start: [0.0, 0.0, 0.0]
+mission:
+  steps:
+    - auto_mode: true
+    - cross: {type: stairs, search_spin: true, timeout: 60}
