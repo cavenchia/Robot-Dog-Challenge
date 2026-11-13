@@ -15,7 +15,16 @@ and every lookup at "now" fails: the square-up froze "obstacle not in view" for 
 (round 172). While held, this node republishes the held map -> odom with fresh stamps (the
 same value slam_toolbox keeps publishing, so the two never disagree).
 
-Parameters: hold_timeout (s, 120): a hold left on longer than this opens the gate anyway, so a
+Round 174 (2026-11-13): holding scans moved the jumps rather than removing them. Nearly every
+LOCALISATION JUMP came within 1 s of the release, and a 49 s hold through a curtain chain ended
+in a 2.05 m / 24 deg snap (545): odometry drifted while held and the scan matcher could not
+bring a 2 m-old pose back. So the default mode is now "near_cut": while held, scans still go
+through but every return closer than near_cut m (the curtain cloth, handrails, the cell being
+stepped through) is blanked out, so SLAM keeps tracking on the far walls with no backlog to
+catch up on. mode "drop" is the old behaviour.
+
+Parameters: mode (near_cut | drop), near_cut (m, 1.2), hold_timeout (s, 120): a hold left on
+longer than this opens the gate anyway, so a
 crashed crossing can't leave SLAM blind for the rest of the run. map_frame / odom_frame.
 """
 
@@ -31,6 +40,11 @@ from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool
 
 
+def cut_near(ranges, near):
+    """ranges with every return closer than near replaced by inf (no return)."""
+    return [r if not (r < near) else float('inf') for r in ranges]
+
+
 def gate_open(hold, since, now, timeout):
     """True when scans go through: no hold, or a hold older than timeout s."""
     return not hold or (since is not None and now - since > timeout)
@@ -40,6 +54,8 @@ class ScanGate(Node):
     def __init__(self):
         super().__init__('scan_gate')
         self.timeout = float(self.declare_parameter('hold_timeout', 120.0).value)
+        self.mode = str(self.declare_parameter('mode', 'near_cut').value)
+        self.near = float(self.declare_parameter('near_cut', 1.2).value)
         self.hold, self.since, self.dropped, self.warned = False, None, 0, False
         self.pub = self.create_publisher(LaserScan, 'scan_out', qos_profile_sensor_data)
         self.create_subscription(LaserScan, 'scan_in', self.on_scan, qos_profile_sensor_data)
@@ -56,7 +72,7 @@ class ScanGate(Node):
 
     def republish(self):
         """While held: the frozen map -> odom with a fresh stamp."""
-        if not self.hold or self.held_tf is None or \
+        if self.mode != 'drop' or not self.hold or self.held_tf is None or \
                 gate_open(self.hold, self.since, time.monotonic(), self.timeout):
             return
         t = TransformStamped()
@@ -71,14 +87,19 @@ class ScanGate(Node):
         self.hold = bool(m.data)
         self.since = time.monotonic() if self.hold else None
         self.held_tf = None
-        if self.hold:
+        if self.hold and self.mode == 'drop':
             try:
                 self.held_tf = self.buffer.lookup_transform(self.map, self.odom, Time()).transform
             except Exception as e:
                 self.get_logger().warn(f'no {self.map} -> {self.odom} to hold: {e!r}')
         self.warned = False
-        self.get_logger().info('SLAM scans held' if self.hold else
-                               f'SLAM scans flowing again ({self.dropped} held back)')
+        if self.mode == 'drop':
+            self.get_logger().info('SLAM scans held' if self.hold else
+                                   f'SLAM scans flowing again ({self.dropped} held back)')
+        else:
+            self.get_logger().info(f'SLAM scans held: near returns (< {self.near:.1f} m) cut'
+                                   if self.hold else
+                                   f'SLAM scans flowing again ({self.dropped} cut)')
         self.dropped = 0
 
     def on_scan(self, m):
@@ -88,8 +109,12 @@ class ScanGate(Node):
                 self.get_logger().warn(f'hold on for over {self.timeout:.0f} s: letting scans '
                                        'through')
             self.pub.publish(m)
-        else:
+        elif self.mode == 'drop':
             self.dropped += 1
+        else:
+            m.ranges = cut_near(m.ranges, self.near)
+            self.dropped += 1
+            self.pub.publish(m)
 
 
 def main():
