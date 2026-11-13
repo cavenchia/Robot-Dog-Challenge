@@ -2163,8 +2163,12 @@ class MissionRunner(Node):
                 # failed, so handing back to the exit on it returned at once (4x5 round 23:
                 # "exploring again" then "heading for the exit" in the same second, 3 times in
                 # 4 runs). Go back only for a newly seen way out, or at the very end.
-                if len(self.exits) > reexplore or (left is not None and left < 20.0):
-                    why = 'a new way out seen' if len(self.exits) > reexplore else 'time up'
+                # A new open area outside with the stairs still not crossed is no reason: the
+                # map grows all the time, and 515 went back to "0 ways out" 5 times in 130 s
+                # with its stairs unseen (round 166)
+                new_way = len(self.exits) > reexplore and self.done_type('stairs')
+                if new_way or (left is not None and left < 20.0):
+                    why = 'a new way out seen' if new_way else 'time up'
                     self.log(f'explore: {why} with {left or 0:.0f} s left: trying the exit again')
                     return True
             elif left is not None and self.exits and left < reserve + 30.0 and \
@@ -2877,9 +2881,13 @@ class MissionRunner(Node):
                     # with the gap round the corner (4x6b_boards rounds 138-139)
                     # Wall-only widths still chose east at the course's corner: the floor past
                     # the side wall is unknown, so nothing closes it (r147). Seen-free first.
+                    # Then the far wall (the way the dog started facing): the course left
+                    # "towards (4.8,6.0)" along its top wall from the real corner gap (r166)
+                    sy = self.start_pose[2] if self.start_pose is not None else 0.0
                     ox, oy = max(sides, key=lambda n: (
                         min(self.open_widths(grid, x, y, *n, seen=True,
                                              bounds=self.bounds)[0], 0.6),
+                        math.cos(sy) * n[0] + math.sin(sy) * n[1] > 0.7,
                         self.open_widths(grid, x, y, *n, bounds=self.bounds)[0]))
                 x, y = gap_centre(grid, x, y, ox, oy)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
