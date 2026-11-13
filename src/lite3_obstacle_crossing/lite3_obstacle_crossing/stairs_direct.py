@@ -15,6 +15,7 @@ What it borrows from crossing_manager: drive_straight (for run.walk). Everything
 small stand-in, so the STAIRS code sees the same `run` it sees in a real crossing.
 """
 import math
+import os
 import sys
 import threading
 import time
@@ -101,7 +102,14 @@ class DirectManager(Node):
         self.get_logger().info(f'/simple_cmd {name}')
         self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, cmds.GAITS[name]))
         self.current_gait = name
-        self.hold(self.p['gait_switch_wait'], gh)
+        self.hold(self.p['gait_switch_wait'] / 2, gh)
+        self.send_auto()        # a gait change may drop auto mode: ask for it again
+        self.hold(self.p['gait_switch_wait'] / 2, gh)
+
+    def send_auto(self):
+        if cmds.wait_for_subscriber(self.simple_pub, 3.0, self.get_logger(), self):
+            self.get_logger().info('/simple_cmd auto mode (lite3_auto)')
+            self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, cmds.AUTO_MODE))
 
 
 def main(argv=None):
@@ -123,13 +131,16 @@ def main(argv=None):
         while not (cm.imu_seen and cm.robot('odom') is not None):
             if time.monotonic() - t0 > 15.0:
                 log.error('no odom TF or /imu/data after 15 s: is the robot software running?')
-                return 2
+                code = 2
+                return code
             time.sleep(0.1)
         r, p = cm.tilt
         log.info(f'tilt now: roll {math.degrees(r):+.1f} pitch {math.degrees(p):+.1f} deg')
         log.warn('STAIRS starts in 5 s. Dog squared up in front of the stairs, remote in '
                  'hand. Ctrl-C to cancel.')
-        cm.hold(5.0, None)
+        cm.hold(4.0, None)
+        cm.send_auto()
+        cm.hold(1.0, None)
         obstacle = SimpleNamespace(entry_step_height=0.15, depth=0.6)
         STAIRS(StairsRun(cm, None, obstacle, []))
         log.info('STAIRS returned: finished. Standing, back to flat_slow.')
@@ -151,12 +162,9 @@ def main(argv=None):
             except Exception:
                 break
             time.sleep(0.05)
-        try:
-            ex.shutdown()
-            cm.destroy_node()
-            rclpy.shutdown()
-        except Exception:
-            pass
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)      # skip rclpy's noisy shutdown (it aborted on exit)
     return code
 
 
