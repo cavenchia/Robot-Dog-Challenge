@@ -46,13 +46,14 @@ ROOMS = {
         ('fridge', (0.40, 0.28, 0.50), (0.20, 0.31, 0.25), STEEL),
         ('fridge_door', (0.01, 0.26, 0.02), (0.405, 0.31, 0.30), DARK),
     ],
-    'room_bathroom': [           # bathtub along the back wall, toilet, mirror on the side wall
+    'room_bathroom': [           # bathtub along the back wall, toilet with a mirror above it
         ('tub', (0.42, 0.90, 0.32), (0.21, 0.0, 0.16), WHITE),
         ('water', (0.34, 0.80, 0.01), (0.21, 0.0, 0.325), BLUE),
         ('tiles', (0.02, 0.90, 0.18), (0.01, 0.0, 0.41), PALE_BLUE),
         ('toilet_tank', (0.16, 0.10, 0.30), (0.62, 0.42, 0.15), WHITE),
         ('toilet_bowl', (0.24, 0.18, 0.20), (0.62, 0.30, 0.10), WHITE),
-        ('mirror', (0.30, 0.02, 0.25), (0.62, -0.465, 0.35), PALE_BLUE),
+        ('mirror', (0.30, 0.02, 0.18), (0.62, 0.465, 0.40), PALE_BLUE),  # 2026-11-13: off the
+        # other side wall, so that wall is clear for a survivor or QR code
     ],
     'room_workshop': [           # workbench, pegboard on the wall, red tool chest
         ('pegboard', (0.03, 0.90, 0.50), (0.015, 0.0, 0.25), WOOD),
