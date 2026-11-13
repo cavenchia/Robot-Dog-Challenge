@@ -286,6 +286,19 @@ class MissionRunner(Node):
                                  callback_group=cb)
         self.scan_pub = self.create_publisher(String, '/mission/scan', 10)
         self.report_pub = self.create_publisher(String, '/mission/location_report', 10)
+        # the camera image for SCENE (scene.py, docs/SCENE_FUNCTION.md); '' = none
+        self.declare_parameter('scene_image_topic', '/camera/color/image_raw')
+        self.scene_image = None
+        if self.get_parameter('scene_image_topic').value:
+            try:
+                from sensor_msgs.msg import Image
+                self.create_subscription(
+                    Image, self.get_parameter('scene_image_topic').value,
+                    lambda m: setattr(self, 'scene_image', (time.monotonic(), m)),
+                    QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
+                    callback_group=cb)
+            except ImportError:
+                pass
         self.create_timer(0.5, self.record_view, callback_group=cb)
         self.start_pose = None
         self.exits = []            # frontier goals outside the arena bounds (the way out)
@@ -460,9 +473,20 @@ class MissionRunner(Node):
         # the SLAM map frame: on the robot it starts where the dog stands (the start frame);
         # in the sim it is the course's world frame, so reports compare with the yaml
         rx, ry = o['x'], o['y']
+        # SCENE (scene.py): read the item from the camera image while the dog is still square
+        # on it: QR decode or the VLM query. It returns at once; an answer that comes later
+        # is published through view.publish_result
+        from .scene import SCENE, SceneView
+        view = SceneView(self, o, rx, ry, t)
+        try:
+            content = SCENE(view)
+        except Exception as e:          # never let the reader stop the mission
+            self.get_logger().error(f'SCENE failed on {o["name"]}: {e!r}')
+            content = None
         rep = location_report.make_report(self.get_parameter('team_id').value, o['type'],
                                           o['name'], rx, ry, t,
-                                          self.get_parameter('report_cell').value)
+                                          self.get_parameter('report_cell').value,
+                                          content=content)
         self.scan_pub.publish(String(data=json.dumps(dict(ev, event='scanned'))))
         self.report_pub.publish(String(data=json.dumps(rep)))
         self.log(location_report.to_text(rep))
