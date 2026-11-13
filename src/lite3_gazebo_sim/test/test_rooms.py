@@ -2,7 +2,7 @@ import math
 
 """Scene rooms in dead-end cells (preview option, caven 2026-11-12)."""
 from lite3_gazebo_sim.rooms import ROOMS
-from lite3_gazebo_sim.shortcut_course import shortcut_course
+from lite3_gazebo_sim.shortcut_course import POSTER_W, QR_W, _room_wall_gap, shortcut_course
 
 
 def _walled(sc, c, d):
@@ -23,9 +23,9 @@ def _walled(sc, c, d):
 
 def test_rooms_only_in_dead_ends():
     for seed in range(600, 640):
-        sc = shortcut_course(seed, rooms=3)
-        assert len(sc['rooms']) == 3
-        assert len({r['type'] for r in sc['rooms']}) == 3
+        sc = shortcut_course(seed, rooms=(4, 6))
+        assert 4 <= len(sc['rooms']) <= 6
+        assert len({r['type'] for r in sc['rooms']}) == min(len(sc['rooms']), len(ROOMS))
         for r in sc['rooms']:
             assert r['type'] in ROOMS
             c = tuple(r['cell'])
@@ -33,36 +33,39 @@ def test_rooms_only_in_dead_ends():
             assert len(sides) == 1, (seed, c, sides)
         cur = next(o for o in sc['world'] if o['type'] == 'curtain')
         cc = (int(cur['x']), int(cur['y']))
+        info = sc['arena_info']
+        banned = {(0, 0), (int(info['exit'][0]), info['rows'] - 1), cc}
         for r in sc['rooms']:
             assert abs(r['cell'][0] - cc[0]) + abs(r['cell'][1] - cc[1]) > 1, (seed, r)
-        for o in sc['objectives']:
-            assert not (cc[0] - 0.06 <= o['x'] <= cc[0] + 1.06 and
-                        cc[1] - 0.06 <= o['y'] <= cc[1] + 1.06), (seed, o)
+            assert tuple(r['cell']) not in banned, (seed, r)
         assert sorted(o['type'] for o in sc['objectives'] if o['type'].startswith('room_')) == \
             sorted(r['type'] for r in sc['rooms'])
         objs = [o for o in sc['objectives'] if not o['type'].startswith('room_')]
         types = sorted(o['type'] for o in objs)
-        assert types.count('survivor') == 3 and 1 <= types.count('qr_code') <= 3, (seed, types)
-        # QR codes only on a room's side wall (TA, 2026-11-13), survivors never in a room
-        rooms_c = {tuple(r['cell']) for r in sc['rooms']}
+        assert types.count('survivor') == 3 and types.count('qr_code') == 3, (seed, types)
+        # QR codes and survivors only on a room's side wall (TA and caven, 2026-11-13), at most
+        # one of each per room, clear of the props and of each other
+        rooms_at = {tuple(r['cell']): r for r in sc['rooms']}
+        seen = set()
         for o in objs:
-            # the cell the panel faces into: step back from the wall along its facing
             fy = math.radians(o['yaw_deg'])
             c = (int(o['x'] + 0.1 * math.cos(fy)), int(o['y'] + 0.1 * math.sin(fy)))
-            assert (c in rooms_c) == (o['type'] == 'qr_code'), (seed, o)
-        info = sc['arena_info']
-        banned = {(0, 0), (int(info['exit'][0]), info['rows'] - 1), cc}
-        st = next(o for o in sc['world'] if o['type'] == 'stairs')
-        y = math.radians(st['yaw_deg'])
-        banned.add((int(st['x'] + 0.25 * math.cos(y)), int(st['y'] + 0.25 * math.sin(y))))
-        cells = [(int(o['x']), int(o['y'])) for o in objs]
-        assert len(set(cells)) == len(cells)          # one panel per cell
-        assert not banned & set(cells), (seed, banned, cells)
-        for o in objs:
-            for r in sc['rooms']:
-                if (int(o['x']), int(o['y'])) == tuple(r['cell']):
-                    # a side wall: the panel faces across the room, not out of the back wall
-                    assert (o['yaw_deg'] - r['yaw_deg']) % 180 != 0, (seed, o, r)
+            assert c in rooms_at, (seed, o)
+            r = rooms_at[c]
+            assert (o['yaw_deg'] - r['yaw_deg']) % 180 != 0, (seed, o, r)   # a side wall
+            assert (c, o['type']) not in seen, (seed, o)
+            seen.add((c, o['type']))
+            ry = math.radians(r['yaw_deg'])
+            u = (o['x'] - r['x']) * math.cos(ry) + (o['y'] - r['y']) * math.sin(ry)
+            left = math.cos(fy) * -math.sin(ry) + math.sin(fy) * math.cos(ry) < 0
+            g = _room_wall_gap(r['type'], left)
+            w = POSTER_W if o['type'] == 'survivor' else QR_W
+            assert g[0] - 1e-3 <= u - w / 2 and u + w / 2 <= g[1] + 1e-3, (seed, o, r, g)
+        for i, o in enumerate(objs):
+            for q in objs[i + 1:]:
+                if abs(o['yaw_deg'] - q['yaw_deg']) < 1 and math.dist((o['x'], o['y']),
+                                                                       (q['x'], q['y'])) < 0.3:
+                    raise AssertionError((seed, o, q))
 
 
 def test_no_rooms_by_default():

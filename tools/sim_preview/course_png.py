@@ -119,7 +119,10 @@ def draw(ax, sc, title):
     for o in sc.get('objectives', []):
         if o['type'].startswith('room_'):
             continue
-        ax.plot(o['x'], o['y'], marker='s' if o['type'] == 'qr_code' else '*',
+        # drawn a little off the wall, on the side the panel faces
+        fy = math.radians(o.get('yaw_deg', 0.0))
+        ax.plot(o['x'] + 0.07 * math.cos(fy), o['y'] + 0.07 * math.sin(fy),
+                marker='s' if o['type'] == 'qr_code' else '*',
                 color='#6a1b9a' if o['type'] == 'qr_code' else '#c62828', ms=6, zorder=7)
     ax.text(0.5, 0.15, 'START', ha='center', fontsize=8, weight='bold', color='#1b5e20', zorder=7)
     ax.text(sc['arena_info']['exit'][0], H + 0.75, 'EXIT', ha='center', fontsize=9,
