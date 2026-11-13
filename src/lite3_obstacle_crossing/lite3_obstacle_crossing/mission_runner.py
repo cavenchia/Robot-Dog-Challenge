@@ -184,9 +184,9 @@ class MissionRunner(Node):
                                                      'terrain_triangles', 'course_step'])
         self.declare_parameter('guard_ahead', 0.9)  # stop a frontier goal at a new track this close
         self.declare_parameter('explore_look_dwell', 1.5)
-        # stairs scan: until the stairs are seen, one look round at each junction (3+ open
-        # sides on the map), at most stairs_scan_max per run, spaced 0.9 m apart
-        self.declare_parameter('stairs_scan_max', 5)
+        # stairs scan: until the stairs are seen, one look round in each new cell with 2+ open
+        # sides on the map, at most stairs_scan_max per run, 1 m apart, not in the start cell
+        self.declare_parameter('stairs_scan_max', 4)
         # Before ending explore: look squarely at walls with unknown space behind them that the
         # camera never faced (a curtain is a wall to SLAM; see explore.unseen_barriers).
         # explore {scan_walls: true}: before ending, face every wall the camera hasn't seen from
@@ -1548,14 +1548,21 @@ class MissionRunner(Node):
             return False
         done = self.__dict__.setdefault('stairs_scans', [])
         if len(done) >= int(self.get_parameter('stairs_scan_max').value) or \
-                near_any(robot[:2], done, 0.9) or self.map is None or self.raised():
+                near_any(robot[:2], done, 1.0) or self.map is None or self.raised():
+            return False
+        # not in the start cell: a turn on the spot before SLAM has a map skewed 549's map by
+        # ~25 deg (round 173), and the start cell faces its open side anyway
+        if self.start_pose is not None and \
+                math.hypot(robot[0] - self.start_pose[0], robot[1] - self.start_pose[1]) < 1.0:
             return False
         grid = Grid.from_msg(self.map)
         # 0.7 m: from a spot off the cell centre, 0.9 m missed every junction after the start
         # one (round 172: one scan per run, all at the start)
+        # 2 open sides: 3 at 0.7-0.9 m only ever fired in the start cell (rounds 172-173); a
+        # new cell (1 m from the last look) with a way on is reason enough, at most 4 a run
         sides = sum(free_distance(grid, robot[0], robot[1], robot[2] + k * math.pi / 2) > 0.7
                     for k in range(4))
-        if sides < 3:
+        if sides < 2:
             return False
         done.append(tuple(robot[:2]))
         self.log(f'explore: stairs not seen yet: looking round at the junction '
