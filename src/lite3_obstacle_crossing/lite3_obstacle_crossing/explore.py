@@ -618,6 +618,8 @@ def seen_exit_gap(g: Grid, bounds: Bounds, exits, min_w=0.5):
                   for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)) for sn in (True, False)]
         # wider than a cell at its narrowest: wall missing from the map, not the one-cell exit
         # (511 headed out with the stairs unseen, 4x6b_boards round 149)
-        if min(ws) >= min_w and ws[1] <= 1.5:
+        near = min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05)[2]
+                   for k in (-0.1, 0.0, 0.1))
+        if min(ws) >= min_w and near <= 1.4:
             return True
     return False
