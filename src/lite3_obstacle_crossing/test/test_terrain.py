@@ -68,11 +68,10 @@ def test_defaults_keep_square_up_and_the_plan():
 
 
 def test_turn_rules():
-    assert max_turn_deg('terrain_blocks') == 0 and max_turn_deg('terrain_triangles') == 0
-    assert max_turn_deg('terrain_cell') == 30
-    run = TerrainRun(FakeManager(), None, cell('terrain_blocks'), [])
-    with pytest.raises(ValueError):
-        run.arc(1.0, 0.2, 10)
+    # caven 2026-11-13: blocks and triangles are terrain cells like the rest, 30 deg at most
+    for kind in ('terrain_blocks', 'terrain_triangles', 'terrain_cell'):
+        assert max_turn_deg(kind) == 30
+    TerrainRun(FakeManager(), None, cell('terrain_blocks'), []).arc(1.0, 0.2, 10)
     with pytest.raises(ValueError):
         TerrainRun(FakeManager(), None, cell(), []).arc(1.0, 0.2, 35)
 
@@ -133,7 +132,9 @@ def test_example_corner_start_and_arc():
     assert math.degrees(yaw) == pytest.approx(15)
     b = TerrainCell(cm, cell('terrain_blocks'))
     b.exit_side = lambda: 'left'
-    assert inner_corner_start(b) is None              # straight over blocks
+    assert inner_corner_start(b) is not None          # blocks may turn too (30 deg)
+    b.exit_side = lambda: 'straight'
+    assert inner_corner_start(b) is None              # square on a straight cell
     seg = SimpleNamespace(gait='rug_general', distance=1.0, speed=0.2)
     cm.switch_gait = lambda name, gh: None
     inner_arc_terrain(TerrainRun(cm, None, cell(), [seg], start=(0, 0, 0), exit_side='right'))

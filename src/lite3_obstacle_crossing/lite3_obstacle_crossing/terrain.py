@@ -13,9 +13,9 @@ Two functions here decide the rest:
                        when the body is off the cell, or calls run.retry(...) / run.abort(...).
                        Then navigation takes over again.
 
-Turn rules (from the robot, 2026-11-10): no turning at all on blocks or triangles; at most 30 deg
-in total on the other terrain cells; no turning while a foot is 9 cm+ up a step. run.arc()
-checks them.
+Turn rules (caven 2026-11-13): every terrain cell, blocks and triangles included, is crossed with
+as little turning as possible, at most 30 deg in total; no turning while a foot is 9 cm+ up a
+step. run.arc() checks the 30 deg.
 
 The defaults (TERRAIN_START returns None, TERRAIN runs default_terrain) are the crossing every
 training round has used: square up, then the obstacles.yaml plan straight over. See
@@ -28,13 +28,12 @@ import time
 from .stairs import StairsRun
 
 TERRAIN_TYPES = ('terrain_blocks', 'terrain_triangles', 'terrain_cell')
-NO_TURN_TYPES = ('terrain_blocks', 'terrain_triangles')
 MAX_TURN_DEG = 30.0
 
 
 def max_turn_deg(kind):
     """The most a crossing of this cell type may turn in total (deg)."""
-    return 0.0 if kind in NO_TURN_TYPES else MAX_TURN_DEG
+    return MAX_TURN_DEG if kind in TERRAIN_TYPES else 0.0
 
 
 class TerrainCell:
@@ -112,7 +111,7 @@ class TerrainRun(StairsRun):
         return self.obstacle.type
 
     def max_turn(self):
-        """The most this crossing may turn in total (deg): 0 on blocks/triangles, else 30."""
+        """The most this crossing may turn in total (deg): 30 on every terrain cell."""
         return max_turn_deg(self.kind())
 
     def arc(self, distance, speed, turn_deg, timeout=None, stall_time=4.0, state='CROSS:ARC'):
@@ -174,9 +173,9 @@ def default_terrain(run):
 def inner_corner_start(cell, shift=0.2, angle_deg=15.0):
     """Example start for a corner cell: shift m towards the inner wall and already angled
     angle_deg towards the way out, cross_standoff before the edge. None (square up as usual)
-    on straight cells and on blocks/triangles, where the dog must walk straight over."""
+    on straight cells."""
     side = cell.exit_side()
-    if cell.kind() in NO_TURN_TYPES or side not in ('left', 'right'):
+    if side not in ('left', 'right'):
         return None
     sign = 1.0 if side == 'left' else -1.0
     x, y, yaw = cell.square_start()

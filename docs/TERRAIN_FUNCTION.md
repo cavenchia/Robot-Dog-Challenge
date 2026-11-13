@@ -3,7 +3,7 @@
 Owner: Rithika (uneven terrain). Asked for by caven, 2026-11-13.
 
 Most of the course is terrain cells, so most of the run's time and most of its falls are on
-them. Turning on terrain is slow, and the dog can't turn on blocks or triangles at all. So the
+them. Turning on terrain is slow and risky, so it should be kept to a minimum. So the
 crossing gets two functions, both in
 [`src/lite3_obstacle_crossing/lite3_obstacle_crossing/terrain.py`](../src/lite3_obstacle_crossing/lite3_obstacle_crossing/terrain.py):
 
@@ -36,15 +36,10 @@ usual square-up and still calls `TERRAIN`, with `run.start` set to `None`.
 
 ## Turn rules
 
-These come from the real dog (2026-11-10). `run.arc()` refuses a turn that breaks them.
-
-| Cell | Most turn while on it |
-|---|---|
-| `terrain_blocks` | none: walk straight |
-| `terrain_triangles` | none: walk straight |
-| `terrain_cell` (troughs, slats, pipe) | 30° in total |
-
-Never turn while a foot is 9 cm or more up a step. Angling the start pose before the cell is
+caven, 2026-11-13: blocks, triangles, troughs and the other uneven cells are all terrain cells,
+and the same rule holds on every one of them: **turn as little as possible, at most 30° in
+total while on the cell**. `run.arc()` refuses a bigger turn. Never turn while a foot is 9 cm or
+more up a step (the stairs are walked straight). Angling the start pose before the cell is
 fine on every cell type. It isn't a turn on the terrain.
 
 ## The contract
@@ -88,7 +83,7 @@ Everything the STAIRS run has (see [STAIRS_FUNCTION.md](STAIRS_FUNCTION.md#what-
 | Call | What it does |
 |---|---|
 | `run.arc(distance, speed, turn_deg)` | Walk `distance` m on odometry, turning `turn_deg` (left +) evenly along it. Checks the turn rules, stalls (a retry) and tilt (an abort). |
-| `run.kind()`, `run.max_turn()` | The cell type, and the most it may turn (0 or 30°). |
+| `run.kind()`, `run.max_turn()` | The cell type, and the most it may turn (30°). |
 | `run.start` | Your `TERRAIN_START` pose, or `None` if it squared up. |
 | `run.exit` | `cell.exit_side()` at the start of the crossing. |
 
@@ -103,9 +98,8 @@ with the manager's stall, tilt and "stalled within 35 cm of the end = crossed" r
 changes until you edit them.
 
 There is a worked example in the file, not switched on: `inner_corner_start` starts 0.2 m
-towards the inner wall and 15° angled on a corner `terrain_cell`. `inner_arc_terrain` then
-arcs the remaining 30° in the plan's gait. Blocks, triangles and straight cells keep the
-default. To try it:
+towards the inner wall and 15° angled on a corner cell (any terrain type). `inner_arc_terrain`
+then arcs the remaining 30° in the plan's gait. Straight cells keep the default. To try it:
 
 ```python
 def TERRAIN_START(cell):
