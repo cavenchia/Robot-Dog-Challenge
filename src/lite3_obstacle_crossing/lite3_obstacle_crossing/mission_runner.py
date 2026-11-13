@@ -2498,9 +2498,17 @@ class MissionRunner(Node):
                 if math.hypot(vx - robot[0], vy - robot[1]) < 0.2:
                     ox, oy, _ = pose_xyyaw(o.entry_pose)
                     self.face(ox, oy, min_deg=10.0, dwell=2.5)
-                elif self.goto(vx, vy, math.degrees(yaw),
-                               timeout=20.0 if spec.get('depth_first') else 40.0):
-                    self.sleep(2.5)
+                    reached = True
+                else:
+                    reached = self.goto(vx, vy, math.degrees(yaw),
+                                        timeout=20.0 if spec.get('depth_first') else 40.0)
+                    if reached:
+                        self.sleep(2.5)
+                if reached and o.id in getattr(self, 'hint_ids', ()):
+                    # a remembered glimpse looked at from its spot is done: the second look is
+                    # for a walk that timed out. Seen from in front and not stairs, a second
+                    # look cost 511 and 512 their last 120 s (round 169)
+                    self.__dict__.setdefault('hint_looks', {})[o.id] = 2
             else:
                 f = data
                 self.set_state('EXPLORE:FRONTIER')
