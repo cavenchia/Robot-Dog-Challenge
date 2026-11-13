@@ -1864,8 +1864,10 @@ class MissionRunner(Node):
         Returns the remembered ones the detector no longer reports."""
         if self.done_type('stairs') or self.obstacles is None:
             return []
-        keep = state.setdefault('hints', {})
-        ids = state.setdefault('hint_ids', set())
+        # kept on the runner, not the explore step's state: each "exploring again" after a
+        # failed exit started afresh and looked at the same two blocks cells 5 times (516 r151)
+        keep = self.__dict__.setdefault('hints', {})
+        ids = self.__dict__.setdefault('hint_ids', set())
         now = {o.id: o for o in self.obstacles.obstacles}
         known = [pose_xyyaw(o.entry_pose)[:2] for o in now.values()
                  if o.confirmed and o.type not in ('unknown', 'stairs')]
@@ -1879,9 +1881,10 @@ class MissionRunner(Node):
             if not stairsy:
                 continue
             x, y, _ = pose_xyyaw(o.entry_pose)
-            if near_any((x, y), known, 0.6) or near_any(
-                    (x, y), [pose_xyyaw(h.entry_pose)[:2] for h in keep.values()], 0.5):
+            seen_xy = self.__dict__.setdefault('hint_xy', [])
+            if near_any((x, y), known, 0.6) or near_any((x, y), seen_xy, 0.5):
                 continue
+            seen_xy.append((x, y))
             keep[o.id] = o
             ids.add(o.id)
             self.log(f'explore: remembering {o.type}? {o.id} at ({x:.1f},{y:.1f}) as maybe the '
@@ -1927,10 +1930,11 @@ class MissionRunner(Node):
                 # the far side, or a wall (3x6 round 19 seed 104: 94 s on a second try after
                 # crossing it)
                 continue
-            hint = o.id in state.get('hint_ids', ())
+            hint = o.id in getattr(self, 'hint_ids', ())
             if (not o.confirmed or hint) and (o.type == 'stairs' or hint) and \
                     not self.done_type('stairs') and \
-                    state.setdefault('stairs_looks', {}).get(o.id, 0) < (1 if hint else 2):
+                    (self.__dict__.setdefault('hint_looks', {}) if hint else
+                     state.setdefault('stairs_looks', {})).get(o.id, 0) < (1 if hint else 2):
                 # a stairs? seen a few times from afar: go and look from in front. The real
                 # stairs stayed a 3-view "stairs?" and were never tried (4x6c round 112 seed
                 # 512; 514 and 518 every round)
@@ -2434,8 +2438,10 @@ class MissionRunner(Node):
                 if o.type == 'curtain' and not o.confirmed:
                     looks = state.setdefault('curtain_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
-                if (o.type == 'stairs' and not o.confirmed) or \
-                        o.id in state.get('hint_ids', ()):
+                if o.id in getattr(self, 'hint_ids', ()):
+                    looks = self.__dict__.setdefault('hint_looks', {})
+                    looks[o.id] = looks.get(o.id, 0) + 1
+                elif o.type == 'stairs' and not o.confirmed:
                     looks = state.setdefault('stairs_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
                 self.log(f'explore: looking at {o.type}{"" if o.confirmed else "?"} {o.id} from '
