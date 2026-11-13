@@ -2007,10 +2007,17 @@ class MissionRunner(Node):
                 # somewhere else. With nothing else left it tried two unknowns from the same
                 # spot for the last minute instead of heading out (4x6b round 81 seed 506)
                 continue
-            if o.type in ('curtain', 'curtain?') and not bounds.inside(x, y, 0.3):
+            if o.type in ('curtain', 'curtain?') and not bounds.inside(x, y, 0.15):
                 # a curtain hangs between two cells, never in the outer wall: a panel on the
                 # side wall read as one cost 510 105 s and a collision, with the real one
-                # tracked (4x6b_boards round 141)
+                # tracked (4x6b_boards round 141). 0.15 m, not 0.3: a curtain in an edge
+                # column has its middle ~0.5 m from the wall, and 548's (41 votes, 0.2 m off
+                # in a start-relative frame) fell 0.29 m in and was never tried (r178)
+                skipped = self.__dict__.setdefault('curtain_wall_skips', set())
+                if o.id not in skipped:
+                    skipped.add(o.id)
+                    self.log(f'explore: curtain {o.id} at ({x:.1f},{y:.1f}) is in the outer '
+                             'wall: not a curtain to cross')
                 continue
             if o.type == 'curtain' and self.done_curtain():
                 # one curtain per course: another curtain track is the same one seen again from
