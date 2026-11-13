@@ -1007,7 +1007,11 @@ class CrossingManager(Node):
         # triangles' ramps and ledge), and stopping on them left the dog on a 19 deg ramp in
         # Gazebo when it switched back to the flat gait.
         far = p['cross_standoff'] + (t.extent(o.depth) if t is not None else o.depth)
-        if o.type not in LEDGE_TYPES and o.depth < 0.15:
+        # not when it was planned as the curtain: its track flipped to terrain_cell mid-cross,
+        # the cloth read as a wall behind the edge, and the real curtain was given up for good
+        # (4x6b_boards round 153 seed 514)
+        if o.type not in LEDGE_TYPES and o.depth < 0.15 and \
+                getattr(self, 'planned_type', '') != 'curtain':
             # an edge with a wall right behind it is the wall's foot, not a step onto a cell:
             # 4x6b round 75 seed 504 drove into the outer wall 3 times over a "terrain_cell"
             # 0.05 m deep, 6 cm in front of it
