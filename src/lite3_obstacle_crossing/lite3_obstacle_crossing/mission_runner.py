@@ -2030,7 +2030,11 @@ class MissionRunner(Node):
                 if spot is not None:
                     vx, vy, fy = spot
                 d = math.hypot(vx - robot[0], vy - robot[1])
-                out.append((d - in_bonus - 1.0, 'inspect',
+                # a remembered glimpse with no stairs track anywhere is the best lead on a
+                # must-do: 540 remembered its real stairs at 167 s and crossed two terrain
+                # cells (gateways, same cost) before looking at 295 s (r176)
+                lead = 2.0 if hint and not self.stairs_seen() else 0.0
+                out.append((d - in_bonus - 1.0 - lead, 'inspect',
                             (o, vx, vy, fy)))
                 continue
             if not o.confirmed:
