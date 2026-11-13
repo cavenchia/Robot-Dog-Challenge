@@ -1870,10 +1870,12 @@ class MissionRunner(Node):
         known = [pose_xyyaw(o.entry_pose)[:2] for o in now.values()
                  if o.confirmed and o.type not in ('unknown', 'stairs')]
         for o in now.values():
-            if o.confirmed or o.crossed or o.id in keep:
+            if o.crossed or o.id in keep or (o.confirmed and o.type != 'unknown'):
                 continue
-            stairsy = o.type == 'stairs' or (
-                o.type == 'unknown' and o.entry_step_height >= 0.13 and o.max_height >= 0.2)
+            # a confirmed "unknown" too: 514's stairs stayed one, 67 views 0.2 m off the real
+            # ones, never tried (4x6b_boards round 149)
+            stairsy = (o.type == 'stairs' and not o.confirmed) or (
+                o.type == 'unknown' and o.entry_step_height >= 0.12 and o.max_height >= 0.18)
             if not stairsy:
                 continue
             x, y, _ = pose_xyyaw(o.entry_pose)
@@ -1926,7 +1928,7 @@ class MissionRunner(Node):
                 # crossing it)
                 continue
             hint = o.id in state.get('hint_ids', ())
-            if not o.confirmed and (o.type == 'stairs' or hint) and \
+            if (not o.confirmed or hint) and (o.type == 'stairs' or hint) and \
                     not self.done_type('stairs') and \
                     state.setdefault('stairs_looks', {}).get(o.id, 0) < (1 if hint else 2):
                 # a stairs? seen a few times from afar: go and look from in front. The real
@@ -2432,8 +2434,8 @@ class MissionRunner(Node):
                 if o.type == 'curtain' and not o.confirmed:
                     looks = state.setdefault('curtain_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
-                if (o.type == 'stairs' or o.id in state.get('hint_ids', ())) and \
-                        not o.confirmed:
+                if (o.type == 'stairs' and not o.confirmed) or \
+                        o.id in state.get('hint_ids', ()):
                     looks = state.setdefault('stairs_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
                 self.log(f'explore: looking at {o.type}{"" if o.confirmed else "?"} {o.id} from '

@@ -614,7 +614,10 @@ def seen_exit_gap(g: Grid, bounds: Bounds, exits, min_w=0.5):
         # a little off the real wall, and the floor in front of a wall is wide open
         # and a wall-only run as wide: floor seen through the board joints of a side wall
         # made 516 head out with the stairs unseen (4x6b_boards round 147)
-        if all(min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=sn)[2]
-                   for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)) >= min_w for sn in (True, False)):
+        ws = [min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=sn)[2]
+                  for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)) for sn in (True, False)]
+        # wider than a cell at its narrowest: wall missing from the map, not the one-cell exit
+        # (511 headed out with the stairs unseen, 4x6b_boards round 149)
+        if min(ws) >= min_w and ws[1] <= 1.5:
             return True
     return False
