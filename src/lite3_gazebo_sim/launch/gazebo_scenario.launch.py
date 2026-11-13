@@ -97,7 +97,10 @@ def setup(context):
              parameters=[{'config_file': obstacles, 'cloud_topics': clouds,
                           **sc.get('detector_params', {})}]),
         Node(package='lite3_obstacle_crossing', executable='crossing_manager', output='screen',
-             parameters=[{'config_file': obstacles, **sc.get('crossing_params', {})}]),
+             # CURTAIN_CHECK answers from the scenario's real curtains (no camera picture in
+             # the sim), wrong 5 % of the time, 5 s each (docs/CURTAIN_FUNCTION.md)
+             parameters=[{'config_file': obstacles, 'curtain_check': 'sim',
+                          'curtain_truth': scenario_path, **sc.get('crossing_params', {})}]),
     ]
     if lc('rviz').lower() == 'true':
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='log',
