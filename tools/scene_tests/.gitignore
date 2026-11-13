@@ -1,0 +1,3 @@
+# Model weights download automatically on first run; test outputs stay local
+*.pt
+run*/
