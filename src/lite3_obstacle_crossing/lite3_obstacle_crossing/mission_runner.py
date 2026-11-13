@@ -2123,6 +2123,7 @@ class MissionRunner(Node):
             self.look_around(self.get_parameter('explore_look_dwell').value)
         elif spec.get('start_look', self.get_parameter('explore_start_look').value):
             self.start_look()
+        self.wait_map_covers_robot()
         while time.monotonic() - start < timeout:
             self.check_pause()
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
@@ -2947,6 +2948,25 @@ class MissionRunner(Node):
             self.log(f'exit: still inside the arena at ({robot[0]:.1f},{robot[1]:.1f})')
         return out
 
+    def wait_map_covers_robot(self, margin=0.6, timeout=10.0):
+        """Hold the first Nav2 goal until the SLAM map reaches margin m round the dog: a goal
+        sent with the dog off the edge of the young map made planner_server segfault on "Robot
+        is out of bounds of the costmap", six times over 80 s (4x6b_boards round 162 seed 512)."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            r = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            m = self.map
+            if r is not None and m is not None:
+                i = m.info
+                x0, y0 = i.origin.position.x, i.origin.position.y
+                x1, y1 = x0 + i.width * i.resolution, y0 + i.height * i.resolution
+                if x0 + margin <= r[0] <= x1 - margin and y0 + margin <= r[1] <= y1 - margin:
+                    return True
+            self.sleep(0.5)
+        self.get_logger().warn(f'the SLAM map still does not reach {margin} m round the dog '
+                               f'after {timeout:.0f} s: exploring anyway')
+        return False
+
     def exit_gap_seen(self):
         """A way out through an opening in the outline whose floor the LiDAR has seen.
         Re-checked at most every 2 s (it is asked from inside goal waits too)."""
@@ -3058,11 +3078,12 @@ class MissionRunner(Node):
         # The last-resort fallback lets this one through only at the very end: on its second
         # pass 4 s after 33 "wall missing" rejections the course left east through its side
         # wall (4x6b_boards round 159)
-        # Or with the stairs crossed (they sit just before the exit): 518's real north gap read
-        # 2.2 m with the wall beside it unmapped and was refused for good (round 161)
+        # Not just because the stairs are crossed: that sent the course east through its side
+        # wall again (round 162); exploring on finds the real gap (518, round 161, reached the
+        # final cell that way)
         left = self.time_left()
-        if min(ws[1:4]) > 1.4 and not (getattr(self, 'unseen_exit_ok', False) and (
-                (left is not None and left < 30.0) or self.done_type('stairs'))):
+        if min(ws[1:4]) > 1.4 and not (getattr(self, 'unseen_exit_ok', False) and
+                                       left is not None and left < 30.0):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
             self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for {min(ws[1:4]):.2f} m even at its '
                      'narrowest: wall missing from the map, not the one-cell exit')
