@@ -50,6 +50,7 @@ The dog finds obstacles itself: nothing in the mission says where an obstacle is
 import json
 import math
 import re
+import threading
 import time
 import numpy as np
 
@@ -250,8 +251,9 @@ class MissionRunner(Node):
         self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
         self.state_pub = self.create_publisher(String, MISSION_STATE_TOPIC, latched_qos())
         self.obstacles = None
-        self.create_subscription(ObstacleArray, '/obstacles',
-                                 lambda m: setattr(self, 'obstacles', m), 10, callback_group=cb)
+        self._hint_lock = threading.RLock()
+        self.create_subscription(ObstacleArray, '/obstacles', self.on_obstacles, 10,
+                                 callback_group=cb)
         self.unexplored = None
         self.explored_ids = set()
         self.create_subscription(ObstacleArray, '/obstacles/unexplored',
@@ -1879,6 +1881,16 @@ class MissionRunner(Node):
         state['reserve_t'] = now
         return state['reserve']
 
+    def on_obstacles(self, m):
+        self.obstacles = m
+        # note stairs glimpses on every update, not only when the explore step plans: 511's
+        # three on-target tracks lived 6 s while it walked to a terrain cell and were gone by
+        # the next plan (round 167)
+        try:
+            self.stairs_hints(None)
+        except Exception as e:          # never let the hint memory break the subscription
+            self.get_logger().warn(f'stairs_hints: {e!r}')
+
     def stairs_hints(self, state):
         """Stairs glimpsed once and lost: unconfirmed tracks typed stairs, or unknown with a
         stairs-high first step and top, kept after the detector drops them, so the dog goes
@@ -1886,6 +1898,10 @@ class MissionRunner(Node):
         open side; 511's "stairs?" (0.18 m off the real ones) lived one cloud and the stairs
         were never seen again, the same on 514 with an "unknown?" (4x6b_boards rounds 147-148).
         Returns the remembered ones the detector no longer reports."""
+        with self._hint_lock:
+            return self._stairs_hints()
+
+    def _stairs_hints(self):
         if self.done_type('stairs') or self.obstacles is None:
             return []
         # kept on the runner, not the explore step's state: each "exploring again" after a
