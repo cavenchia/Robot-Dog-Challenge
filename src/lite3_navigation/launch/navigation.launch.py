@@ -95,29 +95,33 @@ def setup(context):
                                               'outputs': list(gated.values())}],
                 remappings=[('speed_limit', '/speed_limit')]))
         actions += [
-            Node(package='nav2_controller', executable='controller_server', output='screen',
+            Node(package='nav2_controller', executable='controller_server', respawn=True, respawn_delay=2.0, output='screen',
                  parameters=[params], remappings=remap_cmd, arguments=args),
-            Node(package='nav2_smoother', executable='smoother_server', name='smoother_server',
+            Node(package='nav2_smoother', executable='smoother_server', respawn=True, respawn_delay=2.0, name='smoother_server',
                  output='screen', parameters=[params], arguments=args),
-            Node(package='nav2_planner', executable='planner_server', name='planner_server',
+            Node(package='nav2_planner', executable='planner_server', respawn=True, respawn_delay=2.0, name='planner_server',
                  output='screen', parameters=[params], arguments=args),
-            Node(package='nav2_behaviors', executable='behavior_server', name='behavior_server',
+            Node(package='nav2_behaviors', executable='behavior_server', respawn=True, respawn_delay=2.0, name='behavior_server',
                  output='screen', parameters=[params], remappings=remap_cmd, arguments=args),
             # no Spin recovery, no global costmap wipe (behavior_trees/navigate_no_spin.xml)
-            Node(package='nav2_bt_navigator', executable='bt_navigator', name='bt_navigator',
+            Node(package='nav2_bt_navigator', executable='bt_navigator', respawn=True, respawn_delay=2.0, name='bt_navigator',
                  output='screen', parameters=[params, {'default_nav_to_pose_bt_xml': os.path.join(
                      share, 'behavior_trees', 'navigate_no_spin.xml')}], arguments=args),
-            Node(package='nav2_waypoint_follower', executable='waypoint_follower',
+            Node(package='nav2_waypoint_follower', executable='waypoint_follower', respawn=True, respawn_delay=2.0,
                  name='waypoint_follower', output='screen', parameters=[params], arguments=args),
-            Node(package='nav2_velocity_smoother', executable='velocity_smoother',
+            Node(package='nav2_velocity_smoother', executable='velocity_smoother', respawn=True, respawn_delay=2.0,
                  name='velocity_smoother', output='screen', parameters=[params], arguments=args,
                  remappings=[('cmd_vel', RAW_CMD), ('cmd_vel_smoothed', SMOOTH_CMD)]),
-            Node(package='nav2_collision_monitor', executable='collision_monitor',
+            Node(package='nav2_collision_monitor', executable='collision_monitor', respawn=True, respawn_delay=2.0,
                  name='collision_monitor', output='screen', parameters=[params], arguments=args),
             Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
                  name='lifecycle_manager_navigation', output='screen',
+                 # a server that dies (planner_server segfaulted on "Robot is out of bounds of
+                 # the costmap" 2 s into the run and Nav2 stayed down all run, 4x6b_boards
+                 # rounds 158-160 seed 512) is respawned above and brought back up here
                  parameters=[{**common, 'autostart': True, 'node_names': NAV2_NODES,
-                              'bond_timeout': 10.0}]),
+                              'bond_timeout': 10.0, 'attempt_respawn_reconnection': True,
+                              'bond_respawn_max_duration': 30.0}]),
         ]
     return actions
 
