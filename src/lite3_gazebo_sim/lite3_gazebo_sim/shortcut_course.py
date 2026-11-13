@@ -131,6 +131,10 @@ def _panel_spots(sc, rng, edges, room_at, cell, cols, rows, banned, cur, n):
     return out
 
 
+def _cells(cols, rows):
+    return [(cx, cy) for cx in range(cols) for cy in range(rows)]
+
+
 def _room_side_slot(kind, d, m):
     """Offset along a room's side wall (from the cell centre towards the open side m) where a
     40 cm panel clears every prop standing against that wall, or None."""
@@ -208,7 +212,8 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
                     short_share=(0.3, 0.5), rooms=0):
     """rooms > 0 (preview, caven 2026-11-12, not yet a course rule): that many scene rooms
     (rooms.py), each in a dead-end cell, a different room type each. Survivors and QR codes stay
-    on random walls, never in a room or the curtain cell. rooms=0 gives exactly the courses it always did."""
+    on random walls outside the rooms and the curtain cell; QR codes only on the side walls of
+    the rooms (TA, 2026-11-13). rooms=0 gives exactly the courses it always did."""
     rng = random.Random(seed * 7919 + 11)
     L = layout(rng, cols, rows, long_share, short_share, dead_ends=rooms)
     adj, start, exit_cell, cur, stairs = L['adj'], L['start'], L['exit'], L['curtain'], L['stairs']
@@ -389,9 +394,14 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
     # QR codes and survivors (caven 2026-11-12): any wall of a terrain cell or a flat cell, or a
     # side wall of a room clear of its props; never in the stairs, curtain, start or exit cells,
     # nor on the far face of a curtain-cell wall. Random, one panel per cell
-    spots = _panel_spots(sc, rng, L['edges'], room_at, cell, cols, rows,
-                         {start, exit_cell, stairs, cur}, cur, 6)
-    objs = [dict(o, type=k) for k, o in zip(['qr_code'] * 3 + ['survivor'] * 3, spots)]
+    # QR codes (TA, 2026-11-13): only on the left or right wall of a scene room, never on a
+    # corridor wall; one per room. Survivors stay on any wall outside the rooms
+    banned = {start, exit_cell, stairs, cur}
+    qr = _panel_spots(sc, rng, L['edges'], room_at, cell, cols, rows,
+                      banned | (set(_cells(cols, rows)) - set(room_at)), cur, 3)
+    surv = _panel_spots(sc, rng, L['edges'], room_at, cell, cols, rows,
+                        banned | set(room_at), cur, 3)
+    objs = [dict(o, type='qr_code') for o in qr] + [dict(o, type='survivor') for o in surv]
     # each room is a scan item too (room 10 points, booklet): photographed at its main prop,
     # from the open side
     for r in sc['rooms']:

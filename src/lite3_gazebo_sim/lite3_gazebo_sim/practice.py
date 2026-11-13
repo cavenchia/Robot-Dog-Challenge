@@ -51,12 +51,36 @@ def right_type(thing, detected):
     return detected in DETECTED_AS.get(thing, (thing,))
 
 
+def final_cell(sc):
+    """(xmin, xmax, ymin, ymax) of the arena's last cell, the one inside the exit opening, or
+    None. TA clarification 2026-11-13: the ground run is over (and timed) when the dog reaches
+    the final cell; going on through the opening beyond it is allowed but not needed."""
+    info = sc.get('arena_info', {})
+    ex = info.get('exit')
+    if not ex or 'rows' not in info:
+        return None
+    c = info['cell']
+    top = info['rows'] * c
+    x0 = math.floor(ex[0] / c) * c
+    return (x0, x0 + c, top - c, top)
+
+
+def in_final_cell(sc, x, y, margin=0.3):
+    """The dog's centre at least margin into the final cell (the body mostly in it), or out
+    through the opening beyond it."""
+    fc = final_cell(sc)
+    if fc is None:
+        return False
+    x0, x1, y0, y1 = fc
+    return x0 < x < x1 and y > y0 + margin
+
+
 def score_arena(sc, report):
     """Walled-arena run (explore + exit): every obstacle crossed from a good approach spot in the
     right gait, no fall, no collision, out through the exit, no false obstacles."""
     problems, details = [], {'stagings': []}
     status = report.get('status', {})
-    if not report.get('complete'):
+    if not report.get('complete') and report.get('final_cell_time') is None:
         problems.append('mission did not complete')
     if status.get('fault'):
         problems.append(f'fall: {status["fault"]}')
@@ -129,10 +153,14 @@ def score_arena(sc, report):
         top = info['rows'] * info['cell']
         # out through the exit gap at any point: a dog that went through it and then walked on
         # along the outside (3x6 round 16 seed 105, ended 2 m to the side) did leave by it
-        through = any(y > top + 0.3 and abs(x - ex[0]) < info['cell'] for x, y in track) or \
-            (status.get('y', 0) > top + 0.3 and abs(status.get('x', 0) - ex[0]) < info['cell'])
+        # since 2026-11-13 (TA): reaching the final cell is the finish; out through the
+        # opening counts too
+        through = report.get('final_cell_time') is not None or \
+            any(in_final_cell(sc, x, y) for x, y in track) or \
+            in_final_cell(sc, status.get('x', 0), status.get('y', 0)) or \
+            any(y > top + 0.3 and abs(x - ex[0]) < info['cell'] for x, y in track)
         if not through:
-            problems.append(f'did not leave through the exit (ended at '
+            problems.append(f'did not reach the final cell (ended at '
                             f'({status.get("x", 0):.2f},{status.get("y", 0):.2f}))')
     # objectives (QR codes, scenes): the camera faced each one from close enough
     objs = sc.get('objectives', [])
@@ -198,7 +226,7 @@ def challenge_summary(sc, report, problems, details):
     done = [k for i, k, _ in gts if f'{k} {i}' not in never]
     kinds = [k for _, k, _ in gts]
     status = report.get('status', {})
-    out = 'did not leave through the exit' not in ' '.join(problems)
+    out = 'did not reach the final cell' not in ' '.join(problems)
     objs = sc.get('objectives', [])
     seen = [objs[k]['type'] for k in scanned_objectives(sc, report)]
     hits = int(status.get('collisions') or 0)
@@ -395,10 +423,22 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
     node = rclpy.create_node('practice_watcher')
     prev_state = ['']
     armed = [False]       # between APPROACH and the first crossing step
+    try:
+        with open(scenario_path) as f:
+            sc_final = yaml.safe_load(f)
+        if final_cell(sc_final) is None:
+            sc_final = None
+    except Exception:
+        sc_final = None
 
     def on_status(m):
         report['status'] = json.loads(m.data)
         st, tr = report['status'], report['track']
+        if sc_final is not None and t_mission[0] is not None and \
+                report.get('final_cell_time') is None and in_final_cell(sc_final, st['x'], st['y']):
+            # the clock stops in the final cell (TA, 2026-11-13); the run ends there
+            report['final_cell_time'] = round(time.monotonic() - t_mission[0], 1)
+            report['mission_time'] = report['final_cell_time']
         if not tr or math.hypot(st['x'] - tr[-1][0], st['y'] - tr[-1][1]) > 0.2:
             tr.append((st['x'], st['y']))
         # views with how long the dog held each one (a photo or a QR decode needs it still)
@@ -472,13 +512,16 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
     with open(log_path, 'w') as log:
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            if time_limit:
+            if time_limit or sc_final is not None:
                 # the challenge clock runs from the mission's first step; at the limit the run
-                # is over, whatever the dog is doing
+                # is over, whatever the dog is doing, and in the final cell it is done
                 while proc.poll() is None:
                     if time.monotonic() - t0 > timeout:
                         raise subprocess.TimeoutExpired(cmd, timeout)
-                    if t_mission[0] is not None and \
+                    if report.get('final_cell_time') is not None:
+                        time.sleep(1.0)
+                        break
+                    if time_limit and t_mission[0] is not None and \
                             time.monotonic() - t_mission[0] > time_limit:
                         report['time_up'] = True
                         report['mission_time'] = float(time_limit)

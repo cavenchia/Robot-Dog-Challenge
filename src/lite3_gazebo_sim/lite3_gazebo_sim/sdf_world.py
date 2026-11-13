@@ -262,15 +262,16 @@ def grid_cell_parts(kind, width=1.1, depth=1.1, seed=0):
 
 
 def objective_model(i, o):
-    """A QR code (20 cm square, black on white) or a scene poster (40 x 30 cm) on a wall, 25-55 cm
+    """A QR code (15 cm square, black on white) or a scene poster (40 x 30 cm) on a wall, 25-55 cm
     up (or centred at the optional z), facing yaw_deg. Visual only: nothing to walk into."""
     if o['type'].startswith('room_'):
         return ''                 # a room is scanned at its props (room_model), nothing to hang
     yaw = math.radians(o.get('yaw_deg', 0.0))
     if o['type'] == 'qr_code':
-        parts = (_box('card', (0.01, 0.22, 0.22), (0.0, 0, 0.40, 0, 0, 0), '1 1 1 1', False)
-                 + ''.join(_box(f'px{k}', (0.004, 0.06, 0.06),
-                                (0.007, -0.07 + 0.07 * (k % 3), 0.33 + 0.07 * (k // 3), 0, 0, 0),
+        # 15 cm card, 12 cm code (TA, 2026-11-13: QR codes 10-15 cm square)
+        parts = (_box('card', (0.01, 0.15, 0.15), (0.0, 0, 0.40, 0, 0, 0), '1 1 1 1', False)
+                 + ''.join(_box(f'px{k}', (0.004, 0.04, 0.04),
+                                (0.007, -0.04 + 0.04 * (k % 3), 0.36 + 0.04 * (k // 3), 0, 0, 0),
                                 '0 0 0 1', False) for k in (0, 2, 4, 6, 8)))
     else:
         parts = (_box('poster', (0.01, 0.40, 0.30), (0.0, 0, 0.40, 0, 0, 0), '0.95 0.55 0.10 1',

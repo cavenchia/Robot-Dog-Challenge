@@ -22,7 +22,8 @@ from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
-from lite3_gazebo_sim.practice import score, scan_event, scanned_objectives, FLAT_GAITS
+from lite3_gazebo_sim.practice import (score, scan_event, scanned_objectives, FLAT_GAITS,
+                                       in_final_cell)
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 CHASE = dict(w=640, h=360, rate=5, fov=1.2)
@@ -104,6 +105,12 @@ def main():
         t = now()
         if not rec['track'] or t - rec['track'][-1][0] >= 0.2:
             rec['track'].append((t, st['x'], st['y'], st['yaw_deg'], st['gait']))
+        t_step = next((tm for tm, d in rec['mission'] if d.startswith('STEP:')), None)
+        if t_step is not None and report.get('final_cell_time') is None and \
+                in_final_cell(sc, st['x'], st['y']):
+            # the ground run ends in the final cell (TA, 2026-11-13)
+            report['final_cell_time'] = round(t - t_step, 1)
+            report['mission_time'] = report['final_cell_time']
         tr = report['track']
         if not tr or math.hypot(st['x'] - tr[-1][0], st['y'] - tr[-1][1]) > 0.2:
             tr.append((st['x'], st['y']))
@@ -255,7 +262,13 @@ def main():
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     try:
-        proc.wait(timeout=a.timeout)
+        while proc.poll() is None:
+            if now() > a.timeout:
+                raise subprocess.TimeoutExpired(proc.args, a.timeout)
+            if report.get('final_cell_time') is not None:
+                time.sleep(3.0)           # a few frames of the dog in the final cell
+                break
+            time.sleep(0.5)
     except subprocess.TimeoutExpired:
         report['timed_out'] = True
     finally:
@@ -278,7 +291,8 @@ def main():
                scored=details['stagings'], duration=report['duration'],
                complete=report['complete'], final_status=report['status'],
                coverage=details.get('coverage'),
-               credited=scanned_objectives(sc, report))
+               credited=scanned_objectives(sc, report),
+               mission_time=report.get('mission_time'))
     with open(os.path.join(a.out, 'recording.json'), 'w') as f:
         json.dump(rec, f)
     print('PASS' if ok else 'FAIL', report['duration'], problems, flush=True)

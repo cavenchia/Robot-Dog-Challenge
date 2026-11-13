@@ -41,7 +41,15 @@ def test_rooms_only_in_dead_ends():
         assert sorted(o['type'] for o in sc['objectives'] if o['type'].startswith('room_')) == \
             sorted(r['type'] for r in sc['rooms'])
         objs = [o for o in sc['objectives'] if not o['type'].startswith('room_')]
-        assert sorted(o['type'] for o in objs) == ['qr_code'] * 3 + ['survivor'] * 3
+        types = sorted(o['type'] for o in objs)
+        assert types.count('survivor') == 3 and 1 <= types.count('qr_code') <= 3, (seed, types)
+        # QR codes only on a room's side wall (TA, 2026-11-13), survivors never in a room
+        rooms_c = {tuple(r['cell']) for r in sc['rooms']}
+        for o in objs:
+            # the cell the panel faces into: step back from the wall along its facing
+            fy = math.radians(o['yaw_deg'])
+            c = (int(o['x'] + 0.1 * math.cos(fy)), int(o['y'] + 0.1 * math.sin(fy)))
+            assert (c in rooms_c) == (o['type'] == 'qr_code'), (seed, o)
         info = sc['arena_info']
         banned = {(0, 0), (int(info['exit'][0]), info['rows'] - 1), cc}
         st = next(o for o in sc['world'] if o['type'] == 'stairs')
