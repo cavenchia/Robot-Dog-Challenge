@@ -85,7 +85,7 @@ def _straight(p, i):
 
 
 SIDE_USE = (0.02, 0.96)    # usable stretch of a room side wall, from the back wall's inner face
-POSTER_W, QR_W, PANEL_GAP = 0.40, 0.15, 0.06
+POSTER_W, QR_W, PANEL_GAP = 0.40, 0.15, 0.03
 
 
 def _room_wall_gap(kind, left):
@@ -130,7 +130,7 @@ def _room_panels(sc, rng, room_at, cell, n_qr=3, n_surv=3):
                 fits = []
                 for r_, left, g in by_room.get(id(r), []):
                     used = sum(w + PANEL_GAP for _, w in placed.get((id(r), left), []))
-                    if g[1] - g[0] >= used + width + 0.04:
+                    if g[1] - g[0] >= used + width + 0.02:
                         fits.append(left)
                 if fits:
                     cand.append((r, fits))
