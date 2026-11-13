@@ -1882,6 +1882,9 @@ class MissionRunner(Node):
                 continue
             x, y, _ = pose_xyyaw(o.entry_pose)
             seen_xy = self.__dict__.setdefault('hint_xy', [])
+            b = getattr(self, 'bounds', None)
+            if b is not None and not b.inside(x, y, 0.1):
+                continue              # outside the outer wall (course r152: x 4.1)
             if near_any((x, y), known, 0.6) or near_any((x, y), seen_xy, 0.5):
                 continue
             seen_xy.append((x, y))
