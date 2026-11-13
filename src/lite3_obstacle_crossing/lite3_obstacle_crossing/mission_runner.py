@@ -1937,7 +1937,7 @@ class MissionRunner(Node):
             if (not o.confirmed or hint) and (o.type == 'stairs' or hint) and \
                     not self.done_type('stairs') and \
                     (self.__dict__.setdefault('hint_looks', {}) if hint else
-                     state.setdefault('stairs_looks', {})).get(o.id, 0) < (1 if hint else 2):
+                     state.setdefault('stairs_looks', {})).get(o.id, 0) < 2:   # a hint's first walk often times out (518 r154)
                 # a stairs? seen a few times from afar: go and look from in front. The real
                 # stairs stayed a 3-view "stairs?" and were never tried (4x6c round 112 seed
                 # 512; 514 and 518 every round)
