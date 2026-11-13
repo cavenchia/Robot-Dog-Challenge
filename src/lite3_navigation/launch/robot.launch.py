@@ -21,9 +21,9 @@ run with
   ros2 run lite3_navigation lab_launch_report
 and adjust with lab_drop:=<regex,...> / lab_keep:=<regex,...>.
 
-cmd_vel_out: where Nav2's last stage and the crossing code publish. /cmd_vel (what the robot
-bridge reads, checked 2026-11-03) unless the lab's twist_mux should arbitrate: then the twist_mux
-input topic for navigation (read it with `ros2 param dump /twist_mux`). Our Nav2's internal topics live under /lite3_nav/ so a mux input
+cmd_vel_out: where Nav2's last stage and the crossing code publish. Default /nav_cmd_vel, the lab
+twist_mux's navigation input on unit 07 (2026-11-13), so the joystick (priority 100) always wins
+and twist_mux is the only /cmd_vel publisher. Our Nav2's internal topics live under /lite3_nav/ so a mux input
 named /cmd_vel_nav or /cmd_vel_smoothed never picks up an unsmoothed, unchecked command.
 """
 
@@ -58,7 +58,7 @@ def setup(context):
         PythonLaunchDescriptionSource(os.path.join(nav_share, 'launch', 'navigation.launch.py')),
         launch_arguments={k: lc(k) for k in (
             'start_slam', 'start_nav2', 'lidar_topic', 'odom_floor_z', 'base_height',
-            'cmd_vel_out', 'log_level')}.items())]
+            'cmd_vel_out', 'terrain_gate', 'collision_monitor', 'body_crop', 'log_level')}.items())]
     if lc('crossing').lower() == 'true':
         cross_share = get_package_share_directory('lite3_obstacle_crossing')
         args = {'dry_run': lc('dry_run'), 'mission': lc('mission'),
@@ -92,8 +92,17 @@ def generate_launch_description():
         DeclareLaunchArgument('odom_floor_z', default_value='-0.30',
                               description='z of the floor in odom (FAST-LIO: about -base_height)'),
         DeclareLaunchArgument('base_height', default_value='0.30'),
-        DeclareLaunchArgument('cmd_vel_out', default_value='/cmd_vel',
+        # unit 07's lab twist_mux (dumped 2026-11-13): joystick joy_cmd_vel priority 100,
+        # navigation nav_cmd_vel priority 10, output /cmd_vel. Driving through it keeps the
+        # joystick on top and leaves /cmd_vel with one publisher.
+        DeclareLaunchArgument('cmd_vel_out', default_value='/nav_cmd_vel',
                               description='topic Nav2 and the crossing code drive the dog on'),
+        DeclareLaunchArgument('terrain_gate', default_value='true',
+                              description='Nav2 walks through confirmed low terrain cells'),
+        DeclareLaunchArgument('collision_monitor', default_value='true',
+                              description='false: field fallback if it stops the dog for no reason'),
+        DeclareLaunchArgument('body_crop', default_value='true',
+                              description="collision monitor LiDAR without the dog's own body"),
         DeclareLaunchArgument('crossing', default_value='false',
                               description='also start the detector and crossing manager'),
         DeclareLaunchArgument('dry_run', default_value='true',

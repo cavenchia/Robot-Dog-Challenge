@@ -85,6 +85,16 @@ class Bounds:
         return c * lu - s * lv, s * lu + c * lv
 
 
+def outward_sides(bounds: Bounds, x, y, near=0.6):
+    """Unit vectors (map frame) out through every side of the outline within near of (x, y)
+    (two at a corner), nearest first."""
+    u, v = bounds.local(x, y)
+    d = [(abs(u - bounds.xmin), (-1.0, 0.0)), (abs(bounds.xmax - u), (1.0, 0.0)),
+         (abs(v - bounds.ymin), (0.0, -1.0)), (abs(bounds.ymax - v), (0.0, 1.0))]
+    c, s = math.cos(bounds.start[2]), math.sin(bounds.start[2])
+    return [(c * lu - s * lv, s * lu + c * lv) for dd, (lu, lv) in sorted(d) if dd <= near]
+
+
 def _shift(mask, di, dj):
     out = np.zeros_like(mask)
     H, W = mask.shape
@@ -433,16 +443,40 @@ def free_distance(g: Grid, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15)
     return max_range
 
 
-def gap_centre(g: Grid, x, y, ox, oy, search=0.3, extent=1.5, band=0.3, step=0.05):
+def gap_centre(g: Grid, x, y, ox, oy, **kw):
+    """The middle of the open stretch of the outline through (x, y) (see gap_stretch)."""
+    return gap_stretch(g, x, y, ox, oy, **kw)[:2]
+
+
+def gap_stretch(g: Grid, x, y, ox, oy, search=0.3, extent=1.5, band=0.3, step=0.05,
+                seen=False, bounds=None, corner=0.1):
     """The middle of the open stretch of the outline through (x, y), outward (ox, oy): the
     plan's crossing point is often at the gap's wall end (4x6b rounds 62-63 seed 508: "leaving
     at (3.0,6.0)" with the wall ending at x = 3.0, Nav2 "no progress" every time). Open means no
-    occupied cell within band either side of the outline. (x, y) itself if it isn't open."""
+    occupied cell within band either side of the outline (seen: and the outline cell itself
+    known free floor). Returns (x, y, width of the open stretch); (x, y, 0) if (x, y) isn't
+    open."""
     tx, ty = -oy, ox
     H, W = g.data.shape
+    side = None
+    if bounds is not None:
+        # with the bounds: the stretch ends at the side's own corners (+ corner m). A gap in
+        # the corner ran on past it into the open hall and read 1.9 m, "wall missing", and the
+        # real exit was rejected (4x6b_boards round 159 seed 514)
+        c, s_ = math.cos(bounds.start[2]), math.sin(bounds.start[2])
+        lu = c * ox + s_ * oy
+        side = (1, bounds.ymin, bounds.ymax) if abs(lu) > 0.7 else (0, bounds.xmin, bounds.xmax)
 
     def open_at(k):
         px, py = x + k * step * tx, y + k * step * ty
+        if side is not None:
+            t = bounds.local(px, py)[side[0]]
+            if not side[1] - corner <= t <= side[2] + corner:
+                return False
+        if seen:
+            i, j = g.cell(px, py)
+            if not (0 <= i < H and 0 <= j < W and 0 <= g.data[i, j] < FREE_MAX):
+                return False
         d = -band
         while d <= band:
             i, j = g.cell(px + d * ox, py + d * oy)
@@ -454,7 +488,7 @@ def gap_centre(g: Grid, x, y, ox, oy, search=0.3, extent=1.5, band=0.3, step=0.0
     m = int(round(search / step))
     near = next((k for k in sorted(range(-m, m + 1), key=abs) if open_at(k)), None)
     if near is None:
-        return x, y
+        return x, y, 0.0
     n = int(round(extent / step))
     lo = hi = near
     while lo - 1 >= -n and open_at(lo - 1):
@@ -462,7 +496,7 @@ def gap_centre(g: Grid, x, y, ox, oy, search=0.3, extent=1.5, band=0.3, step=0.0
     while hi + 1 <= n and open_at(hi + 1):
         hi += 1
     mid = (lo + hi) / 2.0 * step
-    return x + mid * tx, y + mid * ty
+    return x + mid * tx, y + mid * ty, (hi - lo + 1) * step
 
 
 def free_standoff(g: Grid, x, y, yaw, want, least, r=0.15, step=0.05):
@@ -575,3 +609,30 @@ def grid_route(g: Grid, start, goal, clearance=0.27, step=0.10, unknown_cost=8.0
         keep.append(cells[k1])
         k0 = k1
     return [xy(*c) for c in keep]
+
+
+def seen_exit_gap(g: Grid, bounds: Bounds, exits, min_w=0.5):
+    """Is any of the open areas outside the bounds behind an opening in the outline at least
+    min_w wide whose floor the LiDAR has seen? From each, back in along the outward normal to
+    the outline. Open floor seen through the joints between wall boards doesn't count."""
+    for ex, ey in exits:
+        ox, oy = bounds.outward(ex, ey)
+        x, y, k = ex, ey, 0
+        while not bounds.inside(x, y) and k < 80:
+            x, y, k = x - 0.05 * ox, y - 0.05 * oy, k + 1
+        if k >= 80:
+            continue
+        # the narrowest seen-free run from just inside the line to 0.3 m out: the bounds sit
+        # a little off the real wall, and the floor in front of a wall is wide open
+        # and a wall-only run as wide: floor seen through the board joints of a side wall
+        # made 516 head out with the stairs unseen (4x6b_boards round 147)
+        ws = [min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=sn,
+                              bounds=bounds)[2]
+                  for k in (-0.2, -0.1, 0.0, 0.1, 0.2, 0.3)) for sn in (True, False)]
+        # wider than a cell at its narrowest: wall missing from the map, not the one-cell exit
+        # (511 headed out with the stairs unseen, 4x6b_boards round 149)
+        near = min(gap_stretch(g, x + k * ox, y + k * oy, ox, oy, band=0.05, bounds=bounds)[2]
+                   for k in (-0.1, 0.0, 0.1))
+        if min(ws) >= min_w and near <= 1.4:
+            return True
+    return False

@@ -89,23 +89,46 @@ def set_cloud_topics(params, mapping):
     return params
 
 
+def set_cm_cloud_topics(params, mapping):
+    """Point only the collision monitor's sources at other topics (body_crop's output), after
+    set_cloud_topics: {'/lite3_nav/gated/livox': '/lite3_nav/cm/livox'}."""
+    cm = params.get('collision_monitor', {}).get('ros__parameters', {})
+    for src in cm.get('observation_sources', []):
+        s = cm.get(src, {})
+        if mapping and s.get('topic') in mapping:
+            s['topic'] = mapping[s['topic']]
+    return params
+
+
+def cm_topic(params, source):
+    """The topic a collision monitor source reads (after the rewrites)."""
+    return params['collision_monitor']['ros__parameters'][source]['topic']
+
+
 def rewrite(path_in, path_out, odom_floor_z=0.0, base_height=0.30, use_sim_time=False,
-            cmd_vel_out=None, cloud_topics=None):
+            cmd_vel_out=None, cloud_topics=None, cm_topics=None):
     with open(path_in) as f:
         params = yaml.safe_load(f)
     params = set_use_sim_time(shift_heights(params, odom_floor_z, base_height), use_sim_time)
     params = set_cmd_vel_out(params, cmd_vel_out)
     params = set_cloud_topics(params, cloud_topics)
+    params = set_cm_cloud_topics(params, cm_topics)
     with open(path_out, 'w') as f:
         yaml.safe_dump(params, f, sort_keys=False)
     return params
 
 
-def scan_slice(odom_floor_z, floor_min=0.30, floor_max=0.90):
+def scan_slice(odom_floor_z, floor_min=0.30, floor_max=0.42):
     """pointcloud_to_laserscan min/max height in base_flat for a slice floor_min..floor_max above
     the floor: walls and props, not the floor, not the low obstacles (those are the costmap's job).
     0.30, not 0.20: the triangles' 22 cm ridge drew a wall across a run of cells on the SLAM map
     and the dog stopped on it (Gazebo mixed course 18); walls are 45-55 cm.
+    0.42, not 0.90: the course walls are 45 cm above the cell floor and the LiDAR about 43 cm,
+    so a point higher than the wall beyond it (the hall) was reached by a ray over the wall,
+    and SLAM cleared the wall cells under it: open floor "seen" through side walls, exits
+    tried through them (4x6b_boards rounds 138-139: "gap 100% seen free" over the boards on
+    518, side-wall exits on most seeds). Below the LiDAR, a point beyond a wall is only seen
+    through a real opening.
 
     base_flat is level and on odom's z = 0 plane, so the slice stays level when the body pitches
     (in base_link a 5 deg pitch moves the slice edge 26 cm at 3 m, into the floor or over the

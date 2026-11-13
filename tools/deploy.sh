@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploy.sh: copy this workspace to the group computer on the robot's NUC, build it, and
-# (optionally) launch it in a tmux session that survives Wi-Fi drops.
+# (optionally) launch it detached (tmux if the robot has it, else setsid + log file) so it survives Wi-Fi drops.
 #
 # Run from WSL (or any Linux shell) anywhere inside the workspace:
 #
@@ -155,19 +155,28 @@ connect() {
 }
 
 case "$ACTION" in
-  attach) connect; exec "${SSH[@]}" -t "$HOST" "tmux attach -t $SESSION || echo 'nothing running (tmux session $SESSION not found)'" ;;
+  attach) connect; exec "${SSH[@]}" -t "$HOST" "if command -v tmux >/dev/null; then tmux attach -t $SESSION || echo 'nothing running (tmux session $SESSION not found)';
+    else f=\$(ls -t $REMOTE_WS/lite3_logs/launch_*.log 2>/dev/null | head -1); [[ -n \"\$f\" ]] && { echo \"== \$f (Ctrl-C stops watching, not the launch)\"; tail -n 40 -f \"\$f\"; } || echo 'no launch log yet'; fi" ;;
   shell) connect; exec "${SSH[@]}" -t "$HOST" "cd $REMOTE_WS 2>/dev/null; exec bash -l" ;;
   stop) connect; remote '
-    if tmux has-session -t $SESSION 2>/dev/null; then
+    PIDF="$WS/lite3_logs/launch.pid"
+    if command -v tmux >/dev/null && tmux has-session -t $SESSION 2>/dev/null; then
       tmux send-keys -t $SESSION C-c; sleep 3
       tmux kill-session -t $SESSION 2>/dev/null || true
       echo "stopped $SESSION"
+    elif [[ -f "$PIDF" ]] && kill -0 "$(cat "$PIDF")" 2>/dev/null; then
+      # no tmux: the launch runs in its own process group (setsid), Ctrl-C it as a whole
+      kill -INT -- "-$(cat "$PIDF")" 2>/dev/null; sleep 5
+      kill -TERM -- "-$(cat "$PIDF")" 2>/dev/null || true
+      rm -f "$PIDF"; echo "stopped the launch"
     else echo "nothing running"; fi'
     exit 0 ;;
   status) connect; remote '
     echo "host: $(hostname)  ROS_DISTRO=$ROS_DISTRO  ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
     cat "$WS/.lite3_deploy_info" 2>/dev/null || echo "no deploy info in $WS"
-    tmux has-session -t $SESSION 2>/dev/null && echo "launch: running (tmux $SESSION)" || echo "launch: not running"
+    if command -v tmux >/dev/null && tmux has-session -t $SESSION 2>/dev/null; then echo "launch: running (tmux $SESSION)"
+    elif [[ -f "$WS/lite3_logs/launch.pid" ]] && kill -0 "$(cat "$WS/lite3_logs/launch.pid")" 2>/dev/null; then echo "launch: running (pid $(cat "$WS/lite3_logs/launch.pid"))"
+    else echo "launch: not running"; fi
     echo "load: $(cut -d" " -f1-3 /proc/loadavg)   free: $(free -m | awk "/Mem/{print \$7}") MB"'
     exit 0 ;;
   logs) connect; remote 'f=$(ls -t "$WS"/lite3_logs/*.log 2>/dev/null | head -1); [[ -n "$f" ]] && { echo "== $f"; tail -n 80 "$f"; } || echo "no logs yet"'
@@ -310,22 +319,36 @@ if [[ "$LAUNCH" != none ]]; then
     PKGFILE="lite3_obstacle_crossing obstacle_crossing.launch.py"
   fi
   ARGS="$ARGS $LAUNCH_ARGS"
-  say "launching ${PKGFILE#* } $ARGS in tmux session '$SESSION'"
+  say "launching ${PKGFILE#* } $ARGS"
   [[ $ROBOT == 1 ]] && echo "    this starts the lab base layer itself: stop any lite3_launcher lite3.launch.py first"
   remote "
-    command -v tmux >/dev/null || { echo 'tmux is not installed on the robot: sudo apt install tmux, or run the launch over ssh yourself'; exit 1; }
     mkdir -p \"\$WS/lite3_logs\"
     LOG=\"\$WS/lite3_logs/launch_$STAMP.log\"
-    tmux kill-session -t \$SESSION 2>/dev/null && echo '    stopped the previous launch' || true
-    tmux new-session -d -s \$SESSION -x 200 -y 50
-    tmux send-keys -t \$SESSION \"export ROS_DOMAIN_ID=\$DOMAIN; source \$WS/install/setup.bash; ros2 launch $PKGFILE $ARGS 2>&1 | tee \$LOG\" C-m
-    sleep 4
-    if tmux capture-pane -p -t \$SESSION | grep -qiE 'error|exception|traceback'; then
-      tmux capture-pane -p -t \$SESSION | tail -n 20; echo 'launch shows errors (above)'; exit 1
+    PIDF=\"\$WS/lite3_logs/launch.pid\"
+    CMD=\"export ROS_DOMAIN_ID=\$DOMAIN; source \$WS/install/setup.bash; ros2 launch $PKGFILE $ARGS\"
+    if command -v tmux >/dev/null; then
+      tmux kill-session -t \$SESSION 2>/dev/null && echo '    stopped the previous launch' || true
+      tmux new-session -d -s \$SESSION -x 200 -y 50
+      tmux send-keys -t \$SESSION \"\$CMD 2>&1 | tee \$LOG\" C-m
+      sleep 4
+      OUT=\$(tmux capture-pane -p -t \$SESSION)
+    else
+      # no tmux on the group computer (unit 07, 2026-11-13): run it detached in its own process
+      # group, logging to the file; --attach tails the log and --stop Ctrl-Cs the group
+      if [[ -f \"\$PIDF\" ]] && kill -0 \"\$(cat \"\$PIDF\")\" 2>/dev/null; then
+        kill -INT -- \"-\$(cat \"\$PIDF\")\" 2>/dev/null; sleep 5; echo '    stopped the previous launch'
+      fi
+      setsid nohup bash -c \"\$CMD\" >\"\$LOG\" 2>&1 < /dev/null &
+      echo \$! >\"\$PIDF\"
+      sleep 4
+      OUT=\$(tail -n 40 \"\$LOG\")
+    fi
+    if echo \"\$OUT\" | grep -qiE 'error|exception|traceback'; then
+      echo \"\$OUT\" | tail -n 20; echo 'launch shows errors (above)'; exit 1
     fi
     echo \"    running. log: \$LOG\"
   "
-  echo "    watch:  tools/deploy.sh --attach   (detach with Ctrl-b then d)"
+  echo "    watch:  tools/deploy.sh --attach   (tmux: detach with Ctrl-b then d; no tmux: Ctrl-C stops watching only)"
   echo "    stop:   tools/deploy.sh --stop      (or the remote: switch to manual mode)"
 fi
 say "done"

@@ -212,3 +212,50 @@ def test_gap_centre_moves_off_the_wall_end():
     assert abs(x - 3.5) < 0.1 and abs(y - 6.0) < 1e-6
     # no open stretch nearby: unchanged
     assert gap_centre(g, 1.0, 6.0, 0.0, 1.0) == (1.0, 6.0)
+
+
+def test_gap_stretch_tells_a_board_joint_from_the_exit():
+    from lite3_obstacle_crossing.explore import gap_stretch
+    # wall along y = 6 with the 1 m exit at x 3-4 and a 5 cm joint between boards at x = 1
+    d = np.zeros((160, 120), dtype=np.int16)
+    d[119:122, 0:60] = 100
+    d[119:122, 80:120] = 100
+    d[119:122, 20] = 0
+    g = Grid(d, 0.05, 0.0, 0.0)
+    assert gap_stretch(g, 3.5, 6.0, 0.0, 1.0)[2] > 0.8
+    assert gap_stretch(g, 1.0, 6.0, 0.0, 1.0)[2] < 0.2
+
+
+def test_gap_stretch_stops_at_the_corner_with_bounds():
+    from lite3_obstacle_crossing.explore import Bounds, gap_stretch
+    # 4 x 6 course, top wall y = 6 from x 0 to 3, the exit in the corner at x 3-4 and no wall
+    # past x = 4 (the open hall): 1.9 m without the bounds, the exit's 1 m with them
+    # (4x6b_boards round 159 seed 514)
+    d = np.zeros((160, 120), dtype=np.int16)
+    d[119:122, 0:60] = 100
+    g = Grid(d, 0.05, 0.0, 0.0)
+    b = Bounds((0.0, 0.0, 0.0), 0.0, 4.0, 0.0, 6.0)
+    assert gap_stretch(g, 3.5, 6.0, 0.0, 1.0)[2] > 1.4
+    assert 0.9 <= gap_stretch(g, 3.5, 6.0, 0.0, 1.0, bounds=b)[2] <= 1.2
+    # with the east wall (x = 4, y 0-5.95) the east side at that corner is open only from its
+    # end to 0.1 m past the corner, so the corner exit goes north, not east
+    d[0:119, 79:82] = 100
+    g = Grid(d, 0.05, 0.0, 0.0)
+    assert gap_stretch(g, 4.0, 5.9, 1.0, 0.0, bounds=b)[2] < 0.5
+    assert gap_stretch(g, 4.0, 5.9, 1.0, 0.0)[2] > 1.0
+
+
+def test_seen_exit_gap_ignores_floor_seen_through_board_joints():
+    from lite3_obstacle_crossing.explore import Bounds, seen_exit_gap
+    # 4 x 6 course, outline wall at y = 6 with the exit at x 3-4 and a joint at x = 1;
+    # free floor inside and beyond (y 6-7.5), unknown elsewhere
+    d = -np.ones((160, 120), dtype=np.int16)
+    d[0:150, 0:80] = 0
+    d[119:122, 0:60] = 100
+    d[119:122, 61:120] = 100
+    d[119:122, 20] = 0
+    g = Grid(d, 0.05, 0.0, 0.0)
+    b = Bounds((0.0, 0.0, 0.0), 0.0, 4.0, 0.0, 6.0)
+    assert not seen_exit_gap(g, b, [(1.0, 7.0)])
+    d[119:122, 60:80] = 0
+    assert seen_exit_gap(g, b, [(3.5, 7.0)])

@@ -174,6 +174,18 @@ class CrossingManager(Node):
         P('backout_speed', 0.08)
         P('ensure_auto_mode', False)    # send lite3_auto before moving
         P('dry_run', False)             # log gait switches but don't send them
+        # CURTAIN_CHECK (curtain.py, docs/CURTAIN_FUNCTION.md): ask the camera whether a curtain
+        # really is one before pushing through. 'vlm' (the course gateway), 'sim' (scenario
+        # ground truth, for Gazebo) or 'off'
+        P('curtain_check', 'vlm')
+        P('curtain_image_topic', '/camera/color/image_raw')
+        # the Lab 6 gateway; the path is a guess until checked against the lab's client.py
+        P('vlm_url', 'http://192.168.10.141:8000/query')
+        P('vlm_group', 'group14')
+        P('vlm_timeout', 8.0)
+        P('curtain_truth', '')          # sim: the scenario yaml with the real curtains
+        P('curtain_check_error', 0.05)  # sim: how often the stand-in VLM answers wrong
+        P('curtain_check_time', 5.0)    # sim: seconds the stand-in VLM takes
         # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans
         # draw false walls and shift the map. '' disables. Skipped quietly without slam_toolbox.
         P('slam_pause_service', '/slam_toolbox/pause_new_measurements')
@@ -213,6 +225,15 @@ class CrossingManager(Node):
         self.nav = ActionClient(self, NavigateToPose, self.p['nav2_action'],
                                 callback_group=self.cb)
         self.obstacles = None
+        self.curtain_image = None
+        self.curtain_verdicts = {}      # (x, y) rounded to 0.5 m -> CURTAIN_CHECK's answer
+        if self.p['curtain_check'] == 'vlm' and self.p['curtain_image_topic']:
+            from sensor_msgs.msg import Image
+            self.create_subscription(
+                Image, self.p['curtain_image_topic'],
+                lambda m: setattr(self, 'curtain_image', (time.monotonic(), m)),
+                QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
+                callback_group=self.cb)
         self.tilt = (0.0, 0.0)
         self.busy = threading.Lock()
         self.state = 'IDLE'
@@ -476,6 +497,8 @@ class CrossingManager(Node):
         robot = self.robot(self.p['global_frame'])
         if robot is None or self.map is None:
             return False
+        if self.direct_failed_here(o.id, robot):
+            return False
         sx, sy, _ = self.staging_pose(o, standoff or self.p['nav_standoff'])
         d = math.hypot(sx - robot[0], sy - robot[1])
         if d > self.p['direct_max']:
@@ -581,8 +604,22 @@ class CrossingManager(Node):
             self.drive_straight(d, self.p['approach_speed'], gh, 'DIRECT',
                                 d / self.p['approach_speed'] * 3 + 5, not back, reverse=back)
         except Retryable:
+            self.direct_failed(o.id, robot)
             return False
         return True
+
+    def direct_failed(self, oid, robot):
+        self.__dict__.setdefault('direct_bad', {}).setdefault(oid, []).append(robot[:2])
+
+    def direct_failed_here(self, oid, robot, r=0.4):
+        """A straight drive or turn towards this obstacle already stalled from here: the SLAM
+        map called the line clear and a wall was in it. 517's curtain: the same walk into the
+        same wall twice per try, 4 collisions (4x6b_boards round 149)."""
+        bad = getattr(self, 'direct_bad', {}).get(oid, [])
+        if any(math.hypot(robot[0] - x, robot[1] - y) < r for x, y in bad):
+            self.get_logger().info(f'no straight drive to {oid}: it stalled from here before')
+            return True
+        return False
 
     # ---------------------------------------------------------------- phases
     def navigate(self, target, gh):
@@ -991,7 +1028,11 @@ class CrossingManager(Node):
         # triangles' ramps and ledge), and stopping on them left the dog on a 19 deg ramp in
         # Gazebo when it switched back to the flat gait.
         far = p['cross_standoff'] + (t.extent(o.depth) if t is not None else o.depth)
-        if o.type not in LEDGE_TYPES and o.depth < 0.15:
+        # not when it was planned as the curtain: its track flipped to terrain_cell mid-cross,
+        # the cloth read as a wall behind the edge, and the real curtain was given up for good
+        # (4x6b_boards round 153 seed 514)
+        if o.type not in LEDGE_TYPES and o.depth < 0.15 and \
+                getattr(self, 'planned_type', '') != 'curtain':
             # an edge with a wall right behind it is the wall's foot, not a step onto a cell:
             # 4x6b round 75 seed 504 drove into the outer wall 3 times over a "terrain_cell"
             # 0.05 m deep, 6 cm in front of it
@@ -1178,6 +1219,14 @@ class CrossingManager(Node):
         self.cross_type = o.type
         self.planned_type = o.type
         self.planned_gaits = {'rug_h_step'}
+        # 0. A terrain cell whose TERRAIN_START (terrain.py) picks its own start pose (near the
+        # inner wall, pre-angled for a corner): walk there and let TERRAIN cross from there, no
+        # square-up. The default returns None and everything below runs as before.
+        from .terrain import TERRAIN_TYPES
+        if o.type in TERRAIN_TYPES:
+            done = self.terrain_own_start(o, gh)
+            if done is not None:
+                return done
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
         first = self.fitted_standoff(o)
@@ -1236,7 +1285,8 @@ class CrossingManager(Node):
                                      skip=0.3, max_range=along + 0.3, half_width=0.2)
                 go = along - first
                 if free >= go + self.config.robot_length / 2 and \
-                        self.unseen_on_line(robot[0], robot[1], eyaw, go) <= 1:
+                        self.unseen_on_line(robot[0], robot[1], eyaw, go) <= 1 and \
+                        not self.direct_failed_here(o.id, robot):
                     self.get_logger().warn(f'on its axis {along:.2f} m out, SLAM clear: '
                                            f'walking the {go:.2f} m to the line-up spot')
                     self.set_state('DIRECT', gh)
@@ -1248,6 +1298,7 @@ class CrossingManager(Node):
                         # on would walk into the side wall (4x6 round 40 seed 405, 0 deg turned
                         # all run, "stalled at 0.00 m")
                         self.get_logger().warn('could not turn onto its axis: leaving it to Nav2')
+                        self.direct_failed(o.id, robot)
                         go = None
                     try:
                         if go is None:
@@ -1257,6 +1308,8 @@ class CrossingManager(Node):
                         ok = True
                     except Retryable as e:
                         self.get_logger().warn(f'walk to the line-up spot stopped: {e}')
+                        if go is not None:
+                            self.direct_failed(o.id, robot)
                         o = self.track_by_id(o.id) or o
         if not ok and robot is not None:
             # under a metre to go: drive it ourselves first. Three Nav2 tries took 41 s for
@@ -1315,9 +1368,13 @@ class CrossingManager(Node):
         # floor: a map -> odom correction in the middle of the square-up moved the robot against
         # the (averaged) obstacle track and left it up to 13 cm off the approach spot in Gazebo,
         # and tilted scans on the obstacle would draw false walls.
+        # (curtains too: with SLAM on through the cloth the map jumped 1 m / 20 deg mid-crossing,
+        # round 145; the narrower SLAM search window keeps the catch-up after it small)
         self.slam_pause(True)
         self.set_state('SQUARE_UP', gh)
         o = self.square_up(o.id, gh)
+        if o.type == 'curtain' and getattr(self, 'planned_type', '') == 'curtain':
+            self.curtain_check(o, gh)
         # The plan uses the depth seen from close up, which is the most accurate.
         self.planned_type = o.type      # what it was crossed as, for the result
         plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
@@ -1351,8 +1408,123 @@ class CrossingManager(Node):
         self.hold(p['settle_time'], gh)
         plan = self.cap_at_wall(o, plan)
 
-        # 4. Cross, one segment per gait.
+        # 4. Cross, one segment per gait. The stairs go through STAIRS (stairs.py), which a
+        # teammate can replace; its default runs this same plan (docs/STAIRS_FUNCTION.md)
         start = self.robot(p['global_frame'])
+        total = sum(seg.distance for seg in plan)
+        if o.type == 'stairs':
+            from .stairs import STAIRS, StairsRun
+            STAIRS(StairsRun(self, gh, o, plan))
+        elif o.type == 'curtain':
+            # CURTAIN (curtain.py); its default runs this same plan (docs/CURTAIN_FUNCTION.md)
+            from .curtain import CURTAIN, CurtainRun
+            CURTAIN(CurtainRun(self, gh, o, plan))
+        elif o.type in TERRAIN_TYPES:
+            # TERRAIN (terrain.py), squared up as usual; its default runs this same plan
+            self.run_terrain(o, plan, gh)
+        else:
+            self.run_plan(o, plan, gh)
+
+        # 4b. Another cell straight on (back to back): keep going, don't stop on it in flat gait
+        self.chain_on(o, start, total, gh)
+
+        # 5. Back to flat ground gait.
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+        self.to_flat(gh)
+        self.slam_pause(False)
+        self.clear_local_costmap()
+        return o
+
+    def curtain_check(self, o, gh):
+        """CURTAIN_CHECK once per curtain spot, standing still at the line-up spot. A "no"
+        gives this curtain up for good (Aborted); "yes" or "can't tell" crosses."""
+        from .curtain import CURTAIN_CHECK, CurtainView
+        x, y, _ = self.staging_pose(o, 0.0)
+        key = (round(x * 2) / 2, round(y * 2) / 2)
+        if key not in self.curtain_verdicts:
+            self.set_state('CURTAIN_CHECK', gh)
+            self.send_vel()
+            try:
+                v = CURTAIN_CHECK(CurtainView(self, o))
+            except Aborted:
+                raise
+            except Exception as e:      # a bug in the check: the LiDAR verdict stands
+                self.get_logger().error(f'CURTAIN_CHECK failed: {e!r}; crossing on LiDAR')
+                v = None
+            self.curtain_verdicts[key] = v
+        v = self.curtain_verdicts[key]
+        if v is False:
+            # NOT_PASSABLE: the mission drops it at once
+            raise Aborted(f'CURTAIN_CHECK: curtain {o.id} at ({x:.1f},{y:.1f}) is not a '
+                          f'curtain: {NOT_PASSABLE}')
+        self.get_logger().info(f'CURTAIN_CHECK: curtain {o.id} '
+                               + ('confirmed' if v else 'not checked: crossing on LiDAR'))
+
+    def run_terrain(self, o, plan, gh, start=None):
+        """Hand the crossing to TERRAIN (terrain.py, docs/TERRAIN_FUNCTION.md). A bug in it
+        (anything but Retryable/Aborted) gives up on this cell rather than killing the node."""
+        from .terrain import TERRAIN, TerrainCell, TerrainRun
+        try:
+            side = TerrainCell(self, o).exit_side()
+        except Exception:               # the map read is only a hint
+            side = None
+        try:
+            TERRAIN(TerrainRun(self, gh, o, plan, start=start, exit_side=side))
+        except Aborted:
+            raise
+        except Exception as e:
+            self.send_vel()
+            raise Aborted(f'TERRAIN failed on {o.type} {o.id}: {e!r}')
+
+    def terrain_own_start(self, o, gh):
+        """TERRAIN_START's own start pose: walk there with Nav2 and cross with TERRAIN. None
+        (and nothing done) when it wants the usual square-up, or Nav2 can't get there."""
+        from .terrain import TERRAIN_START, TerrainCell
+        p = self.p
+        try:
+            pose = TERRAIN_START(TerrainCell(self, o))
+        except Exception as e:
+            self.get_logger().error(f'TERRAIN_START failed on {o.type} {o.id}: {e!r}; '
+                                    'squaring up as usual')
+            return None
+        if pose is None:
+            return None
+        x, y, yaw = (float(v) for v in pose)
+        self.get_logger().info(f'TERRAIN_START: own start ({x:.2f}, {y:.2f}, '
+                               f'{math.degrees(yaw):.0f} deg) for {o.type} {o.id}')
+        self.set_state('NAV_TO_TERRAIN_START', gh)
+        if not self.navigate((x, y, yaw), gh):
+            self.get_logger().warn('Nav2 could not reach the TERRAIN_START pose: squaring up '
+                                   'as usual')
+            return None
+        self.turn_to(yaw, gh)
+        self.to_flat(gh)
+        self.slam_pause(True)
+        o = self.track_by_id(o.id) or o
+        plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
+        if not plan:
+            raise Retryable(f'no crossing plan for type {o.type} (step '
+                            f'{o.entry_step_height:.2f} m)')
+        plan = self.multi_cell(o, plan)
+        self.planned_type = o.type
+        self.planned_gaits = {getattr(seg, 'gait', '') for seg in plan}
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+        plan = self.cap_at_wall(o, plan)    # the far wall of a corner cell, along the start yaw
+        self.run_terrain(o, plan, gh, start=(x, y, yaw))
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+        self.to_flat(gh)
+        self.slam_pause(False)
+        self.clear_local_costmap()
+        return o
+
+    def run_plan(self, o, plan, gh):
+        """Drive the crossing plan, one segment per gait, from the crossing start (squared up,
+        cross_standoff in front of the entry edge). Raises Retryable (backed off and tried
+        again) or Aborted (given up on); returns when the body is over the far side."""
+        p = self.p
         total = sum(seg.distance for seg in plan)
         done = 0.0
         for i, seg in enumerate(plan):
@@ -1399,17 +1571,6 @@ class CrossingManager(Node):
                 raise Retryable(str(e), went_in)
             done += seg.distance
             self.set_state('CROSS', gh, done / total)
-
-        # 4b. Another cell straight on (back to back): keep going, don't stop on it in flat gait
-        self.chain_on(o, start, total, gh)
-
-        # 5. Back to flat ground gait.
-        self.set_state('SETTLE', gh)
-        self.hold(p['settle_time'], gh)
-        self.to_flat(gh)
-        self.slam_pause(False)
-        self.clear_local_costmap()
-        return o
 
     def vary_retry(self, o, plan, attempt, gh):
         """A retry that changes something (caven 2026-11-11), not the same attempt again: the

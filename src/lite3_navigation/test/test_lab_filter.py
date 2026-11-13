@@ -26,6 +26,14 @@ def test_rules_drop_nav2_and_slam_but_keep_the_base_layer():
     assert r.drop_command('ros2 launch nav2_bringup navigation_launch.py')
 
 
+def test_lab_nav2_component_container_node_is_dropped():
+    # unit 07's lite3_navigation.launch.py: Node(rclcpp_components/component_container_isolated,
+    # name=nav2_container), which survived the package rules (2026-11-13)
+    r = Rules()
+    assert r.drop_node('rclcpp_components', 'component_container_isolated', 'nav2_container')
+    assert not r.drop_node('rclcpp_components', 'component_container', 'camera_container')
+
+
 def test_extra_drop_and_keep_patterns():
     r = Rules(extra_drop=Rules.split('lab_slam, .*octomap.*'), keep=Rules.split('nav2_map_server'))
     assert r.drop_node('lab_slam')

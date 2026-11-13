@@ -286,10 +286,11 @@ def main(argv=None):
                     help='curtain-shortcut course (caven 2026-11-11, the rule for new seeds): '
                          'the way out is 60-80 %% of the cells without the curtain, 30-50 %% '
                          'through it, the stairs near the end of both (shortcut_course.py)')
-    ap.add_argument('--rooms', type=int, default=3,
-                    help='with --shortcut: N scene rooms (rooms.py), each in a dead-end cell, '
-                         'scanned for room points (caven 2026-11-12, default 3; 0 = the courses '
-                         'before the rooms)')
+    ap.add_argument('--rooms', default='4-6',
+                    help='with --shortcut: N or LO-HI scene rooms (rooms.py), each in a dead-end '
+                         'cell, scanned for room points; QR codes and survivors hang on their '
+                         'side walls (caven 2026-11-13, default 4-6; 0 = the courses before the '
+                         'rooms)')
     a = ap.parse_args(argv)
     seed = a.seed if a.seed is not None else random.randrange(100000)
     n = a.obstacles if a.obstacles is not None else round(a.cols * a.rows * 2 / 3)
@@ -297,7 +298,8 @@ def main(argv=None):
         from .shortcut_course import shortcut_course
         sc = shortcut_course(seed, cols=a.cols, rows=a.rows,
                              n_obstacles=a.obstacles if a.obstacles is not None else 17,
-                             rooms=a.rooms)
+                             rooms=(tuple(int(v) for v in a.rooms.split('-'))
+                                    if '-' in a.rooms else int(a.rooms)))
     else:
         sc = challenge(seed, cols=a.cols, rows=a.rows, n_obstacles=n, grid=a.grid,
                       open_share=0.5 if a.grid else 0.25, turns=not a.straight_only)

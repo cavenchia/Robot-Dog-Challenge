@@ -61,6 +61,18 @@ class World:
         gx = xmin + (np.arange(self.nx) + 0.5) * res
         gy = ymin + (np.arange(self.ny) + 0.5) * res
         self.gx, self.gy = np.meshgrid(gx, gy, indexing='ij')
+        self.wall = None       # bool mask of the course's wall boards, set by add_wall
+
+    def is_wall(self, x, y):
+        """On a wall board: a collision for the body at any height. From a raised cell or the
+        stairs top a 55 cm board is only 20-30 cm up, and the heightfield let the dog walk
+        over it like a step (4x6b_boards fresh check, round 144 seed 526)."""
+        if self.wall is None:
+            return np.zeros(np.shape(x), dtype=bool)
+        i = np.floor((np.asarray(x) - self.xmin) / self.res).astype(int)
+        j = np.floor((np.asarray(y) - self.ymin) / self.res).astype(int)
+        inside = (i >= 0) & (i < self.nx) & (j >= 0) & (j < self.ny)
+        return inside & self.wall[np.clip(i, 0, self.nx - 1), np.clip(j, 0, self.ny - 1)]
 
     def height(self, x, y):
         """Terrain height; flat floor (0) outside the grid."""
@@ -134,7 +146,10 @@ class World:
 
     # ---- arena parts (booklet layout): walls, terrain cells, curtains -----------------------
     def add_wall(self, x1, y1, x2, y2, height=0.6, thick=0.05):
-        """A straight wall from (x1, y1) to (x2, y2)."""
+        """A straight wall from (x1, y1) to (x2, y2). At least 8 cm thick here: a 2 cm board
+        is crossed in one step of the kinematic dog (up to 5 cm a step at 0.1 s), so 512 walked
+        out through the west board wall with no collision (4x6b_boards round 143)."""
+        thick = max(thick, 0.08)
         dx, dy = x2 - x1, y2 - y1
         n = math.hypot(dx, dy)
         if n < 1e-6:
@@ -145,6 +160,8 @@ class World:
         d = np.abs(-rx * uy + ry * ux)
         m = (s >= -thick / 2) & (s <= n + thick / 2) & (d <= thick / 2)
         self.h = np.where(m, np.maximum(self.h, height), self.h).astype(np.float32)
+        if height >= 0.4:
+            self.wall = m if self.wall is None else (self.wall | m)
 
     def add_terrain_cell(self, fx, fy, yaw, fill='slats', width=1.9, depth=1.1):
         """Booklet uneven-terrain cell (sizes are guesses, MEASURE): OSB floor 6 cm up, 40 cm

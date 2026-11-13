@@ -254,7 +254,8 @@ class FakeLite3(Node):
         xs = np.array([x + c * u - s * v for u, v in BODY])
         ys = np.array([y + s * u + c * v for u, v in BODY])
         ground = float(np.mean(self.foot_h)) if self.foot_h is not None else 0.0
-        return int(np.sum(self.world.height(xs, ys) > ground + COLLIDE_HEIGHT))
+        return int(np.sum((self.world.height(xs, ys) > ground + COLLIDE_HEIGHT) |
+                          self.world.is_wall(xs, ys)))
 
     def _away(self, x, y, yaw, dx, dy):
         """Does (dx, dy) lead away from the body points that are in something?"""
@@ -262,7 +263,7 @@ class FakeLite3(Node):
         xs = np.array([x + c * u - s * v for u, v in BODY])
         ys = np.array([y + s * u + c * v for u, v in BODY])
         ground = float(np.mean(self.foot_h)) if self.foot_h is not None else 0.0
-        m = self.world.height(xs, ys) > ground + COLLIDE_HEIGHT
+        m = (self.world.height(xs, ys) > ground + COLLIDE_HEIGHT) | self.world.is_wall(xs, ys)
         if not np.any(m):
             return False
         hx, hy = float(np.mean(xs[m])) - x, float(np.mean(ys[m])) - y
@@ -299,7 +300,16 @@ class FakeLite3(Node):
             # round 21 seed 309: a body corner on a wall end, every side-step refused)
             away = now_hit and hit == now_hit and abs(wz) < 1e-3 and \
                 self._away(self.x, self.y, self.yaw, dx, dy)
-            if hit and hit >= max(1, now_hit) and not away:
+            # in contact for over 5 s: a move that goes no deeper is a slide along it. The
+            # pose stayed exactly put in a touch for 250 s and 13 collisions (4x6b_boards
+            # round 152 seed 516), a sim artifact
+            if now_hit:
+                self.contact_since = getattr(self, 'contact_since', None) or time.monotonic()
+            else:
+                self.contact_since = None
+            slide = now_hit and hit <= now_hit and \
+                time.monotonic() - (self.contact_since or time.monotonic()) > 5.0
+            if hit and hit >= max(1, now_hit) and not away and not slide:
                 now_c = time.monotonic()
                 if now_c - self.last_collision > 3.0:
                     self.collisions += 1

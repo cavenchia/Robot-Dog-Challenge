@@ -29,6 +29,7 @@ CURTAIN_TOP = 0.90
 # walls ~45 cm above the cell floor, ~55 cm above the ground (measured 2026-11-03), one OSB
 # board thick: no separate cell side walls (caven 2026-11-12)
 COURSE_WALL_H = 0.55
+BOARD_T = 0.02             # OSB board thickness
 CURTAIN_BOTTOM = 0.30      # see challenge_course.py (caven, 2026-11-12)
 D4 = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
@@ -83,81 +84,94 @@ def _straight(p, i):
     return a[0] + b[0] == 2 * c[0] and a[1] + b[1] == 2 * c[1]
 
 
-def _panel_spots(sc, rng, edges, room_at, cell, cols, rows, banned, cur, n):
-    """n panel poses (QR code or survivor) on the walls (see shortcut_course), random, one per
-    cell."""
-    spots = []
-    for cx in range(cols):
-        for cy in range(rows):
-            c = (cx, cy)
-            if c in banned:
-                continue
-            for d in D4:
-                n_ = (cx + d[0], cy + d[1])
-                inside = 0 <= n_[0] < cols and 0 <= n_[1] < rows
-                if inside and frozenset((c, n_)) in edges:
-                    continue                  # open: no wall there
-                if n_ == cur:
-                    continue                  # the far face of a curtain-cell wall
-                ccx, ccy = (cx + 0.5) * cell, (cy + 0.5) * cell
-                yaw = math.degrees(math.atan2(-d[1], -d[0]))
-                off, z, along = cell / 2 - 0.035, 0.40, 0.0
-                if c in room_at:
-                    (m,) = [q for q in D4 if frozenset((c, (cx + q[0], cy + q[1]))) in edges]
-                    if d in (m, (-m[0], -m[1])):
-                        continue              # the back wall holds the props
-                    along = _room_side_slot(room_at[c], d, m)
-                    if along is None:
-                        continue
-                # along: shift along the wall, measured from the room's back wall towards the
-                # open side (rooms only)
-                if along:
-                    (m,) = [q for q in D4 if frozenset((c, (cx + q[0], cy + q[1]))) in edges]
-                    ccx += m[0] * along
-                    ccy += m[1] * along
-                spots.append((c, d, {'type': 'panel', 'x': round(ccx + d[0] * off, 3),
-                                     'y': round(ccy + d[1] * off, 3), 'z': z,
-                                     'yaw_deg': round(yaw, 1)}))
-    rng.shuffle(spots)
-    out, used = [], set()
-    for c, d, o in spots:
-        if c in used:
-            continue
-        used.add(c)
-        out.append(o if o['z'] != 0.40 else {k: v for k, v in o.items() if k != 'z'})
-        if len(out) == n:
-            break
-    return out
+SIDE_USE = (0.02, 0.96)    # usable stretch of a room side wall, from the back wall's inner face
+POSTER_W, QR_W, PANEL_GAP = 0.40, 0.15, 0.03
 
 
-def _room_side_slot(kind, d, m):
-    """Offset along a room's side wall (from the cell centre towards the open side m) where a
-    40 cm panel clears every prop standing against that wall, or None."""
+def _room_wall_gap(kind, left):
+    """Longest stretch (u0, u1) of a room's left (left=True, looking from the back wall into the
+    cell) or right side wall, from the back wall, that no prop standing against it covers above
+    15 cm."""
     from .rooms import ROOMS
-    # room frame: u from the back wall (at -0.475 from the centre along m), v to the left
-    # looking from the back wall into the cell (left of m)
-    left = (-m[1], m[0])
-    sgn = 1 if d == left else -1
-    for along in (0.0, 0.1, 0.2, 0.25, -0.1):
-        u0, u1 = 0.475 + along - 0.2, 0.475 + along + 0.2
-        if u0 < 0 or u1 > 0.95:
-            continue
-        clear = True
-        for _, (du, dv, dz), (u, v, z) in ((p[0], p[1], p[2]) for p in ROOMS[kind]):
-            near = sgn * (v + sgn * dv / 2) > 0.475 - 0.06     # reaches that side wall
-            if near and u + du / 2 > u0 and u - du / 2 < u1 and z + dz / 2 > 0.15:
-                clear = False
-                break
-        if clear:
-            return along
-    return None
+    sgn = 1 if left else -1
+    blocked = []
+    for _, (du, dv, dz), (u, v, z) in ((p[0], p[1], p[2]) for p in ROOMS[kind]):
+        if sgn * (v + sgn * dv / 2) > 0.475 - 0.06 and z + dz / 2 > 0.15:
+            blocked.append((u - du / 2 - 0.02, u + du / 2 + 0.02))
+    best, a = (0.0, 0.0), SIDE_USE[0]
+    for b0, b1 in sorted(blocked) + [(SIDE_USE[1], SIDE_USE[1])]:
+        if min(b0, SIDE_USE[1]) - a > best[1] - best[0]:
+            best = (a, min(b0, SIDE_USE[1]))
+        a = max(a, b1)
+    return best
 
 
-def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), tries=50000,
+def _room_panels(sc, rng, room_at, cell, n_qr=3, n_surv=3):
+    """QR codes and survivors (TA 2026-11-13, caven 2026-11-13 for survivors too): only on the
+    left or right wall of a scene room, clear of its props, never on a corridor wall; at most one
+    QR code and one survivor per room, and both may share a wall. Returns the objectives."""
+    walls = []                                 # (room, left?, (u0, u1))
+    for r in sc['rooms']:
+        for left in (True, False):
+            g = _room_wall_gap(r['type'], left)
+            if g[1] - g[0] >= QR_W + 0.04:
+                walls.append((r, left, g))
+    by_room = {}
+    for w in walls:
+        by_room.setdefault(id(w[0]), []).append(w)
+    best = {}
+    for _ in range(50):                        # a draw with every panel placed
+        placed = {}                            # (room id, left) -> [(kind, width)]
+        # survivors first (the 40 cm poster needs the long clear wall), then the QR codes in
+        # what is left, each kind in different rooms
+        for kind, width, n in (('survivor', POSTER_W, n_surv), ('qr_code', QR_W, n_qr)):
+            cand = []
+            for r in sc['rooms']:
+                fits = []
+                for r_, left, g in by_room.get(id(r), []):
+                    used = sum(w + PANEL_GAP for _, w in placed.get((id(r), left), []))
+                    if g[1] - g[0] >= used + width + 0.02:
+                        fits.append(left)
+                if fits:
+                    cand.append((r, fits))
+            rng.shuffle(cand)
+            for r, fits in cand[:n]:
+                placed.setdefault((id(r), rng.choice(fits)), []).append((kind, width))
+        if sum(map(len, placed.values())) > sum(map(len, best.values())):
+            best = placed
+        if sum(map(len, best.values())) == n_surv + n_qr:
+            break
+    placed = best
+    objs = []
+    off = cell / 2 - BOARD_T / 2 - 0.006
+    for r in sc['rooms']:
+        y = math.radians(r['yaw_deg'])
+        m = (math.cos(y), math.sin(y))         # into the cell, towards the open side
+        for left in (True, False):
+            items = placed.get((id(r), left))
+            if not items:
+                continue
+            d = (-m[1], m[0]) if left else (m[1], -m[0])
+            g = _room_wall_gap(r['type'], left)
+            rng.shuffle(items)
+            need = sum(w for _, w in items) + PANEL_GAP * (len(items) - 1)
+            u = g[0] + rng.uniform(0.02, max(0.02, g[1] - g[0] - need - 0.02))
+            for kind, w in items:
+                c = u + w / 2
+                objs.append({'type': kind,
+                             'x': round(r['x'] + m[0] * c + d[0] * off, 3),
+                             'y': round(r['y'] + m[1] * c + d[1] * off, 3),
+                             'yaw_deg': round(math.degrees(math.atan2(-d[1], -d[0])), 1)})
+                u += w + PANEL_GAP
+    order = {'qr_code': 0, 'survivor': 1}
+    return sorted(objs, key=lambda o: order[o['type']])
+
+
+def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), tries=200000,
            dead_ends=0):
     """Maze edges with the curtain cell joined in, plus the two ways out. Returns a dict or
-    raises. dead_ends > 0: also needs that many dead-end cells (one open side) free for scene
-    rooms ('rooms' in the dict, in the order found)."""
+    raises. dead_ends > 0: also that many cells for scene rooms ('dead_ends' in the dict), each
+    joined to the maze as a leaf (one open side). dead_ends=0 gives the same layouts as before."""
     n = cols * rows
     lo_l, hi_l = math.ceil(long_share[0] * n), math.floor(long_share[1] * n)
     lo_s, hi_s = math.ceil(short_share[0] * n), math.floor(short_share[1] * n)
@@ -170,8 +184,29 @@ def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), t
         n1, n2 = (cur[0] - ax[0], cur[1] - ax[1]), (cur[0] + ax[0], cur[1] + ax[1])
         if not all(0 <= c[0] < cols and 0 <= c[1] < rows for c in (n1, n2)) or start in (n1, n2):
             continue
-        tree = _tree(rng, set(cells) - {cur}, start, rng.choice((0.4, 0.6, 0.8)))
+        rooms = set()
+        if dead_ends:
+            # the room cells first (caven 2026-11-13: 4-6 rooms, more than a maze leaves dead
+            # ends): never the start, exit or curtain cell, nor beside the curtain cell
+            # (caven 2026-11-12); each joins the maze as a leaf, so it is a dead end
+            cand = [c for c in cells if c not in (start, exit_cell, cur)
+                    and abs(c[0] - cur[0]) + abs(c[1] - cur[1]) != 1]
+            if len(cand) < dead_ends:
+                continue
+            rooms = set(rng.sample(cand, dead_ends))
+        tree = _tree(rng, set(cells) - {cur} - rooms, start, rng.choice((0.4, 0.6, 0.8)))
         if tree is None:
+            continue
+        joined = True
+        for r in sorted(rooms):
+            nb = [(r[0] + d[0], r[1] + d[1]) for d in D4]
+            nb = [q for q in nb if 0 <= q[0] < cols and 0 <= q[1] < rows
+                  and q not in rooms and q != cur]
+            if not nb:
+                joined = False
+                break
+            tree = tree | {frozenset((r, rng.choice(nb)))}
+        if not joined:
             continue
         edges = tree | {frozenset((cur, n1)), frozenset((cur, n2))}
         adj = _adj(edges)
@@ -192,23 +227,20 @@ def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), t
             L = {'edges': edges, 'adj': adj, 'start': start, 'exit': exit_cell,
                  'curtain': cur, 'stairs': s, 'long': long_, 'short': short}
             if dead_ends:
-                busy = {start, exit_cell, cur, s, long_[-k - 1], long_[-k + 1]}
-                # no room against the curtain cell's walls (caven 2026-11-12)
-                ends = [c for c in sorted(adj) if len(adj[c]) == 1 and c not in busy
-                        and abs(c[0] - cur[0]) + abs(c[1] - cur[1]) != 1]
-                if len(ends) < dead_ends:
-                    continue
-                L['dead_ends'] = ends
+                L['dead_ends'] = sorted(rooms)
             return L
     raise RuntimeError('no shortcut layout found')
 
 
 def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(0.6, 0.8),
                     short_share=(0.3, 0.5), rooms=0):
-    """rooms > 0 (preview, caven 2026-11-12, not yet a course rule): that many scene rooms
-    (rooms.py), each in a dead-end cell, a different room type each. Survivors and QR codes stay
-    on random walls, never in a room or the curtain cell. rooms=0 gives exactly the courses it always did."""
+    """rooms: that many scene rooms (rooms.py), or a random count from a (lo, hi) range, each in
+    a dead-end cell, room types repeating only once all are used. QR codes and survivors hang
+    only on the side walls of the rooms (TA and caven, 2026-11-13). rooms=0 gives exactly the
+    courses it always did."""
     rng = random.Random(seed * 7919 + 11)
+    if isinstance(rooms, (tuple, list)):
+        rooms = rng.randint(*rooms)
     L = layout(rng, cols, rows, long_share, short_share, dead_ends=rooms)
     adj, start, exit_cell, cur, stairs = L['adj'], L['start'], L['exit'], L['curtain'], L['stairs']
     short, long_ = L['short'], L['long']
@@ -257,9 +289,13 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
 
     world = []
 
-    def w(x1, y1, x2, y2):
-        world.append({'type': 'wall', 'x1': round(x1, 3), 'y1': round(y1, 3), 'x2': round(x2, 3),
-                      'y2': round(y2, 3), 'height': COURSE_WALL_H})
+    def w(x1, y1, x2, y2, hall=False):
+        o = {'type': 'wall', 'x1': round(x1, 3), 'y1': round(y1, 3), 'x2': round(x2, 3),
+             'y2': round(y2, 3), 'height': COURSE_WALL_H}
+        if not hall:
+            # one OSB board thick, with joints and slots the LiDAR sees through (sdf_world)
+            o.update(thick=BOARD_T, boards=True)
+        world.append(o)
 
     W, H = cols * cell, rows * cell
     w(0, 0, W, 0)
@@ -271,10 +307,10 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
     if ex0 + cell < W:
         w(ex0 + cell, H, W, H)
     a = 3.0
-    w(-a, -a, W + a, -a)
-    w(-a, H + a, W + a, H + a)
-    w(-a, -a, -a, H + a)
-    w(W + a, -a, W + a, H + a)
+    w(-a, -a, W + a, -a, True)
+    w(-a, H + a, W + a, H + a, True)
+    w(-a, -a, -a, H + a, True)
+    w(W + a, -a, W + a, H + a, True)
     for cx in range(cols):
         for cy in range(rows):
             for d in ((1, 0), (0, 1)):
@@ -377,16 +413,12 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
         (n,) = adj[c]
         d = (n[0] - c[0], n[1] - c[1])            # the open side: the room faces it
         cx, cy = _centre(c, cell)
-        back = cell / 2 - 0.025                   # inner face of the back wall (5 cm walls)
+        back = cell / 2 - BOARD_T / 2              # inner face of the back wall
         sc['rooms'].append({'type': kind, 'cell': list(c),
                             'x': round(cx - d[0] * back, 3), 'y': round(cy - d[1] * back, 3),
                             'yaw_deg': DIRS[d], 'base': PLATFORM_H})
-    # QR codes and survivors (caven 2026-11-12): any wall of a terrain cell or a flat cell, or a
-    # side wall of a room clear of its props; never in the stairs, curtain, start or exit cells,
-    # nor on the far face of a curtain-cell wall. Random, one panel per cell
-    spots = _panel_spots(sc, rng, L['edges'], room_at, cell, cols, rows,
-                         {start, exit_cell, stairs, cur}, cur, 6)
-    objs = [dict(o, type=k) for k, o in zip(['qr_code'] * 3 + ['survivor'] * 3, spots)]
+    # QR codes and survivors: only on the side walls of the rooms (TA and caven, 2026-11-13)
+    objs = _room_panels(sc, rng, room_at, cell)
     # each room is a scan item too (room 10 points, booklet): photographed at its main prop,
     # from the open side
     for r in sc['rooms']:
