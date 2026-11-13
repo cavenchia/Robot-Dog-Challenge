@@ -5,6 +5,41 @@ top of [ROBOT_BRINGUP.md](ROBOT_BRINGUP.md): do that procedure (steps 0 to 6) on
 then, nothing below has run on the dog. `robot.launch.py`, `explore`, `exit` and
 `teleop_override` have only been run in Gazebo.
 
+**First run on the real dog: 2026-11-13 (unit 07, training branch).** Nav2 drove a 1 m goal to
+`SUCCEEDED`, and the auto mission explored, tried a (fake) curtain and went for the exit in a
+small open area. Not yet tried in the maze. What it took is now the default:
+
+- `lab_drop`: the lab's empty `nav2_container` is dropped by the filter itself.
+- `cmd_vel_out` defaults to `/nav_cmd_vel` in `robot.launch.py`: the lab `twist_mux`'s
+  navigation input (priority 10; the joystick on `/joy_cmd_vel` has 100 and always wins). The
+  teleop's default topic is the same.
+- The collision monitor stopped every command (LiDAR returns off the dog's own body inside its
+  footprint). Its LiDAR now comes through `body_crop`, which cuts a box round the body out.
+  **Not yet tried on the dog.** If the dog walks in place on a goal again, relaunch with
+  `collision_monitor:=false` and tell caven.
+- `teleop_override` crashed on start (a method called `handle` clashed with rclpy's): fixed.
+- The VC has no `tmux`: `deploy.sh --launch` now runs the launch detached with a log file,
+  `--attach` tails the log, `--stop` stops it.
+- If `tools/deploy.sh` says "Permission denied", run `chmod +x tools/*.sh` (fixed in git too).
+- Run `deploy.sh` from the **laptop** Ubuntu (`caven@caven`), not inside an ssh to the VC
+  (`user@group14`).
+
+### Quick start that worked (VC terminals)
+
+```bash
+# window A: the stack + mission (dog standing on flat floor, remote in manual)
+export ROS_DOMAIN_ID=14; source ~/ros2_ws/install/setup.bash
+ros2 launch lite3_navigation robot.launch.py crossing:=true dry_run:=false mission:=$HOME/auto.yaml 2>&1 | tee ~/auto.log
+# window B: teleop; wait for "mission: WAITING_START", then g. Space pauses, remote manual = hard stop
+ros2 run lite3_obstacle_crossing teleop_override
+# Nav2 only, one goal 1 m ahead: launch without crossing/mission, then
+ros2 topic pub --once /simple_cmd transfer_interfaces/msg/MotionSimpleCMD "{cmd_code: 553716739, size: 0, type: 0}"
+ros2 action send_goal /navigate_to_pose nav2_msgs/action/NavigateToPose "{pose: {header: {frame_id: map}, pose: {position: {x: 1.0, y: 0.0}, orientation: {w: 1.0}}}}"
+```
+On 2026-11-13 it ran with `terrain_gate:=false`; the default (`true`) is untested on the dog.
+If the drivers stop mid-session (no `/livox/points`, `frame base_link does not exist`, nothing on
+`/simple_cmd`), power-cycle the NUC and wait ~3 min.
+
 ## What happens
 
 1. `robot.launch.py` starts the lab base layer (drivers, FAST-LIO, twist_mux) without its own
@@ -47,15 +82,16 @@ then, nothing below has run on the dog. `robot.launch.py`, `explore`, `exit` and
    ```bash
    tools/deploy.sh --robot --launch mission:missions/auto.yaml
    ```
-   Add the same `--launch-args` you found in ROBOT_BRINGUP (`lab_drop`, `cmd_vel_out`,
-   `base_height`).
+   `lab_drop` and `cmd_vel_out` are no longer needed (defaults since 2026-11-13). Add
+   `--launch-args "base_height:=..."` if you measured it.
 8. Open the teleop in a second terminal, on the VC:
    ```bash
    ssh user@192.168.10.84
    export ROS_DOMAIN_ID=14; source ~/ros2_ws/install/setup.bash
    ros2 run lite3_obstacle_crossing teleop_override
    ```
-   If you changed `cmd_vel_out`, add `--ros-args -p cmd_vel_topic:=<same topic>`.
+   It drives `/nav_cmd_vel` by default. If you changed `cmd_vel_out`, add
+   `--ros-args -p cmd_vel_topic:=<same topic>`.
 9. Check it's ready before you press g:
    - The teleop status line shows `mission: WAITING_START`.
    - `tools/deploy.sh --check --no-copy --no-build` passes `map -> odom level` and shows one

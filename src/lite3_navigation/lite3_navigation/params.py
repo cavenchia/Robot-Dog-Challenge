@@ -89,13 +89,30 @@ def set_cloud_topics(params, mapping):
     return params
 
 
+def set_cm_cloud_topics(params, mapping):
+    """Point only the collision monitor's sources at other topics (body_crop's output), after
+    set_cloud_topics: {'/lite3_nav/gated/livox': '/lite3_nav/cm/livox'}."""
+    cm = params.get('collision_monitor', {}).get('ros__parameters', {})
+    for src in cm.get('observation_sources', []):
+        s = cm.get(src, {})
+        if mapping and s.get('topic') in mapping:
+            s['topic'] = mapping[s['topic']]
+    return params
+
+
+def cm_topic(params, source):
+    """The topic a collision monitor source reads (after the rewrites)."""
+    return params['collision_monitor']['ros__parameters'][source]['topic']
+
+
 def rewrite(path_in, path_out, odom_floor_z=0.0, base_height=0.30, use_sim_time=False,
-            cmd_vel_out=None, cloud_topics=None):
+            cmd_vel_out=None, cloud_topics=None, cm_topics=None):
     with open(path_in) as f:
         params = yaml.safe_load(f)
     params = set_use_sim_time(shift_heights(params, odom_floor_z, base_height), use_sim_time)
     params = set_cmd_vel_out(params, cmd_vel_out)
     params = set_cloud_topics(params, cloud_topics)
+    params = set_cm_cloud_topics(params, cm_topics)
     with open(path_out, 'w') as f:
         yaml.safe_dump(params, f, sort_keys=False)
     return params

@@ -53,7 +53,8 @@ class TeleopOverride(Node):
 
     def __init__(self):
         super().__init__('teleop_override')
-        self.declare_parameter('cmd_vel_topic', '/cmd_vel')
+        # robot.launch.py's cmd_vel_out: the lab twist_mux's navigation input on unit 07
+        self.declare_parameter('cmd_vel_topic', '/nav_cmd_vel')
         self.declare_parameter('cmd_vel_best_effort', False)
         self.declare_parameter('config_file', '')
         self.declare_parameter('linear_speed', 0.15)
@@ -88,7 +89,7 @@ class TeleopOverride(Node):
         sys.stdout.write(f'\r\x1b[K{text}\r\n')
         self.status()
 
-    def handle(self, key):
+    def on_key(self, key):
         v = key_to_velocity(key, self.lin, self.ang)
         if v is not None:
             if self.ctl.remote_mode:
@@ -151,7 +152,7 @@ def read_keys(node, stop):
             ch = os.read(fd, 1).decode(errors='ignore')
             if ch in ('\x03', '\x04'):      # Ctrl-C, Ctrl-D
                 break
-            node.handle(ch.lower() if ch.isalpha() else ch)
+            node.on_key(ch.lower() if ch.isalpha() else ch)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
