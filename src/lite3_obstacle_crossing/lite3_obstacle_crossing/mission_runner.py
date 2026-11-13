@@ -3016,11 +3016,7 @@ class MissionRunner(Node):
         # open for more than a cell all the way across: the exit is one cell wide, and the real
         # gaps read 0.75-1.0 m at their narrowest; a stretch of outer wall missing from the map
         # read 1.7-2.4 m (course east wall r149, 514 r146, 511 r147, 518 r146)
-        # Unless the floor past it is seen open a cell wide: the real gap with the top wall
-        # beside it missing from the map read 1.8 m and was rejected 92 times (511, r153)
-        out_w = max(gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=True)[2]
-                    for k in (0.2, 0.3, 0.5)) if w > 1.5 else 0.0
-        if w > 1.5 and out_w < 0.6 and not getattr(self, 'unseen_exit_ok', False):
+        if w > 1.5 and not getattr(self, 'unseen_exit_ok', False):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
             self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for {w:.2f} m even at its '
                      'narrowest: wall missing from the map, not the one-cell exit')
