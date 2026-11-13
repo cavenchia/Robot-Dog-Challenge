@@ -8,6 +8,8 @@ Edit STAIRS below. Its default, default_stairs(run), is the crossing every train
 used so far: the plan from config/obstacles.yaml (H-Step gait, the stairs' segments) driven
 straight on odometry, with the stall and tilt checks of crossing_manager.drive_straight.
 """
+import math
+import time
 
 
 class StairsRun:
@@ -93,13 +95,89 @@ def default_stairs(run):
     run.cm.run_plan(run.obstacle, run.plan, run.gh)
 
 
-def STAIRS(run):
-    """Cross the stairs. Called squared up in front of them; return once the body is past
-    the top (or wherever the plan ends), or call run.retry(...) / run.abort(...).
+# ===================== Iyaad's STAIRS: knobs to tune on the dog =====================
+USE_MINE = True          # False = go back to the old one-pass default
+UP_SPEED = 0.08          # m/s climbing
+TOP_SPEED = 0.05         # m/s creeping across the top tread
+DOWN_SPEED = 0.05        # m/s going down (slower than up)
+TOP_PAUSE = 1.5          # s standing still on top before going down
+CLIMB_DEG = 6.0          # |pitch| above this = "on the slope"
+LEVEL_DEG = 3.0          # |pitch| below this = "level again"
+MAX_ROLL_DEG = 15.0      # sideways lean that makes us give up
+PITCH_UP_SIGN = 1        # +1 if nose-up pitch reads positive on this dog; flip to -1 if not
+MAX_UP_M = 1.2           # safety caps on each phase (metres along the stairs)
+MAX_TOP_M = 0.5
+MAX_DOWN_M = 1.2
+EXIT_M = 0.45            # extra walk after level at the bottom so the back legs are off
+RATE = 20.0              # Hz for the control loop
 
-    Teammates: replace the body below with your own crossing. Keep default_stairs(run) as the
-    fallback until yours passes in the sim and on the dog."""
-    default_stairs(run)
+
+def _deg(rad):
+    return math.degrees(rad)
+
+
+def _along(run, start):
+    """Metres walked from `start` (odom x, y)."""
+    p = run.odom_pose()
+    return 0.0 if p is None or start is None else math.hypot(p[0] - start[0], p[1] - start[1])
+
+
+def _phase(run, name, speed, max_m, done, start):
+    """Walk forward at `speed` until done(pitch_deg, roll_deg) is true. Gives up past max_m."""
+    run.state(name)
+    t0 = time.time()
+    while True:
+        roll, pitch = run.tilt() or (0.0, 0.0)
+        pitch_deg = PITCH_UP_SIGN * _deg(pitch)
+        roll_deg = _deg(roll)
+        went = _along(run, start)
+        run.log.info(f'{name}: pitch {pitch_deg:+.1f} roll {roll_deg:+.1f} went {went:.2f} m')
+        if abs(roll_deg) > MAX_ROLL_DEG:
+            run.stop()
+            if went < 0.3:
+                run.retry(f'{name}: rolling {roll_deg:.0f} deg', went)
+            run.abort(f'{name}: rolling {roll_deg:.0f} deg on the stairs')
+        if done(pitch_deg, roll_deg):
+            run.stop()
+            return went
+        if went > max_m or time.time() - t0 > max_m / max(speed, 0.02) * 3 + 10:
+            run.stop()
+            if went < 0.3:
+                run.retry(f'{name}: no progress', went)
+            run.abort(f'{name}: never saw the change after {went:.2f} m')
+        run.velocity(speed, 0.0, 0.0)
+        time.sleep(1.0 / RATE)
+
+
+def iyaad_stairs(run):
+    run.gait('rug_h_step')
+    p = run.odom_pose()
+    start = (p[0], p[1]) if p else None
+
+    # 1. UP: walk until the nose is clearly up (on the steps)...
+    _phase(run, 'STAIRS:UP_START', UP_SPEED, 0.8, lambda pd, rd: pd > CLIMB_DEG, start)
+    # ...then keep climbing until the body is level again = on the top tread
+    _phase(run, 'STAIRS:UP', UP_SPEED, MAX_UP_M, lambda pd, rd: abs(pd) < LEVEL_DEG, start)
+
+    # 2. TOP: stop, settle, then creep until the nose tips down (front legs over the edge)
+    run.state('STAIRS:TOP_PAUSE')
+    run.stop(TOP_PAUSE)
+    _phase(run, 'STAIRS:TOP', TOP_SPEED, MAX_UP_M + MAX_TOP_M,
+           lambda pd, rd: pd < -CLIMB_DEG, start)
+
+    # 3. DOWN: slow until level at the bottom, then walk on so the back legs clear
+    _phase(run, 'STAIRS:DOWN', DOWN_SPEED, MAX_UP_M + MAX_TOP_M + MAX_DOWN_M,
+           lambda pd, rd: abs(pd) < LEVEL_DEG, start)
+    run.state('STAIRS:EXIT')
+    run.walk(EXIT_M, DOWN_SPEED)
+
+
+def STAIRS(run):
+    """Cross the stairs. Called squared up in front of them; return once over, or
+    run.retry(...) / run.abort(...)."""
+    if not USE_MINE:
+        return default_stairs(run)
+    iyaad_stairs(run)
 
 
 __all__ = ['STAIRS', 'StairsRun', 'default_stairs']
