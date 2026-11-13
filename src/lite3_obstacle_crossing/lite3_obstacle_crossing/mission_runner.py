@@ -2841,6 +2841,17 @@ class MissionRunner(Node):
             if not near_any(r[1:], [q[1:] for q in ranked], 0.6):
                 ranked.append(r)
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or self.start_pose
+        left = self.time_left()
+        if not good and other and not self.done_type('stairs') and \
+                (left is None or left > 25.0):
+            # no plan through a seen gap and the stairs not crossed: the "other" ways are side
+            # walls (the stairs sit before the real exit). 515 left east four times with the
+            # stairs unseen and 122 s left (4x6b_boards round 157); caven 2026-11-12: no
+            # heading out with no exit gap seen and the stairs unseen. Only the SLAM routes
+            # through a seen gap below, then back to exploring.
+            self.log(f'exit: {len(other)} way(s) out through no seen gap and the stairs not '
+                     'crossed: not taking them')
+            ranked = []
         routed = False
         if not good:
             # an exit Nav2 plans to without a seen gap is a gap in the costmap along the outer
