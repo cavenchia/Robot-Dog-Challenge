@@ -4,7 +4,8 @@ Use it when the dog is already squared up in front of the stairs (about 0.45 m f
 step, facing them) and you just want to test your STAIRS code on the real legs.
 
     source ~/ros2_ws/install/setup.bash
-    python3 -m lite3_obstacle_crossing.stairs_direct
+    python3 -m lite3_obstacle_crossing.stairs_direct          # drives /nav_cmd_vel (robot.launch.py)
+    python3 -m lite3_obstacle_crossing.stairs_direct --cmd-vel /cmd_vel   # if the stack is NOT running
 
 It needs the robot's drivers (tf odom -> base_link, /imu/data, /cmd_vel, /simple_cmd) and the
 dog in auto mode (lite3_auto). It does not need the crossing launch. Ctrl-C stops it, and the
@@ -40,7 +41,7 @@ class DirectManager(Node):
     # the same straight-drive routine the real crossing uses (stall + tilt checks)
     drive_straight = CrossingManager.drive_straight
 
-    def __init__(self):
+    def __init__(self, cmd_topic='/nav_cmd_vel'):
         super().__init__('stairs_direct')
         self.p = {
             'global_frame': 'map', 'odom_frame': 'odom', 'robot_frame': 'base_link',
@@ -58,7 +59,7 @@ class DirectManager(Node):
         self.state = 'IDLE'
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
-        self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', velocity_qos(False))
+        self.cmd_pub = self.create_publisher(Twist, cmd_topic, velocity_qos(False))
         self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
         self.create_subscription(Imu, '/imu/data', self.on_imu, 50)
 
@@ -104,8 +105,13 @@ class DirectManager(Node):
 
 
 def main(argv=None):
-    rclpy.init(args=argv)
-    cm = DirectManager()
+    args = list(sys.argv[1:] if argv is None else argv)
+    topic = '/nav_cmd_vel'
+    if '--cmd-vel' in args:
+        topic = args[args.index('--cmd-vel') + 1]
+    rclpy.init()
+    cm = DirectManager(topic)
+    cm.get_logger().info(f'driving {topic} (the lab twist_mux navigation input -> /cmd_vel -> dog)')
     ex = SingleThreadedExecutor()
     ex.add_node(cm)
     threading.Thread(target=ex.spin, daemon=True).start()
