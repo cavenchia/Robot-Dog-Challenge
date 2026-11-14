@@ -25,7 +25,7 @@ from lite3_obstacle_crossing.names import SIM_TERRAIN
 
 PLATFORM_H = 0.10
 TIME_LIMIT = 300.0
-CURTAIN_TOP = 0.90
+CURTAIN_TOP = 1.0          # booklet v5: mounted about 1 m high (was 0.90)
 # walls ~45 cm above the cell floor, ~55 cm above the ground (measured 2026-11-03), one OSB
 # board thick: no separate cell side walls (caven 2026-11-12)
 COURSE_WALL_H = 0.55
@@ -106,7 +106,7 @@ def _room_wall_gap(kind, left):
     return best
 
 
-def _room_panels(sc, rng, room_at, cell, n_qr=3, n_surv=3):
+def _room_panels(sc, rng, room_at, cell, n_qr=3, n_surv=3, qr_with_survivor=False):
     """QR codes and survivors (TA 2026-11-13, caven 2026-11-13 for survivors too): only on the
     left or right wall of a scene room, clear of its props, never on a corridor wall; at most one
     QR code and one survivor per room, and both may share a wall. Returns the objectives."""
@@ -127,6 +127,11 @@ def _room_panels(sc, rng, room_at, cell, n_qr=3, n_surv=3):
         for kind, width, n in (('survivor', POSTER_W, n_surv), ('qr_code', QR_W, n_qr)):
             cand = []
             for r in sc['rooms']:
+                if kind == 'qr_code' and qr_with_survivor and \
+                        not any(k == 'survivor' for (rid, _), its in placed.items()
+                                if rid == id(r) for k, _ in its):
+                    # booklet v5: QR codes only in rooms with a survivor
+                    continue
                 fits = []
                 for r_, left, g in by_room.get(id(r), []):
                     used = sum(w + PANEL_GAP for _, w in placed.get((id(r), left), []))
@@ -158,7 +163,7 @@ def _room_panels(sc, rng, room_at, cell, n_qr=3, n_surv=3):
             u = g[0] + rng.uniform(0.02, max(0.02, g[1] - g[0] - need - 0.02))
             for kind, w in items:
                 c = u + w / 2
-                objs.append({'type': kind,
+                objs.append({'type': kind, 'room': sc['rooms'].index(r),
                              'x': round(r['x'] + m[0] * c + d[0] * off, 3),
                              'y': round(r['y'] + m[1] * c + d[1] * off, 3),
                              'yaw_deg': round(math.degrees(math.atan2(-d[1], -d[0])), 1)})
@@ -232,8 +237,8 @@ def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), t
     raise RuntimeError('no shortcut layout found')
 
 
-def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(0.6, 0.8),
-                    short_share=(0.3, 0.5), rooms=0):
+def shortcut_course(seed, cols=4, rows=6, cell=1.02, n_obstacles=17, long_share=(0.6, 0.8),
+                    short_share=(0.3, 0.5), rooms=0, booklet=5):
     """rooms: that many scene rooms (rooms.py), or a random count from a (lo, hi) range, each in
     a dead-end cell, room types repeating only once all are used. QR codes and survivors hang
     only on the side walls of the rooms (TA and caven, 2026-11-13). rooms=0 gives exactly the
@@ -418,14 +423,56 @@ def shortcut_course(seed, cols=4, rows=6, cell=1.0, n_obstacles=17, long_share=(
                             'x': round(cx - d[0] * back, 3), 'y': round(cy - d[1] * back, 3),
                             'yaw_deg': DIRS[d], 'base': PLATFORM_H})
     # QR codes and survivors: only on the side walls of the rooms (TA and caven, 2026-11-13)
-    objs = _room_panels(sc, rng, room_at, cell)
-    # each room is a scan item too (room 10 points, booklet): photographed at its main prop,
-    # from the open side
-    for r in sc['rooms']:
+    if booklet >= 5:
+        # booklet v5: two survivors, one QR code in a survivor's room
+        objs = _room_panels(sc, rng, room_at, cell, n_qr=1, n_surv=2, qr_with_survivor=True)
+    else:
+        objs = _room_panels(sc, rng, room_at, cell)
+    # each room is a scan item too: photographed at its main prop, from the open side
+    for k, r in enumerate(sc['rooms']):
         y = math.radians(r['yaw_deg'])
         u = PANEL_U[r['type']]
-        objs.append({'type': r['type'], 'x': round(r['x'] + u * math.cos(y), 3),
+        objs.append({'type': r['type'], 'room': k, 'x': round(r['x'] + u * math.cos(y), 3),
                      'y': round(r['y'] + u * math.sin(y), 3),
                      'yaw_deg': r['yaw_deg']})
     sc['objectives'] = objs
+    if booklet >= 5:
+        sc['missions'] = _missions(sc, rng)
+        for st in sc['mission']['steps']:
+            if 'explore' in st:
+                st['explore']['missions'] = {
+                    'rooms': [m['room_type'] for m in sc['missions'] if m['id'] in ('M01', 'M02')],
+                    'survivors': sum(1 for m in sc['missions'] if m['task'] == 'survivor'),
+                    'qr': sum(1 for m in sc['missions'] if m['task'] == 'qr')}
     return sc
+
+
+def _missions(sc, rng):
+    """Booklet v5's five fixed missions, in sim terms: M01 (object) and M02 (hazard) are
+    scans of two rooms named by type (types found once on the course first), M03 and M05 the
+    two survivors (M03 the one in the QR code's room), M04 the QR code (its message names the
+    room type of the other survivor)."""
+    objs = sc['objectives']
+    rooms = [k for k, o in enumerate(objs) if o['type'].startswith('room_')]
+    types = [objs[k]['type'] for k in rooms]
+    uniq = [k for k in rooms if types.count(objs[k]['type']) == 1]
+    rest = [k for k in rooms if k not in uniq]
+    rng.shuffle(uniq)
+    rng.shuffle(rest)
+    pick = (uniq + rest)[:2]
+    out = [{'id': m, 'task': t, 'room_type': objs[k]['type'], 'objective': k}
+           for m, t, k in zip(('M01', 'M02'), ('object', 'hazard'), pick)]
+    qr = [k for k, o in enumerate(objs) if o['type'] == 'qr_code']
+    surv = [k for k, o in enumerate(objs) if o['type'] == 'survivor']
+    room_type = {o['room']: o['type'] for o in objs if o['type'].startswith('room_')}
+    if qr:
+        surv.sort(key=lambda k: objs[k]['room'] != objs[qr[0]]['room'])
+    for m, k in zip(('M03', 'M05'), surv):
+        out.append({'id': m, 'task': 'survivor', 'room_type': room_type[objs[k]['room']],
+                    'objective': k})
+    if qr:
+        other = [k for k in surv[1:2]]
+        out.append({'id': 'M04', 'task': 'qr', 'objective': qr[0],
+                    'message': (f'survivor 2 is in a {room_type[objs[other[0]]["room"]]}'
+                                if other else '')})
+    return sorted(out, key=lambda m: m['id'])
