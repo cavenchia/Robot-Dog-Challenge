@@ -697,8 +697,17 @@ class MissionRunner(Node):
         g = NavigateToPose.Goal()
         g.pose = make_pose_stamped(self.frame, self.get_clock().now().to_msg(), x, y,
                                    math.radians(yaw_deg))
+        # the 40 s room cap is a hard one (caven 2026-11-14): a goal started inside the room
+        # stops when it runs out. 549 spent 78 s in its room cell on scan-spot goals (r210)
+        in_room = getattr(self, 'room_cell', None) is not None
+        t0 = getattr(self, 'room_t0', 0.0)
+
+        def stop(stop_if=stop_if):
+            if in_room and time.monotonic() - t0 > 40.0:
+                return 'the 40 s room cap'
+            return stop_if() if stop_if is not None else None
         r = self.run_action(self.nav, g, 'navigate_to_pose', timeout or self.goto_timeout,
-                            stop_if=stop_if)
+                            stop_if=stop)
         return r is not None and r.status == GoalStatus.STATUS_SUCCEEDED
 
     def obstacle_ahead(self, ignore):
