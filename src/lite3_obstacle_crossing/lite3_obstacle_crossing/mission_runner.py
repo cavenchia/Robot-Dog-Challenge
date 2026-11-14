@@ -2589,6 +2589,15 @@ class MissionRunner(Node):
                 self.get_logger().info(
                     f'explore: {left:.0f} s left, stairs crossed but no exit gap seen: '
                     'looking along the outline', throttle_duration_sec=20.0)
+            elif left is not None and self.exits and left < reserve + 30.0 and \
+                    left > 45.0 and not self.done_type('stairs') and \
+                    not self.planned_gap_exit():
+                # the stairs not crossed and no Nav2 plan out through a seen gap: the
+                # outline check said "gap" but the exit step finds 0 ways out (546 r218, 547
+                # r213: out with the stairs unseen, failed, 8-20 s lost each)
+                self.get_logger().info(
+                    f'explore: {left:.0f} s left, but no planned way out through a seen gap '
+                    'and the stairs not crossed: exploring on', throttle_duration_sec=20.0)
             elif left is not None and self.exits and left < reserve + 30.0:
                 self.log(f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out: '
                          f'heading for the exit')
@@ -3653,6 +3662,29 @@ class MissionRunner(Node):
         self.get_logger().warn(f'the SLAM map still does not reach {margin} m round the dog '
                                f'after {timeout:.0f} s: exploring anyway')
         return False
+
+    def planned_gap_exit(self):
+        """A Nav2 plan out through a seen gap, as the exit step judges it (not behind the
+        start, not a slit). Re-checked at most every 10 s."""
+        now = time.monotonic()
+        c = getattr(self, '_planned_gap', None)
+        if c is not None and now - c[0] < 10.0:
+            return c[1]
+        r = False
+        if self.map is not None and self.bounds is not None:
+            grid = Grid.from_msg(self.map)
+            for x, y in self.exits[:8]:
+                poses = self.plan_path(x, y)
+                if poses is None or not crosses_through_gap(poses, self.bounds, grid):
+                    continue
+                cross = next(((px, py) for px, py in poses
+                              if not self.bounds.inside(px, py, 0.0)), (x, y))
+                if self.behind_start(*cross) or self.slit(grid, *cross):
+                    continue
+                r = True
+                break
+        self._planned_gap = (now, r)
+        return r
 
     def exit_gap_seen(self):
         """A way out through an opening in the outline whose floor the LiDAR has seen.
