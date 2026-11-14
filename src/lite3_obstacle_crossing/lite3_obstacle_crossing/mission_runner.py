@@ -1762,6 +1762,29 @@ class MissionRunner(Node):
         self.look_around(0.8, steps=4)
         return True
 
+    def prestage_suspect(self, oid):
+        """Line-up spots of three different obstacles out of reach in a row within 90 s:
+        the map or the pose is off (a jump), not the cells. Clear the costmap and look round
+        once so SLAM can match again, then carry on. 546 r226 G spent 80 s on 9 unreachable
+        line-up spots in a row after 5 pose jumps. Returns True when it did that."""
+        now = time.monotonic()
+        fails = [(t, i) for t, i in getattr(self, 'prestage_fails', []) if now - t < 90.0]
+        fails.append((now, oid))
+        self.prestage_fails = fails
+        if len({i for _, i in fails}) < 3 or now - getattr(self, 'prestage_reset_t', -1e9) < 60.0:
+            return False
+        left = self.time_left()
+        if left is not None and left < 40.0:
+            return False
+        self.prestage_reset_t = now
+        self.prestage_fails = []
+        self.log(f'explore: {len(fails)} line-up spots out of reach in a row: the map is '
+                 f'probably off, clearing the costmap and looking round')
+        self.clear_global_costmap()
+        self.stall_spots = []
+        self.look_around(self.get_parameter('explore_look_dwell').value)
+        return True
+
     def look_around(self, dwell, steps=4):
         """One full turn on the spot in `steps` steps (90 deg by default), dwell s at each:
         the camera sees every side of the start cell before the first goal."""
@@ -2997,6 +3020,7 @@ class MissionRunner(Node):
                         ok, msg = True, 'crossed (timed out in the look round after it)'
                 self.log(f'explore: cross {o.type} {o.id}: {ok} {msg}')
                 if ok:
+                    self.prestage_fails = []
                     # /obstacles says so only on its next message: don't go back for it
                     state['crossed'].add(o.id)
                     self.note_crossed(o, msg)
@@ -3029,6 +3053,8 @@ class MissionRunner(Node):
                         raise Paused()
                     if NEEDS_PERSON in msg and not self.carry_on_after_stall(o, msg):
                         raise NeedsOperator(msg)
+                    if 'pre-stage' in msg and self.prestage_suspect(o.id):
+                        continue
                     routed = state.setdefault('routed_to_lineup', set())
                     left_now = self.time_left()
                     if o.type in ('stairs', 'curtain') and o.id not in routed and \
