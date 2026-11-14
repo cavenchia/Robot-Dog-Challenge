@@ -2137,7 +2137,10 @@ class MissionRunner(Node):
                 # (r179); the "unknown?" ones were nearly all false.
                 # 4 m for a "stairs?": the depth-first branch and far-cell bonuses (up to ~4 m)
                 # outranked 2.5, and 546 left its real "stairs?" 14 for 105 s (r190)
-                lead = (4.0 if o.type == 'stairs' else 1.0) \
+                # 2.5 for an "unknown?" past the curtain: 544 remembered its real stairs as
+                # unknown? 30 at 91 s and never looked, exploring east with the far-cell and
+                # branch bonuses ahead of it (r193)
+                lead = (4.0 if o.type == 'stairs' else 2.5) \
                     if hint and self.done_curtain() and not self.stairs_seen() else 0.0
                 out.append((d - in_bonus - 1.0 - lead, 'inspect',
                             (o, vx, vy, fy)))
