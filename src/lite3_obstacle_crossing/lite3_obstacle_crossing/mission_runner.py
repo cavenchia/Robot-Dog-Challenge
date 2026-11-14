@@ -407,6 +407,12 @@ class MissionRunner(Node):
             if types is not None and not str(o['type']).startswith(types):
                 continue
             sp = self.scan_spot(o)
+            dd = math.hypot(o['x'] - robot[0], o['y'] - robot[1])
+            if sp is None and 0.5 <= dd <= 1.8 and \
+                    self.in_sight(robot[0], robot[1], o['x'], o['y']):
+                # no free spot in front of it (a side wall in a 1 m room): scan from where the
+                # dog stands. 540 saw QR-2 0.4-1.6 m off and never tried (r188)
+                sp = (robot[0], robot[1], math.atan2(o['y'] - robot[1], o['x'] - robot[0]))
             if sp is None:
                 continue
             if room_cap is not None and getattr(self, 'cells', None) is not None and \
