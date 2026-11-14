@@ -946,6 +946,19 @@ class MissionRunner(Node):
         free = min(free, near)
         # the nose stops short of the wall: 0.15 m into it walked a cornered dog back into the
         # wall after every back-off (round 7 seed 5)
+        if free < rest + self.config.robot_length / 2 + 0.05 and t.type == 'stairs' and \
+                self.raised() and not getattr(self, 'stairs_walk_off', set()) >= {t.id}:
+            # still on the stairs after the crossing (cut short at a "wall" that was their own
+            # down flight or rail): walk on off them in the stairs gait, once. The cell after
+            # the stairs is always flat floor (caven 2026-11-11). 546 ended its crossing on
+            # the stairs, 27.5 deg tilt, and was boxed in there for 160 s (r183)
+            self.__dict__.setdefault('stairs_walk_off', set()).add(t.id)
+            d = min(rest + 0.35, 0.8)
+            self.log(f'still on stairs {t.id} ({rest:.2f} m to its end): walking {d:.2f} m on '
+                     'off them in the stairs gait')
+            self.set_state('EXPLORE:STEP_OFF')
+            self.walk_straight(d, 'rug_h_step')
+            return not self.raised()
         if free < rest + self.config.robot_length / 2 + 0.05:
             self.get_logger().info(f'on {t.type} {t.id}: {rest:.2f} m to its end but the map '
                                    f'is blocked {free:.2f} m ahead', throttle_duration_sec=5.0)
