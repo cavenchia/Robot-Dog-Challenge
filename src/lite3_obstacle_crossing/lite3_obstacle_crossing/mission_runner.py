@@ -1858,7 +1858,31 @@ class MissionRunner(Node):
                 # neighbour visited, got no walk and was pinned at (1.7,2.6) three times
                 options.append((n in cells.first, cells.last.get(n, -1), len(path), x, y, n))
         if not options:
-            return False
+            # no plan to any of them: walk straight at the neighbour cell with the most clear
+            # floor on the map. 549 r245 G was pinned at (1.8,2.4) three times, every
+            # neighbour unplannable, and side-stepped back into the same spot for 240 s
+            gait = self.get_parameter('explore_walk_gait').value
+            if self.map is None or not gait:
+                return False
+            grid = Grid.from_msg(self.map)
+            best = None
+            for n in cells.neighbours(c):
+                (x, y), _ = cell_centre(cells, n)
+                d = math.hypot(x - robot[0], y - robot[1])
+                yaw = math.atan2(y - robot[1], x - robot[0])
+                free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35,
+                                     max_range=d + 0.3, half_width=0.22)
+                walk = min(free - 0.3, d)
+                if walk > 0.5 and (best is None or walk > best[0]):
+                    best = (walk, x, y, n)
+            if best is None:
+                return False
+            walk, x, y, n = best
+            self.log(f'explore: stuck here twice, no plan: walking {walk:.2f} m straight towards '
+                     f'cell {n}')
+            self.face(x, y, min_deg=5.0, dwell=0.5)
+            self.walk_straight(walk, gait, ignore=None)
+            return True
         new, _, _, x, y, n = min(options)
         self.log(f'explore: stuck here twice: walking to {"cell" if new else "new cell"} {n} '
                  f'at ({x:.1f},{y:.1f})')

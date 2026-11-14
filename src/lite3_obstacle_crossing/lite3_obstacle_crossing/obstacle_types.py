@@ -280,7 +280,11 @@ class Tracker:
                 best.type_votes[tname] = best.type_votes.get(tname, 0) + 1
             # the most-voted real type wins; 'unknown' only if nothing else was ever seen
             named = {k: v for k, v in best.type_votes.items() if k != 'unknown'}
-            if best.entry_step_height < STAIRS_MIN_STEP:
+            others = sum(v for k, v in named.items() if k != 'stairs')
+            if best.entry_step_height < STAIRS_MIN_STEP and \
+                    not (named.get('stairs', 0) >= 8 and named.get('stairs', 0) >= 3 * others):
+                # (not a strong stairs majority: 542 r245 B's real stairs {stairs 12, cell 1,
+                # triangles 1} flipped to terrain_cell when the averaged step dipped)
                 # stairs votes on a track whose averaged first step is a terrain cell's: a
                 # few frames at 13 cm out of many at 8-12 (4x6b r73 seed 500, r74 seed 504: 60-140
                 # s and 2-4 collisions on a "stairs" that was a platform cell)
