@@ -3762,8 +3762,10 @@ class MissionRunner(Node):
                 ranked.append(r)
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or self.start_pose
         left = self.time_left()
+        # in the final-cell mode a side wall never counts: 548 r227 E left "towards
+        # (0.5,3.9)" at the start end with 8 s left, the final cell 7 m away
         if not good and other and not self.done_type('stairs') and \
-                (left is None or left > 25.0):
+                (left is None or left > 25.0 or self.final_mode()):
             # no plan through a seen gap and the stairs not crossed: the "other" ways are side
             # walls (the stairs sit before the real exit). 515 left east four times with the
             # stairs unseen and 122 s left (4x6b_boards round 157); caven 2026-11-12: no
