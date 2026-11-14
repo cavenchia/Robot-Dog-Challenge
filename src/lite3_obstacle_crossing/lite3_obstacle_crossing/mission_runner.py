@@ -1839,16 +1839,17 @@ class MissionRunner(Node):
             return False
         options = []
         for n in cells.neighbours(c):
-            if n in cells.first:
-                continue
             (x, y), _ = cell_centre(cells, n)
             path = self.plan_path(x, y)
             if path:
-                options.append((len(path), x, y, n))
+                # never stood in first, then the one left longest ago: 549 r240 H had every
+                # neighbour visited, got no walk and was pinned at (1.7,2.6) three times
+                options.append((n in cells.first, cells.last.get(n, -1), len(path), x, y, n))
         if not options:
             return False
-        _, x, y, n = min(options)
-        self.log(f'explore: stuck here twice: walking to new cell {n} at ({x:.1f},{y:.1f})')
+        new, _, _, x, y, n = min(options)
+        self.log(f'explore: stuck here twice: walking to {"cell" if new else "new cell"} {n} '
+                 f'at ({x:.1f},{y:.1f})')
         self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])), timeout=25.0)
         return True
 
@@ -4292,7 +4293,15 @@ class MissionRunner(Node):
                          f'{share[0]:.0%} seen free')
             else:
                 self.log(f'exit: the SLAM route to ({x:.1f},{y:.1f}) leaves through no seen gap')
-        return [(x, y) for _, _, x, y in sorted(out)]
+        # far wall first (the way the dog started facing): 548 r240 E tried three routes
+        # out the side and back by the start before its far-wall exit
+        sy = self.start_pose[2] if self.start_pose is not None else 0.0
+
+        def side(x, y):
+            n = self.bounds.outward(x, y)
+            return math.cos(sy) * n[0] + math.sin(sy) * n[1] <= 0.7
+        return [(x, y) for _, _, _, x, y in sorted((side(x, y), k, L, x, y)
+                                                   for k, L, x, y in out)]
 
     def edge_tracks(self, margin=0.4):
         """Ids of tracks at the arena outline: the course base's own edge where the exit gap
