@@ -3589,8 +3589,19 @@ class MissionRunner(Node):
         self.room_cell = self.cells.current
         self.set_state('EXPLORE:ROOM')
         for a in sides:
+            before = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             self.face(robot[0] + math.cos(a), robot[1] + math.sin(a), min_deg=10.0, dwell=1.5,
                       force=True)
+            after = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if before is not None and after is not None:
+                want = abs(math.atan2(math.sin(a - before[2]), math.cos(a - before[2])))
+                got = abs(math.atan2(math.sin(after[2] - before[2]),
+                                     math.cos(after[2] - before[2])))
+                if want > math.radians(20) and got < 0.3 * want:
+                    # wedged against a wall: 547 r246 E spent 35 s on the two turns of a
+                    # false room at (0.34,1.14) without turning
+                    self.log('explore: room look: not turning (against something?): stopping it')
+                    break
         return True
 
     def cell_glance(self, bounds, robot):
@@ -4356,8 +4367,12 @@ class MissionRunner(Node):
         def side(x, y):
             n = self.bounds.outward(x, y)
             return math.cos(sy) * n[0] + math.sin(sy) * n[1] <= 0.7
+        # the stairs not crossed: the far wall only (547 r246 F took a route out the west
+        # side wall with the stairs unseen)
+        stairs = self.done_type('stairs')
         return [(x, y) for _, _, _, x, y in sorted((side(x, y), k, L, x, y)
-                                                   for k, L, x, y in out)]
+                                                   for k, L, x, y in out
+                                                   if stairs or not side(x, y))]
 
     def edge_tracks(self, margin=0.4):
         """Ids of tracks at the arena outline: the course base's own edge where the exit gap
