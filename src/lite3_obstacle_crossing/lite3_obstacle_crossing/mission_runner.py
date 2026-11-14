@@ -835,6 +835,8 @@ class MissionRunner(Node):
             return None
         half = self.config.robot_length / 2
         for t in self.obstacles.obstacles:
+            if t.id in getattr(self, 'not_cells', ()):
+                continue
             if t.type == 'unknown':
                 # wall feet and cell side boards beside a platform cell (challenge course
                 # 2026-11-10: a 1.7 m "unknown" along the wall froze every turn in a corner).
@@ -907,6 +909,10 @@ class MissionRunner(Node):
             self.walk_straight(d, gait)
             return not self.raised()
         t, rest = hit
+        if t.type == 'course_step' and not self.raised():
+            # a step the dog is not up on is not under it: 549 started beside its false
+            # course_step 2 and walked into the wall "to turn in the middle" all run (r181)
+            return True
         gait = self.get_parameter('explore_walk_gait').value
         _, _, tyaw = pose_xyyaw(t.entry_pose)
         off = abs(math.atan2(math.sin(robot[2] - tyaw), math.cos(robot[2] - tyaw)))
@@ -2538,6 +2544,11 @@ class MissionRunner(Node):
                     # so are the stairs: on these courses every way out climbs them
                     timed_out = self.time_limit and r is None and \
                         not (o.type in ('curtain', 'stairs') and n < 2)
+                    if NOT_PASSABLE in msg:
+                        # not a cell (a wall foot, a curtain that wasn't one): never "on" it.
+                        # 549 sat on its false course_step 2 at the start walking 0.12 m "to
+                        # turn in the middle of the cell" into the wall, 6 collisions (r181)
+                        self.__dict__.setdefault('not_cells', set()).add(o.id)
                     if NOT_PASSABLE in msg or NEEDS_PERSON in msg or n >= 2 or timed_out:
                         self.get_logger().warn(f'explore: giving up on {o.type} {o.id}')
                         state['blocked'].add(o.id)
