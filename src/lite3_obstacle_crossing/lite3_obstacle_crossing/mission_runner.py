@@ -770,12 +770,31 @@ class MissionRunner(Node):
         if stuck_on and self.map is not None:
             # a wall inside the turning circle: every turn there was a hit (4x6c round 109
             # seed 514: 5 hits turning on the blocks in the same spot, 513 one more)
-            room = min(free_distance(Grid.from_msg(self.map), robot[0], robot[1],
-                                     robot[2] + k * math.pi / 6, skip=0.0, max_range=1.0,
-                                     half_width=0.05) for k in range(12))
+            dists = [free_distance(Grid.from_msg(self.map), robot[0], robot[1],
+                                   robot[2] + k * math.pi / 6, skip=0.0, max_range=1.0,
+                                   half_width=0.05) for k in range(12)]
+            room = min(dists)
             if room < self.config.robot_length / 2 + 0.03:
                 self.get_logger().info(f'on a terrain cell with a wall {room:.2f} m off: not '
                                        'turning here', throttle_duration_sec=10.0)
+                # and move off that wall, or it stays there: 547 sat at (0.77,3.64) from 80 s
+                # to the end, every Nav2 goal "no way there" from inside the wall's inflation
+                # (rounds 179, 182). Away from the nearest wall: back, forward or sideways.
+                now = time.monotonic()
+                if now - getattr(self, 'wall_unstick_t', 0.0) > 8.0:
+                    self.wall_unstick_t = now
+                    k = dists.index(room)
+                    ang = k * math.pi / 6
+                    if math.cos(ang) > 0.5:
+                        self.back_off(0.2)
+                    elif math.cos(ang) < -0.5:
+                        gait = self.get_parameter('explore_walk_gait').value
+                        if gait:
+                            self.log(f'on a terrain cell, wall {room:.2f} m behind: '
+                                     'walking 0.2 m on')
+                            self.walk_straight(0.2, gait)
+                    else:
+                        self.side_step(robot, 0.15)
                 return
         if stuck_on and (self.in_turn_cell() or self.may_turn_on(robot)):
             # a terrain cell in a 90 deg turn (caven 2026-11-11: obstacles sit in the turns
