@@ -2055,6 +2055,7 @@ class MissionRunner(Node):
             seen_xy.append((x, y))
             keep[o.id] = o
             ids.add(o.id)
+            self.__dict__.setdefault('hint_t', {})[o.id] = time.monotonic()
             self.log(f'explore: remembering {o.type}? {o.id} at ({x:.1f},{y:.1f}) as maybe the '
                      'stairs: will look from in front')
         if len(keep) > 6:
@@ -2603,12 +2604,14 @@ class MissionRunner(Node):
                         # no stairs track: a remembered "unknown?" glimpse within 3 m before
                         # another crossing or frontier. 540 left its real unknown? 19 for an
                         # 80 s triangles crossing and never looked (r196)
-                        # Only on the far side: 544 went back to one on the start side (r197)
-                        pre = getattr(self, 'pre_curtain_cells', set())
+                        # Only glimpses remembered after the curtain: 544 and 541 went back to
+                        # ones from the start side (r197, r198)
+                        ct0 = getattr(self, 'curtain_t', None)
+                        ht = getattr(self, 'hint_t', {})
                         st = [t for t in targets if t[1] == 'inspect' and
-                              t[2][0].type == 'unknown' and
-                              math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 3.0 and
-                              self.cells.of(*pose_xyyaw(t[2][0].entry_pose)[:2]) not in pre]
+                              t[2][0].type == 'unknown' and ct0 is not None and
+                              ht.get(t[2][0].id, 0.0) > ct0 and
+                              math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 3.0]
                     if st:
                         self.get_logger().info(f'explore: curtain done, {st[0][2][0].type} '
                                                f'{st[0][2][0].id} seen: stairs next',
@@ -2757,8 +2760,11 @@ class MissionRunner(Node):
                     # /obstacles says so only on its next message: don't go back for it
                     state['crossed'].add(o.id)
                     self.note_crossed(o, msg)
-                    if o.type == 'curtain' and not hasattr(self, 'pre_curtain_cells'):
-                        self.pre_curtain_cells = set(before_seen)
+                    if o.type == 'curtain' and '(curtain)' in msg and \
+                            not hasattr(self, 'curtain_t'):
+                        # only a crossing done as the curtain: 540 "crossed curtain 2" as the
+                        # terrain cell in front of it and looked back at the start side (r198)
+                        self.curtain_t = time.monotonic()
                     if o.type == 'curtain' and self.curtain_bounce(o, before_seen):
                         continue
                     # a crossing ends facing the next wall more often than not in 1.2 m cells:
