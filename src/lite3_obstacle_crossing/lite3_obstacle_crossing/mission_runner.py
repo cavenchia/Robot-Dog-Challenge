@@ -1328,7 +1328,10 @@ class MissionRunner(Node):
         now = next((t for t in (self.obstacles.obstacles if self.obstacles else [])
                     if t.id == o.id), None)
         tall = max(getattr(o, 'max_height', 0.0), getattr(now, 'max_height', 0.0) or 0.0) > 0.5
-        if o.type == 'curtain' and done_as and done_as.group(1) != 'curtain' and not tall:
+        # Off since r210: of four curtain tracks crossed "as terrain_cell" since r201, three
+        # were the real curtain (540 r206, 542 r210 sent back for it; 540 r210 saved only by
+        # the height check) and one the cell in front (540 r201). Kept for the log line only.
+        if False and o.type == 'curtain' and done_as and done_as.group(1) != 'curtain' and not tall:
             # (a track over 0.5 m high was the cloth itself, whatever its end label: 540
             # crossed its real curtain 1 "as terrain_cell" and went back for it, r206)
             # the curtain track crossed as something else: 540 "cross curtain 2: True crossed
