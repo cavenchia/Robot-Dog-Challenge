@@ -1337,13 +1337,6 @@ class MissionRunner(Node):
             self.log(f'curtain {o.id} crossed as {done_as.group(1)}: the curtain is not done')
         else:
             self.crossed_types.add(o.type)
-        if 'curtain' not in self.crossed_types and o.type != 'curtain' and \
-                max(getattr(o, 'max_height', 0.0), getattr(now, 'max_height', 0.0) or 0.0) > 0.75:
-            # any track up to the curtain bar is the curtain: 547 crossed its curtain 7 as a
-            # course_step and later went through it twice more (r209)
-            self.log(f'{o.type} {o.id} crossed is {max(o.max_height, getattr(now, "max_height", 0.0)):.2f} m '
-                     'high: the curtain is done')
-            self.crossed_types.add('curtain')
         if 'curtain' not in self.crossed_types and self.walked_through_curtain():
             self.crossed_types.add('curtain')
         if msg:
@@ -2113,7 +2106,7 @@ class MissionRunner(Node):
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
                 continue
-            if o.type == 'unknown' and not bounds.inside(x, y, 0.1):
+            if o.type == 'unknown' and not bounds.inside(x, y, 0.2):   # 549 r210: (1.05,0.14)
                 # an unknown on the outer wall line is the wall: 549 looked at unknown 6 at
                 # (0.65,-0.07) three times from the start and never left it (r202)
                 continue
