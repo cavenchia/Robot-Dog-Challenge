@@ -714,12 +714,26 @@ class MissionRunner(Node):
                 self.log(f'{name} stopped: {stopped[0]}')
                 if stopped[0].startswith('no progress'):
                     here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    again = 0
                     if here is not None:
-                        self.__dict__.setdefault('stall_spots', []).append(here[:2])
+                        spots = self.__dict__.setdefault('stall_spots', [])
+                        again = sum(math.hypot(here[0] - p[0], here[1] - p[1]) < 0.35
+                                    for p in spots)
+                        spots.append(here[:2])
                     cancel()
                     self.stop()
                     self.sleep(0.5)
-                    self.back_off(0.15)     # pinned on a wall: step out of the touch
+                    if again >= 2 and here is not None:
+                        # pinned at the same spot three times: 0.15 m never got loose. 545
+                        # r229 D sat against the west wall for 200 s (9 collisions), 548 E
+                        # for 250 s after a crossing
+                        self.log(f'pinned here {again + 1} times: backing off further and '
+                                 'side-stepping')
+                        self.back_off(0.4)
+                        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                        self.side_step(now or here, 0.25)
+                    else:
+                        self.back_off(0.15)     # pinned on a wall: step out of the touch
             else:
                 self.get_logger().error(f'{name} timed out after {timeout:.0f} s')
             cancel()
@@ -2290,6 +2304,10 @@ class MissionRunner(Node):
                     skipped.add(o.id)
                     self.log(f'explore: curtain {o.id} at ({x:.1f},{y:.1f}) is in the outer '
                              'wall: not a curtain to cross')
+                continue
+            if o.type == 'stairs' and self.done_type('stairs'):
+                # one stairs per course: 545 r229 G tried a second, false one (a platform) for
+                # 64 s after crossing the real stairs
                 continue
             if o.type == 'curtain' and self.done_curtain():
                 # one curtain per course: another curtain track is the same one seen again from
