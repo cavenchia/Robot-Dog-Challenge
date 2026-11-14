@@ -3274,6 +3274,18 @@ class MissionRunner(Node):
                                         timeout=20.0 if spec.get('depth_first') else 40.0)
                     if reached:
                         self.sleep(2.5)
+                    else:
+                        ox, oy, _ = pose_xyyaw(o.entry_pose)
+                        here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                        if o.type in ('unknown', 'stairs') and here is not None and \
+                                math.hypot(ox - here[0], oy - here[1]) < 3.0:
+                            # the look spot was out of reach but the lead is close: a look
+                            # from here beats none. 541 r249 F dropped its real stairs,
+                            # unknown? 26 1.5 m away, 0.5 s after "looking at" for a gateway
+                            self.log(f'explore: look spot out of reach: looking at '
+                                     f'{o.type} {o.id} from here')
+                            self.face(ox, oy, min_deg=10.0, dwell=2.5)
+                            self.sleep(1.0)
                 if not reached and o.type == 'stairs' and \
                         math.hypot(vx - robot[0], vy - robot[1]) >= 0.2:
                     # the spot was out of reach, not the stairs: a look from another side
