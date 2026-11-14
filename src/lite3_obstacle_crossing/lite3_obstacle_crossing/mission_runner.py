@@ -754,9 +754,17 @@ class MissionRunner(Node):
             self.cells.of(x, y) == self.room_cell
         t0 = getattr(self, 'room_t0', 0.0)
 
+        room = getattr(self, 'room_cell', None)
+
         def stop(stop_if=stop_if):
             if in_room and time.monotonic() - t0 > 40.0:
                 return 'the 40 s room cap'
+            if room is not None and time.monotonic() - t0 > 60.0:
+                # a goal out of the room still gets 20 s past the cap to leave it: 547 r241 G
+                # sat 60 s in its room cell on a 2.3 m frontier goal out of it (73 s room)
+                here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                if here is not None and self.cells.of(here[0], here[1]) == room:
+                    return 'still in the room cell 20 s past its 40 s cap'
             return stop_if() if stop_if is not None else None
         r = self.run_action(self.nav, g, 'navigate_to_pose', timeout or self.goto_timeout,
                             stop_if=stop)
