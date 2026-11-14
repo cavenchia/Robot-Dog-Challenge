@@ -3808,7 +3808,17 @@ class MissionRunner(Node):
                 # (4x6b round 78 seed 505, stairs and curtain done)
                 return True
             t_go = timeout if left is None or k else min(timeout, max(20.0, 0.4 * left))
-            if self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=t_go) and \
+            def near_final(tx=tx, ty=ty):
+                # in the final cell's middle: stop there, don't wait for Nav2 to settle (548
+                # walked into the final cell and was still going 12 s on, r225)
+                if not self.final_mode():
+                    return None
+                p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                if p is not None and math.hypot(p[0] - tx, p[1] - ty) < 0.3:
+                    return 'in the final cell'
+                return None
+            if (self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=t_go,
+                          stop_if=near_final) or near_final()) and \
                     self.out_of_bounds():
                 return True
             near = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
