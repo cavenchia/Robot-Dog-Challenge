@@ -2332,15 +2332,17 @@ class MissionRunner(Node):
             new_cell = getattr(self, 'new_cell', None) is not None and \
                 self.new_cell == self.cells.of(robot[0], robot[1])
             self.new_cell = None
+            room_s = time.monotonic() - getattr(self, 'room_t0', 0.0)
             if getattr(self, 'room_cell', None) is not None and \
-                    self.cells.current != self.room_cell:
+                    (self.cells.current != self.room_cell or room_s > 40.0):
+                if room_s > 40.0:
+                    self.log(f'explore: 40 s in room cell {self.room_cell}: moving on')
                 self.room_cell = None
             if getattr(self, 'room_cell', None) is not None and \
-                    (left is None or left > reserve - 40.0) and \
                     self.scan_convenient(robot, max_d=1.5, budget=False):
-                # in a room: finish its scans even if time has run into the exit reserve (caven
-                # 2026-11-14: rooms are worth the few seconds). Up to 40 s of the reserve's 60 s
-                # margin, so the walk out still fits
+                # in a room: finish its scans within 40 s of looking in, even if time has run
+                # into the exit reserve meanwhile (caven 2026-11-14: 40 s is the hard limit per
+                # room; under it, let it finish, even when the next step is the exit)
                 if left is not None and left < reserve:
                     self.log(f'explore: finishing the room scans with {left:.0f} s left, '
                              f'{reserve:.0f} s reserve')
@@ -2927,6 +2929,7 @@ class MissionRunner(Node):
         self.log(f'explore: cell {self.cells.current} is a dead end (a room?): looking at '
                  'both side walls')
         self.room_cell = self.cells.current
+        self.room_t0 = time.monotonic()
         self.set_state('EXPLORE:ROOM')
         for a in sides:
             self.face(robot[0] + math.cos(a), robot[1] + math.sin(a), min_deg=10.0, dwell=1.5,
