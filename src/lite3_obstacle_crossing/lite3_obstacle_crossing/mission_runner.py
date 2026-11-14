@@ -1814,13 +1814,43 @@ class MissionRunner(Node):
         if now - anchor[2] < 45.0 or now - getattr(self, 'unpin_t', -1e9) < 60.0:
             return
         self.unpin_t = now
+        prev = getattr(self, 'unpin_xy', None)
+        self.unpin_xy = (anchor[0], anchor[1])
         self.log(f'explore: within 0.3 m of ({anchor[0]:.1f},{anchor[1]:.1f}) for '
                  f'{now - anchor[2]:.0f} s: backing off and side-stepping to get loose')
         self.back_off(0.4)
         here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
-        self.side_step(here, 0.3)
         self.clear_global_costmap()
+        if prev is not None and math.hypot(prev[0] - anchor[0], prev[1] - anchor[1]) < 1.0 \
+                and self.walk_to_new_cell(here):
+            self.pin_anchor = None
+            return
+        self.side_step(here, 0.3)
         self.pin_anchor = None
+
+    def walk_to_new_cell(self, robot):
+        """Stuck a second time in the same spot: walk to the middle of a neighbouring cell
+        the dog has never stood in (one Nav2 has a plan to), so the explore loop starts from
+        new ground. 542 and 549 r237 G circled within 0.5 m of the curtain exit for 100-140 s
+        after it, looks at unknowns timing out, and the side step left 542 pinned again."""
+        cells = getattr(self, 'cells', None)
+        c = cells.of(robot[0], robot[1]) if cells is not None else None
+        if c is None:
+            return False
+        options = []
+        for n in cells.neighbours(c):
+            if n in cells.first:
+                continue
+            (x, y), _ = cell_centre(cells, n)
+            path = self.plan_path(x, y)
+            if path:
+                options.append((len(path), x, y, n))
+        if not options:
+            return False
+        _, x, y, n = min(options)
+        self.log(f'explore: stuck here twice: walking to new cell {n} at ({x:.1f},{y:.1f})')
+        self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])), timeout=25.0)
+        return True
 
     def look_around(self, dwell, steps=4):
         """One full turn on the spot in `steps` steps (90 deg by default), dwell s at each:
