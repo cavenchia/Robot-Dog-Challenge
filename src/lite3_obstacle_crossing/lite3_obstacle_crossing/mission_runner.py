@@ -2629,8 +2629,10 @@ class MissionRunner(Node):
             # time-out (caven 2026-11-12). No scans or detours first.
             # Only once time is short (where it would head for the exit): with time to spare
             # the usual ranking, scans and detours (caven 2026-11-12)
+            # with a gap seen too while over 45 s are left: the endgame rule says stairs
+            # first, and only logging it walked 549 r231 A to frontiers twice
             stairs_now = left is not None and left < reserve + 30.0 and \
-                self.stairs_to_do(state) and not self.exit_gap_seen()
+                self.stairs_to_do(state) and (not self.exit_gap_seen() or left > 45.0)
             if not stairs_now and self.stairs_scan(robot, left, reserve):
                 continue
             if not stairs_now and (left is None or left > reserve + spare_s) and \
