@@ -413,6 +413,13 @@ class MissionRunner(Node):
                 # no free spot in front of it (a side wall in a 1 m room): scan from where the
                 # dog stands. 540 saw QR-2 0.4-1.6 m off and never tried (r188)
                 sp = (robot[0], robot[1], math.atan2(o['y'] - robot[1], o['x'] - robot[0]))
+            elif sp is None and 0.15 < dd < 0.5:
+                # right beside it, too close for the camera: back off along the line to 0.9 m.
+                # 549 passed Room-5 at 0.5 m and QR-2 at 0.4 m with no scan (r198)
+                ux, uy = (robot[0] - o['x']) / dd, (robot[1] - o['y']) / dd
+                bx, by = o['x'] + 0.9 * ux, o['y'] + 0.9 * uy
+                if self.goal_clear(bx, by):
+                    sp = (bx, by, math.atan2(-uy, -ux))
             if sp is None:
                 continue
             if room_cap is not None and getattr(self, 'cells', None) is not None and \
