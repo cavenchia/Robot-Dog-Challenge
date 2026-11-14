@@ -4060,6 +4060,10 @@ class MissionRunner(Node):
         the other direction"). True if it went back through."""
         if state.get('recrossed') or self.map is None:
             return False
+        if self.done_type('stairs'):
+            # the stairs crossed too: the way out is ahead, past them, not back through the
+            # curtain. 543 r236 C went back at 171 s with 130 s left and never got out
+            return False
         c = next((o for o in (self.obstacles.obstacles if self.obstacles else [])
                   if o.type == 'curtain' and (o.crossed or o.id in state['crossed'])), None)
         if c is None:
