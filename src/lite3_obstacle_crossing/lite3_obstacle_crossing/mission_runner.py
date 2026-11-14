@@ -2830,7 +2830,9 @@ class MissionRunner(Node):
                         # Any track done as the curtain counts (540 r202: terrain_cell 1 became
                         # the curtain mid-crossing). From the start of the crossing: glimpses
                         # of the real stairs came 2-3 s before the crossing ended (546, 549 r201-202)
-                        self.curtain_t = t_cross
+                        # 40% into it: the line-up part is still on the start side (543 took
+                        # an unknown? seen 13 s into a 50 s crossing back there, r207)
+                        self.curtain_t = t_cross + 0.4 * (time.monotonic() - t_cross)
                     if o.type == 'curtain' and '(curtain)' in msg and \
                             self.curtain_bounce(o, before_seen):
                         continue
