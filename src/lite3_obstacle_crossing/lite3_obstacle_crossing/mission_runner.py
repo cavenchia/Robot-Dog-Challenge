@@ -2661,9 +2661,10 @@ class MissionRunner(Node):
                 return True
             elif left is not None and self.exits and spec.get('depth_first') and \
                     self.done_type('stairs') and self.done_curtain() and \
-                    (self.missions_done() or left < reserve + 60.0):
+                    (self.missions_done() or left < reserve + 30.0):
                 # booklet v5: the missions (45 points) beat the fastest-finish bonus (20 at
-                # most): with a minute to spare past the reserve, explore on for them. 543
+                # most): explore on for them till the usual reserve + 30 s (a minute past the
+                # reserve still sent 543 out with 154 s left, r225). 543
                 # and 549 headed out with 140-160 s left and 0-2 of 5 missions (r224)
                 # caven 2026-11-11: getting out beats exploring on (the fastest-finish bonus and
                 # the exit itself), until the dog is good enough to explore after the must-dos
