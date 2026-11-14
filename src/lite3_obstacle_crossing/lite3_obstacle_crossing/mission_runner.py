@@ -2054,6 +2054,10 @@ class MissionRunner(Node):
                 # crossing it)
                 continue
             hint = o.id in getattr(self, 'hint_ids', ())
+            if hint and o.type != 'stairs' and self.stairs_seen():
+                # a stairs track is up: the glimpses were only leads to it. 546 had its stairs
+                # tracked at 100 s and looked at five more glimpses until 249 s (r183)
+                continue
             if hint and o.type == 'unknown' and not self.done_curtain():
                 # an "unknown?" glimpse before the curtain: kept for later, not looked at now.
                 # These were nearly all false and cost the first minute (r182 542: 60 s on
