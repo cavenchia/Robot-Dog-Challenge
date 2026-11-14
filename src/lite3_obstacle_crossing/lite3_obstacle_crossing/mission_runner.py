@@ -759,12 +759,12 @@ class MissionRunner(Node):
         def stop(stop_if=stop_if):
             if in_room and time.monotonic() - t0 > 40.0:
                 return 'the 40 s room cap'
-            if room is not None and time.monotonic() - t0 > 60.0:
-                # a goal out of the room still gets 20 s past the cap to leave it: 547 r241 G
+            if room is not None and time.monotonic() - t0 > 50.0:
+                # a goal out of the room still gets 10 s past the cap to leave it: 547 r241 G
                 # sat 60 s in its room cell on a 2.3 m frontier goal out of it (73 s room)
                 here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                 if here is not None and self.cells.of(here[0], here[1]) == room:
-                    return 'still in the room cell 20 s past its 40 s cap'
+                    return 'still in the room cell 10 s past its 40 s cap'
             return stop_if() if stop_if is not None else None
         r = self.run_action(self.nav, g, 'navigate_to_pose', timeout or self.goto_timeout,
                             stop_if=stop)
@@ -2921,7 +2921,10 @@ class MissionRunner(Node):
                     # frontiers. 540 had its stairs at 117 s and explored east until 180 s,
                     # then ran out of time on them (r192). Not yet confirmed: go and look
                     # (546 had its stairs labelled at 87 s and crossed them at 207 s, r195)
-                    st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs']
+                    # past the curtain only: 546 r242 D took a stairs track at the start
+                    # (terrain_washboard) for stairs next, 50 s on two unreachable pre-stages
+                    st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs'
+                          and self.past_curtain(t[2][0])]
                     if not st:
                         # a stairs? glimpse remembered before the curtain is no better than any
                         # other start-side lead: 542 looked at its false stairs? 9 (44 s) twice
@@ -3889,6 +3892,17 @@ class MissionRunner(Node):
         # seen gaps too: the booklet's exit is at the far end from the start corner, and
         # 541 B and 548 E left east through side-wall "gaps" (board joints) with the far
         # wall gap seen (r239)
+        cells = getattr(self, 'cells', None)
+
+        def start_half(r):
+            # a gap in the start half of the course is never the exit (booklet: the exit is
+            # at the far end): 541 r242 B left "at (-0.0,2.1)", the side wall by the start
+            if cells is None:
+                return False
+            a = cells.along(r[1], r[2])
+            return a is not None and a < 0.5 * max(cells.ni, cells.nj) * cells.cell - 0.5
+        good = [r for r in good if not start_half(r)]
+        other = [r for r in other if not start_half(r)]
         for r in sorted(good, key=lambda r: (not far_wall(r), r)) + \
                 sorted(other, key=lambda r: (not far_wall(r), r)):
             # one goal per gap: 4x6 round 38 seed 401 sent the same one twice, 47 s each
@@ -4364,7 +4378,15 @@ class MissionRunner(Node):
                 targets.append(self.final_xy)
         elif choice is not None:
             targets.append((choice[0] + beyond * choice[2], choice[1] + beyond * choice[3]))
-        others = sorted(self.exits, key=lambda e: math.hypot(e[0] - robot[0], e[1] - robot[1]))
+        # far wall first, then nearest: 548 r242 F walked at the east wall towards (4.1,4.2)
+        # with the exit north
+        sy0 = self.start_pose[2] if self.start_pose is not None else 0.0
+
+        def side(e):
+            n = self.bounds.outward(e[0], e[1])
+            return math.cos(sy0) * n[0] + math.sin(sy0) * n[1] <= 0.7
+        others = sorted(self.exits, key=lambda e: (side(e), math.hypot(e[0] - robot[0],
+                                                                       e[1] - robot[1])))
         # none of the open areas either with no gap seen: they're walls missing from the map,
         # and 548 walked 1.25 m east into one, pinned for 95 s (r207)
         for x, y in others[:0 if choice or not self.exit_gap_seen() else 5]:
