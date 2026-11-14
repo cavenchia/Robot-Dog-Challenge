@@ -2341,7 +2341,8 @@ class MissionRunner(Node):
                 # 1.6 m back is often inside a wall or outside the arena in 1.2 m cells: the
                 # farthest spot that is free floor on the SLAM map, else look from where it is
                 vx, vy, fy = robot[0], robot[1], yaw
-                spot = self.look_spot(x, y, yaw, (self.inspect_standoff, 1.2, 0.9, 0.7))
+                spot = self.look_spot(x, y, yaw, (self.inspect_standoff, 1.2, 0.9, 0.7),
+                                      getattr(self, 'look_fail', {}).get(o.id, []))
                 if spot is not None:
                     vx, vy, fy = spot
                 d = math.hypot(vx - robot[0], vy - robot[1])
@@ -3041,6 +3042,18 @@ class MissionRunner(Node):
                     if looks is not None and looks.get(o.id, 0) > 0 and \
                             len(self.look_fail[o.id]) < 3:
                         looks[o.id] -= 1
+                elif not reached and o.type == 'unknown' and \
+                        o.id in getattr(self, 'stairs_next_unknown', ()) and \
+                        math.hypot(vx - robot[0], vy - robot[1]) >= 0.2:
+                    # a stairs-next lead whose look spot Nav2 couldn't reach: one more look
+                    # from another spot. 546 never looked at its real stairs, unknown 14, after
+                    # "no way there" from (0.5,2.3) (r221)
+                    lf = self.__dict__.setdefault('look_fail', {}).setdefault(o.id, [])
+                    lf.append((vx, vy))
+                    if len(lf) < 2:
+                        state['inspected'].discard(o.id)
+                        self.log(f'explore: no way to the look spot for unknown {o.id}: '
+                                 f'one more look from another spot')
                 if reached and o.id in getattr(self, 'hint_ids', ()):
                     # a remembered glimpse looked at from its spot is done: the second look is
                     # for a walk that timed out. Seen from in front and not stairs, a second
