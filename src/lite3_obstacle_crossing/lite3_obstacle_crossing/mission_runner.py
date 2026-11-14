@@ -2662,6 +2662,8 @@ class MissionRunner(Node):
                     if spec.get('look_around', self.get_parameter('explore_look_around').value):
                         self.look_around(self.get_parameter('explore_look_dwell').value)
                 if not ok:
+                    # a failed target is not kept: 541 kept two false curtains for 190 s (r185)
+                    self.explore_commit = None
                     if self.override.engaged:
                         raise Paused()
                     if NEEDS_PERSON in msg and not self.carry_on_after_stall(o, msg):
@@ -3383,13 +3385,10 @@ class MissionRunner(Node):
         p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if p is None:
             return True
-        gait = self.config.type_by_name('curtain')
-        gait = gait.segments[0].gait if gait is not None and gait.segments else 'flat_slow'
-        if self.track_under(p) is not None or self.raised():
-            # the walk to the line-up spot ended on a terrain platform: the flat gait fell off
-            # its 5 cm edge (fresh round 165 seed 557). H-Step, as for a curtain with terrain on
-            # both sides
-            gait = 'rug_h_step'
+        # H-Step always: the cell on the far side is often terrain, and the flat gait fell
+        # off its 5 cm edge both from a platform (fresh round 165 seed 557) and from the floor
+        # (r185 542, 0.03 m into the walk back)
+        gait = 'rug_h_step'
         dist = (p[0] - x) * ux + (p[1] - y) * uy + 0.75
         went = self.walk_straight(dist, gait, ignore={c.id}) or 0.0
         self.log(f'explore: back through curtain {c.id}: walked {went:.2f} of {dist:.2f} m')
