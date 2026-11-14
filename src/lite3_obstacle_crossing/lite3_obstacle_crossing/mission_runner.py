@@ -2775,6 +2775,8 @@ class MissionRunner(Node):
                             # the route crossed it on the way: a second try at the curtain
                             # behind the dog cost 24 s and failed (4x6c round 119 seed 515)
                             state['crossed'].add(o.id)
+                            if o.type == 'curtain' and not hasattr(self, 'curtain_t'):
+                                self.curtain_t = t_rw
                             self.log(f'explore: {o.type} {o.id} crossed on the route')
                             continue
                 self.log(f'explore: crossing {o.type} {o.id}')
