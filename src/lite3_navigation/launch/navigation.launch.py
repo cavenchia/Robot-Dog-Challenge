@@ -166,7 +166,7 @@ def generate_launch_description():
         # Nav2 plans and walks through confirmed low terrain cells (terrain_gate)
         DeclareLaunchArgument('terrain_gate', default_value='true'),
         # course cell size: terrain_gate opens whole cells (0 = only what the detector saw)
-        DeclareLaunchArgument('grid_cell', default_value='1.1'),
+        DeclareLaunchArgument('grid_cell', default_value='1.02'),   # booklet v5 cell pitch
         # z of the floor in the odom frame. 0.0 if odom -> base_link z is the body height (sim);
         # -base_height if the robot's odom keeps base_link at z = 0.
         DeclareLaunchArgument('odom_floor_z', default_value='0.0'),

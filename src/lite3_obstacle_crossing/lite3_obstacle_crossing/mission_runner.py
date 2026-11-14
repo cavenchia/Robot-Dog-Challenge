@@ -203,8 +203,14 @@ class MissionRunner(Node):
         self.declare_parameter('scan_detour', 1.2)          # m, straight line to the scan spot (2.0 cost 30-45 s a run, 4x6c r130-131)
         self.declare_parameter('scan_spare', 60.0)          # s on top of the exit reserve
         self.declare_parameter('scan_budget', 40.0)         # s of scan detours per run at most
-        self.declare_parameter('team_id', 'group14')
-        self.declare_parameter('report_cell', 1.1)          # m, course cell for the report
+        # booklet v5 (2026-11-14): one group id for the VLM and the scoring server, 1.02 m
+        # between cell centres, results POSTed to report_url ('' = don't send: the sim).
+        # mission_hints: the mission sheet, typed in before the run, e.g.
+        # 'M01=clinic:medical_kit M02=:high_voltage M03=kitchen' (location_report.parse_hints)
+        self.declare_parameter('team_id', 'group14_a141')
+        self.declare_parameter('report_cell', 1.02)         # m, arena cell pitch for the report
+        self.declare_parameter('report_url', '')
+        self.declare_parameter('mission_hints', '')
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
         self.declare_parameter('wall_look_dist', 1.5)       # m in front of the wall
         self.declare_parameter('wall_look_dwell', 2.5)      # s looking
@@ -291,6 +297,9 @@ class MissionRunner(Node):
                                  callback_group=cb)
         self.scan_pub = self.create_publisher(String, '/mission/scan', 10)
         self.report_pub = self.create_publisher(String, '/mission/location_report', 10)
+        self.tasks = location_report.TaskReporter(
+            self.get_parameter('report_url').value, self.get_parameter('team_id').value,
+            self.get_parameter('mission_hints').value, log=self.get_logger().info)
         # the camera image for SCENE (scene.py, docs/SCENE_FUNCTION.md); '' = none
         self.declare_parameter('scene_image_topic', '/camera/color/image_raw')
         self.scene_image = None
@@ -520,6 +529,7 @@ class MissionRunner(Node):
         # is published through view.publish_result
         from .scene import SCENE, SceneView
         view = SceneView(self, o, rx, ry, t)
+        view.seen_from = p
         try:
             content = SCENE(view)
         except Exception as e:          # never let the reader stop the mission
@@ -528,7 +538,8 @@ class MissionRunner(Node):
         rep = location_report.make_report(self.get_parameter('team_id').value, o['type'],
                                           o['name'], rx, ry, t,
                                           self.get_parameter('report_cell').value,
-                                          content=content)
+                                          content=content, start=self.start_pose, seen_from=p)
+        rep['tasks'] = self.tasks.submit(rep)
         self.scan_pub.publish(String(data=json.dumps(dict(ev, event='scanned'))))
         self.report_pub.publish(String(data=json.dumps(rep)))
         self.log(location_report.to_text(rep))
