@@ -1507,7 +1507,14 @@ class MissionRunner(Node):
             self.walk_straight(d, gait, ignore=set(failed_cross) | (
                 self.edge_tracks() if label == 'exit' else set()))
             after = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or before
-            if math.hypot(after[0] - before[0], after[1] - before[1]) < 0.05:
+            moved = math.hypot(after[0] - before[0], after[1] - before[1])
+            if 0.05 <= moved < 0.5 * d:
+                # stalled part way and backed off to where it started: the same leg again.
+                # 543's exit walked 0.20 of 0.28 m into the blocks cell edge 10 times, a
+                # collision each (r217, and on dc3e3a4 9 times)
+                self.__dict__.setdefault('stalled_legs', []).append(
+                    (before[0], before[1], wx, wy))
+            if moved < 0.05:
                 stalls += 1
                 self.__dict__.setdefault('stalled_legs', []).append(
                     (before[0], before[1], wx, wy))
