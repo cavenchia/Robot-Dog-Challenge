@@ -3869,7 +3869,15 @@ class MissionRunner(Node):
             self.clear_global_costmap()
             self.sleep(2.0)
         ranked = []
-        for r in sorted(good) + sorted(other):
+        sy0 = self.start_pose[2] if self.start_pose is not None else 0.0
+
+        def far_wall(r):
+            # out through the far wall (the way the dog started facing) before a side wall:
+            # with no seen gap, 545/546 D and 548 G left "towards (4.1,4.6)" east, the final
+            # cell in the far wall (r238)
+            n = self.bounds.outward(r[1], r[2]) if self.bounds is not None else (0.0, 0.0)
+            return math.cos(sy0) * n[0] + math.sin(sy0) * n[1] > 0.7
+        for r in sorted(good) + sorted(other, key=lambda r: (not far_wall(r), r)):
             # one goal per gap: 4x6 round 38 seed 401 sent the same one twice, 47 s each
             if not near_any(r[1:], [q[1:] for q in ranked], 0.6):
                 ranked.append(r)
