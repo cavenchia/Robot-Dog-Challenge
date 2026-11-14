@@ -3742,7 +3742,7 @@ class MissionRunner(Node):
                 fu, fv = b.local(*fxy)
                 # 0.3 m of its middle, not anywhere in it: 0.4 m of drift put 545 r228 H
                 # 0.3 m past the cell's side when it stopped near the edge on its own map
-                if abs(u - fu) < 0.3 and abs(v - fv) < 0.3:
+                if abs(u - fu) < 0.2 and abs(v - fv) < 0.2:
                     return (px, py, ox, oy)
                 continue
             # no final cell chosen yet: none. Judging it from the map alone took a wall
@@ -3930,7 +3930,9 @@ class MissionRunner(Node):
                 if not self.final_mode():
                     return None
                 p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-                if p is not None and math.hypot(p[0] - tx, p[1] - ty) < 0.3:
+                # 0.15 m: stopping 0.3 m short left 546 r236 D 0.2 m into the cell, under the
+                # body-in-the-cell margin (0.3 m), with MISSION COMPLETE
+                if p is not None and math.hypot(p[0] - tx, p[1] - ty) < 0.15:
                     return 'in the final cell'
                 return None
             if (self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=t_go,
