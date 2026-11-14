@@ -319,6 +319,12 @@ class MissionRunner(Node):
         p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if p is None:
             return
+        cells = getattr(self, 'cells', None)
+        if cells is not None and cells.visit(p[0], p[1]):
+            # every cell walked through counts, crossings included: from the explore loop only
+            # 545 stayed "in" its start cell for 140 s while it crossed two (r185)
+            self.new_cell = cells.current
+            self.log(f'explore: new cell {cells.current} ({len(cells.first)} visited)')
         if self.views:
             x, y, yaw = self.views[-1]
             dyaw = abs(math.atan2(math.sin(p[2] - yaw), math.cos(p[2] - yaw)))
@@ -2322,10 +2328,10 @@ class MissionRunner(Node):
                 continue
             left = self.time_left()
             reserve = self.exit_reserve(state) if left is not None else 0.0
-            new_cell = self.cells.visit(robot[0], robot[1])
-            if new_cell:
-                self.log(f'explore: new cell {self.cells.current} '
-                         f'({len(self.cells.first)} visited)')
+            # set by record_view on first entering a cell; acted on once, in that cell
+            new_cell = getattr(self, 'new_cell', None) is not None and \
+                self.new_cell == self.cells.of(robot[0], robot[1])
+            self.new_cell = None
             if getattr(self, 'room_cell', None) is not None and \
                     self.cells.current != self.room_cell:
                 self.room_cell = None
