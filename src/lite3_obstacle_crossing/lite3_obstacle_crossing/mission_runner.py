@@ -2035,6 +2035,11 @@ class MissionRunner(Node):
                 # crossing it)
                 continue
             hint = o.id in getattr(self, 'hint_ids', ())
+            if hint and o.type == 'unknown' and not self.done_curtain():
+                # an "unknown?" glimpse before the curtain: kept for later, not looked at now.
+                # These were nearly all false and cost the first minute (r182 542: 60 s on
+                # three; r177 541: 25 s on four); the stairs sit near the end of the course
+                continue
             if (not o.confirmed or hint) and (o.type == 'stairs' or hint) and \
                     not self.done_type('stairs') and \
                     (self.__dict__.setdefault('hint_looks', {}) if hint else
