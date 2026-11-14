@@ -2660,7 +2660,11 @@ class MissionRunner(Node):
                          f'heading for the exit')
                 return True
             elif left is not None and self.exits and spec.get('depth_first') and \
-                    self.done_type('stairs') and self.done_curtain():
+                    self.done_type('stairs') and self.done_curtain() and \
+                    (self.missions_done() or left < reserve + 60.0):
+                # booklet v5: the missions (45 points) beat the fastest-finish bonus (20 at
+                # most): with a minute to spare past the reserve, explore on for them. 543
+                # and 549 headed out with 140-160 s left and 0-2 of 5 missions (r224)
                 # caven 2026-11-11: getting out beats exploring on (the fastest-finish bonus and
                 # the exit itself), until the dog is good enough to explore after the must-dos
                 # one look only now that the camera's items get proper scan stops: three cost
@@ -3566,7 +3570,7 @@ class MissionRunner(Node):
         the fixed course "got out" 0.06 m past the line by the truth (4x6b round 48, MISSION
         COMPLETE at (3.74,6.06), scored as not out)."""
         self.exit_choice = None
-        self._final_grid = (0.0, None)
+        self.final_xy = None
         if not self.leave_arena(spec):
             return False
         # Nav2 "arrives" still moving: stand first (round 49, "gait switch while moving" here)
@@ -3578,7 +3582,10 @@ class MissionRunner(Node):
             # side (+10 for the stop, +10 more for facing it at the launch)
             if robot is not None and self.bounds is not None:
                 fc = self.final_cell_at(robot)
-                ox, oy = fc[2:] if fc else self.bounds.outward(robot[0], robot[1])
+                ch = getattr(self, 'exit_choice', None)
+                # out through the gap chosen (in a corner cell the nearest side is a wall)
+                ox, oy = ch[2:] if ch else (fc[2:] if fc else
+                                            self.bounds.outward(robot[0], robot[1]))
                 self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
                 self.stop()
                 self.log(f'exit: stopped in the final cell at ({robot[0]:.1f},{robot[1]:.1f}), '
@@ -3614,10 +3621,6 @@ class MissionRunner(Node):
         b = self.bounds
         sides = [(u - b.xmin, (-1.0, 0.0)), (b.xmax - u, (1.0, 0.0)),
                  (v - b.ymin, (0.0, -1.0)), (b.ymax - v, (0.0, 1.0))]
-        t, g = getattr(self, '_final_grid', (0.0, None))
-        if g is None or time.monotonic() - t > 2.0:
-            g = Grid.from_msg(self.map) if self.map is not None else None
-            self._final_grid = (time.monotonic(), g)
         c, s_ = math.cos(b.start[2]), math.sin(b.start[2])
         for d, (lu, lv) in sorted(sides):
             if d > cell - 0.35:
@@ -3626,17 +3629,32 @@ class MissionRunner(Node):
             px, py = robot[0] + d * ox, robot[1] + d * oy
             if self.behind_start(px, py):
                 continue
-            choice = getattr(self, 'exit_choice', None)
-            if choice is not None:
-                dx, dy = robot[0] - choice[0], robot[1] - choice[1]
-                if abs(-dx * oy + dy * ox) < 0.5 * cell - 0.05 and \
-                        abs(choice[2] * ox + choice[3] * oy) > 0.9:
+            fxy = getattr(self, 'final_xy', None)
+            if fxy is not None:
+                fu, fv = b.local(*fxy)
+                if abs(u - fu) < 0.5 * cell - 0.05 and abs(v - fv) < 0.5 * cell - 0.05:
                     return (px, py, ox, oy)
                 continue
-            if g is not None and \
-                    self.open_widths(g, px, py, ox, oy, seen=True, bounds=b)[0] >= 0.6:
-                return (px, py, ox, oy)
+            # no final cell chosen yet: none. Judging it from the map alone took a wall
+            # missing from the map for the final cell and stopped 2.6 m from the real one
+            # (548, r224)
         return None
+
+    def final_target(self, x, y, ox, oy):
+        """The middle of the final cell for the gap at (x, y), outward (ox, oy): half a cell
+        in, snapped to the cell grid inside the outline. A gap found at a corner sits past
+        the side wall: half a cell in from it was outside the course, and Nav2 had "no way
+        there" twice (549, r224)."""
+        cells = getattr(self, 'cells', None)
+        cell = cells.cell if cells is not None else 1.0
+        px, py = x - 0.5 * cell * ox, y - 0.5 * cell * oy
+        if cells is None or self.bounds is None:
+            return px, py
+        b = self.bounds
+        u, v = b.local(px, py)
+        i = min(max(int((u - b.xmin) // cell), 0), cells.ni - 1)
+        j = min(max(int((v - b.ymin) // cell), 0), cells.nj - 1)
+        return cell_centre(cells, (i, j))[0]
 
     def in_final_cell(self):
         if not self.final_mode():
@@ -3733,6 +3751,8 @@ class MissionRunner(Node):
             for x, y in self.gap_routes(grid, robot)[:3]:
                 self.log(f'exit: no Nav2 plan; taking the route on the SLAM map to ({x:.1f},'
                          f'{y:.1f})')
+                if self.final_mode():
+                    self.final_xy = self.final_target(x, y, *self.bounds.outward(x, y))
                 self.set_state('EXIT')
                 self.route_walk(x, y, 'exit', max_legs=20, stop_if=self.past_line)
                 if self.out_of_bounds():
@@ -3763,8 +3783,8 @@ class MissionRunner(Node):
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             if self.final_mode():
                 # the middle of the final cell, inside the gap: the run ends there
-                cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
-                tx, ty = x - 0.5 * cell * ox, y - 0.5 * cell * oy
+                tx, ty = self.final_target(x, y, ox, oy)
+                self.final_xy = (tx, ty)
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
             # the gap chosen: a straight walk out goes through it, not out the nearest side
             # (r191-192 548 chose (1.9,6.0) and walked east into the outer wall twice)
@@ -3803,6 +3823,8 @@ class MissionRunner(Node):
                 for gx, gy in self.gap_routes(grid, robot)[:2]:
                     self.log(f'exit: Nav2 did not get out; taking the route on the SLAM map to '
                              f'({gx:.1f},{gy:.1f})')
+                    if self.final_mode():
+                        self.final_xy = self.final_target(gx, gy, *self.bounds.outward(gx, gy))
                     self.set_state('EXIT')
                     self.route_walk(gx, gy, 'exit', max_legs=20, stop_if=self.past_line)
                     if self.out_of_bounds():
@@ -4134,7 +4156,12 @@ class MissionRunner(Node):
                         targets.append((robot[0] + (0.25 * k + beyond) * ox,
                                         robot[1] + (0.25 * k + beyond) * oy))
                 break
-        if choice is not None:
+        if self.final_mode():
+            # only the final cell's middle (the nearest-side walk can be the wrong cell)
+            targets = []
+            if getattr(self, 'final_xy', None) is not None:
+                targets.append(self.final_xy)
+        elif choice is not None:
             targets.append((choice[0] + beyond * choice[2], choice[1] + beyond * choice[3]))
         others = sorted(self.exits, key=lambda e: math.hypot(e[0] - robot[0], e[1] - robot[1]))
         # none of the open areas either with no gap seen: they're walls missing from the map,
@@ -4170,6 +4197,8 @@ class MissionRunner(Node):
             # done and 33 s left, the line to it clipping the wall end (r196)
             cx, cy, ox, oy = choice
             lx, ly = cx - 0.6 * ox, cy - 0.6 * oy
+            if self.final_mode() and getattr(self, 'final_xy', None) is not None:
+                lx, ly = self.final_xy
             d1 = math.hypot(lx - robot[0], ly - robot[1])
             if 0.2 < d1 < 2.5:
                 y1 = math.atan2(ly - robot[1], lx - robot[0])
