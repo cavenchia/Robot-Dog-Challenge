@@ -3704,7 +3704,10 @@ class MissionRunner(Node):
                  (v - b.ymin, (0.0, -1.0)), (b.ymax - v, (0.0, 1.0))]
         c, s_ = math.cos(b.start[2]), math.sin(b.start[2])
         for d, (lu, lv) in sorted(sides):
-            if d > cell - 0.35:
+            # (cell - 0.15, not 0.35: the target is half a cell in and the goto stops 0.3 m
+            # short of it, 0.71 m from the outline; 546 r234 D stopped "in the final cell", then
+            # read "still inside the arena" and walked on)
+            if d > cell - 0.15:
                 break
             ox, oy = c * lu - s_ * lv, s_ * lu + c * lv
             px, py = robot[0] + d * ox, robot[1] + d * oy
