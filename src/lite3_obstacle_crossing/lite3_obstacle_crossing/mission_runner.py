@@ -1823,7 +1823,7 @@ class MissionRunner(Node):
         # back at a spot it was pinned at before: 25 s, not 45 (542 r244 G lost 130 s at
         # its curtain exit before the second get-loose)
         again = prev is not None and math.hypot(prev[0] - anchor[0], prev[1] - anchor[1]) < 1.0
-        if now - anchor[2] < (25.0 if again else 45.0) or \
+        if now - anchor[2] < (25.0 if again else 35.0) or \
                 now - getattr(self, 'unpin_t', -1e9) < (40.0 if again else 60.0):
             return
         self.unpin_t = now
