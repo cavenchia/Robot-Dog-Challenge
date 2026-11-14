@@ -3573,7 +3573,7 @@ class MissionRunner(Node):
             # 90 s: a room scan with 63 s left got 518 out with 3 s to spare (4x6b_boards
             # round 138)
             if robot is None or (left is not None and left < 90.0) or \
-                    not self.scan_convenient(robot, max_d=1.2):
+                    not self.scan_convenient(robot, max_d=1.5):   # 544's Survivor-3 by the exit was 1.4 m off (set 8 video)
                 break
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             left = self.time_left()
