@@ -3643,7 +3643,7 @@ class MissionRunner(Node):
 
     def final_target(self, x, y, ox, oy):
         """The middle of the final cell for the gap at (x, y), outward (ox, oy): half a cell
-        in, snapped to the cell grid inside the outline. A gap found at a corner sits past
+        in, kept half a cell inside the outline. A gap found at a corner sits past
         the side wall: half a cell in from it was outside the course, and Nav2 had "no way
         there" twice (549, r224)."""
         cells = getattr(self, 'cells', None)
@@ -3651,11 +3651,15 @@ class MissionRunner(Node):
         px, py = x - 0.5 * cell * ox, y - 0.5 * cell * oy
         if cells is None or self.bounds is None:
             return px, py
+        # clamped inside the outline by half a cell, not snapped to the grid: with the map
+        # 0.6 m off, snapping moved 545's target into the next cell (r225)
         b = self.bounds
         u, v = b.local(px, py)
-        i = min(max(int((u - b.xmin) // cell), 0), cells.ni - 1)
-        j = min(max(int((v - b.ymin) // cell), 0), cells.nj - 1)
-        return cell_centre(cells, (i, j))[0]
+        u = min(max(u, b.xmin + 0.5 * cell), b.xmax - 0.5 * cell)
+        v = min(max(v, b.ymin + 0.5 * cell), b.ymax - 0.5 * cell)
+        sx, sy, syaw = b.start
+        co, si = math.cos(syaw), math.sin(syaw)
+        return sx + co * u - si * v, sy + si * u + co * v
 
     def in_final_cell(self):
         if not self.final_mode():
