@@ -636,3 +636,75 @@ def seen_exit_gap(g: Grid, bounds: Bounds, exits, min_w=0.5):
         if min(ws) >= min_w and near <= 1.4:
             return True
     return False
+
+
+class CellMap:
+    """The course as a grid of cells (caven 2026-11-14: explore cell by cell, depth-first).
+    Remembers which cells the dog has stood in and when it was last in each, so a target in an
+    unvisited cell next to the most recently visited one is the next branch, and once a branch
+    ends the deepest junction with an untried neighbour comes next (backtracking)."""
+
+    def __init__(self, bounds: Bounds, cell=None):
+        self.bounds = bounds
+        if cell is None:
+            # the start sits in the middle of its cell: xmin = -half a cell
+            cell = -2.0 * bounds.xmin if bounds.xmin < -0.2 else 1.1
+        self.cell = cell
+        self.ni = max(1, int(round((bounds.xmax - bounds.xmin) / cell)))
+        self.nj = max(1, int(round((bounds.ymax - bounds.ymin) / cell)))
+        self.last = {}           # (i, j) -> visit number of the last time the dog was in it
+        self.first = {}          # (i, j) -> visit number of the first time
+        self.n = 0
+        self.current = None
+
+    def of(self, x, y):
+        """Cell (i, j) of a map point, or None outside the outline."""
+        u, v = self.bounds.local(x, y)
+        i = int(math.floor((u - self.bounds.xmin) / self.cell))
+        j = int(math.floor((v - self.bounds.ymin) / self.cell))
+        if 0 <= i < self.ni and 0 <= j < self.nj:
+            return i, j
+        return None
+
+    def visit(self, x, y):
+        """The dog is at (x, y). True if that is a cell it has never stood in."""
+        c = self.of(x, y)
+        if c is None or c == self.current:
+            return False
+        self.current = c
+        self.n += 1
+        new = c not in self.first
+        if new:
+            self.first[c] = self.n
+        self.last[c] = self.n
+        return new
+
+    def neighbours(self, c):
+        i, j = c
+        return [(i + di, j + dj) for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                if 0 <= i + di < self.ni and 0 <= j + dj < self.nj]
+
+    def far(self, c):
+        """Cells (Manhattan) from the start cell."""
+        s = self.of(*self.bounds.start[:2])
+        return 0 if s is None or c is None else abs(c[0] - s[0]) + abs(c[1] - s[1])
+
+    def on_outline(self, c):
+        return c is not None and (c[0] in (0, self.ni - 1) or c[1] in (0, self.nj - 1))
+
+    def adjust(self, c, branch=1.5, revisit=3.0):
+        """Cost change (m) for a target leading into cell c, and why:
+        - an unvisited cell next to the dog's own cell: -branch (carry on down this branch)
+        - an unvisited cell next to an earlier visited cell: less, the more recently that cell
+          was visited the more (the deepest junction with an untried way first)
+        - a cell already visited: +revisit (never walk explored cells again but to backtrack)"""
+        if c is None or self.n == 0:
+            return 0.0, 'none'
+        if c in self.last:
+            return (0.0, 'here') if c == self.current else (revisit, 'revisit')
+        seen = [self.last[n] for n in self.neighbours(c) if n in self.last]
+        if not seen:
+            return 0.0, 'unknown'
+        if self.current in self.neighbours(c):
+            return -branch, 'branch'
+        return -branch * 0.8 * max(seen) / self.n, 'backtrack'

@@ -78,7 +78,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
 from . import location_report
-from .explore import (FREE_MAX, OCC_MIN, Bounds, Grid, crosses_through_gap, find_frontiers, gap_share,
+from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, crosses_through_gap, find_frontiers, gap_share,
                       gap_centre, gap_stretch, grid_route, seen_exit_gap, outward_sides,
                       fit_standoff, free_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
@@ -2219,7 +2219,56 @@ class MissionRunner(Node):
                     # round 99), then took an edge frontier 4.4 m away on the far side (r100)
                     edge = 1.5
                 out.append((d - 0.5 * min(f.size, 2.0) - edge, 'frontier', f))
-        return sorted(out, key=lambda t: t[0])
+        return sorted(self.cell_costs(out), key=lambda t: t[0])
+
+    def target_cell(self, kind, data):
+        """The cell a target leads into: a frontier's open area, the cell an obstacle's
+        crossing starts into (half a metre past its entry). None for a look (inspect)."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return None
+        if kind == 'frontier':
+            return cells.of(*data.centroid)
+        if kind == 'gateway':
+            x, y, yaw = pose_xyyaw(data[0].entry_pose)
+            return cells.of(x + 0.5 * math.cos(yaw), y + 0.5 * math.sin(yaw))
+        return None
+
+    def cell_costs(self, out):
+        """Depth-first by cells (caven 2026-11-14): on with this branch, else back to the
+        deepest junction with an untried way, never through explored cells but to get there.
+        Past the curtain with the stairs still to find, cells far from the start and on the
+        outline first (the stairs sit near the end). Also the commitment: the target chosen
+        last time stays ahead unless another is clearly (1 m) better."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return out
+        far = self.done_curtain() and not self.done_type('stairs')
+        res = []
+        why = {}
+        for cost, kind, data in out:
+            c = self.target_cell(kind, data)
+            adj, rule = cells.adjust(c)
+            if kind == 'gateway' and data[0].type in MUST_BONUS and rule == 'revisit':
+                adj, rule = 0.0, 'must'       # a must-do is never put off for its cell
+            if far and c is not None and rule != 'revisit':
+                adj -= 0.3 * min(cells.far(c), 6) + (0.5 if cells.on_outline(c) else 0.0)
+            if self.committed(kind, data):
+                adj -= 1.0
+                rule += '+kept'
+            why[id(data)] = (c, rule)
+            res.append((cost + adj, kind, data))
+        self.cell_why = why
+        return res
+
+    def committed(self, kind, data):
+        """Is this the target chosen last time (stick to one until reached or failed)?"""
+        k = getattr(self, 'explore_commit', None)
+        if k is None or k[0] != kind:
+            return False
+        if kind == 'frontier':
+            return math.hypot(data.goal[0] - k[1][0], data.goal[1] - k[1][1]) < 0.7
+        return data[0].id == k[1]
 
     def do_explore(self, spec):
         spec = spec if isinstance(spec, dict) else {}
@@ -2235,6 +2284,11 @@ class MissionRunner(Node):
         b = spec.get('bounds', [-15.0, 15.0, -15.0, 15.0])
         bounds = Bounds(self.start_pose, *[float(v) for v in b])
         self.bounds = bounds
+        if getattr(self, 'cells', None) is None or self.cells.bounds != bounds:
+            self.cells = CellMap(bounds, spec.get('cell'))
+            self.log(f'explore: {self.cells.ni} x {self.cells.nj} cells of '
+                     f'{self.cells.cell:.2f} m, depth-first')
+        self.explore_commit = None
         timeout = float(spec.get('timeout', 900.0))
         start = time.monotonic()
         # no_plan: frontier goals Nav2 found no path to (dropped after 3; a busy planner or a
@@ -2260,6 +2314,10 @@ class MissionRunner(Node):
                 continue
             left = self.time_left()
             reserve = self.exit_reserve(state) if left is not None else 0.0
+            new_cell = self.cells.visit(robot[0], robot[1])
+            if new_cell:
+                self.log(f'explore: new cell {self.cells.current} '
+                         f'({len(self.cells.first)} visited)')
             # 30 s on top: the check only runs between steps, and a crossing or a route leg
             # takes 30-60 s (3x6 round 19: three runs turned for the exit with 8-24 s left and
             # 110-124 s needed)
@@ -2282,6 +2340,18 @@ class MissionRunner(Node):
                 continue
             if not stairs_now and (left is None or left > reserve + spare_s) and \
                     self.scan_convenient(robot, max_d=1.0 if ready else None):
+                continue
+            # an item right on the way (scan spot within a metre): a 3 s stop is worth it even
+            # with the stairs or the curtain still to do (caven 2026-11-14). Only the
+            # 45 s-per-must-do spare is dropped; the exit reserve still holds
+            if not stairs_now and (left is None or left > reserve + 15.0) and \
+                    self.scan_convenient(robot, max_d=1.0):
+                continue
+            # a new floor cell: face its walls the camera hasn't seen if the turn is cheap
+            # (caven 2026-11-14: see more of the QR codes and room scenes on the way)
+            if new_cell and not stairs_now and (left is None or left > reserve + 30.0) and \
+                    not self.raised() and self.track_under(robot) is None and \
+                    self.cell_glance(bounds, robot):
                 continue
             reexplore = getattr(self, 'reexplore_exits', None)
             if stairs_now:
@@ -2415,7 +2485,7 @@ class MissionRunner(Node):
                     targets = st[:1]
             best, best_cost = None, None
             on_cell = self.track_under(robot) is not None or self.raised()
-            for est, kind, data in targets[:4]:
+            for est, kind, data in targets[:5]:
                 if kind == 'gateway':
                     xy = data[1:3]
                 elif kind == 'inspect':
@@ -2457,7 +2527,7 @@ class MissionRunner(Node):
                 if best is None or cost < best_cost:
                     best, best_cost = (kind, data), cost
             if best is None:
-                if all(k == 'frontier' for _, k, _ in targets[:4]):
+                if all(k == 'frontier' for _, k, _ in targets[:5]):
                     continue          # all blacklisted now: look again
                 # gateways/inspections with no plan: try the nearest one anyway. Nearest by
                 # distance, not by priority: a curtain's must-do bonus picked it over the ramp
@@ -2468,6 +2538,11 @@ class MissionRunner(Node):
                     return math.hypot(xy[0] - robot[0], xy[1] - robot[1])
                 best = min(targets[:6], key=spot)[1:]
             kind, data = best
+            self.explore_commit = (kind, tuple(data.goal) if kind == 'frontier' else data[0].id)
+            c, rule = getattr(self, 'cell_why', {}).get(id(data), (None, 'none'))
+            if c is not None:
+                self.log(f'explore: cell {self.cells.current} ({len(self.cells.first)} visited): '
+                         f'{kind} into cell {c}, {rule}')
             # only with a planned way out: a guessed one made seed 106 (3x6 round 17) give up
             # exploring with 158 s left, twice
             if kind == 'gateway' and left is not None and self.exits and reexplore is None and \
@@ -2781,6 +2856,33 @@ class MissionRunner(Node):
             if -margin <= u <= depth + margin and abs(v) <= o.face_width / 2 + margin:
                 return True
         return False
+
+    def cell_glance(self, bounds, robot):
+        """Just in a new floor cell: turn to the nearest wall piece within about a metre the
+        camera never faced, if that is a turn of 100 deg or less, and look 1 s. Items it sees
+        are scanned by scan_convenient next. True if it turned."""
+        if self.map is None:
+            return False
+        grid = Grid.from_msg(self.map)
+        found = unseen_barriers(grid, bounds, list(self.views), inner_margin=-0.3,
+                                rng=(0.4, 1.8), unknown_behind=False, min_size=0.3, max_len=0.6)
+        best = None
+        for b in found:
+            cx, cy = b.centroid
+            if math.hypot(cx - robot[0], cy - robot[1]) > 1.2 or \
+                    self.on_known_obstacle(cx, cy, margin=0.2, min_depth=1.1):
+                continue
+            a = math.atan2(cy - robot[1], cx - robot[0]) - robot[2]
+            turn = abs(math.atan2(math.sin(a), math.cos(a)))
+            if turn <= math.radians(100.0) and (best is None or turn < best[0]):
+                best = (turn, cx, cy)
+        if best is None:
+            return False
+        turn, cx, cy = best
+        self.log(f'explore: new cell {self.cells.current}: facing its wall at '
+                 f'({cx:.1f},{cy:.1f}), {math.degrees(turn):.0f} deg turn')
+        self.face(cx, cy, min_deg=15.0, dwell=1.0)
+        return True
 
     def scan_walls(self, bounds, robot, state, max_d=None):
         """Face the nearest wall piece (outline included) the camera never saw from 0.4-2 m,
