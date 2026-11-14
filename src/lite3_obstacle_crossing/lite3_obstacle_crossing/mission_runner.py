@@ -2519,7 +2519,13 @@ class MissionRunner(Node):
             # an item right on the way (scan spot within a metre): a 3 s stop is worth it even
             # with the stairs or the curtain still to do (caven 2026-11-14). Only the
             # 45 s-per-must-do spare is dropped; the exit reserve still holds
-            if not stairs_now and (left is None or left > reserve + 15.0) and \
+            # Nor when it can't head out anyway (no gap seen, no stairs crossed or seen): it
+            # explores on into the reserve, so the reserve keeps nothing. 549 passed QR-3,
+            # QR-2 and Survivor-3 at 0.8-0.9 m with 70 s left and no scan (r217)
+            lost = left is not None and not self.done_type('stairs') and \
+                not self.stairs_to_do(state) and not self.exit_gap_seen()
+            if not stairs_now and (left is None or left > reserve + 15.0 or
+                                   (lost and left > 10.0)) and \
                     self.scan_convenient(robot, max_d=1.0):
                 continue
             # a new floor cell: face its walls the camera hasn't seen if the turn is cheap
