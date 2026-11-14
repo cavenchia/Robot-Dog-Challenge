@@ -1322,8 +1322,16 @@ class MissionRunner(Node):
         """Remember the type of a track crossed: /obstacles says so only on its next message,
         and a crossed track can be re-detected under a new id (4x6b round 70 seed 503: stairs
         and curtain done, yet "looking at unknown 27" until the reserve sent it out at 65 s)."""
-        self.__dict__.setdefault('crossed_types', set()).add(o.type)
+        self.__dict__.setdefault('crossed_types', set())
         self.__dict__.setdefault('crossed_ids', set()).add(o.id)
+        done_as = re.search(r'\((\w+)\)\s*$', msg or '')
+        if o.type == 'curtain' and done_as and done_as.group(1) != 'curtain':
+            # the curtain track crossed as something else: 540 "cross curtain 2: True crossed
+            # obstacle 2 (terrain_cell)" took the cell in front for the curtain and never went
+            # back for it (r195, r198, r201)
+            self.log(f'curtain {o.id} crossed as {done_as.group(1)}: the curtain is not done')
+        else:
+            self.crossed_types.add(o.type)
         if msg:
             # the crossing manager's own type at the end ("crossed obstacle 11 (stairs)"):
             # the stairs picked as triangles and relabelled course_step afterwards left the
@@ -2773,7 +2781,8 @@ class MissionRunner(Node):
                         # only a crossing done as the curtain: 540 "crossed curtain 2" as the
                         # terrain cell in front of it and looked back at the start side (r198)
                         self.curtain_t = time.monotonic()
-                    if o.type == 'curtain' and self.curtain_bounce(o, before_seen):
+                    if o.type == 'curtain' and '(curtain)' in msg and \
+                            self.curtain_bounce(o, before_seen):
                         continue
                     # a crossing ends facing the next wall more often than not in 1.2 m cells:
                     # look round the new cell before choosing where to go
