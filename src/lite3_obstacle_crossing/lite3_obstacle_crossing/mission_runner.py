@@ -2135,6 +2135,28 @@ class MissionRunner(Node):
             return 'time to head for the exit'
         return None
 
+    def stairs_fallback(self, robot, state):
+        """The confirmed stairs that stairs_to_do counts but the target list dropped (entry
+        just outside the outline, a filter): a gateway target straight from the track. 548
+        r228 E said "stairs first" three times with its stairs 0.8 m away and walked to
+        frontiers instead, the stairs never tried."""
+        out = []
+        gave = getattr(self, 'gave_up', set())
+        standoff = self.get_parameter('gateway_standoff').value
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            if o.type != 'stairs' or not o.confirmed or o.crossed or \
+                    o.id in state['blocked'] or o.id in gave or o.id in state['crossed']:
+                continue
+            x, y, yaw = pose_xyyaw(o.entry_pose)
+            sx, sy = x - standoff * math.cos(yaw), y - standoff * math.sin(yaw)
+            out.append((math.hypot(sx - robot[0], sy - robot[1]), 'gateway', (o, sx, sy)))
+        if out:
+            out.sort(key=lambda t: t[0])
+            o = out[0][2][0]
+            self.get_logger().info(f'explore: stairs {o.id} not in the target list: going for '
+                                   'it anyway (stairs first)', throttle_duration_sec=20.0)
+        return out
+
     def stairs_to_do(self, state):
         """A confirmed stairs track, not crossed, not given up on: the must-do the way out
         usually climbs."""
@@ -2796,6 +2818,8 @@ class MissionRunner(Node):
                     # "crossing the stairs first" three times and walked to frontiers, each cut
                     # off by the exit timer, its stairs tracked 8 times (r187)
                     st = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'stairs']
+                if not st:
+                    st = self.stairs_fallback(robot, state)
                 if st:
                     targets = st[:1]
             elif left is None or left > reserve + 30.0:
@@ -3659,7 +3683,9 @@ class MissionRunner(Node):
             fxy = getattr(self, 'final_xy', None)
             if fxy is not None:
                 fu, fv = b.local(*fxy)
-                if abs(u - fu) < 0.5 * cell - 0.05 and abs(v - fv) < 0.5 * cell - 0.05:
+                # 0.3 m of its middle, not anywhere in it: 0.4 m of drift put 545 r228 H
+                # 0.3 m past the cell's side when it stopped near the edge on its own map
+                if abs(u - fu) < 0.3 and abs(v - fv) < 0.3:
                     return (px, py, ox, oy)
                 continue
             # no final cell chosen yet: none. Judging it from the map alone took a wall
