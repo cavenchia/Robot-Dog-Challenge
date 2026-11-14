@@ -3892,17 +3892,8 @@ class MissionRunner(Node):
         # seen gaps too: the booklet's exit is at the far end from the start corner, and
         # 541 B and 548 E left east through side-wall "gaps" (board joints) with the far
         # wall gap seen (r239)
-        cells = getattr(self, 'cells', None)
-
-        def start_half(r):
-            # a gap in the start half of the course is never the exit (booklet: the exit is
-            # at the far end): 541 r242 B left "at (-0.0,2.1)", the side wall by the start
-            if cells is None:
-                return False
-            a = cells.along(r[1], r[2])
-            return a is not None and a < 0.5 * max(cells.ni, cells.nj) * cells.cell - 0.5
-        good = [r for r in good if not start_half(r)]
-        other = [r for r in other if not start_half(r)]
+        good = [r for r in good if not self.in_start_half(r[1], r[2])]
+        other = [r for r in other if not self.in_start_half(r[1], r[2])]
         for r in sorted(good, key=lambda r: (not far_wall(r), r)) + \
                 sorted(other, key=lambda r: (not far_wall(r), r)):
             # one goal per gap: 4x6 round 38 seed 401 sent the same one twice, 47 s each
@@ -4278,6 +4269,16 @@ class MissionRunner(Node):
             return True
         return False
 
+    def in_start_half(self, x, y):
+        """A way out in the start half of the course is never the exit (booklet: the exit is at
+        the far end): 541 r242 B left "at (-0.0,2.1)", the side wall by the start, and 548/549
+        r243 H took SLAM routes out by the start."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return False
+        a = cells.along(x, y)
+        return a is not None and a < 0.5 * max(cells.ni, cells.nj) * cells.cell - 0.5
+
     def gap_routes(self, grid, robot):
         """Exits whose route on the SLAM map leaves the arena through a gap the LiDAR has seen
         free, shortest route first. The others go out over a wall or through one it never saw
@@ -4287,7 +4288,7 @@ class MissionRunner(Node):
             return []
         out = []
         for x, y in self.exits:
-            if self.behind_start(x, y):
+            if self.behind_start(x, y) or self.in_start_half(x, y):
                 continue
             route = grid_route(grid, robot[:2], (x, y))
             if not route:
@@ -4385,7 +4386,8 @@ class MissionRunner(Node):
         def side(e):
             n = self.bounds.outward(e[0], e[1])
             return math.cos(sy0) * n[0] + math.sin(sy0) * n[1] <= 0.7
-        others = sorted(self.exits, key=lambda e: (side(e), math.hypot(e[0] - robot[0],
+        others = sorted([e for e in self.exits if not self.in_start_half(e[0], e[1])],
+                        key=lambda e: (side(e), math.hypot(e[0] - robot[0],
                                                                        e[1] - robot[1])))
         # none of the open areas either with no gap seen: they're walls missing from the map,
         # and 548 walked 1.25 m east into one, pinned for 95 s (r207)
