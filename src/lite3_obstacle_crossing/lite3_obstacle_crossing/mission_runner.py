@@ -699,7 +699,11 @@ class MissionRunner(Node):
                                    math.radians(yaw_deg))
         # the 40 s room cap is a hard one (caven 2026-11-14): a goal started inside the room
         # stops when it runs out. 549 spent 78 s in its room cell on scan-spot goals (r210)
-        in_room = getattr(self, 'room_cell', None) is not None
+        # only goals inside the room: one leaving it is what the cap wants. 549's frontier
+        # goal out of its room was stopped by the cap after 40 s of Nav2 (r218)
+        in_room = getattr(self, 'room_cell', None) is not None and \
+            getattr(self, 'cells', None) is not None and \
+            self.cells.of(x, y) == self.room_cell
         t0 = getattr(self, 'room_t0', 0.0)
 
         def stop(stop_if=stop_if):
