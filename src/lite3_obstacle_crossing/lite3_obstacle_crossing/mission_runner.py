@@ -2097,6 +2097,10 @@ class MissionRunner(Node):
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
                 continue
+            if o.type == 'unknown' and not bounds.inside(x, y, 0.1):
+                # an unknown on the outer wall line is the wall: 549 looked at unknown 6 at
+                # (0.65,-0.07) three times from the start and never left it (r202)
+                continue
             fx = state.setdefault('fail_at', {}).get(o.id)
             if fx is not None and o.type not in MUST_BONUS and \
                     math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
