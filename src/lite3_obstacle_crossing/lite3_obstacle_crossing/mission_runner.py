@@ -3611,7 +3611,10 @@ class MissionRunner(Node):
         c = getattr(self, '_gap_seen', None)
         if c is not None and now - c[0] < 2.0:
             return c[1]
-        r = seen_exit_gap(Grid.from_msg(self.map), self.bounds, self.exits)
+        # not behind the start: the exit step never leaves that way, and a gap there sent 547
+        # "heading for the exit" with its stairs unseen and 0 ways out (r213)
+        ex = [e for e in self.exits if not self.behind_start(*e)]
+        r = bool(ex) and seen_exit_gap(Grid.from_msg(self.map), self.bounds, ex)
         self._gap_seen = (now, r)
         return r
 
