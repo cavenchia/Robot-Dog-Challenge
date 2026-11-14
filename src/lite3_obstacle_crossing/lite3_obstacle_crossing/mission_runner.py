@@ -3751,7 +3751,9 @@ class MissionRunner(Node):
         if choice is not None:
             targets.append((choice[0] + 1.0 * choice[2], choice[1] + 1.0 * choice[3]))
         others = sorted(self.exits, key=lambda e: math.hypot(e[0] - robot[0], e[1] - robot[1]))
-        for x, y in others[:0 if choice else 5]:
+        # none of the open areas either with no gap seen: they're walls missing from the map,
+        # and 548 walked 1.25 m east into one, pinned for 95 s (r207)
+        for x, y in others[:0 if choice or not self.exit_gap_seen() else 5]:
             ox, oy = self.bounds.outward(x, y)
             targets.append((x + 1.0 * ox, y + 1.0 * oy))
         for tx, ty in targets:
