@@ -1901,7 +1901,7 @@ class MissionRunner(Node):
                 return False
         return True
 
-    def look_spot(self, x, y, yaw, dists):
+    def look_spot(self, x, y, yaw, dists, avoid=()):
         """A free spot to look at (x, y) from, facing it: dists back along yaw first, then
         from 45 and 90 deg either side, with no wall in between. (vx, vy, facing) or None.
         Straight back along the track's entry is often behind a wall: the course's lowered
@@ -1911,6 +1911,8 @@ class MissionRunner(Node):
             a = yaw + da
             for d0 in dists:
                 cx, cy = x - d0 * math.cos(a), y - d0 * math.sin(a)
+                if any(math.hypot(cx - ax, cy - ay) < 0.4 for ax, ay in avoid):
+                    continue
                 if self.known_free(cx, cy) and self.goal_clear(cx, cy) and \
                         self.in_sight(cx, cy, x, y):
                     return cx, cy, a
@@ -2147,7 +2149,12 @@ class MissionRunner(Node):
                 # stairs stayed a 3-view "stairs?" and were never tried (4x6c round 112 seed
                 # 512; 514 and 518 every round)
                 vx, vy, fy = robot[0], robot[1], yaw
-                spot = self.look_spot(x, y, yaw, (1.4, 1.2, 0.9))
+                # not from a spot Nav2 couldn't reach before: 540 tried its real stairs? 24
+                # twice from (2.5,5.0), beside them, "no way there", and never came back (r204)
+                avoid = getattr(self, 'look_fail', {}).get(o.id, [])
+                if len(avoid) >= 3:
+                    continue
+                spot = self.look_spot(x, y, yaw, (1.4, 1.2, 0.9), avoid)
                 if spot is not None:
                     vx, vy, fy = spot
                 d = math.hypot(vx - robot[0], vy - robot[1])
@@ -2621,8 +2628,15 @@ class MissionRunner(Node):
                     # (546 had its stairs labelled at 87 s and crossed them at 207 s, r195)
                     st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs']
                     if not st:
+                        # a stairs? glimpse remembered before the curtain is no better than any
+                        # other start-side lead: 542 looked at its false stairs? 9 (44 s) twice
+                        # right after the curtain (r204)
+                        ct1 = getattr(self, 'curtain_t', None)
+                        ht1 = getattr(self, 'hint_t', {})
                         st = [t for t in targets if t[1] == 'inspect' and
-                              t[2][0].type == 'stairs']
+                              t[2][0].type == 'stairs' and
+                              (t[2][0].id not in getattr(self, 'hint_ids', ()) or
+                               (ct1 is not None and ht1.get(t[2][0].id, 0.0) > ct1))]
                     if not st:
                         # no stairs track: a remembered "unknown?" glimpse within 3 m before
                         # another crossing or frontier. 540 left its real unknown? 19 for an
@@ -2860,6 +2874,7 @@ class MissionRunner(Node):
                 if o.type == 'curtain' and not o.confirmed:
                     looks = state.setdefault('curtain_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
+                looks = None
                 if o.id in getattr(self, 'hint_ids', ()):
                     looks = self.__dict__.setdefault('hint_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
@@ -2878,6 +2893,14 @@ class MissionRunner(Node):
                                         timeout=20.0 if spec.get('depth_first') else 40.0)
                     if reached:
                         self.sleep(2.5)
+                if not reached and o.type == 'stairs' and \
+                        math.hypot(vx - robot[0], vy - robot[1]) >= 0.2:
+                    # the spot was out of reach, not the stairs: a look from another side
+                    # doesn't use up a try
+                    self.__dict__.setdefault('look_fail', {}).setdefault(o.id, []).append((vx, vy))
+                    if looks is not None and looks.get(o.id, 0) > 0 and \
+                            len(self.look_fail[o.id]) < 3:
+                        looks[o.id] -= 1
                 if reached and o.id in getattr(self, 'hint_ids', ()):
                     # a remembered glimpse looked at from its spot is done: the second look is
                     # for a walk that timed out. Seen from in front and not stairs, a second
