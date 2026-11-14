@@ -2803,7 +2803,11 @@ class MissionRunner(Node):
                     # /obstacles says so only on its next message: don't go back for it
                     state['crossed'].add(o.id)
                     self.note_crossed(o, msg)
-                    if '(curtain)' in msg and not hasattr(self, 'curtain_t'):
+                    if ('(curtain)' in msg or (o.type == 'curtain' and
+                                               'timed out in the look round' in msg)) and \
+                            not hasattr(self, 'curtain_t'):
+                        # (a crossing that timed out in the look round after it has no type:
+                        # 546 never set the curtain time and its real stairs? 25 waited 104 s, r205)
                         # only a crossing done as the curtain: 540 "crossed curtain 2" as the
                         # terrain cell in front of it and looked back at the start side (r198).
                         # Any track done as the curtain counts (540 r202: terrain_cell 1 became
