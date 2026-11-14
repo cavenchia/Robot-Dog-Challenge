@@ -1963,6 +1963,11 @@ class MissionRunner(Node):
                 # nothing to head for: the explore loop explores on anyway, so cutting legs
                 # only turned 518 round between frontiers 18-37 s at a time (round 141)
                 return None
+            if self.stairs_to_do(state) and not self.exit_gap_seen():
+                # the explore loop is crossing the stairs first (no gap seen, caven
+                # 2026-11-12): cutting its legs for an exit it won't take stopped 548's walks
+                # three times (r189)
+                return None
             return 'time to head for the exit'
         return None
 
