@@ -864,14 +864,11 @@ class MissionRunner(Node):
         # level and 7+ cm lower: the lab floor off the course base, not a cell (3x6 round 18
         # seed 108: out of the arena, it kept "walking off" an untracked cell until 300 s)
         lab_floor = dz < -0.07 and zt[1] < math.radians(3.0)
-        if -0.07 <= dz < -0.03 and zt[1] < math.radians(3.0):
-            # level and a few cm lower than at the start: the start floor was taken high (a
-            # step or odometry settling), not a cell under the dog. 549 read z -0.04 as
-            # "raised" and spent 150 s on stalled walk-offs and slow turns (r180)
-            self.get_logger().info(f'start floor was {-dz:.2f} m high: taking this as the floor')
-            self.floor_z = zt[0]
-            return False
-        up = (abs(dz) > 0.04 and not lab_floor) or zt[1] > math.radians(6.0)
+        # level and lower than at the start is not "raised": 549 read z -0.04 as raised and
+        # spent 150 s on stalled walk-offs and slow turns (r180). Re-basing the floor there
+        # instead made 548's flat floor read +0.04 for the rest of the run (r181)
+        below = dz < 0 and zt[1] < math.radians(3.0)
+        up = (abs(dz) > 0.04 and not lab_floor and not below) or zt[1] > math.radians(6.0)
         if up:
             self.get_logger().info(f'raised: z {zt[0] - self.floor_z:+.3f} m from the start floor, '
                                    f'tilt {math.degrees(zt[1]):.1f} deg', throttle_duration_sec=5.0)
