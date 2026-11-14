@@ -2958,6 +2958,7 @@ class MissionRunner(Node):
                     # /obstacles says so only on its next message: don't go back for it
                     state['crossed'].add(o.id)
                     self.note_crossed(o, msg)
+                    self.cross_done_t = time.monotonic()
                     if ('(curtain)' in msg or (o.type == 'curtain' and
                                                'timed out in the look round' in msg)) and \
                             not hasattr(self, 'curtain_t'):
@@ -3352,9 +3353,14 @@ class MissionRunner(Node):
         k = dead_end_opening(walls)
         if k is None:
             return False
-        if any(math.hypot(*(a - b for a, b in zip(pose_xyyaw(o.entry_pose)[:2], (cx, cy))))
-               < 1.0 * self.cells.cell for o in (self.obstacles.obstacles if self.obstacles else [])
-               if not o.crossed):
+        # just off a crossing into this cell: always look (caven 2026-11-14). 544 walked into
+        # a room over its false stairs and never faced the side walls, the false tracks
+        # around the cell reading as crossings in front of it
+        after_cross = time.monotonic() - getattr(self, 'cross_done_t', -1e9) < 20.0
+        if not after_cross and any(
+                math.hypot(*(a - b for a, b in zip(pose_xyyaw(o.entry_pose)[:2], (cx, cy))))
+                < 1.0 * self.cells.cell for o in (self.obstacles.obstacles if self.obstacles else [])
+                if not o.crossed):
             # an obstacle track next to the cell: its face reads as a wall on the map, so the
             # "dead end" is a cell in front of a crossing (549 r187: a 40 s false room)
             return False
