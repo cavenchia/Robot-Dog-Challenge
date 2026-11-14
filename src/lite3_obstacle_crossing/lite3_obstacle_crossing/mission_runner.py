@@ -3691,6 +3691,12 @@ class MissionRunner(Node):
         for 0.6 m or more."""
         if self.bounds is None or robot is None:
             return None
+        left = self.time_left()
+        if not self.done_type('stairs') and (left is None or left > 30.0):
+            # the final cell is past the stairs on every course: with them not crossed it is
+            # a side cell on a map gone wrong. 547 r233 E "stopped in the final cell" 4.8 m
+            # from it with 50 s left and MISSION COMPLETE
+            return None
         cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
         u, v = self.bounds.local(robot[0], robot[1])
         b = self.bounds
@@ -4154,8 +4160,11 @@ class MissionRunner(Node):
         if min(ws[1:4]) > 1.4 and not (far and self.done_type('stairs')) and \
                 not (getattr(self, 'unseen_exit_ok', False) and left is not None and left < 30.0):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
-            self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for {min(ws[1:4]):.2f} m even at its '
-                     'narrowest: wall missing from the map, not the one-cell exit')
+            # throttled: 241 of these in 2 s (548 r233 F)
+            self.get_logger().info(
+                f'exit: the way out at ({x:.1f},{y:.1f}) is open for {min(ws[1:4]):.2f} m even '
+                'at its narrowest: wall missing from the map, not the one-cell exit',
+                throttle_duration_sec=2.0)
             return True
         # open only because the wall there was never seen: 511 left "towards (5.2,0.0)" through
         # its SE, S and SW walls, read 2-3 m open with no wall cell (4x6b_boards round 147).
@@ -4165,8 +4174,9 @@ class MissionRunner(Node):
                  for k in (0.0, 0.05))
         if sw < 0.3 and not getattr(self, 'unseen_exit_ok', False):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
-            self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open only where the wall was '
-                     f'never seen ({sw:.2f} m seen floor): not the exit yet')
+            self.get_logger().info(
+                f'exit: the way out at ({x:.1f},{y:.1f}) is open only where the wall was '
+                f'never seen ({sw:.2f} m seen floor): not the exit yet', throttle_duration_sec=2.0)
             return True
         return False
 
