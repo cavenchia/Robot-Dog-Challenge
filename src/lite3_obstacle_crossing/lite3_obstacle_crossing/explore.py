@@ -689,6 +689,18 @@ class CellMap:
         s = self.of(*self.bounds.start[:2])
         return 0 if s is None or c is None else abs(c[0] - s[0]) + abs(c[1] - s[1])
 
+    def ahead(self, c):
+        """Cells from the start cell towards the far end: along the direction with the most
+        cells beyond the start (on the 4x6 maps the start is in a corner and the exit in the
+        far short wall, to the dog's left, not ahead of it)."""
+        s = self.of(*self.bounds.start[:2])
+        if s is None or c is None:
+            return 0
+        room = [(self.ni - 1 - s[0], 0, 1), (s[0], 0, -1),
+                (self.nj - 1 - s[1], 1, 1), (s[1], 1, -1)]
+        _, axis, sign = max(room)
+        return sign * (c[axis] - s[axis])
+
     def on_outline(self, c):
         return c is not None and (c[0] in (0, self.ni - 1) or c[1] in (0, self.nj - 1))
 

@@ -2413,7 +2413,11 @@ class MissionRunner(Node):
             if kind == 'gateway' and data[0].type in MUST_BONUS and rule == 'revisit':
                 adj, rule = 0.0, 'must'       # a must-do is never put off for its cell
             if far and c is not None and rule != 'revisit':
-                adj -= 0.3 * min(cells.far(c), 6) + (0.5 if cells.on_outline(c) else 0.0)
+                # far along the way the dog started (the stairs sit near the end, by the exit
+                # in the far wall), not just far: Manhattan distance sent 541/547 sideways
+                # after the curtain and the stairs were never seen (r218)
+                adj -= 0.45 * min(max(cells.ahead(c), 0), 6) + \
+                    0.1 * min(cells.far(c), 6) + (0.5 if cells.on_outline(c) else 0.0)
             elif outline and c is not None and rule != 'revisit' and cells.on_outline(c):
                 adj -= 1.0
             if self.committed(kind, data):
