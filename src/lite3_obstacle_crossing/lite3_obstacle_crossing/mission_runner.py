@@ -2599,8 +2599,15 @@ class MissionRunner(Node):
                     if not st:
                         st = [t for t in targets if t[1] == 'inspect' and
                               t[2][0].type == 'stairs']
+                    if not st:
+                        # no stairs track: a remembered "unknown?" glimpse within 3 m before
+                        # another crossing or frontier. 540 left its real unknown? 19 for an
+                        # 80 s triangles crossing and never looked (r196)
+                        st = [t for t in targets if t[1] == 'inspect' and
+                              t[2][0].type == 'unknown' and
+                              math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 3.0]
                     if st:
-                        self.get_logger().info(f'explore: curtain done, stairs '
+                        self.get_logger().info(f'explore: curtain done, {st[0][2][0].type} '
                                                f'{st[0][2][0].id} seen: stairs next',
                                                throttle_duration_sec=20.0)
                         targets = st
