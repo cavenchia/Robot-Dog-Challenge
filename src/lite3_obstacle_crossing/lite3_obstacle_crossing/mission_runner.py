@@ -2108,7 +2108,11 @@ class MissionRunner(Node):
                 # somewhere else. With nothing else left it tried two unknowns from the same
                 # spot for the last minute instead of heading out (4x6b round 81 seed 506)
                 continue
-            if o.type in ('curtain', 'curtain?') and not bounds.inside(x, y, 0.15):
+            if o.type in ('curtain', 'curtain?') and not bounds.inside(x, y, 0.15) and \
+                    abs(math.cos(yaw) * bounds.outward(x, y)[0] +
+                        math.sin(yaw) * bounds.outward(x, y)[1]) > 0.5:
+                # (crossed along the wall, it's a curtain in an edge column seen at one end:
+                # 548's real curtain tracked at (3.9,2.1), 0.1 m from the wall (r203))
                 # a curtain hangs between two cells, never in the outer wall: a panel on the
                 # side wall read as one cost 510 105 s and a collision, with the real one
                 # tracked (4x6b_boards round 141). 0.15 m, not 0.3: a curtain in an edge
