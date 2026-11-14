@@ -2896,6 +2896,18 @@ class MissionRunner(Node):
                                 self.curtain_t = t_rw
                             self.log(f'explore: {o.type} {o.id} crossed on the route')
                             continue
+                via = state.setdefault('via_first', set())
+                if o.type in ('stairs', 'curtain') and o.id not in via:
+                    b = self.track_over(data[1], data[2], skip=o.id, state=state)
+                    if b is not None:
+                        # the line-up spot is on another cell: Nav2 can't plan onto it and
+                        # the straight drive stalls at its edge. 544's curtain sat right behind
+                        # its blocks cell: two 30 s tries and 3 collisions every round, then
+                        # the blocks crossing carried on through the curtain (r214-r220)
+                        via.add(o.id)
+                        self.log(f'explore: {o.type} {o.id} line-up spot ({data[1]:.1f},'
+                                 f'{data[2]:.1f}) is on {b.type} {b.id}: crossing that first')
+                        o = b
                 self.log(f'explore: crossing {o.type} {o.id}')
                 # cells explored before this crossing: the pose timer marks the ones walked
                 # through during it (r186: every curtain "led to explored cells" that way)
@@ -3146,6 +3158,23 @@ class MissionRunner(Node):
                              'the curtain is done')
                     return True
         return False
+
+    def track_over(self, x, y, skip=None, state=None):
+        """An uncrossed, not given-up terrain track (not the curtain or the stairs) whose cell
+        (about a metre deep from its face) holds (x, y), else None."""
+        gave = getattr(self, 'gave_up', set())
+        for t in (self.obstacles.obstacles if self.obstacles else []):
+            if t.id == skip or t.crossed or t.type in ('stairs', 'curtain', 'unknown') or \
+                    t.id in gave or (state is not None and (t.id in state['blocked'] or
+                                                            t.id in state['crossed'])):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            a = c * (x - tx) + s_ * (y - ty)
+            b = -s_ * (x - tx) + c * (y - ty)
+            if -0.05 <= a <= max(t.depth, 1.0) and abs(b) <= max(t.face_width, 0.8) / 2 + 0.1:
+                return t
+        return None
 
     def past_curtain(self, o):
         """Is a track further from the start than the curtain was? A glimpse between the start
