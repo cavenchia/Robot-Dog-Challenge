@@ -22,6 +22,7 @@ wait_for_start: true
 time_limit: 300
 steps:
   - auto_mode: true
+  - gait: rug_h_step          # H-Step between obstacles, as in the sim (caven 2026-11-14)
   - explore: {bounds: [-0.55, 8.0, -4.0, 4.0], timeout: 300, depth_first: true, cell: 1.1,
               scan_walls: true}
   - exit: {timeout: 120}
