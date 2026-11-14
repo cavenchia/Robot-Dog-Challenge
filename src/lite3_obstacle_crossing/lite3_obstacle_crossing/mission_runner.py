@@ -4158,8 +4158,10 @@ class MissionRunner(Node):
             # Up to 4 times while 30 s are left: two tries stopped the mission at 220 s and 174 s
             # with the curtain or the stairs still to do (4x6 round 33 seeds 402, 404).
             quick = False
-            while not ok and kind == 'exit' and explore_spec is not None and again < 4 and \
-                    (self.time_left() or 0.0) > 30.0:
+            # Down to 10 s, 6 times: 548 stopped itself at 32 s left past its stairs (r217),
+            # and runs have walked out through the gap while exploring
+            while not ok and kind == 'exit' and explore_spec is not None and again < 6 and \
+                    (self.time_left() or 0.0) > 10.0:
                 again += 1
                 self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
                 # given-up tracks get a second chance, but not a third
