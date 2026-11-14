@@ -2374,11 +2374,10 @@ class MissionRunner(Node):
                     not self.raised() and self.track_under(robot) is None and \
                     (self.room_look(robot) or self.cell_glance(bounds, robot)):
                 continue
-            # a room seen and not scanned: ahead of plain crossings and frontiers (caven
-            # 2026-11-14), up to 3 m away, but not before a tracked curtain and never into the
-            # exit reserve
+            # a room seen and not scanned: ahead of plain crossings and frontiers, and ahead of
+            # a seen curtain too (caven 2026-11-14: "do the room, then go for the curtain"), up
+            # to 3 m away, never into the exit reserve
             if not stairs_now and (left is None or left > reserve + 30.0) and \
-                    not self.curtain_waiting(state) and \
                     self.scan_convenient(robot, max_d=3.0, types=('room',)):
                 continue
             reexplore = getattr(self, 'reexplore_exits', None)
