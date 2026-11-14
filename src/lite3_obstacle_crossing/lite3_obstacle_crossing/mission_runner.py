@@ -2618,6 +2618,7 @@ class MissionRunner(Node):
                         st = [t for t in targets if t[1] == 'inspect' and
                               t[2][0].type == 'unknown' and ct0 is not None and
                               ht.get(t[2][0].id, 0.0) > ct0 and
+                              getattr(self, 'hint_looks', {}).get(t[2][0].id, 0) == 0 and
                               math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 3.0]
                     if st:
                         self.get_logger().info(f'explore: curtain done, {st[0][2][0].type} '
