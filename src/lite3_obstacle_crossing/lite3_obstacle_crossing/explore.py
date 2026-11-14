@@ -701,6 +701,19 @@ class CellMap:
         _, axis, sign = max(room)
         return sign * (c[axis] - s[axis])
 
+    def along(self, x, y):
+        """Metres from the start towards the far end (the axis and sign ahead() uses), or None
+        when the start is off the grid."""
+        s = self.of(*self.bounds.start[:2])
+        if s is None:
+            return None
+        room = [(self.ni - 1 - s[0], 0, 1), (s[0], 0, -1),
+                (self.nj - 1 - s[1], 1, 1), (s[1], 1, -1)]
+        _, axis, sign = max(room)
+        uv = self.bounds.local(x, y)
+        su = self.bounds.local(*self.bounds.start[:2])
+        return sign * (uv[axis] - su[axis])
+
     def on_outline(self, c):
         return c is not None and (c[0] in (0, self.ni - 1) or c[1] in (0, self.nj - 1))
 

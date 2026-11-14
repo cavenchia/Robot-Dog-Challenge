@@ -2055,6 +2055,12 @@ class MissionRunner(Node):
                 # nothing to head for: the explore loop explores on anyway, so cutting legs
                 # only turned 518 round between frontiers 18-37 s at a time (round 141)
                 return None
+            if not self.done_type('stairs') and left > 45.0 and \
+                    not getattr(self, '_planned_gap', (0.0, True))[1]:
+                # the explore loop found no Nav2 plan out through a seen gap and explores on
+                # (last check, no planner call from here): 548's legs were cut 4 times for
+                # an exit it wasn't taking (r220)
+                return None
             if self.stairs_to_do(state) and not self.exit_gap_seen():
                 # the explore loop is crossing the stairs first (no gap seen, caven
                 # 2026-11-12): cutting its legs for an exit it won't take stopped 548's walks
@@ -3150,6 +3156,13 @@ class MissionRunner(Node):
             return True
         sx, sy = self.bounds.start[:2]
         x, y = pose_xyyaw(o.entry_pose)[:2]
+        cells = getattr(self, 'cells', None)
+        a, ac = (cells.along(x, y), cells.along(*cxy[:2])) if cells is not None else (None, None)
+        if a is not None and ac is not None:
+            # along the course towards the far end, not straight-line distance: 542 took
+            # unknowns at (2.0,3.0) and (3.4,1.6), back towards the start row but further
+            # away in a straight line, for stairs next after its curtain (r220)
+            return a > ac - 0.3
         return math.hypot(x - sx, y - sy) > math.hypot(cxy[0] - sx, cxy[1] - sy) - 0.3
 
     def done_curtain(self):
