@@ -2436,6 +2436,7 @@ class MissionRunner(Node):
             new_cell = getattr(self, 'new_cell', None) is not None and \
                 self.new_cell == self.cells.of(robot[0], robot[1])
             self.new_cell = None
+            self.retry_retyped(state)
             room_s = time.monotonic() - getattr(self, 'room_t0', 0.0)
             if getattr(self, 'room_cell', None) is not None and \
                     (self.cells.current != self.room_cell or room_s > 40.0):
@@ -2913,6 +2914,7 @@ class MissionRunner(Node):
                     if NOT_PASSABLE in msg or NEEDS_PERSON in msg or n >= 2 or timed_out:
                         self.get_logger().warn(f'explore: giving up on {o.type} {o.id}')
                         state['blocked'].add(o.id)
+                        self.__dict__.setdefault('gave_up_as', {})[o.id] = o.type
                         self.gave_up = getattr(self, 'gave_up', set()) | {o.id}
                         # counted over the whole mission: a re-explore after a failed exit
                         # starts fresh, and went straight back to the same cell 4 times (4x6
@@ -3084,9 +3086,35 @@ class MissionRunner(Node):
     def done_curtain(self):
         return self.done_type('curtain')
 
+    def retry_retyped(self, state):
+        """A track given up on as one type that has since firmed up as the curtain or the
+        stairs gets one more go: 540 refused its curtain seen edge-on as a terrain cell ("a wall
+        foot, not a step"), the track then read curtain 125 times and was never tried (r212)."""
+        gave_as = getattr(self, 'gave_up_as', {})
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            was = gave_as.get(o.id)
+            if was is None or was == o.type or o.type not in ('curtain', 'stairs') or \
+                    o.crossed or self.done_type(o.type):
+                continue
+            del gave_as[o.id]
+            if getattr(self, 'gave_up_total', {}).get(o.id, 0) > 1:
+                continue
+            self.log(f'explore: {o.type} {o.id} was given up on as {was}: one more go as '
+                     f'{o.type}')
+            state['blocked'].discard(o.id)
+            state['cross_fail'].pop(o.id, None)
+            self.gave_up = getattr(self, 'gave_up', set()) - {o.id}
+            getattr(self, 'not_cells', set()).discard(o.id)
+
     def done_type(self, type_name):
         if type_name in getattr(self, 'crossed_types', ()):
             return True
+        if type_name == 'stairs':
+            # only a crossing that ended as the stairs (note_crossed): a track crossed as
+            # something else and relabelled stairs afterwards, or one inherited from a cell
+            # walked over, sent 545 "stairs crossed, looking along the outline" with its stairs
+            # never tried (r212)
+            return False
         return any(o.type == type_name and o.crossed
                    for o in (self.obstacles.obstacles if self.obstacles else []))
 
@@ -3187,10 +3215,16 @@ class MissionRunner(Node):
         sides = [yaws[(k + 1) % 4], yaws[(k + 3) % 4]]
         # the nearer turn first
         sides.sort(key=lambda a: abs(math.atan2(math.sin(a - robot[2]), math.cos(a - robot[2]))))
+        # the cap runs from the first time in this room: stepping out over the cell line and
+        # back restarted it, 70 s in 547's room (r212)
+        t0 = self.__dict__.setdefault('room_first_t', {}).setdefault(
+            self.cells.current, time.monotonic())
+        if time.monotonic() - t0 > 40.0:
+            return False
         self.log(f'explore: cell {self.cells.current} is a dead end (a room?): looking at '
                  'both side walls')
+        self.room_t0 = t0
         self.room_cell = self.cells.current
-        self.room_t0 = time.monotonic()
         self.set_state('EXPLORE:ROOM')
         for a in sides:
             self.face(robot[0] + math.cos(a), robot[1] + math.sin(a), min_deg=10.0, dwell=1.5,
