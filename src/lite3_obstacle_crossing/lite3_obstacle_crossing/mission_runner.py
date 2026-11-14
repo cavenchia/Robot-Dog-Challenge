@@ -1447,7 +1447,8 @@ class MissionRunner(Node):
         # not the ones explore gave up on (round 9 seed 3 took the stairs it had just timed
         # out on twice, again, from a route)
         # nor ones a route crossing already failed on, on any route this run: 543's exit route
-        # went through the blocks cell it had just timed out on, twice, 125 s (r214)
+        # went through the blocks cell it had just timed out on, twice, 125 s (r214). The route
+        # goes round them all (549's route walked back onto the cell explore gave up on, r215)
         route_failed = self.__dict__.setdefault('route_failed', set())
         failed_cross = set(getattr(self, 'gave_up', ())) | route_failed
         stalls = 0
@@ -1467,8 +1468,8 @@ class MissionRunner(Node):
                     failed_cross.add(o.id)
                     route_failed.add(o.id)
                 continue
-            route = grid_route(self.grid_without(route_failed, robot), robot[:2], (gx, gy))
-            if not route and route_failed:
+            route = grid_route(self.grid_without(failed_cross, robot), robot[:2], (gx, gy))
+            if not route and failed_cross:
                 # the only way is through it: one more go rather than none
                 route = grid_route(Grid.from_msg(self.map), robot[:2], (gx, gy))
             if not route:
