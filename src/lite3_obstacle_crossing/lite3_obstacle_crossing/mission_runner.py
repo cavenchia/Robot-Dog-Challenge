@@ -3676,6 +3676,34 @@ class MissionRunner(Node):
                 return False
             if now is not None and not self.bounds.inside(now[0], now[1], 0.0):
                 return True
+        if choice is not None and robot is not None:
+            # no straight line out: two legs, to a spot 0.6 m inside the chosen gap, then
+            # square out through it. 540 stood 0.8 m from its right gap with both must-dos
+            # done and 33 s left, the line to it clipping the wall end (r196)
+            cx, cy, ox, oy = choice
+            lx, ly = cx - 0.6 * ox, cy - 0.6 * oy
+            d1 = math.hypot(lx - robot[0], ly - robot[1])
+            if 0.2 < d1 < 2.5:
+                y1 = math.atan2(ly - robot[1], lx - robot[0])
+                f1 = free_distance(grid, robot[0], robot[1], y1, skip=0.35,
+                                   max_range=d1 + 0.3, half_width=0.22)
+                f2 = free_distance(grid, lx, ly, math.atan2(oy, ox), skip=0.0,
+                                   max_range=1.7, half_width=0.22)
+                if f1 >= d1 and f2 >= 1.6:
+                    self.log(f'exit: no straight line out; {d1:.2f} m to ({lx:.1f},{ly:.1f}) '
+                             f'in front of the gap, then 1.6 m out in {gait}')
+                    self.set_state('EXIT:WALK')
+                    self.face(lx, ly, min_deg=5.0, dwell=1.0)
+                    self.walk_straight(d1, gait, ignore=self.edge_tracks())
+                    self.face(lx + ox, ly + oy, min_deg=5.0, dwell=1.0)
+                    self.walk_straight(1.6, gait, ignore=self.edge_tracks())
+                    now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    if now is not None and math.hypot(now[0] - robot[0],
+                                                      now[1] - robot[1]) < 0.3:
+                        self.walk_out_stalled = stalled + [robot[:2]]
+                        return False
+                    if now is not None and not self.bounds.inside(now[0], now[1], 0.0):
+                        return True
         return False
 
     def run_step(self, kind, arg):
