@@ -78,7 +78,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
 from . import location_report
-from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, crosses_through_gap, find_frontiers, gap_share,
+from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dead_end_opening, crosses_through_gap, find_frontiers, gap_share,
                       gap_centre, gap_stretch, grid_route, seen_exit_gap, outward_sides,
                       fit_standoff, free_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
@@ -202,7 +202,7 @@ class MissionRunner(Node):
         self.declare_parameter('scan_hold', 3.0)
         self.declare_parameter('scan_detour', 1.2)          # m, straight line to the scan spot (2.0 cost 30-45 s a run, 4x6c r130-131)
         self.declare_parameter('scan_spare', 60.0)          # s on top of the exit reserve
-        self.declare_parameter('scan_budget', 25.0)         # s of scan detours per run at most
+        self.declare_parameter('scan_budget', 40.0)         # s of scan detours per run at most
         self.declare_parameter('team_id', 'group14')
         self.declare_parameter('report_cell', 1.1)          # m, course cell for the report
         self.declare_parameter('wall_look_max', 10)         # at most this many looks per explore
@@ -384,7 +384,7 @@ class MissionRunner(Node):
                     return x, y, a + math.pi
         return None
 
-    def scan_convenient(self, robot, max_d=None):
+    def scan_convenient(self, robot, max_d=None, types=None):
         """Scan the nearest item seen and not yet scanned whose scan spot is within
         scan_detour m (caven 2026-11-12: rush out, but stop for those along the way). True if
         it tried one."""
@@ -394,6 +394,8 @@ class MissionRunner(Node):
         best = None
         for k, o in self.items.items():
             if k in self.scanned or self.scan_tries.get(k, 0) >= 2:
+                continue
+            if types is not None and not str(o['type']).startswith(types):
                 continue
             sp = self.scan_spot(o)
             if sp is None:
@@ -2149,6 +2151,13 @@ class MissionRunner(Node):
                 # the must-dos first (caven 2026-11-10: the stairs and the curtain, then out)
                 must = MUST_BONUS.get(o.type, 0.0) if spec.get('depth_first') and \
                     not self.done_type(o.type) else 0.0
+                later = 0.0
+                tl = self.time_left()
+                if o.type == 'stairs' and not self.done_curtain() and \
+                        (tl is None or tl > 120.0):
+                    # the curtain first (caven 2026-11-14): stairs seen before it wait, unless
+                    # time is short
+                    must, later = 0.0, 3.0
                 if must and self.track_in_between(robot, sx, sy, o.id):
                     # something to cross first: no jumping the queue (3x6 seed 104, round 15:
                     # the curtain behind the washboard, two 60 s tries from the start cell)
@@ -2158,7 +2167,6 @@ class MissionRunner(Node):
                 # place failed the same way and cost a minute (4x6b round 77: stairs on 506
                 # and 508, the curtain on 507)
                 fx = state.setdefault('fail_at', {}).get(o.id)
-                later = 0.0
                 if fx is not None and math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
                     later, must = 5.0, 0.0
                 out.append((d - gw_bonus - must + later, 'gateway', (o, sx, sy)))
@@ -2351,7 +2359,14 @@ class MissionRunner(Node):
             # (caven 2026-11-14: see more of the QR codes and room scenes on the way)
             if new_cell and not stairs_now and (left is None or left > reserve + 30.0) and \
                     not self.raised() and self.track_under(robot) is None and \
-                    self.cell_glance(bounds, robot):
+                    (self.room_look(robot) or self.cell_glance(bounds, robot)):
+                continue
+            # a room seen and not scanned: ahead of plain crossings and frontiers (caven
+            # 2026-11-14), up to 3 m away, but not before a tracked curtain and never into the
+            # exit reserve
+            if not stairs_now and (left is None or left > reserve + 30.0) and \
+                    not self.curtain_waiting(state) and \
+                    self.scan_convenient(robot, max_d=3.0, types=('room',)):
                 continue
             reexplore = getattr(self, 'reexplore_exits', None)
             if stairs_now:
@@ -2600,6 +2615,7 @@ class MissionRunner(Node):
                             self.log(f'explore: {o.type} {o.id} crossed on the route')
                             continue
                 self.log(f'explore: crossing {o.type} {o.id}')
+                before_cell = self.cells.current
                 self.set_state(f'EXPLORE:CROSS:{o.type}')
                 g = CrossObstacle.Goal()
                 g.obstacle_id = o.id
@@ -2621,6 +2637,8 @@ class MissionRunner(Node):
                     # /obstacles says so only on its next message: don't go back for it
                     state['crossed'].add(o.id)
                     self.note_crossed(o, msg)
+                    if o.type == 'curtain' and self.curtain_bounce(o, before_cell):
+                        continue
                     # a crossing ends facing the next wall more often than not in 1.2 m cells:
                     # look round the new cell before choosing where to go
                     if spec.get('look_around', self.get_parameter('explore_look_around').value):
@@ -2856,6 +2874,43 @@ class MissionRunner(Node):
             if -margin <= u <= depth + margin and abs(v) <= o.face_width / 2 + margin:
                 return True
         return False
+
+    def curtain_waiting(self, state):
+        """A curtain tracked and not crossed yet: it comes first (caven 2026-11-14)."""
+        if self.done_curtain():
+            return False
+        return any(o.type == 'curtain' and o.confirmed and not o.crossed and
+                   o.id not in state['blocked'] and self.bounds.inside(*pose_xyyaw(o.entry_pose)[:2], 0.15)
+                   for o in (self.obstacles.obstacles if self.obstacles else []))
+
+    def room_look(self, robot):
+        """Just in a new floor cell with walls on three sides (a dead end: the scene rooms
+        are only in dead ends, their QR code and survivor on the side walls): face the left
+        side wall, then the right one, 1.5 s each, so the camera sees both (caven 2026-11-14:
+        room 2's QR code was never seen). The scans follow from scan_convenient. True if it
+        looked."""
+        if self.map is None or self.cells.current is None:
+            return False
+        grid = Grid.from_msg(self.map)
+        (cx, cy), yaws = cell_centre(self.cells, self.cells.current)
+        if math.hypot(cx - robot[0], cy - robot[1]) > 0.6 * self.cells.cell:
+            return False
+        half = 0.5 * self.cells.cell
+        walls = [free_distance(grid, cx, cy, a, skip=0.1, max_range=half + 0.3) < half + 0.15
+                 for a in yaws]
+        k = dead_end_opening(walls)
+        if k is None:
+            return False
+        sides = [yaws[(k + 1) % 4], yaws[(k + 3) % 4]]
+        # the nearer turn first
+        sides.sort(key=lambda a: abs(math.atan2(math.sin(a - robot[2]), math.cos(a - robot[2]))))
+        self.log(f'explore: cell {self.cells.current} is a dead end (a room?): looking at '
+                 'both side walls')
+        self.set_state('EXPLORE:ROOM')
+        for a in sides:
+            self.face(robot[0] + math.cos(a), robot[1] + math.sin(a), min_deg=10.0, dwell=1.5,
+                      force=True)
+        return True
 
     def cell_glance(self, bounds, robot):
         """Just in a new floor cell: turn to the nearest wall piece within about a metre the
@@ -3269,10 +3324,38 @@ class MissionRunner(Node):
             return False
         state['recrossed'] = True
         dead += list(state['no_plan']) + list(state['failed_goals'])
+        self.log(f'explore: dead end past curtain {c.id}: {len(back)} frontiers back the way '
+                 f'it came; going back through it')
+        self.back_through_curtain(c, robot)
+        state['no_plan'].clear()
+        state['failed_goals'].clear()
+        # no look round: it knows where it is going, the frontiers back here (caven
+        # 2026-11-12). The explore loop picks the nearest of them next.
+        return True
+
+    def curtain_bounce(self, c, before_cell):
+        """Just through the curtain into cells already explored (caven 2026-11-14: then turn
+        round and go back through it, and carry on from that side). True if it went back."""
+        p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        cells = getattr(self, 'cells', None)
+        if p is None or cells is None:
+            return False
+        now = cells.of(p[0], p[1])
+        if now is None or now == before_cell or now not in cells.first:
+            return False
+        self.log(f'explore: through curtain {c.id} into cell {now}, explored already: '
+                 'turning round and back through it')
+        self.back_through_curtain(c, p)
+        self.clear_global_costmap()
+        return True
+
+    def back_through_curtain(self, c, robot):
+        """From the far side of crossed curtain c, line up behind it and walk back through."""
+        x, y, yaw = pose_xyyaw(c.entry_pose)
+        ux, uy = math.cos(yaw), math.sin(yaw)
         depth = 0.2
         sx, sy = x + (depth + 0.75) * ux, y + (depth + 0.75) * uy
-        self.log(f'explore: dead end past curtain {c.id}: {len(back)} frontiers back the way '
-                 f'it came; going back through it from ({sx:.1f},{sy:.1f})')
+        self.log(f'explore: back through curtain {c.id} from ({sx:.1f},{sy:.1f})')
         self.set_state('EXPLORE:RECROSS:curtain')
         if math.hypot(sx - robot[0], sy - robot[1]) > 0.3 and \
                 not self.goto(sx, sy, math.degrees(yaw + math.pi), timeout=30.0):
@@ -3292,10 +3375,6 @@ class MissionRunner(Node):
         went = self.walk_straight(dist, gait, ignore={c.id}) or 0.0
         self.log(f'explore: back through curtain {c.id}: walked {went:.2f} of {dist:.2f} m')
         self.clear_global_costmap()
-        state['no_plan'].clear()
-        state['failed_goals'].clear()
-        # no look round: it knows where it is going, the frontiers back here (caven
-        # 2026-11-12). The explore loop picks the nearest of them next.
         return True
 
     @staticmethod

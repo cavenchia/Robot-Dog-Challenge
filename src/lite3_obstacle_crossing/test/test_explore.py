@@ -281,3 +281,13 @@ def test_cell_map_depth_first():
     assert cm.adjust((1, 1))[0] < cm.adjust((0, 1))[0]
     assert cm.far((2, 2)) == 4 and cm.on_outline((2, 1)) and not cm.on_outline((1, 1))
     assert cm.of(5.0, 0.0) is None
+
+
+def test_dead_end_room():
+    from lite3_obstacle_crossing.explore import Bounds, CellMap, cell_centre, dead_end_opening
+    assert dead_end_opening([True, True, False, True]) == 2      # open behind: a room
+    assert dead_end_opening([False, True, False, True]) is None   # a corridor
+    cm = CellMap(Bounds((1.0, 2.0, math.pi / 2), -0.5, 2.5, -0.5, 2.5))
+    (x, y), yaws = cell_centre(cm, (1, 0))
+    # one cell ahead of a start facing +y in the map
+    assert abs(x - 1.0) < 1e-9 and abs(y - 3.0) < 1e-9 and abs(yaws[0] - math.pi / 2) < 1e-9

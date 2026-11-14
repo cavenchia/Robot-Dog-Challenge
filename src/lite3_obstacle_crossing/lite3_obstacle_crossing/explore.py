@@ -708,3 +708,23 @@ class CellMap:
         if self.current in self.neighbours(c):
             return -branch, 'branch'
         return -branch * 0.8 * max(seen) / self.n, 'backtrack'
+
+
+def cell_centre(cells: CellMap, c):
+    """Map (x, y) of the middle of cell c, and the four map yaws along the cell axes
+    (ahead, left, behind, right in the start frame)."""
+    b = cells.bounds
+    u = b.xmin + (c[0] + 0.5) * cells.cell
+    v = b.ymin + (c[1] + 0.5) * cells.cell
+    sx, sy, syaw = b.start
+    co, si = math.cos(syaw), math.sin(syaw)
+    return (sx + co * u - si * v, sy + si * u + co * v), \
+        [syaw + k * math.pi / 2 for k in range(4)]
+
+
+def dead_end_opening(walls):
+    """walls: free distance from a cell's middle along its 4 axes, True where a wall is within
+    the cell. A dead end (a scene room) has walls on 3 sides: the index of the open side,
+    else None."""
+    open_sides = [k for k, w in enumerate(walls) if not w]
+    return open_sides[0] if len(open_sides) == 1 else None
