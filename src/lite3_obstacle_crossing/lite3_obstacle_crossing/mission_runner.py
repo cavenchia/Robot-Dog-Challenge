@@ -1412,6 +1412,32 @@ class MissionRunner(Node):
                 self.get_logger().warn(f'step off after the stall: {e}')
         return True
 
+    def grid_without(self, ids, robot):
+        """The SLAM map with the cells of tracks ids marked walls (about a metre deep from
+        their face), so a route goes round a crossing that failed. Not one the dog stands in."""
+        g = Grid.from_msg(self.map)
+        if not ids or not self.obstacles:
+            return g
+        H, W = g.data.shape
+        for o in self.obstacles.obstacles:
+            if o.id not in ids:
+                continue
+            x, y, yaw = pose_xyyaw(o.entry_pose)
+            c, s_ = math.cos(yaw), math.sin(yaw)
+            hw = max(0.45, getattr(o, 'face_width', 1.0) / 2)
+            rx, ry = robot[0] - x, robot[1] - y
+            if -0.1 <= rx * c + ry * s_ <= 1.0 and abs(-rx * s_ + ry * c) <= hw:
+                continue
+            n = int(1.0 / g.res) + 1
+            m = int(2 * hw / g.res) + 1
+            for i in range(n):
+                for j in range(m):
+                    a, b = i * g.res, -hw + j * g.res
+                    r, cc = g.cell(x + a * c - b * s_, y + a * s_ + b * c)
+                    if 0 <= r < H and 0 <= cc < W:
+                        g.data[r, cc] = 100
+        return g
+
     def route_walk(self, gx, gy, label, max_legs=14, tol=0.4, stop_if=None):
         """Get to (gx, gy) where Nav2 has no plan: A* on the SLAM map (explore.grid_route),
         then leg by leg: face the next waypoint (on a floor cell), walk straight at it in
@@ -1420,7 +1446,10 @@ class MissionRunner(Node):
         gait = self.get_parameter('explore_walk_gait').value or 'rug_h_step'
         # not the ones explore gave up on (round 9 seed 3 took the stairs it had just timed
         # out on twice, again, from a route)
-        failed_cross = set(getattr(self, 'gave_up', ()))
+        # nor ones a route crossing already failed on, on any route this run: 543's exit route
+        # went through the blocks cell it had just timed out on, twice, 125 s (r214)
+        route_failed = self.__dict__.setdefault('route_failed', set())
+        failed_cross = set(getattr(self, 'gave_up', ())) | route_failed
         stalls = 0
         for _ in range(max_legs):
             self.check_pause()
@@ -1436,8 +1465,12 @@ class MissionRunner(Node):
             if o is not None and o.id not in failed_cross:
                 if not self.cross_track(o):
                     failed_cross.add(o.id)
+                    route_failed.add(o.id)
                 continue
-            route = grid_route(Grid.from_msg(self.map), robot[:2], (gx, gy))
+            route = grid_route(self.grid_without(route_failed, robot), robot[:2], (gx, gy))
+            if not route and route_failed:
+                # the only way is through it: one more go rather than none
+                route = grid_route(Grid.from_msg(self.map), robot[:2], (gx, gy))
             if not route:
                 self.log(f'{label}: no route on the SLAM map to ({gx:.1f},{gy:.1f})')
                 return False
@@ -2533,7 +2566,9 @@ class MissionRunner(Node):
                     f'explore: {left:.0f} s left, but no exit gap seen and the stairs not '
                     'found: exploring on', throttle_duration_sec=20.0)
             elif left is not None and self.exits and left < reserve + 30.0 and \
-                    left > 40.0 and not self.exit_gap_seen():
+                    left > max(40.0, reserve - 30.0) and not self.exit_gap_seen():
+                # (not past 30 s into the reserve: 546 looked along the outline from 66 s left
+                # with 93 s needed, headed out at 36 s and was still inside at 300, r214)
                 # the stairs crossed but no gap in the outline seen: heading "out" walked 548
                 # into the outer wall with 109 s left (r191). Look along the outline first
                 # (cell_costs ranks outline cells ahead), out at 40 s whatever
@@ -2759,7 +2794,10 @@ class MissionRunner(Node):
             if kind == 'gateway' and left is not None and self.exits and reexplore is None and \
                     left - 40.0 < self.exit_reserve(state) and state.get('reserve_planned') and \
                     (data[0].type not in MUST_BONUS or self.done_type(data[0].type)) and \
-                    (self.exit_gap_seen() or (self.done_type('stairs') and left <= 40.0)):
+                    (self.exit_gap_seen() or (self.done_type('stairs') and left <= 40.0)) and \
+                    not (left > 45.0 and self.stairs_to_do(state)):
+                # (the stairs seen and not crossed with over 45 s left: stairs first, caven's
+                # endgame rule. 548 headed out here with 86 s left past its seen stairs, r214)
                 # stairs crossed but no gap seen: the outline look goes on until 40 s (r194 548
                 # headed out here with 104 s left and 0 seen gaps, into the outer wall)
                 # a crossing takes 30-60 s and the reserve is only checked between steps: after
