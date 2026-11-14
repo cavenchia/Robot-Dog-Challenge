@@ -1799,6 +1799,29 @@ class MissionRunner(Node):
         self.look_around(self.get_parameter('explore_look_dwell').value)
         return True
 
+    def unpin_if_stuck(self, robot):
+        """Not 0.3 m from one spot in 45 s of exploring (a crossing chain left the dog in a
+        corner against the wall): back off 0.4 m and side-step, at most once a minute. 545 r229
+        D and r235 D sat at (0.28,4.7) for 200 s, 9-11 collisions, with no "no progress" stop
+        to trigger the pinned escape."""
+        if robot is None:
+            return
+        now = time.monotonic()
+        anchor = getattr(self, 'pin_anchor', None)
+        if anchor is None or math.hypot(robot[0] - anchor[0], robot[1] - anchor[1]) > 0.3:
+            self.pin_anchor = (robot[0], robot[1], now)
+            return
+        if now - anchor[2] < 45.0 or now - getattr(self, 'unpin_t', -1e9) < 60.0:
+            return
+        self.unpin_t = now
+        self.log(f'explore: within 0.3 m of ({anchor[0]:.1f},{anchor[1]:.1f}) for '
+                 f'{now - anchor[2]:.0f} s: backing off and side-stepping to get loose')
+        self.back_off(0.4)
+        here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        self.side_step(here, 0.3)
+        self.clear_global_costmap()
+        self.pin_anchor = None
+
     def look_around(self, dwell, steps=4):
         """One full turn on the spot in `steps` steps (90 deg by default), dwell s at each:
         the camera sees every side of the start cell before the first goal."""
@@ -2598,6 +2621,7 @@ class MissionRunner(Node):
                 self.new_cell == self.cells.of(robot[0], robot[1])
             self.new_cell = None
             self.retry_retyped(state)
+            self.unpin_if_stuck(robot)
             room_s = time.monotonic() - getattr(self, 'room_t0', 0.0)
             if getattr(self, 'room_cell', None) is not None and \
                     (self.cells.current != self.room_cell or room_s > 40.0):
