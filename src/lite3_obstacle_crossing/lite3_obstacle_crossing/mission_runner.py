@@ -2917,7 +2917,10 @@ class MissionRunner(Node):
                             self.log(f'explore: {o.type} {o.id} crossed on the route')
                             continue
                 via = state.setdefault('via_first', set())
-                if o.type in ('stairs', 'curtain') and o.id not in via:
+                # only after a failed try at it: crossing the cell first cost 540 its pass
+                # (62 s, timed out, r222 G) and failed at the pre-stage in 4 of 9 runs
+                if o.type in ('stairs', 'curtain') and o.id not in via and \
+                        state['cross_fail'].get(o.id, 0) > 0:
                     b = self.track_over(data[1], data[2], skip=o.id, state=state)
                     if b is not None:
                         # the line-up spot is on another cell: Nav2 can't plan onto it and
