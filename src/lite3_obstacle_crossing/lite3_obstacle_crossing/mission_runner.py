@@ -2720,8 +2720,12 @@ class MissionRunner(Node):
                     if spec.get('look_around', self.get_parameter('explore_look_around').value):
                         self.look_around(self.get_parameter('explore_look_dwell').value)
                     continue
-                if o.id in getattr(self, 'side_on', ()) and \
+                refused = self.__dict__.setdefault('side_on_refused', set())
+                if o.id in getattr(self, 'side_on', ()) and o.id not in refused and \
                         o.type not in ('stairs', 'curtain'):
+                    # once per mission: each explore pass refused 548's terrain 4 again, the
+                    # one way out of its start cells, and it never left them (r203)
+                    refused.add(o.id)
                     # its crossing line runs out of the course: seen side-on, so a crossing
                     # squares up on the outer wall. Two such tries hit the wall, 2 collisions
                     # and 60 s each (4x6c round 120 seed 516, round 122 seed 515). Later, if
