@@ -1348,6 +1348,12 @@ class MissionRunner(Node):
             # obstacle 2 (terrain_cell)" took the cell in front for the curtain and never went
             # back for it (r195, r198, r201)
             self.log(f'curtain {o.id} crossed as {done_as.group(1)}: the curtain is not done')
+        elif o.type == 'stairs' and done_as and done_as.group(1) not in ('stairs', 'curtain'):
+            # the crossing manager already reports a stairs track planned as the stairs and
+            # relabelled on the way as "(stairs)": anything else was not the stairs. 544 took
+            # its triangles cell for the stairs and looked for the exit with the real stairs
+            # still to do (r212)
+            self.log(f'stairs {o.id} crossed as {done_as.group(1)}: the stairs are not done')
         else:
             self.crossed_types.add(o.type)
         if 'curtain' not in self.crossed_types and self.walked_through_curtain():
