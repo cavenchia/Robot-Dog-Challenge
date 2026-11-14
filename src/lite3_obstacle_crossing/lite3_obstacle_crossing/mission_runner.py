@@ -2131,7 +2131,9 @@ class MissionRunner(Node):
                 # A glimpse typed "stairs?" first: 543 looked at two false "unknown?" ones and
                 # crossed two cells before its real "stairs?" 6, 171 s after remembering it
                 # (r179); the "unknown?" ones were nearly all false.
-                lead = (2.5 if o.type == 'stairs' else 1.0) \
+                # 4 m for a "stairs?": the depth-first branch and far-cell bonuses (up to ~4 m)
+                # outranked 2.5, and 546 left its real "stairs?" 14 for 105 s (r190)
+                lead = (4.0 if o.type == 'stairs' else 1.0) \
                     if hint and self.done_curtain() and not self.stairs_seen() else 0.0
                 out.append((d - in_bonus - 1.0 - lead, 'inspect',
                             (o, vx, vy, fy)))
