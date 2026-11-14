@@ -1337,6 +1337,8 @@ class MissionRunner(Node):
             self.log(f'curtain {o.id} crossed as {done_as.group(1)}: the curtain is not done')
         else:
             self.crossed_types.add(o.type)
+        if 'curtain' not in self.crossed_types and self.walked_through_curtain():
+            self.crossed_types.add('curtain')
         if msg:
             # the crossing manager's own type at the end ("crossed obstacle 11 (stairs)"):
             # the stairs picked as triangles and relabelled course_step afterwards left the
@@ -2654,7 +2656,8 @@ class MissionRunner(Node):
                               t[2][0].type == 'unknown' and ct0 is not None and
                               ht.get(t[2][0].id, 0.0) > ct0 and
                               getattr(self, 'hint_looks', {}).get(t[2][0].id, 0) == 0 and
-                              math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 3.0]
+                              math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 3.0 and
+                              self.past_curtain(t[2][0])]
                         # two unknown? leads at most: 541 followed four false ones in a row
                         # for 100 s after its curtain (r206)
                         sn = self.__dict__.setdefault('stairs_next_unknown', set())
@@ -2803,6 +2806,7 @@ class MissionRunner(Node):
                 g.obstacle_id = o.id
                 g.obstacle_type = o.type
                 t_cross = time.monotonic()
+                self.cross_from = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                 r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time(o.type))
                 ok = r is not None and r.result.success
                 msg = r.result.message if r is not None else 'no result'
@@ -2833,6 +2837,7 @@ class MissionRunner(Node):
                         # 40% into it: the line-up part is still on the start side (543 took
                         # an unknown? seen 13 s into a 50 s crossing back there, r207)
                         self.curtain_t = t_cross + 0.4 * (time.monotonic() - t_cross)
+                        self.curtain_xy = pose_xyyaw(o.entry_pose)[:2]
                     if o.type == 'curtain' and '(curtain)' in msg and \
                             self.curtain_bounce(o, before_seen):
                         continue
@@ -3013,6 +3018,45 @@ class MissionRunner(Node):
             if 0.2 < a < L - 0.1 and abs(b) < half_width:
                 return True
         return False
+
+    def walked_through_curtain(self):
+        """Did the last crossing take the dog through a curtain track's line? 540's curtain
+        stands right behind terrain cell 2: crossing the cell crossed the curtain, and the dog
+        went back south for it twice (r206, r208)."""
+        a = getattr(self, 'cross_from', None)
+        b = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        self.cross_from = None
+        if a is None or b is None or self.obstacles is None:
+            return False
+        for c in self.obstacles.obstacles:
+            if c.type != 'curtain' or c.crossed:
+                continue
+            x, y, yaw = pose_xyyaw(c.entry_pose)
+            ux, uy = math.cos(yaw), math.sin(yaw)
+            # signed distances along the crossing direction, from the cloth (depth ~0)
+            da = (a[0] - x) * ux + (a[1] - y) * uy
+            db = (b[0] - x) * ux + (b[1] - y) * uy
+            if da < -0.2 and db > 0.4:
+                # and within the cloth's width where the path met its line
+                t = -da / (db - da)
+                px, py = a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])
+                lat = abs(-(px - x) * uy + (py - y) * ux)
+                if lat < max(0.5, c.face_width / 2 + 0.2):
+                    self.log(f'walked through curtain {c.id}\'s line on that crossing: '
+                             'the curtain is done')
+                    return True
+        return False
+
+    def past_curtain(self, o):
+        """Is a track further from the start than the curtain was? A glimpse between the start
+        and the curtain is a start-side lead whatever its time: 541 took unknown? 23 at
+        (1.0,1.1), 0.8 m from the start, for stairs next after its curtain (r208)."""
+        cxy = getattr(self, 'curtain_xy', None)
+        if cxy is None or self.bounds is None:
+            return True
+        sx, sy = self.bounds.start[:2]
+        x, y = pose_xyyaw(o.entry_pose)[:2]
+        return math.hypot(x - sx, y - sy) > math.hypot(cxy[0] - sx, cxy[1] - sy) - 0.3
 
     def done_curtain(self):
         return self.done_type('curtain')
@@ -3743,8 +3787,9 @@ class MissionRunner(Node):
                 px, py = robot[0] + 0.25 * k * ox, robot[1] + 0.25 * k * oy
                 # with no gap chosen, only once a gap has been seen at all: 546 walked west
                 # into the outer wall with 0 seen gaps (r201)
-                if (choice is None and self.exit_gap_seen()) or (
-                        choice is not None and math.hypot(px - choice[0], py - choice[1]) < 0.6):
+                # nor with a gap "seen" but no way out through it chosen: 548 walked east into
+                # a wall missing from the map, 0 ways out through a seen gap (r208)
+                if choice is not None and math.hypot(px - choice[0], py - choice[1]) < 0.6:
                     targets.append((robot[0] + (0.25 * k + 1.0) * ox,
                                     robot[1] + (0.25 * k + 1.0) * oy))
                 break
