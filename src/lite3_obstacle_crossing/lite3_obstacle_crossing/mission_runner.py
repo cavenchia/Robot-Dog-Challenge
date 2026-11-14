@@ -1968,6 +1968,10 @@ class MissionRunner(Node):
                 # 2026-11-12): cutting its legs for an exit it won't take stopped 548's walks
                 # three times (r189)
                 return None
+            if self.done_type('stairs') and not self.exit_gap_seen() and left > 40.0:
+                # stairs crossed, no gap seen: the explore loop looks along the outline
+                # first (r191 548)
+                return None
             return 'time to head for the exit'
         return None
 
@@ -2287,6 +2291,11 @@ class MissionRunner(Node):
         if cells is None:
             return out
         far = self.done_curtain() and not self.done_type('stairs')
+        # the stairs crossed and no gap in the outline seen yet: the exit is the next thing
+        # to find, along the outline (r191 548 headed "out" with no gap seen, walked into the
+        # outer wall and stood 53 s)
+        outline = self.done_type('stairs') and self.exits is not None and \
+            not self.exit_gap_seen()
         res = []
         why = {}
         for cost, kind, data in out:
@@ -2296,6 +2305,8 @@ class MissionRunner(Node):
                 adj, rule = 0.0, 'must'       # a must-do is never put off for its cell
             if far and c is not None and rule != 'revisit':
                 adj -= 0.3 * min(cells.far(c), 6) + (0.5 if cells.on_outline(c) else 0.0)
+            elif outline and c is not None and rule != 'revisit' and cells.on_outline(c):
+                adj -= 1.0
             if self.committed(kind, data):
                 adj -= 1.0
                 rule += '+kept'
@@ -2432,7 +2443,10 @@ class MissionRunner(Node):
                 # A new open area outside with the stairs still not crossed is no reason: the
                 # map grows all the time, and 515 went back to "0 ways out" 5 times in 130 s
                 # with its stairs unseen (round 166)
-                new_way = len(self.exits) > reexplore and self.done_type('stairs')
+                # Nor is one with no gap in the outline seen: r191 548 went back with 0 seen
+                # gaps, walked into the outer wall and stood the last 53 s
+                new_way = len(self.exits) > reexplore and self.done_type('stairs') and \
+                    self.exit_gap_seen()
                 if new_way or (left is not None and left < 20.0):
                     why = 'a new way out seen' if new_way else 'time up'
                     self.log(f'explore: {why} with {left or 0:.0f} s left: trying the exit again')
@@ -2453,6 +2467,14 @@ class MissionRunner(Node):
                 self.get_logger().info(
                     f'explore: {left:.0f} s left, but no exit gap seen and the stairs not '
                     'found: exploring on', throttle_duration_sec=20.0)
+            elif left is not None and self.exits and left < reserve + 30.0 and \
+                    left > 40.0 and not self.exit_gap_seen():
+                # the stairs crossed but no gap in the outline seen: heading "out" walked 548
+                # into the outer wall with 109 s left (r191). Look along the outline first
+                # (cell_costs ranks outline cells ahead), out at 40 s whatever
+                self.get_logger().info(
+                    f'explore: {left:.0f} s left, stairs crossed but no exit gap seen: '
+                    'looking along the outline', throttle_duration_sec=20.0)
             elif left is not None and self.exits and left < reserve + 30.0:
                 self.log(f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out: '
                          f'heading for the exit')
