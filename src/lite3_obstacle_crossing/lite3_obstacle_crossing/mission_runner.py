@@ -2763,6 +2763,7 @@ class MissionRunner(Node):
                 g = CrossObstacle.Goal()
                 g.obstacle_id = o.id
                 g.obstacle_type = o.type
+                t_cross = time.monotonic()
                 r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time(o.type))
                 ok = r is not None and r.result.success
                 msg = r.result.message if r is not None else 'no result'
@@ -2780,11 +2781,13 @@ class MissionRunner(Node):
                     # /obstacles says so only on its next message: don't go back for it
                     state['crossed'].add(o.id)
                     self.note_crossed(o, msg)
-                    if o.type == 'curtain' and '(curtain)' in msg and \
-                            not hasattr(self, 'curtain_t'):
+                    if '(curtain)' in msg and not hasattr(self, 'curtain_t'):
                         # only a crossing done as the curtain: 540 "crossed curtain 2" as the
-                        # terrain cell in front of it and looked back at the start side (r198)
-                        self.curtain_t = time.monotonic()
+                        # terrain cell in front of it and looked back at the start side (r198).
+                        # Any track done as the curtain counts (540 r202: terrain_cell 1 became
+                        # the curtain mid-crossing). From the start of the crossing: glimpses
+                        # of the real stairs came 2-3 s before the crossing ended (546, 549 r201-202)
+                        self.curtain_t = t_cross
                     if o.type == 'curtain' and '(curtain)' in msg and \
                             self.curtain_bounce(o, before_seen):
                         continue
