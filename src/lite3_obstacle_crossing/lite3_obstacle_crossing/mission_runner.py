@@ -2665,7 +2665,9 @@ class MissionRunner(Node):
             if kind == 'gateway' and left is not None and self.exits and reexplore is None and \
                     left - 40.0 < self.exit_reserve(state) and state.get('reserve_planned') and \
                     (data[0].type not in MUST_BONUS or self.done_type(data[0].type)) and \
-                    (self.done_type('stairs') or self.exit_gap_seen()):
+                    (self.exit_gap_seen() or (self.done_type('stairs') and left <= 40.0)):
+                # stairs crossed but no gap seen: the outline look goes on until 40 s (r194 548
+                # headed out here with 104 s left and 0 seen gaps, into the outer wall)
                 # a crossing takes 30-60 s and the reserve is only checked between steps: after
                 # one, seed 100 (3x6 round 14) had 41 s left and needed 111 s to get out
                 self.log(f'explore: {left:.0f} s left: no time to cross {data[0].type} '
@@ -3662,11 +3664,14 @@ class MissionRunner(Node):
             self.face(tx, ty, min_deg=5.0, dwell=1.0)
             self.walk_straight(d, gait, ignore=self.edge_tracks())
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-            if now is not None and not self.bounds.inside(now[0], now[1], 0.0):
-                return True
+            # a stall is never out, whatever the pose says: 548 stalled 0.07 m into a walk
+            # against the outer wall, read outside on a drifted pose and logged MISSION
+            # COMPLETE inside with 56 s left (r194)
             if now is not None and math.hypot(now[0] - robot[0], now[1] - robot[1]) < 0.3:
                 self.walk_out_stalled = stalled + [robot[:2]]
                 return False
+            if now is not None and not self.bounds.inside(now[0], now[1], 0.0):
+                return True
         return False
 
     def run_step(self, kind, arg):
