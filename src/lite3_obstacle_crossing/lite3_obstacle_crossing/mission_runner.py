@@ -2885,8 +2885,12 @@ class MissionRunner(Node):
                               self.past_curtain(t[2][0])]
                         # two unknown? leads at most: 541 followed four false ones in a row
                         # for 100 s after its curtain (r206)
+                        # A third while over 100 s are left: the real glimpse was often the
+                        # third or later and never looked at (549 A, 541 B r232)
                         sn = self.__dict__.setdefault('stairs_next_unknown', set())
-                        if len(sn - {t[2][0].id for t in st}) >= 2:
+                        tl0 = self.time_left()
+                        cap = 3 if tl0 is None or tl0 > 100.0 else 2
+                        if len(sn - {t[2][0].id for t in st}) >= cap:
                             st = []
                         elif st:
                             sn.add(st[0][2][0].id)
