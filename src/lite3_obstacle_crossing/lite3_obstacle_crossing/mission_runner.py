@@ -3877,7 +3877,11 @@ class MissionRunner(Node):
             # cell in the far wall (r238)
             n = self.bounds.outward(r[1], r[2]) if self.bounds is not None else (0.0, 0.0)
             return math.cos(sy0) * n[0] + math.sin(sy0) * n[1] > 0.7
-        for r in sorted(good) + sorted(other, key=lambda r: (not far_wall(r), r)):
+        # seen gaps too: the booklet's exit is at the far end from the start corner, and
+        # 541 B and 548 E left east through side-wall "gaps" (board joints) with the far
+        # wall gap seen (r239)
+        for r in sorted(good, key=lambda r: (not far_wall(r), r)) + \
+                sorted(other, key=lambda r: (not far_wall(r), r)):
             # one goal per gap: 4x6 round 38 seed 401 sent the same one twice, 47 s each
             if not near_any(r[1:], [q[1:] for q in ranked], 0.6):
                 ranked.append(r)
