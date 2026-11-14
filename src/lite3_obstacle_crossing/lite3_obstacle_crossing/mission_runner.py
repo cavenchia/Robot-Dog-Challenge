@@ -2981,6 +2981,13 @@ class MissionRunner(Node):
                         # for 100 s after its curtain (r206)
                         # A third while over 100 s are left: the real glimpse was often the
                         # third or later and never looked at (549 A, 541 B r232)
+                        cm = getattr(self, 'cells', None)
+                        if cm is not None and len(st) > 1:
+                            # furthest along the course first: the stairs sit near the far
+                            # end. 543 r247 C took leads at y 3.0 and 3.6 and never the real
+                            # one at y 4.5; 544 F looked at two false ones first (r238)
+                            st.sort(key=lambda t: -(cm.along(t[2][1], t[2][2]) or 0.0))
+                            st = st[:1]   # the pick below goes by cost: only this one
                         sn = self.__dict__.setdefault('stairs_next_unknown', set())
                         tl0 = self.time_left()
                         cap = 3 if tl0 is None or tl0 > 100.0 else 2
