@@ -2590,11 +2590,15 @@ class MissionRunner(Node):
                     self.get_logger().info(f'explore: curtain {ct[0][2][0].id} seen: curtain first',
                                            throttle_duration_sec=20.0)
                     targets = ct
-                elif self.done_curtain() and self.stairs_to_do(state):
-                    # the curtain done and the stairs confirmed: the stairs next, not more
+                elif self.done_curtain() and not self.done_type('stairs'):
+                    # the curtain done and the stairs tracked: the stairs next, not more
                     # frontiers. 540 had its stairs at 117 s and explored east until 180 s,
-                    # then ran out of time on them (r192)
+                    # then ran out of time on them (r192). Not yet confirmed: go and look
+                    # (546 had its stairs labelled at 87 s and crossed them at 207 s, r195)
                     st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs']
+                    if not st:
+                        st = [t for t in targets if t[1] == 'inspect' and
+                              t[2][0].type == 'stairs']
                     if st:
                         self.get_logger().info(f'explore: curtain done, stairs '
                                                f'{st[0][2][0].id} seen: stairs next',
