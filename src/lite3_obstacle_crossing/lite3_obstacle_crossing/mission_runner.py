@@ -1325,7 +1325,12 @@ class MissionRunner(Node):
         self.__dict__.setdefault('crossed_types', set())
         self.__dict__.setdefault('crossed_ids', set()).add(o.id)
         done_as = re.search(r'\((\w+)\)\s*$', msg or '')
-        if o.type == 'curtain' and done_as and done_as.group(1) != 'curtain':
+        now = next((t for t in (self.obstacles.obstacles if self.obstacles else [])
+                    if t.id == o.id), None)
+        tall = max(getattr(o, 'max_height', 0.0), getattr(now, 'max_height', 0.0) or 0.0) > 0.5
+        if o.type == 'curtain' and done_as and done_as.group(1) != 'curtain' and not tall:
+            # (a track over 0.5 m high was the cloth itself, whatever its end label: 540
+            # crossed its real curtain 1 "as terrain_cell" and went back for it, r206)
             # the curtain track crossed as something else: 540 "cross curtain 2: True crossed
             # obstacle 2 (terrain_cell)" took the cell in front for the curtain and never went
             # back for it (r195, r198, r201)
@@ -2736,7 +2741,10 @@ class MissionRunner(Node):
                     continue
                 refused = self.__dict__.setdefault('side_on_refused', set())
                 if o.id in getattr(self, 'side_on', ()) and o.id not in refused and \
-                        o.type not in ('stairs', 'curtain'):
+                        o.type not in ('stairs', 'curtain') and len(self.cells.first) > 3:
+                    # (not while still in the start cells: the way out of them is often a
+                    # cell along the outer wall, and 547/548 refused every one and were boxed
+                    # in all run, r203-r206)
                     # once per mission: each explore pass refused 548's terrain 4 again, the
                     # one way out of its start cells, and it never left them (r203)
                     refused.add(o.id)
