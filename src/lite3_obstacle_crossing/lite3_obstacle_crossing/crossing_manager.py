@@ -790,8 +790,8 @@ class CrossingManager(Node):
                 lost_since = None
             elif lost_since is None:
                 lost_since = time.monotonic()
-            if seen and not blind and o is not None and o.confirmed and \
-                    time.monotonic() - lost_since > p['square_lost_timeout']:
+            if seen and not blind and lost_since is not None and o is not None and \
+                    o.confirmed and time.monotonic() - lost_since > p['square_lost_timeout']:
                 # seen at first, then lost for good on the way in (too close for the camera):
                 # waiting for it ran 25-36 s per crossing and 60 s a run (546 r216). Line up on
                 # where it was last seen, as when it is never seen from here
