@@ -390,7 +390,7 @@ class MissionRunner(Node):
                     return x, y, a + math.pi
         return None
 
-    def scan_convenient(self, robot, max_d=None, types=None, budget=True):
+    def scan_convenient(self, robot, max_d=None, types=None, budget=True, room_cap=None):
         """Scan the nearest item seen and not yet scanned whose scan spot is within
         scan_detour m (caven 2026-11-12: rush out, but stop for those along the way). True if
         it tried one."""
@@ -405,6 +405,10 @@ class MissionRunner(Node):
                 continue
             sp = self.scan_spot(o)
             if sp is None:
+                continue
+            if room_cap is not None and getattr(self, 'cells', None) is not None and \
+                    self.__dict__.setdefault('room_scan_s', {}).get(
+                        self.cells.of(sp[0], sp[1]), 0.0) >= room_cap:
                 continue
             d = math.hypot(sp[0] - robot[0], sp[1] - robot[1])
             if d <= max_d and (best is None or d < best[0]):
@@ -432,7 +436,7 @@ class MissionRunner(Node):
                 # nothing square on (4x6w round 137 seed 510)
                 self.log(f'scan: {o["name"]}: could not reach the scan spot: no scan')
                 self.scan_tries[k] = 2
-                self.scan_spent = getattr(self, 'scan_spent', 0.0) + time.monotonic() - t_scan
+                self.note_scan_time(sx, sy, t_scan)
                 return True
         self.face(o['x'], o['y'], min_deg=8.0, dwell=0.5)
         it = self.item_live(k)
@@ -446,8 +450,17 @@ class MissionRunner(Node):
             # one go per item: a second try from the same wrong side cost 21 s (4x6c round
             # 130 seed 515)
             self.scan_tries[k] = 2
-        self.scan_spent = getattr(self, 'scan_spent', 0.0) + time.monotonic() - t_scan
+        self.note_scan_time(sx, sy, t_scan)
         return True
+
+    def note_scan_time(self, sx, sy, t_scan):
+        """Scan time spent, for the run's budget and per room (the cell of the scan spot)."""
+        dt = time.monotonic() - t_scan
+        self.scan_spent = getattr(self, 'scan_spent', 0.0) + dt
+        if getattr(self, 'cells', None) is not None:
+            c = self.cells.of(sx, sy)
+            rs = self.__dict__.setdefault('room_scan_s', {})
+            rs[c] = rs.get(c, 0.0) + dt
 
     def do_scan(self, o):
         """Hold still facing item o for scan_hold s, saying the image goes to the VLM server.
@@ -2382,11 +2395,13 @@ class MissionRunner(Node):
                     not self.raised() and self.track_under(robot) is None and \
                     (self.room_look(robot) or self.cell_glance(bounds, robot)):
                 continue
-            # a room seen and not scanned: ahead of plain crossings and frontiers, and ahead of
-            # a seen curtain too (caven 2026-11-14: "do the room, then go for the curtain"), up
-            # to 3 m away, never into the exit reserve
+            # a room, QR code or survivor seen and not scanned (they are all in the rooms):
+            # ahead of plain crossings and frontiers, and ahead of a seen curtain too (caven
+            # 2026-11-14: "do the room, then go for the curtain"), up to 3 m away, never into
+            # the exit reserve. 40 s at most per room (cell), not the run's scan budget: r186
+            # scanned rooms and left the QR codes and survivors beside them
             if not stairs_now and (left is None or left > reserve + 30.0) and \
-                    self.scan_convenient(robot, max_d=3.0, types=('room',)):
+                    self.scan_convenient(robot, max_d=3.0, budget=False, room_cap=40.0):
                 continue
             reexplore = getattr(self, 'reexplore_exits', None)
             if stairs_now:
@@ -2518,6 +2533,17 @@ class MissionRunner(Node):
                 st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs']
                 if st:
                     targets = st[:1]
+            elif left is None or left > reserve + 30.0:
+                # a tracked curtain not yet crossed beats every other target (caven
+                # 2026-11-14: curtain first, a hard rule). Rooms and items on the way are
+                # scanned before this point; a curtain that failed once goes back to the usual
+                # ranking, to be tried from somewhere else
+                cw = self.curtain_waiting(state)
+                ct = [t for t in targets if t[1] != 'frontier' and t[2][0].id in cw]
+                if ct:
+                    self.get_logger().info(f'explore: curtain {ct[0][2][0].id} seen: curtain first',
+                                           throttle_duration_sec=20.0)
+                    targets = ct
             best, best_cost = None, None
             on_cell = self.track_under(robot) is not None or self.raised()
             for est, kind, data in targets[:5]:
@@ -2635,7 +2661,9 @@ class MissionRunner(Node):
                             self.log(f'explore: {o.type} {o.id} crossed on the route')
                             continue
                 self.log(f'explore: crossing {o.type} {o.id}')
-                before_cell = self.cells.current
+                # cells explored before this crossing: the pose timer marks the ones walked
+                # through during it (r186: every curtain "led to explored cells" that way)
+                before_seen = set(self.cells.first)
                 self.set_state(f'EXPLORE:CROSS:{o.type}')
                 g = CrossObstacle.Goal()
                 g.obstacle_id = o.id
@@ -2657,7 +2685,7 @@ class MissionRunner(Node):
                     # /obstacles says so only on its next message: don't go back for it
                     state['crossed'].add(o.id)
                     self.note_crossed(o, msg)
-                    if o.type == 'curtain' and self.curtain_bounce(o, before_cell):
+                    if o.type == 'curtain' and self.curtain_bounce(o, before_seen):
                         continue
                     # a crossing ends facing the next wall more often than not in 1.2 m cells:
                     # look round the new cell before choosing where to go
@@ -2898,12 +2926,14 @@ class MissionRunner(Node):
         return False
 
     def curtain_waiting(self, state):
-        """A curtain tracked and not crossed yet: it comes first (caven 2026-11-14)."""
+        """Ids of curtains tracked and not crossed yet: they come first (caven 2026-11-14)."""
         if self.done_curtain():
-            return False
-        return any(o.type == 'curtain' and o.confirmed and not o.crossed and
-                   o.id not in state['blocked'] and self.bounds.inside(*pose_xyyaw(o.entry_pose)[:2], 0.15)
-                   for o in (self.obstacles.obstacles if self.obstacles else []))
+            return []
+        return [o.id for o in (self.obstacles.obstacles if self.obstacles else [])
+                if o.type == 'curtain' and o.confirmed and not o.crossed and
+                o.id not in state['blocked'] and o.id not in state['crossed'] and
+                not state['cross_fail'].get(o.id) and
+                self.bounds.inside(*pose_xyyaw(o.entry_pose)[:2], 0.15)]
 
     def room_look(self, robot):
         """Just in a new floor cell with walls on three sides (a dead end: the scene rooms
@@ -3357,7 +3387,7 @@ class MissionRunner(Node):
         # 2026-11-12). The explore loop picks the nearest of them next.
         return True
 
-    def curtain_bounce(self, c, before_cell):
+    def curtain_bounce(self, c, before_seen):
         """Just through the curtain into cells already explored (caven 2026-11-14: then turn
         round and go back through it, and carry on from that side). True if it went back."""
         p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
@@ -3365,7 +3395,7 @@ class MissionRunner(Node):
         if p is None or cells is None:
             return False
         now = cells.of(p[0], p[1])
-        if now is None or now == before_cell or now not in cells.first:
+        if now is None or now not in before_seen:
             return False
         self.log(f'explore: through curtain {c.id} into cell {now}, explored already: '
                  'turning round and back through it')

@@ -254,11 +254,9 @@ def _try(rng, cols, rows, cell, n_obstacles, open_share, grid=False, turns=True)
                        'map_to_odom': [0.0, 0.0, 0.0]},
         'mission': {'on_fail': 'stop', 'time_limit': TIME_LIMIT, 'steps': [
             {'auto_mode': True},
-            {'gait': 'rug_h_step'},
             {'explore': {'bounds': bounds, 'timeout': TIME_LIMIT, 'scan_walls': True,
                          'depth_first': True}},
             {'exit': {'timeout': 120}}]},
-        'crossing_params': {'walk_gait': 'rug_h_step'},
         'arena_info': {'cols': cols, 'rows': rows, 'cell': cell,
                        'exit': [round(ex0 + cell / 2, 2), round(H + 1.5, 2)],
                        'route': [list(r) for r in route], 'time_limit': TIME_LIMIT,
