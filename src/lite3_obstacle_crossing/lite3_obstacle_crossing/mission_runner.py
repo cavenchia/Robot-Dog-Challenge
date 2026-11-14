@@ -3670,7 +3670,10 @@ class MissionRunner(Node):
         for k in range(1, 20):
             if not self.bounds.inside(robot[0] + 0.25 * k * ox, robot[1] + 0.25 * k * oy):
                 px, py = robot[0] + 0.25 * k * ox, robot[1] + 0.25 * k * oy
-                if choice is None or math.hypot(px - choice[0], py - choice[1]) < 0.6:
+                # with no gap chosen, only once a gap has been seen at all: 546 walked west
+                # into the outer wall with 0 seen gaps (r201)
+                if (choice is None and self.exit_gap_seen()) or (
+                        choice is not None and math.hypot(px - choice[0], py - choice[1]) < 0.6):
                     targets.append((robot[0] + (0.25 * k + 1.0) * ox,
                                     robot[1] + (0.25 * k + 1.0) * oy))
                 break
