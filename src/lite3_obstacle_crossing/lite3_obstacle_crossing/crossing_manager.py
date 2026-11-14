@@ -715,6 +715,7 @@ class CrossingManager(Node):
         start = time.monotonic()
         inside_since, hold_target = None, None
         seen = blind = False
+        lost_since = None
         self.square_blind = False
         tol_yaw = math.radians(p['square_tol_yaw_deg'])
         still_pose, still_since, moving = None, time.monotonic(), False
@@ -785,6 +786,20 @@ class CrossingManager(Node):
                     f'{"" if fresh else " (obstacle not in view, waiting)"}',
                     throttle_duration_sec=1.0)
             seen = seen or fresh
+            if fresh:
+                lost_since = None
+            elif lost_since is None:
+                lost_since = time.monotonic()
+            if seen and not blind and o is not None and o.confirmed and \
+                    time.monotonic() - lost_since > p['square_lost_timeout']:
+                # seen at first, then lost for good on the way in (too close for the camera):
+                # waiting for it ran 25-36 s per crossing and 60 s a run (546 r216). Line up on
+                # where it was last seen, as when it is never seen from here
+                self.get_logger().warn(f'obstacle {o.id} lost from view while squaring up: '
+                                       'squaring up on where it was last seen')
+                blind = True
+                self.square_blind = True
+                fresh = True
             if o is not None and robot is not None and not fresh and \
                     abs(eyaw) > math.radians(25.0):
                 # facing away (a straight drive to the spot ends facing along the drive, Nav2
