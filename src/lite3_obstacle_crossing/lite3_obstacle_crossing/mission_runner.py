@@ -3782,10 +3782,15 @@ class MissionRunner(Node):
             for x, y in self.gap_routes(grid, robot)[:3]:
                 self.log(f'exit: no Nav2 plan; taking the route on the SLAM map to ({x:.1f},'
                          f'{y:.1f})')
+                tx, ty = x, y
                 if self.final_mode():
+                    # walk to the final cell's middle, not the gap point past it: 546 r227 D
+                    # walked a route to (2.7,6.8) outside the outline and was still walking at
+                    # 300 s from inside the final cell
                     self.final_xy = self.final_target(x, y, *self.bounds.outward(x, y))
+                    tx, ty = self.final_xy
                 self.set_state('EXIT')
-                self.route_walk(x, y, 'exit', max_legs=20, stop_if=self.past_line)
+                self.route_walk(tx, ty, 'exit', max_legs=20, stop_if=self.past_line)
                 if self.out_of_bounds():
                     return True
         for k, (_, x, y) in enumerate(ranked[:3]):
@@ -3866,6 +3871,7 @@ class MissionRunner(Node):
                              f'({gx:.1f},{gy:.1f})')
                     if self.final_mode():
                         self.final_xy = self.final_target(gx, gy, *self.bounds.outward(gx, gy))
+                        gx, gy = self.final_xy
                     self.set_state('EXIT')
                     self.route_walk(gx, gy, 'exit', max_legs=20, stop_if=self.past_line)
                     if self.out_of_bounds():
