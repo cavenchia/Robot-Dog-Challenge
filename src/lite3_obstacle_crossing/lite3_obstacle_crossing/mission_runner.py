@@ -3170,6 +3170,7 @@ class MissionRunner(Node):
         """Leave the arena, then walk on clear of it: odometry drifts up to 4 % in the sim, and
         the fixed course "got out" 0.06 m past the line by the truth (4x6b round 48, MISSION
         COMPLETE at (3.74,6.06), scored as not out)."""
+        self.exit_choice = None
         if not self.leave_arena(spec):
             return False
         # Nav2 "arrives" still moving: stand first (round 49, "gait switch while moving" here)
@@ -3309,6 +3310,9 @@ class MissionRunner(Node):
                 x, y = gap_centre(grid, x, y, ox, oy)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
+            # the gap chosen: a straight walk out goes through it, not out the nearest side
+            # (r191-192 548 chose (1.9,6.0) and walked east into the outer wall twice)
+            self.exit_choice = (x, y, ox, oy)
             self.set_state('EXIT')
             # on the clock, the first goal gets at most 40% of what is left: Nav2 sat 69 s on
             # "starting point in lethal space" with the right gap seen and the SLAM route never
@@ -3623,16 +3627,23 @@ class MissionRunner(Node):
             self.log('exit: a walk out stalled here before: not again')
             return False
         targets = []
+        choice = getattr(self, 'exit_choice', None)
         # straight out through the nearest side first: the line to an exit point at an angle
-        # clipped the wall end of the gap (tight grid round 8)
+        # clipped the wall end of the gap (tight grid round 8). With a gap chosen, only when
+        # that side's crossing point is at the gap: otherwise it walks into the outer wall
+        # (r191-192 548). Then the chosen gap itself.
         ox, oy = self.bounds.outward(robot[0], robot[1])
         for k in range(1, 20):
             if not self.bounds.inside(robot[0] + 0.25 * k * ox, robot[1] + 0.25 * k * oy):
-                targets.append((robot[0] + (0.25 * k + 1.0) * ox,
-                                robot[1] + (0.25 * k + 1.0) * oy))
+                px, py = robot[0] + 0.25 * k * ox, robot[1] + 0.25 * k * oy
+                if choice is None or math.hypot(px - choice[0], py - choice[1]) < 0.6:
+                    targets.append((robot[0] + (0.25 * k + 1.0) * ox,
+                                    robot[1] + (0.25 * k + 1.0) * oy))
                 break
-        for x, y in sorted(self.exits, key=lambda e: math.hypot(e[0] - robot[0],
-                                                                 e[1] - robot[1]))[:5]:
+        if choice is not None:
+            targets.append((choice[0] + 1.0 * choice[2], choice[1] + 1.0 * choice[3]))
+        others = sorted(self.exits, key=lambda e: math.hypot(e[0] - robot[0], e[1] - robot[1]))
+        for x, y in others[:0 if choice else 5]:
             ox, oy = self.bounds.outward(x, y)
             targets.append((x + 1.0 * ox, y + 1.0 * oy))
         for tx, ty in targets:
