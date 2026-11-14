@@ -23,7 +23,7 @@ from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
 from lite3_gazebo_sim.practice import (score, scan_event, scanned_objectives, FLAT_GAITS,
-                                       in_final_cell)
+                                       in_final_cell, wait_final_stop)
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 CHASE = dict(w=640, h=360, rate=5, fov=1.2)
@@ -266,7 +266,9 @@ def main():
             if now() > a.timeout:
                 raise subprocess.TimeoutExpired(proc.args, a.timeout)
             if report.get('final_cell_time') is not None:
-                time.sleep(3.0)           # a few frames of the dog in the final cell
+                # a few frames of the dog in the final cell, and did it stop there
+                wait_final_stop(report, sc)
+                time.sleep(1.0)
                 break
             time.sleep(0.5)
     except subprocess.TimeoutExpired:

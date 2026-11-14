@@ -193,6 +193,9 @@ class MissionRunner(Node):
         # within 2 m (QR codes and scenes hang on them), at most scan_look_max looks
         self.declare_parameter('scan_look_max', 40)
         self.declare_parameter('exit_speed', 0.20)          # m/s, walking out (time budget)
+        # booklet v5 (2026-11-14): the run ends in the final cell (the drone launch area, its
+        # wall towards the drone target left out). Stop in it facing out, +10 for the stop
+        self.declare_parameter('exit_final_cell', True)
         self.declare_parameter('exit_margin', 60.0)         # s kept back on top of the walk (45 s: 4 runs in 3x6 round 13 were at the gap at 300 s)
         self.declare_parameter('clock_cross_max', 60.0)     # s per crossing on the clock (a good one takes 25-45 s; round 6 seed 9 lost 2 x 90 s)
         self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
@@ -393,6 +396,35 @@ class MissionRunner(Node):
                     return x, y, a + math.pi
         return None
 
+    def scan_wanted(self, o):
+        """Does a scan of item o still pay (booklet v5)? Only the five missions score: the rooms
+        whose type the mission text names (M01 object, M02 hazard), two survivors (M03, M05)
+        and one QR message (M04). With no missions given, everything does."""
+        m = getattr(self, 'missions', None)
+        if not m:
+            return True
+        t = str(o['type'])
+        done = [str(self.items[k]['type']) for k in self.scanned if k in self.items]
+        if t.startswith('room_'):
+            want = list(m.get('rooms', []))
+            for d in done:
+                if d in want:
+                    want.remove(d)
+            return t in want
+        if t == 'survivor':
+            return done.count('survivor') < int(m.get('survivors', 2))
+        if t == 'qr_code':
+            return done.count('qr_code') < int(m.get('qr', 1))
+        return True
+
+    def missions_done(self):
+        """Every mission's item scanned: no more room visits."""
+        m = getattr(self, 'missions', None)
+        if not m:
+            return False
+        return not any(self.scan_wanted({'type': t}) for t in
+                       list(m.get('rooms', [])) + ['survivor', 'qr_code'])
+
     def scan_convenient(self, robot, max_d=None, types=None, budget=True, room_cap=None):
         """Scan the nearest item seen and not yet scanned whose scan spot is within
         scan_detour m (caven 2026-11-12: rush out, but stop for those along the way). True if
@@ -405,6 +437,8 @@ class MissionRunner(Node):
             if k in self.scanned or self.scan_tries.get(k, 0) >= 2:
                 continue
             if types is not None and not str(o['type']).startswith(types):
+                continue
+            if not self.scan_wanted(o):
                 continue
             sp = self.scan_spot(o)
             dd = math.hypot(o['x'] - robot[0], o['y'] - robot[1])
@@ -2461,6 +2495,9 @@ class MissionRunner(Node):
                 return False
         self.raised()                   # the floor height, from the start on flat floor
         b = spec.get('bounds', [-15.0, 15.0, -15.0, 15.0])
+        if spec.get('missions'):
+            # booklet v5: {rooms: [room types named by M01/M02], survivors: 2, qr: 1}
+            self.missions = spec['missions']
         bounds = Bounds(self.start_pose, *[float(v) for v in b])
         self.bounds = bounds
         if getattr(self, 'cells', None) is None or self.cells.bounds != bounds:
@@ -3341,7 +3378,7 @@ class MissionRunner(Node):
         side wall, then the right one, 1.5 s each, so the camera sees both (caven 2026-11-14:
         room 2's QR code was never seen). The scans follow from scan_convenient. True if it
         looked."""
-        if self.map is None or self.cells.current is None:
+        if self.map is None or self.cells.current is None or self.missions_done():
             return False
         grid = Grid.from_msg(self.map)
         (cx, cy), yaws = cell_centre(self.cells, self.cells.current)
@@ -3529,12 +3566,24 @@ class MissionRunner(Node):
         the fixed course "got out" 0.06 m past the line by the truth (4x6b round 48, MISSION
         COMPLETE at (3.74,6.06), scored as not out)."""
         self.exit_choice = None
+        self._final_grid = (0.0, None)
         if not self.leave_arena(spec):
             return False
         # Nav2 "arrives" still moving: stand first (round 49, "gait switch while moving" here)
         self.stop()
         self.sleep(0.8)
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if self.final_mode():
+            # booklet v5: stop in the final cell, facing the drone target through its open
+            # side (+10 for the stop, +10 more for facing it at the launch)
+            if robot is not None and self.bounds is not None:
+                fc = self.final_cell_at(robot)
+                ox, oy = fc[2:] if fc else self.bounds.outward(robot[0], robot[1])
+                self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
+                self.stop()
+                self.log(f'exit: stopped in the final cell at ({robot[0]:.1f},{robot[1]:.1f}), '
+                         f'facing the drone target')
+            return True
         gait = self.get_parameter('explore_walk_gait').value
         if robot is not None and gait and self.bounds is not None:
             ox, oy = self.bounds.outward(robot[0], robot[1])
@@ -3549,6 +3598,51 @@ class MissionRunner(Node):
                 self.log(f'exit: out, walking {d:.2f} m on clear of the line')
                 self.walk_straight(d, gait)
         return True
+
+    def final_mode(self):
+        return bool(self.get_parameter('exit_final_cell').value)
+
+    def final_cell_at(self, robot):
+        """The final cell (the one with its outer wall missing) if the dog stands in it:
+        (gap x, gap y, out x, out y), else None. The dog is within a cell of the outline, past
+        its first 0.35 m, and the outline straight out in front of it is open on the SLAM map
+        for 0.6 m or more."""
+        if self.bounds is None or robot is None:
+            return None
+        cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
+        u, v = self.bounds.local(robot[0], robot[1])
+        b = self.bounds
+        sides = [(u - b.xmin, (-1.0, 0.0)), (b.xmax - u, (1.0, 0.0)),
+                 (v - b.ymin, (0.0, -1.0)), (b.ymax - v, (0.0, 1.0))]
+        t, g = getattr(self, '_final_grid', (0.0, None))
+        if g is None or time.monotonic() - t > 2.0:
+            g = Grid.from_msg(self.map) if self.map is not None else None
+            self._final_grid = (time.monotonic(), g)
+        c, s_ = math.cos(b.start[2]), math.sin(b.start[2])
+        for d, (lu, lv) in sorted(sides):
+            if d > cell - 0.35:
+                break
+            ox, oy = c * lu - s_ * lv, s_ * lu + c * lv
+            px, py = robot[0] + d * ox, robot[1] + d * oy
+            if self.behind_start(px, py):
+                continue
+            choice = getattr(self, 'exit_choice', None)
+            if choice is not None:
+                dx, dy = robot[0] - choice[0], robot[1] - choice[1]
+                if abs(-dx * oy + dy * ox) < 0.5 * cell - 0.05 and \
+                        abs(choice[2] * ox + choice[3] * oy) > 0.9:
+                    return (px, py, ox, oy)
+                continue
+            if g is not None and \
+                    self.open_widths(g, px, py, ox, oy, seen=True, bounds=b)[0] >= 0.6:
+                return (px, py, ox, oy)
+        return None
+
+    def in_final_cell(self):
+        if not self.final_mode():
+            return False
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        return self.final_cell_at(robot) is not None
 
     def behind_start(self, x, y):
         """True for a point behind where the dog started (the start edge of the course)."""
@@ -3667,6 +3761,10 @@ class MissionRunner(Node):
                     ox, oy = max(sides, key=side_key)
                 x, y = gap_centre(grid, x, y, ox, oy)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
+            if self.final_mode():
+                # the middle of the final cell, inside the gap: the run ends there
+                cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
+                tx, ty = x - 0.5 * cell * ox, y - 0.5 * cell * oy
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
             # the gap chosen: a straight walk out goes through it, not out the nearest side
             # (r191-192 548 chose (1.9,6.0) and walked east into the outer wall twice)
@@ -3718,6 +3816,8 @@ class MissionRunner(Node):
         """Quietly: outside the outline by margin (stops an exit route once out: 531 walked
         on round the outside of the course to the route's end, fresh check round 144)."""
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if self.final_mode() and self.final_cell_at(robot) is not None:
+            return True
         return robot is not None and self.bounds is not None and \
             not self.bounds.inside(robot[0], robot[1], -margin)
 
@@ -3729,6 +3829,8 @@ class MissionRunner(Node):
         (4x6c round 115) 0.3 m past the line, stalled at a wall end, scored out but never done."""
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if robot is None or self.bounds is None:
+            return True
+        if self.final_mode() and self.final_cell_at(robot) is not None:
             return True
         out = not self.bounds.inside(robot[0], robot[1], -margin)
         if not out:
@@ -4012,6 +4114,9 @@ class MissionRunner(Node):
             return False
         targets = []
         choice = getattr(self, 'exit_choice', None)
+        # booklet v5: into the middle of the final cell, not out past the line
+        cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
+        beyond = -0.5 * cell if self.final_mode() else 1.0
         # straight out through the nearest side first: the line to an exit point at an angle
         # clipped the wall end of the gap (tight grid round 8). With a gap chosen, only when
         # that side's crossing point is at the gap: otherwise it walks into the outer wall
@@ -4025,17 +4130,18 @@ class MissionRunner(Node):
                 # nor with a gap "seen" but no way out through it chosen: 548 walked east into
                 # a wall missing from the map, 0 ways out through a seen gap (r208)
                 if choice is not None and math.hypot(px - choice[0], py - choice[1]) < 0.6:
-                    targets.append((robot[0] + (0.25 * k + 1.0) * ox,
-                                    robot[1] + (0.25 * k + 1.0) * oy))
+                    if 0.25 * k + beyond > 0.2:
+                        targets.append((robot[0] + (0.25 * k + beyond) * ox,
+                                        robot[1] + (0.25 * k + beyond) * oy))
                 break
         if choice is not None:
-            targets.append((choice[0] + 1.0 * choice[2], choice[1] + 1.0 * choice[3]))
+            targets.append((choice[0] + beyond * choice[2], choice[1] + beyond * choice[3]))
         others = sorted(self.exits, key=lambda e: math.hypot(e[0] - robot[0], e[1] - robot[1]))
         # none of the open areas either with no gap seen: they're walls missing from the map,
         # and 548 walked 1.25 m east into one, pinned for 95 s (r207)
         for x, y in others[:0 if choice or not self.exit_gap_seen() else 5]:
             ox, oy = self.bounds.outward(x, y)
-            targets.append((x + 1.0 * ox, y + 1.0 * oy))
+            targets.append((x + beyond * ox, y + beyond * oy))
         for tx, ty in targets:
             d = math.hypot(tx - robot[0], ty - robot[1])
             yaw = math.atan2(ty - robot[1], tx - robot[0])
@@ -4055,7 +4161,8 @@ class MissionRunner(Node):
             if now is not None and math.hypot(now[0] - robot[0], now[1] - robot[1]) < 0.3:
                 self.walk_out_stalled = stalled + [robot[:2]]
                 return False
-            if now is not None and not self.bounds.inside(now[0], now[1], 0.0):
+            if now is not None and (not self.bounds.inside(now[0], now[1], 0.0) or
+                                    self.final_cell_at(now) is not None):
                 return True
         if choice is not None and robot is not None:
             # no straight line out: two legs, to a spot 0.6 m inside the chosen gap, then
@@ -4077,13 +4184,15 @@ class MissionRunner(Node):
                     self.face(lx, ly, min_deg=5.0, dwell=1.0)
                     self.walk_straight(d1, gait, ignore=self.edge_tracks())
                     self.face(lx + ox, ly + oy, min_deg=5.0, dwell=1.0)
-                    self.walk_straight(1.6, gait, ignore=self.edge_tracks())
+                    if not self.final_mode():
+                        self.walk_straight(1.6, gait, ignore=self.edge_tracks())
                     now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                     if now is not None and math.hypot(now[0] - robot[0],
                                                       now[1] - robot[1]) < 0.3:
                         self.walk_out_stalled = stalled + [robot[:2]]
                         return False
-                    if now is not None and not self.bounds.inside(now[0], now[1], 0.0):
+                    if now is not None and (not self.bounds.inside(now[0], now[1], 0.0) or
+                                            self.final_cell_at(now) is not None):
                         return True
         return False
 
