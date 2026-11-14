@@ -1819,10 +1819,14 @@ class MissionRunner(Node):
         if anchor is None or math.hypot(robot[0] - anchor[0], robot[1] - anchor[1]) > 0.3:
             self.pin_anchor = (robot[0], robot[1], now)
             return
-        if now - anchor[2] < 45.0 or now - getattr(self, 'unpin_t', -1e9) < 60.0:
+        prev = getattr(self, 'unpin_xy', None)
+        # back at a spot it was pinned at before: 25 s, not 45 (542 r244 G lost 130 s at
+        # its curtain exit before the second get-loose)
+        again = prev is not None and math.hypot(prev[0] - anchor[0], prev[1] - anchor[1]) < 1.0
+        if now - anchor[2] < (25.0 if again else 45.0) or \
+                now - getattr(self, 'unpin_t', -1e9) < (40.0 if again else 60.0):
             return
         self.unpin_t = now
-        prev = getattr(self, 'unpin_xy', None)
         self.unpin_xy = (anchor[0], anchor[1])
         self.log(f'explore: within 0.3 m of ({anchor[0]:.1f},{anchor[1]:.1f}) for '
                  f'{now - anchor[2]:.0f} s: backing off and side-stepping to get loose')
@@ -3894,6 +3898,11 @@ class MissionRunner(Node):
         # wall gap seen (r239)
         good = [r for r in good if not self.in_start_half(r[1], r[2])]
         other = [r for r in other if not self.in_start_half(r[1], r[2])]
+        if not self.done_type('stairs'):
+            # the stairs not crossed: only the far wall. 549 r244 A left east "at (4.1,3.6)"
+            # through a seen side-wall gap, 2 cells short of the final cell, stairs unseen
+            good = [r for r in good if far_wall(r)]
+            other = [r for r in other if far_wall(r)]
         for r in sorted(good, key=lambda r: (not far_wall(r), r)) + \
                 sorted(other, key=lambda r: (not far_wall(r), r)):
             # one goal per gap: 4x6 round 38 seed 401 sent the same one twice, 47 s each
