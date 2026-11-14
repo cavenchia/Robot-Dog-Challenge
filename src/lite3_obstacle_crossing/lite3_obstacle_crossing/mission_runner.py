@@ -384,12 +384,12 @@ class MissionRunner(Node):
                     return x, y, a + math.pi
         return None
 
-    def scan_convenient(self, robot, max_d=None, types=None):
+    def scan_convenient(self, robot, max_d=None, types=None, budget=True):
         """Scan the nearest item seen and not yet scanned whose scan spot is within
         scan_detour m (caven 2026-11-12: rush out, but stop for those along the way). True if
         it tried one."""
         max_d = self.get_parameter('scan_detour').value if max_d is None else max_d
-        if getattr(self, 'scan_spent', 0.0) > self.get_parameter('scan_budget').value:
+        if budget and getattr(self, 'scan_spent', 0.0) > self.get_parameter('scan_budget').value:
             return False
         best = None
         for k, o in self.items.items():
@@ -2326,6 +2326,19 @@ class MissionRunner(Node):
             if new_cell:
                 self.log(f'explore: new cell {self.cells.current} '
                          f'({len(self.cells.first)} visited)')
+            if getattr(self, 'room_cell', None) is not None and \
+                    self.cells.current != self.room_cell:
+                self.room_cell = None
+            if getattr(self, 'room_cell', None) is not None and \
+                    (left is None or left > reserve - 40.0) and \
+                    self.scan_convenient(robot, max_d=1.5, budget=False):
+                # in a room: finish its scans even if time has run into the exit reserve (caven
+                # 2026-11-14: rooms are worth the few seconds). Up to 40 s of the reserve's 60 s
+                # margin, so the walk out still fits
+                if left is not None and left < reserve:
+                    self.log(f'explore: finishing the room scans with {left:.0f} s left, '
+                             f'{reserve:.0f} s reserve')
+                continue
             # 30 s on top: the check only runs between steps, and a crossing or a route leg
             # takes 30-60 s (3x6 round 19: three runs turned for the exit with 8-24 s left and
             # 110-124 s needed)
@@ -2906,6 +2919,7 @@ class MissionRunner(Node):
         sides.sort(key=lambda a: abs(math.atan2(math.sin(a - robot[2]), math.cos(a - robot[2]))))
         self.log(f'explore: cell {self.cells.current} is a dead end (a room?): looking at '
                  'both side walls')
+        self.room_cell = self.cells.current
         self.set_state('EXPLORE:ROOM')
         for a in sides:
             self.face(robot[0] + math.cos(a), robot[1] + math.sin(a), min_deg=10.0, dwell=1.5,
