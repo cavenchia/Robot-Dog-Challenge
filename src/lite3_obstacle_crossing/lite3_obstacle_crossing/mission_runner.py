@@ -381,9 +381,12 @@ class MissionRunner(Node):
     def scan_spot(self, o):
         """Where to stand to scan item o: a metre or so out from its wall, square on (a little
         to the side if that is not free floor). (x, y, yaw) or None."""
-        for da in (0.0, 0.35, -0.35):
+        # up to 40 deg off square: a QR code or survivor on a room's side wall (1-1.1 m rooms)
+        # has no free spot a metre straight out, only from the room's open end at an angle
+        # (r186-187: rooms scanned, the QR codes and survivors beside them never)
+        for da in (0.0, 0.35, -0.35, 0.7, -0.7):
             a = o['face'] + da
-            for d in (1.0, 1.3, 0.8):
+            for d in (1.0, 1.3, 0.8, 0.6):
                 x, y = o['x'] + d * math.cos(a), o['y'] + d * math.sin(a)
                 if self.known_free(x, y) and self.goal_clear(x, y) and \
                         self.in_sight(x, y, o['x'], o['y']):
@@ -2531,6 +2534,11 @@ class MissionRunner(Node):
             # Euclidean first, then the real plan length for the best few (walls in between)
             if stairs_now:
                 st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs']
+                if not st:
+                    # stairs not confirmed yet: go and look at them, not at a frontier. 540 said
+                    # "crossing the stairs first" three times and walked to frontiers, each cut
+                    # off by the exit timer, its stairs tracked 8 times (r187)
+                    st = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'stairs']
                 if st:
                     targets = st[:1]
             elif left is None or left > reserve + 30.0:
@@ -2945,13 +2953,19 @@ class MissionRunner(Node):
             return False
         grid = Grid.from_msg(self.map)
         (cx, cy), yaws = cell_centre(self.cells, self.cells.current)
-        if math.hypot(cx - robot[0], cy - robot[1]) > 0.6 * self.cells.cell:
-            return False
+        # from the cell's middle on the map, wherever in the cell the dog is: it fired 2 times
+        # in 16 runs when the dog had to stand near the middle (r186)
         half = 0.5 * self.cells.cell
         walls = [free_distance(grid, cx, cy, a, skip=0.1, max_range=half + 0.3) < half + 0.15
                  for a in yaws]
         k = dead_end_opening(walls)
         if k is None:
+            return False
+        if any(math.hypot(*(a - b for a, b in zip(pose_xyyaw(o.entry_pose)[:2], (cx, cy))))
+               < 1.0 * self.cells.cell for o in (self.obstacles.obstacles if self.obstacles else [])
+               if not o.crossed):
+            # an obstacle track next to the cell: its face reads as a wall on the map, so the
+            # "dead end" is a cell in front of a crossing (549 r187: a 40 s false room)
             return False
         sides = [yaws[(k + 1) % 4], yaws[(k + 3) % 4]]
         # the nearer turn first
