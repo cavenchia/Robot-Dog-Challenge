@@ -2061,6 +2061,11 @@ class MissionRunner(Node):
                 # (last check, no planner call from here): 548's legs were cut 4 times for
                 # an exit it wasn't taking (r220)
                 return None
+            if self.stairs_to_do(state) and left > 45.0:
+                # exit and stairs seen, over 45 s left: the explore loop goes for the stairs
+                # (caven 2026-11-14), so don't cut its legs. 548 was cut twice on its way
+                # (r221 E)
+                return None
             if self.stairs_to_do(state) and not self.exit_gap_seen():
                 # the explore loop is crossing the stairs first (no gap seen, caven
                 # 2026-11-12): cutting its legs for an exit it won't take stopped 548's walks
@@ -2693,6 +2698,20 @@ class MissionRunner(Node):
                 state['failed_goals'].clear()
                 self.stall_spots = []      # last resort: every way is open again
                 retries = 0
+                continue
+            if not targets and left is not None and left > 45.0 and \
+                    self.stairs_to_do(state) and state.setdefault('stairs_resets', 0) < 2:
+                # the stairs seen and not crossed, but no goal with a plan: heading out now
+                # leaves them undone. Clear the maps' memory of failed goals and try again
+                # (548 ended explore at 216 s with 85 s left and stairs 46 seen, r221 E)
+                state['stairs_resets'] += 1
+                self.log(f'explore: nothing left with a plan but the stairs not crossed, '
+                         f'{left:.0f} s left: clearing failed goals and trying the stairs again')
+                self.clear_global_costmap()
+                state['no_plan'].clear()
+                state['failed_goals'].clear()
+                self.stall_spots = []
+                self.sleep(1.0)
                 continue
             if not targets:
                 self.log(f'exploration done in {time.monotonic() - start:.0f} s: no frontier, '
