@@ -779,6 +779,7 @@ class MissionRunner(Node):
                                             math.cos(cur[2] - last[2]))
             last = cur or last
         self.stop()
+        return abs(turned)
 
     def face(self, x, y, min_deg=35.0, dwell=1.0, force=False):
         """Turn on the spot to face (x, y) and look for dwell s before driving there, so the
@@ -1687,7 +1688,11 @@ class MissionRunner(Node):
             return
         for _ in range(steps):
             self.sleep(dwell)
-            self.turn(2 * math.pi / steps)
+            if self.turn(2 * math.pi / steps) < 0.3 * (2 * math.pi / steps):
+                # pinned against a wall: 541 and 546 spent 52-58 s at (2.0,0.6) turning on the
+                # spot by the curtain cell, a collision each time (r192-r211)
+                self.log('look round: not turning (against something?): stopping it')
+                break
 
     def inspect_unknown(self, type_name, skip=None):
         """Drive up to each obstacle whose type isn't known yet (seen from too far away) and
