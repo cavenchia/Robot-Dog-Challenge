@@ -2587,6 +2587,16 @@ class MissionRunner(Node):
                     self.get_logger().info(f'explore: curtain {ct[0][2][0].id} seen: curtain first',
                                            throttle_duration_sec=20.0)
                     targets = ct
+                elif self.done_curtain() and self.stairs_to_do(state):
+                    # the curtain done and the stairs confirmed: the stairs next, not more
+                    # frontiers. 540 had its stairs at 117 s and explored east until 180 s,
+                    # then ran out of time on them (r192)
+                    st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs']
+                    if st:
+                        self.get_logger().info(f'explore: curtain done, stairs '
+                                               f'{st[0][2][0].id} seen: stairs next',
+                                               throttle_duration_sec=20.0)
+                        targets = st
             best, best_cost = None, None
             on_cell = self.track_under(robot) is not None or self.raised()
             for est, kind, data in targets[:5]:
