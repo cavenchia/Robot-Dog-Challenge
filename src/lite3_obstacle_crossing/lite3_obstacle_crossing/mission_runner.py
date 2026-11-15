@@ -1820,7 +1820,9 @@ class MissionRunner(Node):
                 best, best_t = along, time.monotonic()
             # never got going: up against a wall the SLAM map didn't show beside the dog (each
             # 3 s pushing is another collision; round 4 seed 3 had 11)
-            if time.monotonic() - best_t > (2.5 if best < 0.05 else 6.0):
+            # (3.5 s once moving, was 6: 547 r350 laptop, 19 collisions in 3 runs, most on
+            # "stuck here twice, no plan" straight walks pushing a wall)
+            if time.monotonic() - best_t > (2.5 if best < 0.05 else 3.5):
                 self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m')
                 break
             o = self.typed_ahead(cur, ignore)
