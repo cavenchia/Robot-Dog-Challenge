@@ -3433,6 +3433,15 @@ class MissionRunner(Node):
                              default=9)
                     score = L - (1.0 if c == cur else 0.0) - 0.6 * max(0, 3 - dl) - \
                         (0.5 if far else 0.3) * min(max(cells.ahead(n), 0), 6)
+                    if far:
+                        # one step on: an open unvisited cell further along beyond it. 541
+                        # r330 J and most fails: from (3,2) the east cell (3,1) beat the west
+                        # one (3,3), whose far neighbour (4,3) is the only way to the stairs
+                        a_n = cells.ahead(n)
+                        a2 = max((cells.ahead(m) for m in cells.neighbours(n)
+                                  if m not in cells.first and m != c and open_to(n, m)),
+                                 default=a_n)
+                        score -= 0.4 * max(0, a2 - a_n)
                     if far and not any(o.type == 'stairs' for o in live_obs):
                         # stairs unseen past the curtain: the least-seen part of the course
                         # first, 0.25 m per unvisited cell within 2 (coordinator's set 17 541
