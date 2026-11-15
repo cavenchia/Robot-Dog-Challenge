@@ -4511,6 +4511,40 @@ class MissionRunner(Node):
             # (548, r224)
         return None
 
+    def gap_from_wall_end(self, grid, x, y, ox, oy):
+        """An open stretch of the outline wider than the one-cell exit: boards missing from the
+        map past one side of the gap. When only one end is a wall end on the map, the exit is
+        the cell next to that end, half a cell in from it. 540 left at x 2.0-2.2 for its
+        1.02-2.04 gap three times (r289, r297, r298 A) with the pose right: the boards east of
+        it were missing from the map and the stretch's middle sat on the cell border."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return x, y
+        cell = cells.cell
+        cx, cy, w = gap_stretch(grid, x, y, ox, oy)
+        if w < 1.3 * cell:
+            return x, y
+        tx, ty = -oy, ox
+        H, W = grid.data.shape
+
+        def solid(sign):
+            ex, ey = cx + sign * w / 2 * tx, cy + sign * w / 2 * ty
+            for a in (0.05, 0.1, 0.15):
+                for d in (-0.3, -0.15, 0.0, 0.15, 0.3):
+                    i, j = grid.cell(ex + sign * a * tx + d * ox, ey + sign * a * ty + d * oy)
+                    if 0 <= i < H and 0 <= j < W and grid.data[i, j] >= OCC_MIN:
+                        return True
+            return False
+        s1, s2 = solid(-1), solid(1)
+        if s1 == s2:
+            return x, y
+        sign = -1 if s1 else 1
+        ex, ey = cx + sign * w / 2 * tx, cy + sign * w / 2 * ty
+        nx, ny = ex - sign * 0.5 * cell * tx, ey - sign * 0.5 * cell * ty
+        self.log(f'exit: open stretch {w:.2f} m wide at ({cx:.1f},{cy:.1f}), one wall end on '
+                 f'the map: the exit is the cell next to it, ({nx:.1f},{ny:.1f})')
+        return nx, ny
+
     def gap_off_border(self, x, y, ox, oy, robot):
         """A gap point within 0.2 m of a border between two cells of the outline: the open
         stretch ran on past the gap where boards are missing from the map. The exit is one
@@ -4728,6 +4762,7 @@ class MissionRunner(Node):
                                 self.open_widths(grid, x, y, *n, bounds=self.bounds)[0])
                     ox, oy = max(sides, key=side_key)
                 x, y = gap_centre(grid, x, y, ox, oy)
+                x, y = self.gap_from_wall_end(grid, x, y, ox, oy)
             # (not gap_off_border: with the map 0.5 m off the outline it moved 545 r295 D's
             # right gap point (2.1,6.1) a cell east, out of the final cell)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
