@@ -1584,7 +1584,10 @@ class MissionRunner(Node):
         # only where the pose z is live (an earlier crossing rose 3 cm or more): a robot whose
         # z never moves must not undo its real stairs
         z_live = getattr(self, 'z_live', False)
-        if rise is not None and rise >= 0.03:
+        # (1.5 cm: a pose whose z never moves reads exactly 0. 549 r355 A crossed false
+        # stairs 23 at +0.00 m with only flat crossings before, z not yet "live", and headed
+        # out without the real stairs)
+        if rise is not None and rise >= 0.015:
             self.z_live = True
         if z_live and rise is not None and rise < 0.06 and 'stairs' in self.crossed_types and \
                 not hasattr(self, 'stairs_t') and \
