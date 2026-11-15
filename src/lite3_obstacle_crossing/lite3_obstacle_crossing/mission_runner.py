@@ -4526,7 +4526,10 @@ class MissionRunner(Node):
         far = False
         if self.start_pose is not None:
             far = math.cos(self.start_pose[2]) * ox + math.sin(self.start_pose[2]) * oy > 0.7
-        if min(ws[1:4]) > 1.4 and not (far and self.done_type('stairs')) and \
+        # (or under a minute left: 540 r265 A refused its real final cell at 37 s left, the
+        # far-wall gap read 1.75 m, the stairs never found, and ended with no final cell)
+        if min(ws[1:4]) > 1.4 and \
+                not (far and (self.done_type('stairs') or (left is not None and left < 60.0))) and \
                 not (getattr(self, 'unseen_exit_ok', False) and left is not None and left < 30.0):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
             # throttled: 241 of these in 2 s (548 r233 F)
