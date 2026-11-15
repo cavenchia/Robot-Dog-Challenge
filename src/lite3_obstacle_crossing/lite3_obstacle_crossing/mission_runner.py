@@ -108,6 +108,11 @@ class Paused(Exception):
     """Manual override engaged in the middle of a step."""
 
 
+class LastStop(BaseException):
+    """The clock is nearly out with the dog in a cell on the exit wall: stop there. Not an
+    Exception, so the broad "except Exception" guards inside steps do not swallow it."""
+
+
 class NeedsOperator(Exception):
     """The crossing stopped part-way onto an obstacle. Retrying on our own is not safe."""
 
@@ -599,6 +604,7 @@ class MissionRunner(Node):
     def check_pause(self):
         if self.override.engaged:
             raise Paused()
+        self.last_stop_check()
         j, self.loc_jump = self.loc_jump, None
         if j is not None and time.monotonic() - getattr(self, 'loc_still_t', -1e9) < 20.0:
             # one stand-still per 20 s: a run of jumps every 2-3 s stopped 510 five times
@@ -658,6 +664,12 @@ class MissionRunner(Node):
                 return None
             if stop_if is not None and stop_if():
                 return None
+            try:
+                self.last_stop_check()
+            except LastStop:
+                if on_pause:
+                    on_pause()          # cancels the goal: the dog must stand still now
+                raise
             time.sleep(0.05)
         return fut.result()
 
@@ -5041,6 +5053,29 @@ class MissionRunner(Node):
     def final_mode(self):
         return bool(self.get_parameter('exit_final_cell').value)
 
+    def last_stop_check(self):
+        """In the last 4 s, stairs and curtain done, standing in a cell on the exit (far)
+        wall: raise LastStop so the run ends with the stop there. Runs ended at time-up in
+        the final cell, not stopped, 10 points short (r322-r333: B 542, D 545/546, H 541,
+        C 544, A 549): the stop only counts when the mission ends itself."""
+        if getattr(self, 'last_stop_done', False) or not self.final_mode() or \
+                self.bounds is None or self.start_pose is None:
+            return
+        left = self.time_left()
+        if left is None or left > 4.0 or not self.done_type('stairs') or \
+                not self.done_curtain():
+            return
+        self.last_stop_done = True
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame, timeout=0.2)
+        if robot is None:
+            return
+        cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
+        sy = self.start_pose[2]
+        for ox, oy in outward_sides(self.bounds, robot[0], robot[1], near=cell - 0.15):
+            if math.cos(sy) * ox + math.sin(sy) * oy > 0.7:
+                self.last_stop_dir = (ox, oy)
+                raise LastStop()
+
     def final_cell_at(self, robot):
         """The final cell (the one with its outer wall missing) if the dog stands in it:
         (gap x, gap y, out x, out y), else None. The dog is within a cell of the outline, past
@@ -6030,50 +6065,65 @@ class MissionRunner(Node):
             self.done = True
             return
         self.mission_t0 = time.monotonic()
-        for i, step in enumerate(self.steps):
-            (kind, arg), = step.items()
-            if kind == 'cross' and isinstance(arg, str):
-                arg = {'type': arg}
-            self.log(f'step {i + 1}/{len(self.steps)}: {kind} {arg}')
-            ok = self.run_with_recovery(i, kind, arg)
-            # no way out found with time still on the clock: explore again (a fresh look, given-up
-            # tracks included) and try the exit once more, rather than stand still until the
-            # end (3x6 seed 101: exploring declared done at 109 s with 190 s left)
-            explore_spec = next((v for st in self.steps[:i] for k, v in st.items()
-                                 if k == 'explore'), None)
-            again = 0
-            # Up to 4 times while 30 s are left: two tries stopped the mission at 220 s and 174 s
-            # with the curtain or the stairs still to do (4x6 round 33 seeds 402, 404).
-            quick = False
-            # Down to 10 s, 6 times: 548 stopped itself at 32 s left past its stairs (r217),
-            # and runs have walked out through the gap while exploring
-            while not ok and kind == 'exit' and explore_spec is not None and again < 6 and \
-                    (self.time_left() or 0.0) > 10.0:
-                again += 1
-                self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
-                # given-up tracks get a second chance, but not a third
-                self.gave_up = {k for k, c in getattr(self, 'gave_up_total', {}).items()
-                                if c >= 2}
-                robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-                if quick and robot is not None and self.track_under(robot) is None:
-                    # the last re-explore found nothing to do at once: the map is the same
-                    # from here, so turn round slowly first for a fresh look (new frontiers,
-                    # the exit gap, a curtain seen side-on)
-                    self.log('exploration ended at once: looking round before trying again')
-                    self.look_around(self.get_parameter('explore_look_dwell').value)
-                self.reexplore_exits = len(self.exits)
-                t_ex = time.monotonic()
-                try:
-                    self.run_with_recovery(i, 'explore', explore_spec)
-                finally:
-                    self.reexplore_exits = None
-                quick = time.monotonic() - t_ex < 10.0
+        try:
+            for i, step in enumerate(self.steps):
+                (kind, arg), = step.items()
+                if kind == 'cross' and isinstance(arg, str):
+                    arg = {'type': arg}
+                self.log(f'step {i + 1}/{len(self.steps)}: {kind} {arg}')
                 ok = self.run_with_recovery(i, kind, arg)
-            if not ok:
-                self.get_logger().error(f'step {i + 1} failed, stopping mission')
-                self.set_state('FAILED')
-                self.done = True
-                return
+                # no way out found with time still on the clock: explore again (a fresh look, given-up
+                # tracks included) and try the exit once more, rather than stand still until the
+                # end (3x6 seed 101: exploring declared done at 109 s with 190 s left)
+                explore_spec = next((v for st in self.steps[:i] for k, v in st.items()
+                                     if k == 'explore'), None)
+                again = 0
+                # Up to 4 times while 30 s are left: two tries stopped the mission at 220 s and 174 s
+                # with the curtain or the stairs still to do (4x6 round 33 seeds 402, 404).
+                quick = False
+                # Down to 10 s, 6 times: 548 stopped itself at 32 s left past its stairs (r217),
+                # and runs have walked out through the gap while exploring
+                while not ok and kind == 'exit' and explore_spec is not None and again < 6 and \
+                        (self.time_left() or 0.0) > 10.0:
+                    again += 1
+                    self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
+                    # given-up tracks get a second chance, but not a third
+                    self.gave_up = {k for k, c in getattr(self, 'gave_up_total', {}).items()
+                                    if c >= 2}
+                    robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    if quick and robot is not None and self.track_under(robot) is None:
+                        # the last re-explore found nothing to do at once: the map is the same
+                        # from here, so turn round slowly first for a fresh look (new frontiers,
+                        # the exit gap, a curtain seen side-on)
+                        self.log('exploration ended at once: looking round before trying again')
+                        self.look_around(self.get_parameter('explore_look_dwell').value)
+                    self.reexplore_exits = len(self.exits)
+                    t_ex = time.monotonic()
+                    try:
+                        self.run_with_recovery(i, 'explore', explore_spec)
+                    finally:
+                        self.reexplore_exits = None
+                    quick = time.monotonic() - t_ex < 10.0
+                    ok = self.run_with_recovery(i, kind, arg)
+                if not ok:
+                    self.get_logger().error(f'step {i + 1} failed, stopping mission')
+                    self.set_state('FAILED')
+                    self.done = True
+                    return
+        except LastStop:
+            # time is up in a cell on the exit wall: stop here facing out, as in the final
+            # cell; if it is the wrong cell the run ends the same as at time-up
+            self.stop()
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if robot is not None:
+                ox, oy = self.last_stop_dir
+                self.log(f'exit: time up in a cell on the exit wall at ({robot[0]:.1f},'
+                         f'{robot[1]:.1f}), facing ({ox:.1f},{oy:.1f}) out: stopping here '
+                         'as the final cell')
+            # no turn: the stop counts after 2 s standing still
+            for _ in range(10):
+                self.stop()
+                time.sleep(0.1)
         self.log('MISSION COMPLETE' + (f' (skipped steps {self.skipped})' if self.skipped else ''))
         self.set_state('COMPLETE')
         self.success = True
