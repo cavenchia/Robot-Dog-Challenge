@@ -4108,10 +4108,13 @@ class MissionRunner(Node):
         """Ids of curtains tracked and not crossed yet: they come first (caven 2026-11-14)."""
         if self.done_curtain():
             return []
+        # and a cell to be tried as the curtain ("a wall right behind its edge"): 540 r292 A
+        # said "trying it as the curtain next" and went to frontiers, the curtain never crossed
+        sus = getattr(self, 'curtain_suspects', set())
         return [o.id for o in (self.obstacles.obstacles if self.obstacles else [])
-                if o.type == 'curtain' and o.confirmed and not o.crossed and
+                if (o.type == 'curtain' or o.id in sus) and o.confirmed and not o.crossed and
                 o.id not in state['blocked'] and o.id not in state['crossed'] and
-                not state['cross_fail'].get(o.id) and
+                (o.id in sus or not state['cross_fail'].get(o.id)) and
                 self.bounds.inside(*pose_xyyaw(o.entry_pose)[:2], 0.15) and
                 self.bounds.inside(*self.far_side(o, 0.8), 0.0)]
 
