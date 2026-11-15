@@ -3339,6 +3339,18 @@ class MissionRunner(Node):
             sl = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'stairs' and
                   t[2][0].id not in looked and self.past_curtain(t[2][0]) and
                   math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 2.5]
+            # an untyped glimpse close by in the far half too, deepest first: 541 r334 H b
+            # had unknown 42 at (1.4,4.0), 0.6 m off the real stairs, in view 4 s after the
+            # curtain; the one look went to a false stairs? nearer the start and it went east
+            here = cells.ahead(cells.of(robot[0], robot[1]))
+            far = max((cells.ahead((i, j)) for i in range(cells.ni) for j in range(cells.nj)),
+                      default=0)
+            ul = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'unknown' and
+                  t[2][0].id not in looked and self.past_curtain(t[2][0]) and
+                  math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 2.0 and
+                  cells.ahead(cells.of(t[2][1], t[2][2])) > max(here, far / 2)]
+            sl = sorted(sl + ul, key=lambda t: (-cells.ahead(cells.of(t[2][1], t[2][2])),
+                                                t[2][0].type != 'stairs'))
             if sl:
                 looked.add(sl[0][2][0].id)
                 self.log(f'walk: stairs? {sl[0][2][0].id} close by: one look')
