@@ -4028,18 +4028,19 @@ class MissionRunner(Node):
         there" twice (549, r224)."""
         cells = getattr(self, 'cells', None)
         cell = cells.cell if cells is not None else 1.0
-        # 0.35 of a cell in, not half: the goal stops 0.15 m short coming in, so the dog ends
-        # near the middle. 546 r252 D and 542 r256 B stopped 0.06-0.12 m outside the scorer's
-        # 0.3 m body margin at half a cell, 546 r260 D still 0.02 m short at 0.4
-        px, py = x - 0.35 * cell * ox, y - 0.35 * cell * oy
+        # 0.3 of a cell in, not half: the goal stops 0.15 m short coming in, and the dog's
+        # pose runs ahead of the real one more often than behind (leg slip): 546 stopped
+        # 0.02-0.12 m short of the scorer's 0.3 m body margin with its pose 0.15-0.3 m too far
+        # out in r236, r252, r260 and r261; 542 r256 B the same
+        px, py = x - 0.3 * cell * ox, y - 0.3 * cell * oy
         if cells is None or self.bounds is None:
             return px, py
         # clamped inside the outline, not snapped to the grid: with the map 0.6 m off,
         # snapping moved 545's target into the next cell (r225)
         b = self.bounds
         u, v = b.local(px, py)
-        u = min(max(u, b.xmin + 0.35 * cell), b.xmax - 0.35 * cell)
-        v = min(max(v, b.ymin + 0.35 * cell), b.ymax - 0.35 * cell)
+        u = min(max(u, b.xmin + 0.3 * cell), b.xmax - 0.3 * cell)
+        v = min(max(v, b.ymin + 0.3 * cell), b.ymax - 0.3 * cell)
         sx, sy, syaw = b.start
         co, si = math.cos(syaw), math.sin(syaw)
         return sx + co * u - si * v, sy + si * u + co * v
