@@ -3362,6 +3362,8 @@ class MissionRunner(Node):
             sl = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'stairs' and
                   t[2][0].id not in looked and self.past_curtain(t[2][0]) and
                   math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 2.5]
+            # (in the dog's own row too: 541 r340 J b stood in the stairs cell (4,2) with
+            # unknown 20 at (1.6,4.4) beside it and walked away)
             # an untyped glimpse close by in the far half too, deepest first: 541 r334 H b
             # had unknown 42 at (1.4,4.0), 0.6 m off the real stairs, in view 4 s after the
             # curtain; the one look went to a false stairs? nearer the start and it went east
@@ -3371,7 +3373,8 @@ class MissionRunner(Node):
             ul = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'unknown' and
                   t[2][0].id not in looked and self.past_curtain(t[2][0]) and
                   math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 2.0 and
-                  cells.ahead(cells.of(t[2][1], t[2][2])) > max(here, far / 2)]
+                  cells.ahead(cells.of(t[2][1], t[2][2])) >= here and
+                  cells.ahead(cells.of(t[2][1], t[2][2])) > far / 2]
             sl = sorted(sl + ul, key=lambda t: (-cells.ahead(cells.of(t[2][1], t[2][2])),
                                                 t[2][0].type != 'stairs'))
             if sl:
