@@ -3303,7 +3303,9 @@ class MissionRunner(Node):
         if tgt is not None and (tgt == cur or (tgt in cells.first and tgt != lineup_cell)):
             self.log(f'walk: in cell {tgt}')
             tgt = None
-        if tgt is not None:
+        # (the walk to the curtain's line-up cell counts its own tries: r315 I blocked it in
+        # 0.1 s as a stale pick of the same cell)
+        if tgt is not None and tgt != lineup_cell:
             # a try is a real attempt: 4 s or more since the pick. A step that returned at once
             # (no plan, a look first) blocked cells in under a second (r311 J: three in 0.6 s)
             now = time.monotonic()
