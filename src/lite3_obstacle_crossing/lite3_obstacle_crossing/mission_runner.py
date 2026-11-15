@@ -2773,6 +2773,15 @@ class MissionRunner(Node):
                     self.log(f'explore: stairs {o.id} at ({x:.1f},{y:.1f}) climb into the outer '
                              'wall: not stairs to cross')
                 continue
+            cm_s = getattr(self, 'cells', None)
+            mx = x + 0.5 * max(o.depth, 0.3) * math.cos(yaw)
+            my = y + 0.5 * max(o.depth, 0.3) * math.sin(yaw)
+            if o.type == 'stairs' and cm_s is not None and bounds is not None and \
+                    cm_s.of(mx, my) is not None and cm_s.of(mx, my) == cm_s.of(*bounds.start[:2]):
+                # the start cell is always flat floor: 541 r302 J took a "stairs?" at
+                # (0.8,0.3), the start cell's edge, as the stairs and walked back over the
+                # curtain for its last 120 s
+                continue
             if o.type == 'stairs' and self.done_type('stairs'):
                 # one stairs per course: 545 r229 G tried a second, false one (a platform) for
                 # 64 s after crossing the real stairs
