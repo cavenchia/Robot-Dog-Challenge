@@ -2149,8 +2149,12 @@ class MissionRunner(Node):
             # by a cancelled crossing, and the look round on the re-explore start was a fall
             self.log('look round: on a raised or tilted cell, not turning here')
             return
-        for _ in range(steps):
+        for i in range(steps):
             self.sleep(dwell)
+            if i == steps - 1:
+                # every side seen: the turn back to the first heading showed nothing new and
+                # cost ~6 s (541 r307 J: the junction look took 26 s at ~16 deg/s)
+                break
             if self.turn(2 * math.pi / steps) < 0.3 * (2 * math.pi / steps):
                 # pinned against a wall: 541 and 546 spent 52-58 s at (2.0,0.6) turning on the
                 # spot by the curtain cell, a collision each time (r192-r211)
