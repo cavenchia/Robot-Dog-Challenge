@@ -854,7 +854,8 @@ class MissionRunner(Node):
         ahead = self.get_parameter('guard_ahead').value
         c, s = math.cos(robot[2]), math.sin(robot[2])
         for o in self.obstacles.obstacles:
-            if o.crossed or o.id in ignore or o.depth < 0.10 or self.walkable(o):
+            if o.crossed or o.id in ignore or o.depth < 0.10 or self.walkable(o) or \
+                    o.id in getattr(self, 'no_guard', ()):
                 continue
             dx = o.entry_pose.position.x - robot[0]
             dy = o.entry_pose.position.y - robot[1]
@@ -1910,7 +1911,7 @@ class MissionRunner(Node):
         c, s = math.cos(robot[2]), math.sin(robot[2])
         for o in self.obstacles.obstacles:
             if o.crossed or not o.confirmed or o.type == 'unknown' or o.id in ignore or \
-                    self.walkable(o):
+                    self.walkable(o) or o.id in getattr(self, 'no_guard', ()):
                 continue
             dx = o.entry_pose.position.x - robot[0]
             dy = o.entry_pose.position.y - robot[1]
@@ -4499,6 +4500,12 @@ class MissionRunner(Node):
                         self.__dict__.setdefault('not_cells', set()).add(o.id)
                     if NOT_PASSABLE in msg or NEEDS_PERSON in msg or n >= 2 or timed_out:
                         self.get_logger().warn(f'explore: giving up on {o.type} {o.id}')
+                        if NOT_PASSABLE in msg or NEEDS_PERSON in msg:
+                            # stood on it or pushed at it already: no more walk stops in
+                            # front of it. 547 r350 G b: false stairs 14 (a ramp edge) stalled,
+                            # then stopped every walk for 80 s "stairs 14 0.3 m ahead", 7
+                            # collisions in the side-steps
+                            self.__dict__.setdefault('no_guard', set()).add(o.id)
                         state['blocked'].add(o.id)
                         self.__dict__.setdefault('gave_up_as', {})[o.id] = o.type
                         self.gave_up = getattr(self, 'gave_up', set()) | {o.id}
