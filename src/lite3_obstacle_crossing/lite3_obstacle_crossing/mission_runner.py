@@ -3842,6 +3842,11 @@ class MissionRunner(Node):
             px, py = robot[0] + d * ox, robot[1] + d * oy
             if self.behind_start(px, py):
                 continue
+            sp = self.start_pose
+            if sp is not None and math.cos(sp[2]) * ox + math.sin(sp[2]) * oy < 0.7:
+                # the final cell is in the far wall (booklet v5): 548 r251 E walked out east
+                # and "stopped in the final cell" two cells east of the real one
+                continue
             fxy = getattr(self, 'final_xy', None)
             if fxy is not None:
                 fu, fv = b.local(*fxy)
@@ -3961,7 +3966,10 @@ class MissionRunner(Node):
             # the stairs not crossed: only the far wall. 549 r244 A left east "at (4.1,3.6)"
             # through a seen side-wall gap, 2 cells short of the final cell, stairs unseen
             good = [r for r in good if far_wall(r)]
-            other = [r for r in other if far_wall(r)]
+        # a guess with no seen gap only through the far wall, stairs crossed or not: 548
+        # r251 E crossed its stairs, saw no gap, walked to a side wall and "stopped in the
+        # final cell" 2.7 m from the real one (also 548 r250 E, 547 r233 E)
+        other = [r for r in other if far_wall(r)]
         for r in sorted(good, key=lambda r: (not far_wall(r), r)) + \
                 sorted(other, key=lambda r: (not far_wall(r), r)):
             # one goal per gap: 4x6 round 38 seed 401 sent the same one twice, 47 s each
