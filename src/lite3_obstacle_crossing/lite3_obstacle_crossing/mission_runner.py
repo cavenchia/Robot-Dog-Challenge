@@ -3276,6 +3276,20 @@ class MissionRunner(Node):
                     if opts:
                         why = f'back to the branch at {c}'
                         break
+            if not opts and blocked and not getattr(self, 'cw_unblocked', False):
+                # every way tried: the blocked cells once more (the map and the tracks have
+                # moved on since), before the old ranking takes over
+                self.cw_unblocked = True
+                self.log(f'walk: nothing left: trying the {len(blocked)} blocked cells again')
+                blocked.clear()
+                tries.clear()
+                opts = options(cur)
+                if not opts:
+                    for c in sorted(cells.last, key=lambda c: -cells.last[c]):
+                        opts = options(c)
+                        if opts:
+                            why = f'back to the branch at {c}'
+                            break
             if not opts:
                 self.cw_target = None
                 return None
@@ -3296,6 +3310,32 @@ class MissionRunner(Node):
             gy = ty + (robot[1] - ty) / max(d, 1e-6) * back
             if self.goal_clear(gx, gy):
                 break
+        if self.plan_path(gx, gy) is None:
+            # no Nav2 way: the cell is usually a terrain cell Nav2 treats as a wall (r310 G:
+            # 6 of 10 picks "blocked" at once, most of them crossable). Any tracked cell in it
+            # or leading into it first, nearest
+            def in_tgt(t):
+                ex, ey, _ = pose_xyyaw(t[2][0].entry_pose)
+                return cells.of(ex, ey) == tgt or self.target_cell('gateway', t[2]) == tgt
+            g = [t for t in targets if t[1] == 'gateway' and in_tgt(t)]
+            if g:
+                g.sort(key=lambda t: math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]))
+                self.log(f'walk: no Nav2 way into cell {tgt}: crossing '
+                         f'{g[0][2][0].type} {g[0][2][0].id} into it')
+                return g[0]
+            # else straight at it in the walking gait, over whatever low terrain is there
+            gait = self.get_parameter('explore_walk_gait').value
+            if gait and self.map is not None:
+                yaw = math.atan2(ty - robot[1], tx - robot[0])
+                free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], yaw,
+                                     skip=0.35, max_range=d + 0.3, half_width=0.22)
+                walk = min(free - 0.3, d)
+                if walk > 0.4:
+                    self.log(f'walk: no Nav2 way into cell {tgt}: walking {walk:.2f} m '
+                             'straight at it')
+                    self.face(tx, ty, min_deg=5.0, dwell=0.5)
+                    self.walk_straight(walk, gait, ignore=None)
+                    return 'acted'
         facing = math.atan2(gy - robot[1], gx - robot[0])
         return (0.0, 'frontier', SimpleNamespace(goal=(gx, gy), centroid=(tx, ty), size=1.0,
                                                  facing=facing))
@@ -3609,6 +3649,8 @@ class MissionRunner(Node):
             if self.get_parameter('explore_mode').value == 'cells' and not stairs_now and \
                     getattr(self, 'cells', None) is not None:
                 walk = self.cell_walk_pick(targets, robot, state, left, reserve)
+                if walk == 'acted':
+                    continue
                 if walk is not None:
                     targets = [walk]
             if walk is not None:
