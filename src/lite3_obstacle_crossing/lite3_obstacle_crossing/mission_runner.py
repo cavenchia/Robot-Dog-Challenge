@@ -3267,6 +3267,7 @@ class MissionRunner(Node):
                     if lc is not None:
                         lead_cells.add(lc)
             far = self.done_curtain() and not self.done_type('stairs')
+            cf = getattr(self, 'curtain_far', None) or getattr(self, 'curtain_xy', None)
 
             open_to = self.cell_open_to
 
@@ -3275,6 +3276,13 @@ class MissionRunner(Node):
                 for n in cells.neighbours(c):
                     if n in cells.first or (c, n) in blocked or not open_to(c, n):
                         continue
+                    if far and cf is not None:
+                        # not back behind the curtain while the stairs are to find: r311 G
+                        # walked 71 s at a start-side cell through the curtain again
+                        (nx, ny), _ = cell_centre(cells, n)
+                        a, ac = cells.along(nx, ny), cells.along(*cf[:2])
+                        if a is not None and ac is not None and a < ac - 0.3:
+                            continue
                     # nearer a lead (in cells) first: its own cell is often walled off on
                     # the side the dog comes from (541's stairs, r312 H: picked from the
                     # south, blocked), so the cells round it count too
