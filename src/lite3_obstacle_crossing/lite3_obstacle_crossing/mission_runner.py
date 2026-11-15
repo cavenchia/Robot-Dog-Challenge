@@ -3414,6 +3414,16 @@ class MissionRunner(Node):
                 self.log(f'walk: no Nav2 way into cell {tgt}: crossing '
                          f'{g[0][2][0].type} {g[0][2][0].id} into it')
                 return g[0]
+            # not looked at yet: face it for 2 s so the camera can type a terrain cell there
+            # first (541: the west column to the stairs is blocks and checker; straight walks
+            # in the walking gait stalled on (2,3) and blocked it every run, r313-r314)
+            looked = self.__dict__.setdefault('cw_cell_looked', set())
+            if tgt not in looked:
+                looked.add(tgt)
+                self.log(f'walk: no Nav2 way into cell {tgt}: a look at it first')
+                self.face(tx, ty, min_deg=5.0, dwell=2.0)
+                self.cw_pick_t = time.monotonic()   # a look is not a failed try
+                return 'acted'
             # else straight at it in the walking gait, over whatever low terrain is there
             gait = self.get_parameter('explore_walk_gait').value
             if gait and self.map is not None:
