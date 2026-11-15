@@ -3330,13 +3330,20 @@ class MissionRunner(Node):
                 for o in (self.obstacles.obstacles if self.obstacles else []):
                     # typed stairs only now: unknown/hint leads were mostly false and walked the
                     # dog away from 541's real stairs (r314-r315 I, J: "stairs lead" picks south)
-                    if o.crossed or o.type != 'stairs':
+                    # Untyped ones count too when they are further along than any cell
+                    # visited yet: 541's unknowns 30/32 by the real stairs (r316 J) while the
+                    # walk went (3,2)->(3,1)->(3,0), away from them
+                    if o.crossed or o.type not in ('stairs', 'unknown'):
                         continue
                     if not self.past_curtain(o):
                         continue
                     lc = cells.of(*pose_xyyaw(o.entry_pose)[:2])
-                    if lc is not None:
-                        lead_cells.add(lc)
+                    if lc is None:
+                        continue
+                    if o.type == 'unknown' and cells.ahead(lc) <= max(
+                            (cells.ahead(c) for c in cells.first), default=0):
+                        continue
+                    lead_cells.add(lc)
             far = self.done_curtain() and not self.done_type('stairs')
             cf = getattr(self, 'curtain_far', None) or getattr(self, 'curtain_xy', None)
 
@@ -3377,7 +3384,9 @@ class MissionRunner(Node):
                     (nx, ny), _ = cell_centre(cells, n)
                     L = self.plan_length(nx, ny)
                     if L is None:
-                        L = 2.5 * math.hypot(nx - robot[0], ny - robot[1]) + 1.0
+                        # no Nav2 way is mostly a terrain cell Nav2 treats as a wall, and on
+                        # 541 the way to the stairs is two of them (2.5x: never picked)
+                        L = 1.6 * math.hypot(nx - robot[0], ny - robot[1]) + 0.8
                     dl = min((abs(n[0] - lc[0]) + abs(n[1] - lc[1]) for lc in lead_cells),
                              default=9)
                     score = L - (1.0 if c == cur else 0.0) - 0.6 * max(0, 3 - dl) - \
