@@ -3840,6 +3840,16 @@ class MissionRunner(Node):
         if self.final_mode():
             # booklet v5: stop in the final cell, facing the drone target through its open
             # side (+10 for the stop, +10 more for facing it at the launch)
+            if robot is not None and self.bounds is not None and self.start_pose is not None:
+                n = self.bounds.outward(robot[0], robot[1])
+                sy = self.start_pose[2]
+                if math.cos(sy) * n[0] + math.sin(sy) * n[1] <= 0.7 and \
+                        self.final_cell_at(robot) is None:
+                    # "out" by a side wall on a map gone wrong: 548 r255 G "stopped in the
+                    # final cell at (5.0,4.4)", east of the course, 2 cells from the real one
+                    self.log(f'exit: "out" at ({robot[0]:.1f},{robot[1]:.1f}) by a side wall: '
+                             'not the final cell')
+                    return False
             if robot is not None and self.bounds is not None:
                 fc = self.final_cell_at(robot)
                 ch = getattr(self, 'exit_choice', None)
@@ -3923,15 +3933,17 @@ class MissionRunner(Node):
         there" twice (549, r224)."""
         cells = getattr(self, 'cells', None)
         cell = cells.cell if cells is not None else 1.0
-        px, py = x - 0.5 * cell * ox, y - 0.5 * cell * oy
+        # 0.4 of a cell in, not half: the goal stops 0.15 m short coming in, and 546 r252 D
+        # and 542 r256 B stopped 0.06-0.12 m outside the scorer's 0.3 m body margin
+        px, py = x - 0.4 * cell * ox, y - 0.4 * cell * oy
         if cells is None or self.bounds is None:
             return px, py
-        # clamped inside the outline by half a cell, not snapped to the grid: with the map
-        # 0.6 m off, snapping moved 545's target into the next cell (r225)
+        # clamped inside the outline, not snapped to the grid: with the map 0.6 m off,
+        # snapping moved 545's target into the next cell (r225)
         b = self.bounds
         u, v = b.local(px, py)
-        u = min(max(u, b.xmin + 0.5 * cell), b.xmax - 0.5 * cell)
-        v = min(max(v, b.ymin + 0.5 * cell), b.ymax - 0.5 * cell)
+        u = min(max(u, b.xmin + 0.4 * cell), b.xmax - 0.4 * cell)
+        v = min(max(v, b.ymin + 0.4 * cell), b.ymax - 0.4 * cell)
         sx, sy, syaw = b.start
         co, si = math.cos(syaw), math.sin(syaw)
         return sx + co * u - si * v, sy + si * u + co * v
