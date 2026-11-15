@@ -3549,7 +3549,13 @@ class MissionRunner(Node):
             # 6 of 10 picks "blocked" at once, most of them crossable). Any tracked cell in it
             # or leading into it first, nearest
             def in_tgt(t):
-                ex, ey, _ = pose_xyyaw(t[2][0].entry_pose)
+                ex, ey, ey_ = pose_xyyaw(t[2][0].entry_pose)
+                if self.bounds is not None and not self.bounds.inside(
+                        ex + 0.9 * math.cos(ey_), ey + 0.9 * math.sin(ey_), 0.2):
+                    # a track pointing out of the course is no way in: 548 r334/r338 E
+                    # crossed terrain_cell 7 "into" (0,1) towards the outer wall and stood
+                    # wedged there from 108 s to the end, 5-11 collisions
+                    return False
                 return cells.of(ex, ey) == tgt or self.target_cell('gateway', t[2]) == tgt
             g = [t for t in targets if t[1] == 'gateway' and in_tgt(t)]
             if g:
