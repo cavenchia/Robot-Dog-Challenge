@@ -97,8 +97,9 @@ NOT_PASSABLE = 'did not give way'   # crossing_manager: a curtain that wasn't on
 MUST_BONUS = {'stairs': 3.0, 'curtain': 3.0}
 
 
-# a crossing that lifted the body this much over the start floor was the stairs
-STAIRS_CLIMB = 0.18
+# a crossing that lifted the body this much over the start floor was the stairs: every
+# real stairs crossing in r257-r259 logged +0.15 m, terrain and curtains +0.04 m at most
+STAIRS_CLIMB = 0.10
 
 
 class Paused(Exception):
