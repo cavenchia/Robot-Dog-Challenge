@@ -970,7 +970,20 @@ class MissionRunner(Node):
                     self.wall_unstick_t = now
                     k = dists.index(room)
                     ang = k * math.pi / 6
-                    if math.cos(ang) > 0.5:
+                    # the same spot again and again: something else. 543 r340 C backed off
+                    # 0.2 m from the wall ahead every ~14 s for 110 s, each SLAM leg after it
+                    # straight back in, 9 collisions at (2.35,4.95)
+                    hist = [h for h in getattr(self, 'wall_unstick_hist', [])
+                            if now - h[0] < 60.0 and
+                            math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3]
+                    hist.append((now, robot[0], robot[1]))
+                    self.wall_unstick_hist = hist
+                    if len(hist) >= 3 and len(hist) % 2 == 1:
+                        self.log(f'on a terrain cell by a wall: {len(hist)} times here in '
+                                 '60 s: a side step instead')
+                        self.side_step(robot, 0.15)
+                        self.clear_global_costmap()
+                    elif math.cos(ang) > 0.5:
                         self.back_off(0.2)
                     elif math.cos(ang) < -0.5:
                         gait = self.get_parameter('explore_walk_gait').value
