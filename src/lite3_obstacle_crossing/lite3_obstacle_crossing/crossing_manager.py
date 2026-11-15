@@ -1498,7 +1498,19 @@ class CrossingManager(Node):
         from .curtain import CURTAIN_CHECK, CurtainView
         x, y, _ = self.staging_pose(o, 0.0)
         key = (round(x * 2) / 2, round(y * 2) / 2)
+        # a "no, no" is asked once more on a later try (60 s on): two wrong answers lost
+        # 541's real curtain for the whole run, the later try reusing them (r286 laptop)
+        old = self.curtain_verdicts.get(key, 0)
+        asked = getattr(self, 'curtain_asked', {})
+        self.curtain_asked = asked
+        if old is False and key in asked and asked[key][1] < 2 and \
+                time.monotonic() - asked[key][0] > 60.0:
+            self.get_logger().info(f'CURTAIN_CHECK: curtain {o.id} was a "no" '
+                                   f'{time.monotonic() - asked[key][0]:.0f} s ago: asking again')
+            del self.curtain_verdicts[key]
         if key not in self.curtain_verdicts:
+            n = asked.get(key, (0.0, 0))[1]
+            asked[key] = (time.monotonic(), n + 1)
             self.set_state('CURTAIN_CHECK', gh)
             self.send_vel()
             try:
