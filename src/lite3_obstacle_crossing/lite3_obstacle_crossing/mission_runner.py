@@ -3177,7 +3177,7 @@ class MissionRunner(Node):
         cur = cells.of(robot[0], robot[1])
         for c in ([cur] if cur is not None else []) + list(cells.last):
             for n in cells.neighbours(c):
-                if n not in cells.first and n not in blocked and self.cell_open_to(c, n):
+                if n not in cells.first and (c, n) not in blocked and self.cell_open_to(c, n):
                     return True
         return False
 
@@ -3238,8 +3238,12 @@ class MissionRunner(Node):
         if tgt is not None:
             tries[tgt] = tries.get(tgt, 0) + 1
             if tries[tgt] >= 2:
-                self.log(f'walk: cell {tgt} not reached in 2 tries: blocked')
-                blocked.add(tgt)
+                # the way in from that side only: 541's stairs cell is walled to the south and
+                # open to the west (r312 H blocked it outright from the south)
+                fr = getattr(self, 'cw_from', cur)
+                self.log(f'walk: cell {tgt} not reached from {fr} in 2 tries: blocked that way')
+                blocked.add((fr, tgt))
+                tries[tgt] = 0
                 tgt = None
         if tgt is None:
             lead_cells = set()
@@ -3253,7 +3257,6 @@ class MissionRunner(Node):
                     lc = cells.of(*pose_xyyaw(o.entry_pose)[:2])
                     if lc is not None:
                         lead_cells.add(lc)
-                        lead_cells.update(cells.neighbours(lc))
             far = self.done_curtain() and not self.done_type('stairs')
 
             open_to = self.cell_open_to
@@ -3261,18 +3264,23 @@ class MissionRunner(Node):
             def options(c):
                 out = []
                 for n in cells.neighbours(c):
-                    if n in cells.first or n in blocked or not open_to(c, n):
+                    if n in cells.first or (c, n) in blocked or not open_to(c, n):
                         continue
-                    score = -(1.0 if n in lead_cells else 0.0) - \
+                    # nearer a lead (in cells) first: its own cell is often walled off on
+                    # the side the dog comes from (541's stairs, r312 H: picked from the
+                    # south, blocked), so the cells round it count too
+                    dl = min((abs(n[0] - lc[0]) + abs(n[1] - lc[1]) for lc in lead_cells),
+                             default=9)
+                    score = -0.6 * max(0, 3 - dl) - \
                         (0.5 if far else 0.3) * min(max(cells.ahead(n), 0), 6)
                     out.append((score, n))
                 return sorted(out)
-            opts = options(cur)
+            opts = [(sc, n, cur) for sc, n in options(cur)]
             why = 'next'
             if not opts:
                 # backtrack: the most recently visited cell with an untried open neighbour
                 for c in sorted(cells.last, key=lambda c: -cells.last[c]):
-                    opts = options(c)
+                    opts = [(sc, n, c) for sc, n in options(c)]
                     if opts:
                         why = f'back to the branch at {c}'
                         break
@@ -3283,20 +3291,20 @@ class MissionRunner(Node):
                 self.log(f'walk: nothing left: trying the {len(blocked)} blocked cells again')
                 blocked.clear()
                 tries.clear()
-                opts = options(cur)
+                opts = [(sc, n, cur) for sc, n in options(cur)]
                 if not opts:
                     for c in sorted(cells.last, key=lambda c: -cells.last[c]):
-                        opts = options(c)
+                        opts = [(sc, n, c) for sc, n in options(c)]
                         if opts:
                             why = f'back to the branch at {c}'
                             break
             if not opts:
                 self.cw_target = None
                 return None
-            tgt = opts[0][1]
-            tries.setdefault(tgt, 0)
+            tgt, self.cw_from = opts[0][1], opts[0][2]
+            tries[tgt] = 0
             self.log(f'walk: cell {cur} -> cell {tgt} ({why}'
-                     f'{", stairs lead" if tgt in lead_cells else ""})')
+                     f'{", stairs lead" if lead_cells else ""})')
         self.cw_target = tgt
         # a crossing into it if a tracked cell lies on the way, else Nav2 to its middle
         for t in targets:
