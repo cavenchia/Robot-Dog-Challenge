@@ -3550,10 +3550,11 @@ class MissionRunner(Node):
                     p0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
                     self.walk_straight(walk, gait, ignore=None)
                     p1 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or p0
-                    if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < 0.15:
-                        # stalled at once: a wall the map doesn't show (board joints). r325 F
-                        # 541b drove straight into walls 10+ times, 16 collisions: no more
-                        # straight walks at this cell, and this try counts as the second
+                    if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < min(0.35, 0.6 * walk):
+                        # stalled short: a wall the map doesn't show (board joints). r325 F
+                        # 541b drove straight into walls 10+ times, 16 collisions; r331 G 541a
+                        # stalled at 0.20-0.26 m three times. No more straight walks at this
+                        # cell, and this try counts as the second
                         hit.add(tgt)
                         self.log(f'walk: straight walk at cell {tgt} stalled at once: a wall; '
                                  'backing off, no more straight walks at it')
