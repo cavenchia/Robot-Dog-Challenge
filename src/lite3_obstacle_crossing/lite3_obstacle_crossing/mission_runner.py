@@ -3288,9 +3288,14 @@ class MissionRunner(Node):
             if kind == 'gateway' and left is not None and self.exits and reexplore is None and \
                     left - 40.0 < self.exit_reserve(state) and state.get('reserve_planned') and \
                     (data[0].type not in MUST_BONUS or self.done_type(data[0].type)) and \
-                    (self.exit_gap_seen() or (self.done_type('stairs') and
-                                              (left <= 40.0 or self.stairs_long_done()))) and \
+                    ((self.exit_gap_seen() and (self.done_type('stairs') or
+                                                self.planned_gap_exit())) or
+                     (self.done_type('stairs') and
+                      (left <= 40.0 or self.stairs_long_done()))) and \
                     not (left > 45.0 and self.stairs_to_do(state)):
+                # (with the stairs not crossed, only with a planned way out through a seen
+                # gap: 541 r275 G headed out at 124 s left with its stairs unseen and 0 ways
+                # out, caven's rule)
                 # (the stairs seen and not crossed with over 45 s left: stairs first, caven's
                 # endgame rule. 548 headed out here with 86 s left past its seen stairs, r214)
                 # stairs crossed but no gap seen: the outline look goes on until 40 s (r194 548
