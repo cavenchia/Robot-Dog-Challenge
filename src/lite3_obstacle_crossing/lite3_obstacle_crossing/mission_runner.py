@@ -97,6 +97,10 @@ NOT_PASSABLE = 'did not give way'   # crossing_manager: a curtain that wasn't on
 MUST_BONUS = {'stairs': 3.0, 'curtain': 3.0}
 
 
+# a crossing that lifted the body this much over the start floor was the stairs
+STAIRS_CLIMB = 0.18
+
+
 class Paused(Exception):
     """Manual override engaged in the middle of a step."""
 
@@ -641,9 +645,21 @@ class MissionRunner(Node):
         """Send a goal and wait for the result. Cancels it on timeout or manual override.
         Returns the result wrapper or None."""
         if name == 'cross_obstacle':
+            # the highest the body got on the crossing, over the start floor: the stairs climb
+            # 0.2 m+, terrain cells 0.1 m or so
+            self.cross_rise = None
+            outer = stop_if
+
+            def track_rise():
+                zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                if zt is not None and self.floor_z is not None:
+                    dz = zt[0] - self.floor_z
+                    if self.cross_rise is None or dz > self.cross_rise:
+                        self.cross_rise = dz
+                return outer() if outer is not None else None
             try:
                 self.crossing = True
-                return self._run_action(client, goal, name, timeout, stop_if)
+                return self._run_action(client, goal, name, timeout, track_rise)
             finally:
                 self.crossing = False
                 self.cross_end_t = time.monotonic()
@@ -1425,6 +1441,13 @@ class MissionRunner(Node):
             m = re.search(r'\((stairs|curtain)\)', msg)
             if m:
                 self.crossed_types.add(m.group(1))
+        rise = getattr(self, 'cross_rise', None)
+        if rise is not None and rise >= STAIRS_CLIMB and 'stairs' not in self.crossed_types:
+            # climbed like the stairs, whatever the label: 542 r253 J crossed its real stairs
+            # as course_step 27 (the scorer counted them) and went looking for the stairs
+            # again with 44 s left; 542 r249 B the same as terrain_cell 58
+            self.log(f'{o.type} {o.id}: climbed {rise:.2f} m on that crossing: the stairs are done')
+            self.crossed_types.add('stairs')
 
     def last_resort_cross(self, robot, state):
         """Nothing left to explore, no exit seen, time to spare: cross the nearest typed track
