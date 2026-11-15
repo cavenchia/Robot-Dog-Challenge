@@ -146,6 +146,12 @@ def default_check(view):
     if v is False:
         view.log.info('CURTAIN_CHECK: "no": asking once more before giving it up')
         v2 = ask(1)
+        if v2 is True:
+            # "no" then "yes": a third ask settles it. 541 r342 H took a terrain cell as the
+            # curtain on one wrong "yes" after a right "no", and never looked for the real one
+            view.log.info('CURTAIN_CHECK: "no" then "yes": a third ask decides')
+            v3 = ask(2)
+            return False if v3 is False else True
         if v2 is not False:
             return v2 if v2 is not None else None
     return v

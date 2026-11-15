@@ -53,14 +53,17 @@ def test_sim_check_answers_from_the_truth(tmp_path):
     cm.p['curtain_check_error'] = 1.0
     assert sim_check(CurtainView(cm, real)) is False
     assert CURTAIN_CHECK(CurtainView(cm, real)) is False
-    # one wrong "no" is asked again: first ask wrong, second right
+    # one wrong "no" is asked again: first ask wrong, second right, the third decides
     import random
-    draws = iter([0.01, 0.9])
+    draws = iter([0.01, 0.9, 0.9])
     orig = random.random
     random.random = lambda: next(draws)
     try:
         cm.p['curtain_check_error'] = 0.05
         assert CURTAIN_CHECK(CurtainView(cm, real)) is True
+        # on a fake: right "no", wrong "yes", right "no" gives it up
+        draws = iter([0.9, 0.01, 0.9])
+        assert CURTAIN_CHECK(CurtainView(cm, fake)) is False
     finally:
         random.random = orig
     # no scenario known: can't tell
