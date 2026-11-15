@@ -281,7 +281,13 @@ class Tracker:
             # the most-voted real type wins; 'unknown' only if nothing else was ever seen
             named = {k: v for k, v in best.type_votes.items() if k != 'unknown'}
             others = sum(v for k, v in named.items() if k != 'stairs')
-            if best.entry_step_height < STAIRS_MIN_STEP and \
+            # or a stairs-high top behind it: 540's real stairs {unknown 10, stairs 7}, step
+            # 0.06-0.08 averaged but inner 0.29-0.31 (a terrain cell reads 0.09-0.20, 542's
+            # platform-edge false stairs 0.19-0.22), stayed "unknown" next to the dog (r357 A,
+            # r359 A: "stairs not found" with it 0.4 m ahead)
+            tall = best.inner_height >= 0.24 and named.get('stairs', 0) >= 5 and \
+                named.get('stairs', 0) >= others
+            if best.entry_step_height < STAIRS_MIN_STEP and not tall and \
                     not (named.get('stairs', 0) >= 8 and named.get('stairs', 0) >= 3 * others):
                 # (not a strong stairs majority: 542 r245 B's real stairs {stairs 12, cell 1,
                 # triangles 1} flipped to terrain_cell when the averaged step dipped)
