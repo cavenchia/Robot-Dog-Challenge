@@ -2787,7 +2787,13 @@ class MissionRunner(Node):
                 # a stairs track is up: the glimpses were only leads to it. 546 had its stairs
                 # tracked at 100 s and looked at five more glimpses until 249 s (r183)
                 continue
-            if hint and o.confirmed and o.type not in ('stairs', 'unknown'):
+            if hint and o.confirmed and o.type not in ('stairs', 'unknown') and not (
+                    o.id in getattr(self, 'ever_stairs', ()) and
+                    getattr(o, 'entry_step_height', 0.0) >= 0.12 and
+                    self.done_curtain() and not self.done_type('stairs')):
+                # (but not one once typed stairs with a stairs-high first step: 541's real
+                # stairs, seen side-on, voted terrain_triangles 27:1 and the remembered
+                # "stairs?" 22 was never looked at, r301 local)
                 # a glimpse since typed as something else (a confirmed terrain cell): the lead
                 # is settled. 542 r250 B looked at terrain_cell 32 and 8 twice each, four 20 s
                 # timeouts, 80 s
