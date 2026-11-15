@@ -3809,6 +3809,23 @@ class MissionRunner(Node):
                         # an unconfirmed lead the crossing manager won't take: not a reason to
                         # cross the cells round it first (541 r273 B, 55 s on terrain 40)
                         state['blocked'].add(o.id)
+                        if o.type == 'stairs' and self.obstacles is not None:
+                            # the track was dropped or merged: a track on the same spot takes
+                            # over as the lead. 542 r303 B lost its real stairs? 24 this way
+                            # with unknown 25 (48 sightings) 0.3 m off, never looked at
+                            ox_, oy_, _ = pose_xyyaw(o.entry_pose)
+                            for t in self.obstacles.obstacles:
+                                tx_, ty_, _ = pose_xyyaw(t.entry_pose)
+                                if t.id != o.id and not t.crossed and \
+                                        t.type in ('unknown', 'stairs') and \
+                                        math.hypot(tx_ - ox_, ty_ - oy_) < 0.6:
+                                    self.__dict__.setdefault('ever_stairs', set()).add(t.id)
+                                    self.__dict__.setdefault('hint_ids', set()).add(t.id)
+                                    self.__dict__.setdefault('hint_t', {})[t.id] = \
+                                        time.monotonic()
+                                    self.log(f'explore: stairs {o.id} gone: {t.type} {t.id} '
+                                             'on the same spot is the lead now')
+                                    break
                         continue
                     sus = self.__dict__.setdefault('curtain_suspects', set())
                     tried_sus = self.__dict__.setdefault('curtain_suspects_tried', set())
