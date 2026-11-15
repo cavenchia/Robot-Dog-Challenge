@@ -3184,7 +3184,16 @@ class MissionRunner(Node):
         open; the curtain's cloth counts as a wall)."""
         (ax, ay), _ = cell_centre(self.cells, a)
         (bx, by), _ = cell_centre(self.cells, b)
-        return self.in_sight(ax, ay, bx, by, near=0.25)
+        # across the shared edge only (0.3 m either side): walls stand on cell edges, while
+        # terrain inside a cell (blocks, checker) marks the map too and made the open way
+        # north on 541, (3,3) -> (4,3), read as walled (r330 F: never offered)
+        d = math.hypot(bx - ax, by - ay)
+        if d < 1e-6:
+            return True
+        ux, uy = (bx - ax) / d, (by - ay) / d
+        mx, my = (ax + bx) / 2, (ay + by) / 2
+        return self.in_sight(mx - 0.45 * ux, my - 0.45 * uy, mx + 0.3 * ux, my + 0.3 * uy,
+                             near=0.0)
 
     def cell_walk_has_options(self, robot):
         """An unvisited, unblocked, open cell next to the dog's cell or any visited one."""
