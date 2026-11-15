@@ -3258,7 +3258,10 @@ class MissionRunner(Node):
                 # tries "pre-stage unreachable"; from the start side it crossed at 18-60 s
                 lc = getattr(self, 'cw_curtain_seen_cell', None)
             if lc is not None and cur0 is not None and lc != cur0 and \
-                    lt.get(o.id, 0) < 3 and self.plan_path(lx, ly) is None:
+                    lt.get(o.id, 0) < 3 and (self.plan_path(lx, ly) is None or
+                                             state['cross_fail'].get(o.id, 0) > 0):
+                # (or a try already failed there: Nav2 plans it but the crossing's own
+                # pre-stage drive doesn't get there, r316-r317 F/laptop 541)
                 lt[o.id] = lt.get(o.id, 0) + 1
                 self.log(f'walk: curtain {o.id}: no Nav2 way to its line-up spot '
                          f'({lx:.2f},{ly:.2f}): into cell {lc} first')
