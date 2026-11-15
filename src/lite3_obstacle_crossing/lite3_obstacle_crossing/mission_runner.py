@@ -2903,6 +2903,12 @@ class MissionRunner(Node):
                 d = math.hypot(vx - robot[0], vy - robot[1])
                 # on the clock, a look at an unknown is a detour behind everything else
                 late = 2.0 if spec.get('depth_first') else 0.0
+                # and more so after a few looks past the curtain came to nothing: 541 r293 H
+                # spent 110 s on 7-8 false "unknown?" leads in the middle cells, the stairs
+                # two cells north never in view
+                n_unk = getattr(self, 'unknown_looks_after_curtain', 0)
+                if n_unk > 3:
+                    late += 1.5 * (n_unk - 3)
                 out.append((d - in_bonus + late, 'inspect', (o, vx, vy, fy)))
         if self.map is not None:
             grid = Grid.from_msg(self.map)
@@ -3785,6 +3791,10 @@ class MissionRunner(Node):
                 elif o.type == 'stairs' and not o.confirmed:
                     looks = state.setdefault('stairs_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
+                if o.type == 'unknown' and self.done_curtain() and \
+                        not self.done_type('stairs'):
+                    self.unknown_looks_after_curtain = \
+                        getattr(self, 'unknown_looks_after_curtain', 0) + 1
                 self.log(f'explore: looking at {o.type}{"" if o.confirmed else "?"} {o.id} from '
                          f'({vx:.1f},{vy:.1f})')
                 self.set_state('EXPLORE:INSPECT')
