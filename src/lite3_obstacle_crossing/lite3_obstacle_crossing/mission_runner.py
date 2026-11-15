@@ -5289,7 +5289,10 @@ class MissionRunner(Node):
             return x, y
         cell = cells.cell
         cx, cy, w = gap_stretch(grid, x, y, ox, oy)
-        if w < 1.3 * cell:
+        if w < 1.3 * cell or w > 2.5 * cell:
+            # (not over ~3 cells: boards missing on both sides, the one wall end seen says
+            # little. 540 r352 A: a 3.05 m stretch at x 0.6-3.6 put the exit at x 3.1, the cell
+            # east of the real one (1.02-2.04), and it stopped there)
             return x, y
         tx, ty = -oy, ox
         H, W = grid.data.shape
