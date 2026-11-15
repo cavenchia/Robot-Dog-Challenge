@@ -1951,6 +1951,28 @@ class MissionRunner(Node):
             self.back_over_last(here)
         return True
 
+    def walk_to_unvisited(self, robot):
+        """Walk to the nearest cell the dog has never stood in that Nav2 plans to. True if
+        it set off."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return False
+        options = []
+        for i in range(cells.ni):
+            for j in range(cells.nj):
+                if (i, j) in cells.first:
+                    continue
+                (x, y), _ = cell_centre(cells, (i, j))
+                options.append((math.hypot(x - robot[0], y - robot[1]), x, y, (i, j)))
+        for _, x, y, n in sorted(options)[:4]:
+            if self.plan_path(x, y):
+                self.log(f'explore: nothing left on the map, the stairs not found: walking to '
+                         f'unvisited cell {n} at ({x:.1f},{y:.1f})')
+                self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
+                          timeout=30.0)
+                return True
+        return False
+
     def back_over_last(self, robot):
         """Boxed in just past a terrain cell: walk back over it in H-Step, once per cell.
         549 r257 A crossed terrain_cell 1 out of its start cell into a cell whose only other
@@ -3027,6 +3049,17 @@ class MissionRunner(Node):
                 state['failed_goals'].clear()
                 self.stall_spots = []
                 self.sleep(1.0)
+                continue
+            if not targets and left is not None and left > 60.0 and \
+                    not self.done_type('stairs') and state.setdefault('cell_walks', 0) < 2 and \
+                    self.walk_to_unvisited(robot):
+                # nothing left on the map but cells never stood in, the stairs not found: 548
+                # r265 F ended explore at 216 s with the NE quarter (its stairs) never visited,
+                # the walls there missing from the map after two pose jumps
+                state['cell_walks'] += 1
+                state['no_plan'].clear()
+                state['failed_goals'].clear()
+                retries = 0
                 continue
             if not targets:
                 self.log(f'exploration done in {time.monotonic() - start:.0f} s: no frontier, '
