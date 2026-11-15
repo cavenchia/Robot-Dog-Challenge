@@ -1451,6 +1451,15 @@ class MissionRunner(Node):
             # again with 44 s left; 542 r249 B the same as terrain_cell 58
             self.log(f'{o.type} {o.id}: climbed {rise:.2f} m on that crossing: the stairs are done')
             self.crossed_types.add('stairs')
+        if 'stairs' in self.crossed_types and not hasattr(self, 'stairs_t'):
+            self.stairs_t = time.monotonic()
+
+    def stairs_long_done(self, after=60.0):
+        """The stairs crossed over a minute ago: the outline look has had its chance. 540
+        r258 A crossed its stairs at 127 s next to the final cell and looked along the outline
+        for 150 s without heading out."""
+        return self.done_type('stairs') and \
+            time.monotonic() - getattr(self, 'stairs_t', time.monotonic()) > after
 
     def last_resort_cross(self, robot, state):
         """Nothing left to explore, no exit seen, time to spare: cross the nearest typed track
@@ -2767,6 +2776,7 @@ class MissionRunner(Node):
                 self.new_cell == self.cells.of(robot[0], robot[1])
             self.new_cell = None
             self.retry_retyped(state)
+            self.retry_unreached(state, robot, left)
             self.unpin_if_stuck(robot)
             room_s = time.monotonic() - getattr(self, 'room_t0', 0.0)
             if getattr(self, 'room_cell', None) is not None and \
@@ -2872,7 +2882,8 @@ class MissionRunner(Node):
                     f'explore: {left:.0f} s left, but no exit gap seen and the stairs not '
                     'found: exploring on', throttle_duration_sec=20.0)
             elif left is not None and self.exits and left < reserve + 30.0 and \
-                    left > max(40.0, reserve - 30.0) and not self.exit_gap_seen():
+                    left > max(40.0, reserve - 30.0) and not self.exit_gap_seen() and \
+                    not (self.stairs_long_done() and self.done_curtain()):
                 # (not past 30 s into the reserve: 546 looked along the outline from 66 s left
                 # with 93 s needed, headed out at 36 s and was still inside at 300, r214)
                 # the stairs crossed but no gap in the outline seen: heading "out" walked 548
@@ -3144,7 +3155,8 @@ class MissionRunner(Node):
             if kind == 'gateway' and left is not None and self.exits and reexplore is None and \
                     left - 40.0 < self.exit_reserve(state) and state.get('reserve_planned') and \
                     (data[0].type not in MUST_BONUS or self.done_type(data[0].type)) and \
-                    (self.exit_gap_seen() or (self.done_type('stairs') and left <= 40.0)) and \
+                    (self.exit_gap_seen() or (self.done_type('stairs') and
+                                              (left <= 40.0 or self.stairs_long_done()))) and \
                     not (left > 45.0 and self.stairs_to_do(state)):
                 # (the stairs seen and not crossed with over 45 s left: stairs first, caven's
                 # endgame rule. 548 headed out here with 86 s left past its seen stairs, r214)
@@ -3304,6 +3316,8 @@ class MissionRunner(Node):
                             continue
                     n = state['cross_fail'].get(o.id, 0) + 1
                     state['cross_fail'][o.id] = n
+                    pre = self.__dict__.setdefault('prestage_only', {})
+                    pre[o.id] = pre.get(o.id, True) and 'pre-stage' in msg
                     at = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                     if at is not None:
                         state.setdefault('fail_at', {})[o.id] = at[:2]
@@ -3328,6 +3342,7 @@ class MissionRunner(Node):
                         # round 41 seed 402, 25 s Nav2 timeouts each)
                         tot = self.__dict__.setdefault('gave_up_total', {})
                         tot[o.id] = tot.get(o.id, 0) + 1
+                        self.__dict__.setdefault('gave_up_t', {})[o.id] = time.monotonic()
             elif kind == 'inspect':
                 o, vx, vy, yaw = data
                 state['inspected'].add(o.id)
@@ -3566,6 +3581,34 @@ class MissionRunner(Node):
             state['cross_fail'].pop(o.id, None)
             self.gave_up = getattr(self, 'gave_up', set()) - {o.id}
             getattr(self, 'not_cells', set()).discard(o.id)
+
+    def retry_unreached(self, state, robot, left):
+        """Stairs or a curtain given up on only because Nav2 never reached its line-up spot
+        get one more go once the dog is somewhere else: 543 r257 J found its real stairs at
+        150 s, gave them up after two pre-stage aborts and explored on "stairs not found" to
+        the end; 549 did the same with its curtain from the start area."""
+        if left is not None and left < 60.0:
+            return
+        pre = getattr(self, 'prestage_only', {})
+        tried = self.__dict__.setdefault('unreached_retried', set())
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            if o.id in tried or not pre.get(o.id) or o.id not in state['blocked'] or \
+                    o.type not in ('curtain', 'stairs') or o.crossed or self.done_type(o.type):
+                continue
+            if getattr(self, 'gave_up_total', {}).get(o.id, 0) > 1 or \
+                    time.monotonic() - getattr(self, 'gave_up_t', {}).get(o.id, 0.0) < 30.0:
+                continue
+            fx = state.get('fail_at', {}).get(o.id)
+            if fx is not None and math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
+                continue
+            tried.add(o.id)
+            self.log(f'explore: {o.type} {o.id}: line-up spot was out of reach from '
+                     f'({fx[0]:.1f},{fx[1]:.1f}), one more go from here' if fx is not None
+                     else f'explore: {o.type} {o.id}: one more go at the line-up spot')
+            state['blocked'].discard(o.id)
+            state['cross_fail'].pop(o.id, None)
+            state.get('routed_to_lineup', set()).discard(o.id)
+            self.gave_up = getattr(self, 'gave_up', set()) - {o.id}
 
     def done_type(self, type_name):
         if type_name in getattr(self, 'crossed_types', ()):
