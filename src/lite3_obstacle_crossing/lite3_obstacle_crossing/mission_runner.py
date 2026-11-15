@@ -3214,8 +3214,18 @@ class MissionRunner(Node):
             return True
         ux, uy = (bx - ax) / d, (by - ay) / d
         mx, my = (ax + bx) / 2, (ay + by) / 2
-        return self.in_sight(mx - 0.45 * ux, my - 0.45 * uy, mx + 0.3 * ux, my + 0.3 * uy,
-                             near=0.0)
+        if self.in_sight(mx - 0.45 * ux, my - 0.45 * uy, mx + 0.3 * ux, my + 0.3 * uy,
+                         near=0.0):
+            return True
+        # a terrain cell at the edge marks the map like a wall: 541 r337 J stood in (3,3) with
+        # terrain_cell 38 0.47 m ahead and (4,3), the only way to the stairs, was never offered
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            if o.crossed or not (o.type.startswith('terrain') or o.type == 'course_step'):
+                continue
+            ox, oy = pose_xyyaw(o.entry_pose)[:2]
+            if math.hypot(ox - mx, oy - my) < 0.7:
+                return True
+        return False
 
     def cell_walk_has_options(self, robot):
         """An unvisited, unblocked, open cell next to the dog's cell or any visited one."""
