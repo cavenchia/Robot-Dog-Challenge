@@ -503,11 +503,11 @@ Set 8 (r211-220): **25/100** on the fixed set (4, 1, 5, 3, 2, 0, 2, 4, 3, 1), re
 | 312 | 60c50e8-cb610a7 | same, all repeats in cells mode | **2/10** | 2/10 | **0** | ~20 | 540 A, 545 D. 541 0/13. No backtracking behind the curtain (dbd501e); stairs? glimpse look (5a55c0f); picks among all frontier cells by walk length (cb610a7). |
 | 313 | cb610a7-e7e0032 | same | **7/10** | 7/10 | **0** | ~20 | 549 A, 540 A, 543 C, 544 C, 545 D, 546 D, 548 E. 541 0/13. Curtain later only for a way Nav2 can plan (e7e0032). |
 | 314 | e7e0032-d22899e | same | **3/10** | 3/10 | **0** | ~20 | 543 C, 544 C, 545 D. 541 0/13 (cells: 0/~40 so far; real stairs tracked in none of the laptop's 9). At most 45 s of the other way (d22899e). **Set 17 (r305-314): fixed set 32/100 (A 7, B 1, C 10, D 12, E 2); seed 541 3/~130** (set 16: 26/100, 541 0/~125). From r315 (set 18) all workers except C run cells mode + curtain last; C stays in the old mode as the control. |
-| 315 | d22899e-0ff7e73 | cells + curtain last (C old mode) | **3/10** | 3/10 | **0** | ~20 | 545 D, 544 C (+1). 541 0/13. Line-up cell walk when Nav2 can't reach the curtain line-up spot (0ff7e73). |
+| 315 | d22899e-0ff7e73 | cells + curtain last (C old mode) | **2/10** | 2/10 | **0** | ~20 | 545 D, 544 C. 541 0/13. Line-up cell walk when Nav2 can't reach the curtain line-up spot (0ff7e73). |
 | 316 | 0ff7e73-b21d2b5 | same | **1/10** | 1/10 | **0** | ~20 | 544 C. 541 0/13. One look before a blind walk (5ffd4ec); near-exit reserve (b21d2b5). |
-| 317 | b21d2b5-d12ac49 | same | **3/10** | 3/10 | **0** | ~20 | 549 A, 548 E, 543 C? (C: 544 F). 541 0/13. Back to where the curtain was first seen (5c1afc5); typed-stairs leads only (d12ac49). |
+| 317 | b21d2b5-d12ac49 | same | **2/10** | 2/10 | **0** | ~20 | 549 A, 548 E. 541 0/13. Back to where the curtain was first seen (5c1afc5); typed-stairs leads only (d12ac49). |
 | 318 | d12ac49-2b4dd91 | same | **2/10** | 2/10 | **0** | ~20 | 540 A, 544 C. 541 0/13. Untyped leads past the visited cells count; cheaper no-plan cells (2b4dd91). |
-| 319 | 2b4dd91-4241a2b | same | **5/10** | 5/10 | **0** | ~20 | 545 D, 548 E, 543 C, 544 C. 541 1/13 (H). 45 s cap per target cell (4241a2b). |
+| 319 | 2b4dd91-4241a2b | same | **4/10** | 4/10 | **0** | ~20 | 545 D, 548 E, 543 C, 544 C. 541 1/13 (H). 45 s cap per target cell (4241a2b). |
 | 320 | 4241a2b-da6b796 | same | **1/10** | 1/10 | **0** | ~20 | 543 C. 541 0/13. Line-up walk also after a failed try (da6b796). |
 | 321 | da6b796-79e24f7 | same | **1/10** | 1/10 | **0** | ~20 | 544 C. 541 0/13. Any typed curtain after 45 s of deferral (79e24f7). |
 | 322 | 79e24f7-403cbfa | same | **3/10** | 3/10 | **0** | ~20 | 549 A, 540 A, 544 C. 541 0/14. Remembered stairs hints as leads (403cbfa). |
