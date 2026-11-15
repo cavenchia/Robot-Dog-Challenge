@@ -3327,7 +3327,9 @@ class MissionRunner(Node):
             if self.done_curtain():
                 hints = getattr(self, 'hint_ids', set()) | getattr(self, 'ever_stairs', set())
                 for o in (self.obstacles.obstacles if self.obstacles else []):
-                    if o.crossed or not (o.type == 'stairs' or o.id in hints):
+                    # typed stairs only now: unknown/hint leads were mostly false and walked the
+                    # dog away from 541's real stairs (r314-r315 I, J: "stairs lead" picks south)
+                    if o.crossed or o.type != 'stairs':
                         continue
                     if not self.past_curtain(o):
                         continue
