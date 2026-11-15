@@ -3672,7 +3672,15 @@ class MissionRunner(Node):
                 if want > math.radians(20) and got < 0.3 * want:
                     # wedged against a wall: 547 r246 E spent 35 s on the two turns of a
                     # false room at (0.34,1.14) without turning
-                    self.log('explore: room look: not turning (against something?): stopping it')
+                    self.log('explore: room look: not turning (against something?): stopping '
+                             'it and leaving the room')
+                    # and out of the room: 547 r254/r255 E stood there 70-80 s after it, 3
+                    # collisions, until a get-loose and the room cap
+                    self.back_off(0.3)
+                    here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or after
+                    self.clear_global_costmap()
+                    if self.walk_to_new_cell(here):
+                        self.room_cell = None
                     break
         return True
 
@@ -4010,10 +4018,10 @@ class MissionRunner(Node):
         # wall gap seen (r239)
         good = [r for r in good if not self.in_start_half(r[1], r[2])]
         other = [r for r in other if not self.in_start_half(r[1], r[2])]
-        if not self.done_type('stairs'):
-            # the stairs not crossed: only the far wall. 549 r244 A left east "at (4.1,3.6)"
-            # through a seen side-wall gap, 2 cells short of the final cell, stairs unseen
-            good = [r for r in good if far_wall(r)]
+        # only the far wall, stairs crossed or not (the final-cell stop only counts there).
+        # 549 r244 A left east "at (4.1,3.6)" through a seen side-wall gap, 2 cells short of
+        # the final cell; 542 r255 B, stairs crossed, left "at (-0.0,5.1)" through the west wall
+        good = [r for r in good if far_wall(r)]
         # a guess with no seen gap only through the far wall, stairs crossed or not: 548
         # r251 E crossed its stairs, saw no gap, walked to a side wall and "stopped in the
         # final cell" 2.7 m from the real one (also 548 r250 E, 547 r233 E)
@@ -4449,10 +4457,10 @@ class MissionRunner(Node):
             return math.cos(sy) * n[0] + math.sin(sy) * n[1] <= 0.7
         # the stairs not crossed: the far wall only (547 r246 F took a route out the west
         # side wall with the stairs unseen)
-        stairs = self.done_type('stairs')
+        # stairs crossed too (542 r255 B left by the west wall after its stairs)
         return [(x, y) for _, _, _, x, y in sorted((side(x, y), k, L, x, y)
                                                    for k, L, x, y in out
-                                                   if stairs or not side(x, y))]
+                                                   if not side(x, y))]
 
     def edge_tracks(self, margin=0.4):
         """Ids of tracks at the arena outline: the course base's own edge where the exit gap
