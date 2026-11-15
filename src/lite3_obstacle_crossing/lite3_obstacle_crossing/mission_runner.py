@@ -3485,6 +3485,16 @@ class MissionRunner(Node):
                     if spec.get('look_around', self.get_parameter('explore_look_around').value):
                         self.look_around(self.get_parameter('explore_look_dwell').value)
                     continue
+                rp = self.__dict__.setdefault('stairs_repicked', set())
+                if o.type not in ('stairs', 'curtain') and o.id not in rp and \
+                        self.done_curtain() and self.stairs_to_do(state):
+                    rp.add(o.id)
+                    # the stairs were typed while the walk-over ran: pick again (stairs
+                    # next) before crossing this cell. 542 r291 B typed its real stairs at
+                    # 185 s during a walk-over and crossed that cell till 223 s instead
+                    self.log(f'explore: stairs tracked since picking {o.type} {o.id}: '
+                             'picking again')
+                    continue
                 if o.type in ('stairs', 'curtain') and self.bounds is not None and \
                         not self.bounds.inside(data[1], data[2], 0.0):
                     # a closer line-up first: the entry is often right, only the standoff runs
