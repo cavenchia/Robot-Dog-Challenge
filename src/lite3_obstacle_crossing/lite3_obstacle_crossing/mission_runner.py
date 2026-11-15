@@ -1521,6 +1521,20 @@ class MissionRunner(Node):
             # again with 44 s left; 542 r249 B the same as terrain_cell 58
             self.log(f'{o.type} {o.id}: climbed {rise:.2f} m on that crossing: the stairs are done')
             self.crossed_types.add('stairs')
+        # only where the pose z is live (an earlier crossing rose 3 cm or more): a robot whose
+        # z never moves must not undo its real stairs
+        z_live = getattr(self, 'z_live', False)
+        if rise is not None and rise >= 0.03:
+            self.z_live = True
+        if z_live and rise is not None and rise < 0.06 and 'stairs' in self.crossed_types and \
+                not hasattr(self, 'stairs_t') and \
+                (o.type == 'stairs' or (msg and '(stairs)' in msg)):
+            # "crossed" as the stairs without climbing: not the stairs. 541 r292 G crossed
+            # triangles typed stairs 15 (body +0.00 m), headed for the exit with 134 s left
+            # and the real stairs never found; real crossings rise 0.15 m
+            self.log(f'{o.type} {o.id}: crossed as the stairs but the body rose only '
+                     f'{rise:+.2f} m: the stairs are not done')
+            self.crossed_types.discard('stairs')
         if 'stairs' in self.crossed_types and not hasattr(self, 'stairs_t'):
             self.stairs_t = time.monotonic()
 
