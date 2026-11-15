@@ -2035,6 +2035,15 @@ class MissionRunner(Node):
         curt = [pose_xyyaw(t.entry_pose)[:2] for t in
                 (self.obstacles.obstacles if self.obstacles else [])
                 if t.type == 'curtain' and not t.crossed] if not self.done_curtain() else []
+        # the stairs tracked and the curtain done: the cell nearest their line-up spot first.
+        # 541 r307 I had its stairs at 225 s and this walk took it a cell away south
+        sxy = None
+        if self.done_curtain() and not self.done_type('stairs') and self.obstacles:
+            for t in self.obstacles.obstacles:
+                if t.type == 'stairs' and not t.crossed:
+                    ex, ey, eyaw = pose_xyyaw(t.entry_pose)
+                    sxy = (ex - 0.85 * math.cos(eyaw), ey - 0.85 * math.sin(eyaw))
+                    break
         for n in cells.neighbours(c):
             (x, y), _ = cell_centre(cells, n)
             if near_any((x, y), curt, 0.6 * cells.cell):
@@ -2047,7 +2056,8 @@ class MissionRunner(Node):
             if path:
                 # never stood in first, then the one left longest ago: 549 r240 H had every
                 # neighbour visited, got no walk and was pinned at (1.7,2.6) three times
-                options.append((n in cells.first, cells.last.get(n, -1), len(path), x, y, n))
+                ds = round(math.hypot(x - sxy[0], y - sxy[1]), 1) if sxy else 0.0
+                options.append((ds, n in cells.first, cells.last.get(n, -1), len(path), x, y, n))
         if not options:
             # no plan to any of them: walk straight at the neighbour cell with the most clear
             # floor on the map. 549 r245 G was pinned at (1.8,2.4) three times, every
@@ -2082,7 +2092,7 @@ class MissionRunner(Node):
             if here is None or math.hypot(here[0] - robot[0], here[1] - robot[1]) < 0.5 * walk:
                 self.__dict__.setdefault('straight_failed', set()).add(n)
             return True
-        new, _, _, x, y, n = min(options)
+        _, new, _, _, x, y, n = min(options)
         self.log(f'explore: stuck here twice: walking to {"cell" if new else "new cell"} {n} '
                  f'at ({x:.1f},{y:.1f})')
         if not self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
