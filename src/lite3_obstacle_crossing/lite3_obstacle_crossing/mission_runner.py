@@ -1300,6 +1300,21 @@ class MissionRunner(Node):
                 past = (gx, gy)
                 break
         if past is None:            # a wall or another cell right behind it: its far half
+            cell = self.cells.cell if getattr(self, 'cells', None) else 1.02
+            tried_sus = self.__dict__.setdefault('curtain_suspects_tried', set())
+            if depth > 1.25 * cell and o.id not in tried_sus and not self.done_curtain() and \
+                    not any(t.type == 'curtain' for t in
+                            (self.obstacles.obstacles if self.obstacles else [])) and \
+                    self.bounds is not None and self.bounds.inside(x, y, 0.3):
+                # over a cell long with something right behind it: a cell and the curtain
+                # cell past it read as one track. 540's curtain behind terrain_cell 1/2 was
+                # "walked over" to the cloth and never crossed (r269 A, r270 A). One go as
+                # the curtain: the crossing manager's curtain check says whether it is one
+                tried_sus.add(o.id)
+                self.__dict__.setdefault('curtain_suspects', set()).add(o.id)
+                self.log(f'walk over {o.type} {o.id}: {depth:.2f} m long with something '
+                         'right behind it: trying it as the curtain')
+                return False
             far = max(depth / 2, depth - 0.25)
             past = (x + far * c, y + far * s_)
             if self.bounds is not None and not self.bounds.inside(*past, 0.2):
