@@ -3282,36 +3282,52 @@ class MissionRunner(Node):
 
             open_to = self.cell_open_to
 
-            def options(c):
-                out = []
-                for n in cells.neighbours(c):
-                    if n in cells.first or (c, n) in blocked or not open_to(c, n):
-                        continue
-                    if far and cf is not None:
-                        # not back behind the curtain while the stairs are to find: r311 G
-                        # walked 71 s at a start-side cell through the curtain again
-                        (nx, ny), _ = cell_centre(cells, n)
-                        a, ac = cells.along(nx, ny), cells.along(*cf[:2])
-                        if a is not None and ac is not None and a < ac - 0.3:
+            def frontier_cells():
+                """Unvisited cells next to a visited one (or the dog's), open on the map from
+                it, not blocked from it: (n, from cell). The dog's own neighbours first."""
+                seen = {}
+                for c in [cur] + sorted(cells.last, key=lambda c: -cells.last[c]):
+                    for n in cells.neighbours(c):
+                        if n in cells.first or n in seen or (c, n) in blocked or \
+                                not open_to(c, n):
                             continue
-                    # nearer a lead (in cells) first: its own cell is often walled off on
-                    # the side the dog comes from (541's stairs, r312 H: picked from the
-                    # south, blocked), so the cells round it count too
+                        if far and cf is not None:
+                            # not back behind the curtain while the stairs are to find: r311
+                            # G walked 71 s at a start-side cell through the curtain again
+                            (nx, ny), _ = cell_centre(cells, n)
+                            a_, ac = cells.along(nx, ny), cells.along(*cf[:2])
+                            if a_ is not None and ac is not None and a_ < ac - 0.3:
+                                continue
+                        seen[n] = c
+                return seen
+
+            def options():
+                """Ranked by the walk there (Nav2 plan length; no plan costs 2.5x the straight
+                line + 1 m), less: 1 m for a neighbour of the dog's cell (depth-first), up to
+                1.8 m near a stairs lead, 0.3-0.5 m per cell along the course. r312-r313 H:
+                neighbours of the dog's cell only, 48% of picks blocked, the north-west
+                (541's stairs) never picked."""
+                fc = frontier_cells()
+                near = sorted(fc, key=lambda n: math.hypot(
+                    cell_centre(cells, n)[0][0] - robot[0],
+                    cell_centre(cells, n)[0][1] - robot[1]))[:8]
+                out = []
+                for n in near:
+                    c = fc[n]
+                    (nx, ny), _ = cell_centre(cells, n)
+                    L = self.plan_length(nx, ny)
+                    if L is None:
+                        L = 2.5 * math.hypot(nx - robot[0], ny - robot[1]) + 1.0
                     dl = min((abs(n[0] - lc[0]) + abs(n[1] - lc[1]) for lc in lead_cells),
                              default=9)
-                    score = -0.6 * max(0, 3 - dl) - \
+                    score = L - (1.0 if c == cur else 0.0) - 0.6 * max(0, 3 - dl) - \
                         (0.5 if far else 0.3) * min(max(cells.ahead(n), 0), 6)
-                    out.append((score, n))
+                    out.append((score, n, c))
                 return sorted(out)
-            opts = [(sc, n, cur) for sc, n in options(cur)]
+            opts = options()
             why = 'next'
-            if not opts:
-                # backtrack: the most recently visited cell with an untried open neighbour
-                for c in sorted(cells.last, key=lambda c: -cells.last[c]):
-                    opts = [(sc, n, c) for sc, n in options(c)]
-                    if opts:
-                        why = f'back to the branch at {c}'
-                        break
+            if opts and opts[0][2] != cur:
+                why = f'back to the branch at {opts[0][2]}'
             if not opts and blocked and not getattr(self, 'cw_unblocked', False):
                 # every way tried: the blocked cells once more (the map and the tracks have
                 # moved on since), before the old ranking takes over
@@ -3319,13 +3335,7 @@ class MissionRunner(Node):
                 self.log(f'walk: nothing left: trying the {len(blocked)} blocked cells again')
                 blocked.clear()
                 tries.clear()
-                opts = [(sc, n, cur) for sc, n in options(cur)]
-                if not opts:
-                    for c in sorted(cells.last, key=lambda c: -cells.last[c]):
-                        opts = [(sc, n, c) for sc, n in options(c)]
-                        if opts:
-                            why = f'back to the branch at {c}'
-                            break
+                opts = options()
             if not opts:
                 self.cw_target = None
                 return None
