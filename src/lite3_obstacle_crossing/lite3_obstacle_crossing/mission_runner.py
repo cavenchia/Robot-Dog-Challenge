@@ -2685,6 +2685,12 @@ class MissionRunner(Node):
                 self.direct_logged.add(o.id)
                 self.log(f'explore: stairs? {o.id}: look spot out of reach: crossing it from '
                          'its line-up spot instead')
+            if o.confirmed and o.type == 'stairs' and hint and \
+                    len(getattr(self, 'look_fail', {}).get(o.id, [])) >= 1:
+                # a glimpse since confirmed as stairs whose look spot was out of reach: cross
+                # it, no more looks. 542 r286 B had its real stairs 36 confirmed (98 votes) at
+                # 200 s, then three unreachable looks until 279 s and ran out mid-cross
+                direct = True
             if not direct and (not o.confirmed or hint) and (o.type == 'stairs' or hint) and \
                     not self.done_type('stairs') and \
                     (self.__dict__.setdefault('hint_looks', {}) if hint else
