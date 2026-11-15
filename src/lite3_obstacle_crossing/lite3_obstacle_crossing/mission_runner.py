@@ -1933,6 +1933,11 @@ class MissionRunner(Node):
         self.log(f'explore: stairs not seen yet: looking round at the junction '
                  f'({robot[0]:.1f},{robot[1]:.1f}), {sides} open sides (scan {len(done)})')
         self.look_around(0.8, steps=4)
+        # standing still on purpose is not being pinned: the 27 s look round put 541 within
+        # 0.3 m for 40 s, and a get-loose fired right after it in most r298-r300 runs
+        rb = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if rb is not None:
+            self.pin_anchor = (rb[0], rb[1], time.monotonic())
         return True
 
     def prestage_suspect(self, oid):
