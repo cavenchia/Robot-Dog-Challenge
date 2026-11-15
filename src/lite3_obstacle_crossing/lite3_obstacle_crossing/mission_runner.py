@@ -1934,8 +1934,15 @@ class MissionRunner(Node):
         if c is None:
             return False
         options = []
+        # not a cell with the curtain in it: 549 walked at its curtain cell (1.5,1.5) from the
+        # start corner twice, and the cloth stopped it each time (r271 J, ~230 s there)
+        curt = [pose_xyyaw(t.entry_pose)[:2] for t in
+                (self.obstacles.obstacles if self.obstacles else [])
+                if t.type == 'curtain' and not t.crossed] if not self.done_curtain() else []
         for n in cells.neighbours(c):
             (x, y), _ = cell_centre(cells, n)
+            if near_any((x, y), curt, 0.6 * cells.cell):
+                continue
             path = self.plan_path(x, y)
             if path:
                 # never stood in first, then the one left longest ago: 549 r240 H had every
