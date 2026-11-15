@@ -2345,7 +2345,8 @@ class MissionRunner(Node):
         standoff = self.get_parameter('gateway_standoff').value
         for o in (self.obstacles.obstacles if self.obstacles else []):
             if o.type != 'stairs' or not o.confirmed or o.crossed or \
-                    o.id in state['blocked'] or o.id in gave or o.id in state['crossed']:
+                    o.id in state['blocked'] or o.id in gave or o.id in state['crossed'] or \
+                    not self.track_in_course(o):
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
             sx, sy = x - standoff * math.cos(yaw), y - standoff * math.sin(yaw)
@@ -2365,7 +2366,16 @@ class MissionRunner(Node):
         gave = getattr(self, 'gave_up', set())
         return any(o.type == 'stairs' and o.confirmed and not o.crossed and
                    o.id not in state['blocked'] and o.id not in gave and
-                   o.id not in state['crossed'] for o in self.obstacles.obstacles)
+                   o.id not in state['crossed'] and self.track_in_course(o)
+                   for o in self.obstacles.obstacles)
+
+    def track_in_course(self, o, margin=0.3):
+        """The track's entry is inside the outer wall (within margin m): 548 r261 F went
+        "stairs first" for a stairs track at (4.65,3.4), 0.6 m outside the 4.08 m east wall."""
+        if self.bounds is None:
+            return True
+        x, y, _ = pose_xyyaw(o.entry_pose)
+        return self.bounds.inside(x, y, -margin)
 
     def exit_reserve(self, state):
         """Seconds to keep back for the walk out: the plan to the nearest exit seen so far at
