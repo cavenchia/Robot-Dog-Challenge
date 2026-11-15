@@ -3229,6 +3229,8 @@ class MissionRunner(Node):
             # at most 45 s of the other way: r313 J and H spent 90-140 s in the start area's
             # dead ends (541, 545, 546) and crossed the curtain at 150-220 s
             t_def = self.__dict__.setdefault('cw_curtain_defer_t', time.monotonic())
+            # where it stood when it first left the curtain: the side it can be reached from
+            self.__dict__.setdefault('cw_curtain_seen_cell', cells.of(robot[0], robot[1]))
             if time.monotonic() - t_def > 45.0:
                 short = True
             if not short and self.cell_walk_has_options(robot):
@@ -3250,6 +3252,11 @@ class MissionRunner(Node):
             lx, ly = ex - 0.85 * math.cos(eyaw), ey - 0.85 * math.sin(eyaw)
             lc, cur0 = cells.of(lx, ly), cells.of(robot[0], robot[1])
             lt = self.__dict__.setdefault('cw_lineup_tries', {})
+            if lc is not None and lc == cur0:
+                # its line-up cell is this one but Nav2 can't get there (on a terrain cell):
+                # back to where it was first seen from. r315 F 541: from the east side both
+                # tries "pre-stage unreachable"; from the start side it crossed at 18-60 s
+                lc = getattr(self, 'cw_curtain_seen_cell', None)
             if lc is not None and cur0 is not None and lc != cur0 and \
                     lt.get(o.id, 0) < 3 and self.plan_path(lx, ly) is None:
                 lt[o.id] = lt.get(o.id, 0) + 1
