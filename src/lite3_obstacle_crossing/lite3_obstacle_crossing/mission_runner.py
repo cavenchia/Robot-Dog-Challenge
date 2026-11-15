@@ -411,6 +411,9 @@ class MissionRunner(Node):
             a = o['face'] + da
             for d in (1.0, 1.3, 0.8, 0.6):
                 x, y = o['x'] + d * math.cos(a), o['y'] + d * math.sin(a)
+                if any(math.hypot(x - fx, y - fy) < 0.3 for fx, fy in
+                       getattr(self, 'scan_spot_failed', {}).get(o.get('id'), ())):
+                    continue
                 if self.known_free(x, y) and self.goal_clear(x, y) and \
                         self.in_sight(x, y, o['x'], o['y']):
                     return x, y, a + math.pi
@@ -504,8 +507,14 @@ class MissionRunner(Node):
                     not self.item_in_view(k, max_bearing=60.0):
                 # Nav2 didn't get there: turning on the spot after it cost 19 s and found
                 # nothing square on (4x6w round 137 seed 510)
-                self.log(f'scan: {o["name"]}: could not reach the scan spot: no scan')
-                self.scan_tries[k] = 2
+                # one more try later from another spot (the first one failed is skipped):
+                # 547's QR-1 spot (0.4,1.2) in the medical room was out of reach in 17 of 20
+                # runs, while a spot at an angle from the start cell is open floor
+                bad = self.__dict__.setdefault('scan_spot_failed', {}).setdefault(k, [])
+                bad.append((sx, sy))
+                self.log(f'scan: {o["name"]}: could not reach the scan spot: no scan' +
+                         (', another spot later' if len(bad) < 2 else ''))
+                self.scan_tries[k] = 1 if len(bad) < 2 else 2
                 self.note_scan_time(sx, sy, t_scan)
                 return True
         self.face(o['x'], o['y'], min_deg=8.0, dwell=0.5)
