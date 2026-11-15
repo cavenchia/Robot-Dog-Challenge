@@ -501,6 +501,45 @@ class CrossingManager(Node):
         self.send_vel()
 
     def fitted_standoff(self, o):
+        """_fitted_standoff, and for the stairs nearer in while the line-up spot lies on another
+        cell's track: Nav2 treats terrain cells as walls, and 546's stairs (yaw 90, a ramp cell
+        in front) had their line-up spot on the ramp, "Nav2 could not reach the pre-stage pose"
+        twice and given up (r365 I, r368 D), with the platform cell's flat floor between."""
+        st = self._fitted_standoff(o)
+        if o.type != 'stairs' or self.obstacles is None:
+            return st
+        least = self.p['cross_standoff'] + 0.10
+        s0 = st
+        while True:
+            px, py, _ = self.staging_pose(o, st)
+            if self.terrain_at(o, px, py) is None:
+                break
+            if st <= least + 1e-3:
+                return s0           # on the cell all the way in: no better spot
+            st = max(least, st - 0.05)
+        if st < s0 - 0.01:
+            self.get_logger().info(f'line-up spot {s0:.2f} m out is on a terrain cell: lining '
+                                   f'up {st:.2f} m out')
+        return st
+
+    def terrain_at(self, o, x, y, margin=0.1):
+        """A confirmed terrain track (not o, not the curtain or "unknown") whose footprint
+        holds (x, y), else None."""
+        for t in self.obstacles.obstacles:
+            if t.id == o.id or not t.confirmed or t.type in ('stairs', 'curtain', 'unknown',
+                                                              'blocked'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            ct, st_ = math.cos(tyaw), math.sin(tyaw)
+            ty_ = self.config.type_by_name(t.type)
+            depth = ty_.extent(t.depth) if ty_ is not None else t.depth
+            a = ct * (x - tx) + st_ * (y - ty)
+            b = -st_ * (x - tx) + ct * (y - ty)
+            if -margin < a < depth + margin and abs(b) < t.face_width / 2 + margin:
+                return t
+        return None
+
+    def _fitted_standoff(self, o):
         """nav_standoff, or less when the wall behind the line-up spot is nearer than the dog's
         length (1.0 m cells entered round a corner)."""
         want = self.p['nav_standoff']
