@@ -4698,7 +4698,8 @@ class MissionRunner(Node):
                                 self.open_widths(grid, x, y, *n, bounds=self.bounds)[0])
                     ox, oy = max(sides, key=side_key)
                 x, y = gap_centre(grid, x, y, ox, oy)
-            x, y = self.gap_off_border(x, y, ox, oy, robot)
+            # (not gap_off_border: with the map 0.5 m off the outline it moved 545 r295 D's
+            # right gap point (2.1,6.1) a cell east, out of the final cell)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             if self.final_mode():
                 # the middle of the final cell, inside the gap: the run ends there
