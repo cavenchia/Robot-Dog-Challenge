@@ -974,7 +974,17 @@ class MissionRunner(Node):
                         self.back_off(0.2)
                     elif math.cos(ang) < -0.5:
                         gait = self.get_parameter('explore_walk_gait').value
-                        if gait:
+                        # room ahead too: 548 r334 E walked 0.2 m on into the wall in front,
+                        # a collision every 8 s at (2.2,0.64) from 116 s to the end
+                        half = self.config.robot_length / 2
+                        fwd = free_distance(Grid.from_msg(self.map), robot[0], robot[1],
+                                            robot[2], skip=half, max_range=1.0,
+                                            half_width=0.2)
+                        if fwd < 0.3:
+                            self.log(f'on a terrain cell, wall {room:.2f} m behind and '
+                                     f'{fwd:.2f} m ahead: a side step instead')
+                            self.side_step(robot, 0.15)
+                        elif gait:
                             self.log(f'on a terrain cell, wall {room:.2f} m behind: '
                                      'walking 0.2 m on')
                             self.walk_straight(0.2, gait)
