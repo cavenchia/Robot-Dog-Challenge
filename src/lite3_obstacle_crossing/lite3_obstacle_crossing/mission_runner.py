@@ -3367,8 +3367,15 @@ class MissionRunner(Node):
                     if o.type == 'unknown' and cells.ahead(lc) <= max(
                             (cells.ahead(c) for c in cells.first), default=0):
                         continue
+                    if o.type != 'stairs' and lc in cells.first:
+                        # already stood in and looked at, still untyped: not the stairs. The
+                        # set 17 541 video looped round the logs cell (2.4,3.4) on such leads
+                        # and never tried the west column with the real stairs entry
+                        continue
                     lead_cells.add(lc)
             far = self.done_curtain() and not self.done_type('stairs')
+            live_obs = [o for o in (self.obstacles.obstacles if self.obstacles else [])
+                        if not o.crossed]
             cf = getattr(self, 'curtain_far', None) or getattr(self, 'curtain_xy', None)
 
             open_to = self.cell_open_to
@@ -3415,6 +3422,15 @@ class MissionRunner(Node):
                              default=9)
                     score = L - (1.0 if c == cur else 0.0) - 0.6 * max(0, 3 - dl) - \
                         (0.5 if far else 0.3) * min(max(cells.ahead(n), 0), 6)
+                    if far and not any(o.type == 'stairs' for o in live_obs):
+                        # stairs unseen past the curtain: the least-seen part of the course
+                        # first, 0.25 m per unvisited cell within 2 (coordinator's set 17 541
+                        # analysis: nearest leads round one cell, the stairs column untried)
+                        score -= 0.25 * sum(
+                            1 for a in range(n[0] - 2, n[0] + 3)
+                            for b in range(n[1] - 2, n[1] + 3)
+                            if 0 <= a < cells.ni and 0 <= b < cells.nj and
+                            abs(a - n[0]) + abs(b - n[1]) <= 2 and (a, b) not in cells.first)
                     out.append((score, n, c))
                 return sorted(out)
             opts = options()
