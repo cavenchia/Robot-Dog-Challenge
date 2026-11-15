@@ -1392,6 +1392,17 @@ class MissionRunner(Node):
         dist = math.hypot(dx, dy)
         err = math.atan2(dy, dx) - robot[2]
         err = abs(math.atan2(math.sin(err), math.cos(err)))
+        if 0.2 <= dist <= 3.0 and math.radians(10) < err < math.radians(100):
+            # turn to it first (face() keeps to small steps on a terrain cell): 541's start
+            # cell is half under the stones' footprint, Nav2 has no plan from inside it
+            # ("Starting point in lethal space") and the dog, facing 40-60 deg off, never
+            # walked over them (r282 F, 62 planner refusals, curtain never reached)
+            self.face(past[0], past[1], min_deg=5.0, dwell=0.3)
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            dx, dy = past[0] - robot[0], past[1] - robot[1]
+            dist = math.hypot(dx, dy)
+            err = math.atan2(dy, dx) - robot[2]
+            err = abs(math.atan2(math.sin(err), math.cos(err)))
         # 10 deg, not 20, and a wider strip: 1.42 m at up to 20 deg off ended in the wall beside
         # the cell (4x6b round 68 seed 501)
         if dist < 0.2 or dist > 3.0 or err > math.radians(10):
