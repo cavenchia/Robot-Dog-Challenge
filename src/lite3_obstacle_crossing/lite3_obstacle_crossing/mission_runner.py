@@ -3351,6 +3351,10 @@ class MissionRunner(Node):
             # Euclidean first, then the real plan length for the best few (walls in between)
             if stairs_now:
                 st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs']
+                if self.done_curtain() and any(self.past_curtain(t[2][0]) for t in st):
+                    # the stairs sit past the curtain: 541 r295 F crossed a false "stairs"
+                    # (a 0.15 m terrain step at (3.5,1.1), start side) for its last 36 s
+                    st = [t for t in st if self.past_curtain(t[2][0])]
                 if not st:
                     # stairs not confirmed yet: go and look at them, not at a frontier. 540 said
                     # "crossing the stairs first" three times and walked to frontiers, each cut
