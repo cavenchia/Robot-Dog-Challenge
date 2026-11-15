@@ -4414,6 +4414,35 @@ class MissionRunner(Node):
             # (548, r224)
         return None
 
+    def gap_off_border(self, x, y, ox, oy, robot):
+        """A gap point within 0.2 m of a border between two cells of the outline: the open
+        stretch ran on past the gap where boards are missing from the map. The exit is one
+        cell, so the middle of the cell on the dog's side of that border (the stairs come
+        just before the exit). 540 r289 A left at (2.0,6.1) for the 1.02-2.04 gap and stopped
+        in the cell east of it; 545 r291 D at (2.1,6.1), on the margin."""
+        b = getattr(self, 'bounds', None)
+        cells = getattr(self, 'cells', None)
+        if b is None or cells is None or robot is None:
+            return x, y
+        cell = cells.cell
+        c, s_ = math.cos(b.start[2]), math.sin(b.start[2])
+        along = 1 if abs(c * ox + s_ * oy) > 0.7 else 0      # wall runs along v, else along u
+        lo = b.ymin if along else b.xmin
+        hi = b.ymax if along else b.xmax
+        pt = list(b.local(x, y))
+        t = pt[along] - lo
+        k = round(t / cell)
+        if abs(t - k * cell) > 0.2 or k <= 0 or lo + k * cell >= hi - 0.1:
+            return x, y
+        r = b.local(robot[0], robot[1])[along] - lo
+        pt[along] = lo + (k - 0.5 if r < k * cell else k + 0.5) * cell
+        sx, sy, _ = b.start
+        u, v = pt
+        nx, ny = sx + c * u - s_ * v, sy + s_ * u + c * v
+        self.log(f'exit: gap point ({x:.1f},{y:.1f}) is on a cell border: using the middle of '
+                 f'the cell on this side, ({nx:.1f},{ny:.1f})')
+        return nx, ny
+
     def final_target(self, x, y, ox, oy):
         """The middle of the final cell for the gap at (x, y), outward (ox, oy): half a cell
         in, kept half a cell inside the outline. A gap found at a corner sits past
@@ -4602,6 +4631,7 @@ class MissionRunner(Node):
                                 self.open_widths(grid, x, y, *n, bounds=self.bounds)[0])
                     ox, oy = max(sides, key=side_key)
                 x, y = gap_centre(grid, x, y, ox, oy)
+            x, y = self.gap_off_border(x, y, ox, oy, robot)
             tx, ty = x + 1.2 * ox, y + 1.2 * oy
             if self.final_mode():
                 # the middle of the final cell, inside the gap: the run ends there

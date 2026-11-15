@@ -29,3 +29,16 @@ def test_real_stairs_kept():
     assert not MissionRunner.stairs_in_wall(me, track(0.51, 3.06, 90))    # 546, edge column
     assert not MissionRunner.stairs_in_wall(me, track(0.15, 2.3, 0))      # facing in
     assert not MissionRunner.stairs_in_wall(me, track(0.06, 2.31, -179, 'curtain'))
+
+
+def test_exit_gap_point_on_cell_border_moves_to_dog_side():
+    logs = []
+    me2 = SimpleNamespace(bounds=B, cells=SimpleNamespace(cell=1.02), log=logs.append)
+    # 540 r289: gap 1.02-2.04 in the north wall, gap point read at x 2.0, dog came from x 1.5
+    x, y = MissionRunner.gap_off_border(me2, 2.0, 6.1, 0.0, 1.0, (1.5, 5.0, 1.57))
+    assert abs(x - 1.53) < 0.01 and abs(y - 6.1) < 0.01 and logs
+    # a gap point in a cell's middle is kept
+    assert MissionRunner.gap_off_border(me2, 1.6, 6.1, 0.0, 1.0, (1.5, 5.0, 0)) == (1.6, 6.1)
+    # an east-wall gap: the wall runs along y
+    x, y = MissionRunner.gap_off_border(me2, 4.1, 3.05, 1.0, 0.0, (3.5, 3.4, 0))
+    assert abs(y - 3.57) < 0.01 and abs(x - 4.1) < 0.01
