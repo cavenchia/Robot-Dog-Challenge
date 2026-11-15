@@ -2719,7 +2719,11 @@ class MissionRunner(Node):
             # start with the curtain never crossed, stalled on it and ran out
             if cells is None:
                 return True
-            return cells.ahead(cells.of(*pose_xyyaw(o.entry_pose)[:2])) > 1
+            if cells.ahead(cells.of(*pose_xyyaw(o.entry_pose)[:2])) <= 1:
+                return False
+            # and past the curtain once it is crossed: 547 r349 J a took a trough at
+            # (3.6,2.2), beside the curtain row, for "stairs first, whatever the time", 90 s
+            return not self.done_curtain() or self.past_curtain(o)
         return any(o.type == 'stairs' and o.confirmed and not o.crossed and
                    o.id not in state['blocked'] and o.id not in gave and
                    o.id not in state['crossed'] and self.track_in_course(o) and far_enough(o)
