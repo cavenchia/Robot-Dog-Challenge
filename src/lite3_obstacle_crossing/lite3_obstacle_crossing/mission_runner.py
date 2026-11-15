@@ -2772,8 +2772,7 @@ class MissionRunner(Node):
         line at exit_speed + 30 s. r313 C: 543 and 544 headed out with 140 s left ("112 s
         needed") and stood in the final cell 10-18 s later, missions 0-1 of 5 (caven
         2026-11-15: give the rooms near the exit a chance)."""
-        d = min((math.hypot(x - robot[0], y - robot[1]) for x, y in self.exits[:4]),
-                default=None)
+        d = min((math.hypot(x - robot[0], y - robot[1]) for x, y in self.exits), default=None)
         if d is None or d > 2.5:
             return reserve
         return min(reserve, 1.5 * d / self.get_parameter('exit_speed').value + 30.0)
@@ -2787,13 +2786,17 @@ class MissionRunner(Node):
             return 0.0
         if now - state.get('reserve_t', -1e9) < 10.0:
             return state['reserve']
-        lens = [L for L in (self.plan_length(x, y) for x, y in self.exits[:4]) if L is not None]
+        here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or self.start_pose
+        # the 4 nearest the dog, not the first 4 seen: 542 r359 H (both runs) read "100 s
+        # needed" off exits seen early on the far side, headed out with 96 s left and stood in
+        # the final cell 9-15 s later, 0/9 objectives
+        near = sorted(self.exits, key=lambda e: math.hypot(e[0] - here[0], e[1] - here[1]))[:4]
+        lens = [L for L in (self.plan_length(x, y) for x, y in near) if L is not None]
         speed = self.get_parameter('exit_speed').value
         # without a plan: 1.5x the straight line from where the dog is now. From the start it
         # read 86 s for a 20 s walk from row 5 (4x6c round 103 seed 516)
-        here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or self.start_pose
         L = min(lens) if lens else min(math.hypot(x - here[0], y - here[1])
-                                       for x, y in self.exits[:4]) * 1.5
+                                       for x, y in near) * 1.5
         state['reserve'] = L / speed + self.get_parameter('exit_margin').value
         state['reserve_planned'] = bool(lens)
         state['reserve_t'] = now
