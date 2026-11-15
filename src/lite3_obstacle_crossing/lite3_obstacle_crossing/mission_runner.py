@@ -1372,6 +1372,19 @@ class MissionRunner(Node):
             self.stop()
             self.sleep(0.6)
         if not ok:
+            # Nav2 timed out but the dog got over it anyway: past its far edge on the crossing
+            # line. 541 r290 laptop logged "new cell" 4 s into an 18 s walk-over timeout, then
+            # spent 60 s lining up and crossing the same cell again
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if now is not None:
+                along = c * (now[0] - x) + s_ * (now[1] - y)
+                lat = -s_ * (now[0] - x) + c * (now[1] - y)
+                if along > depth + 0.15 and abs(lat) < 0.5 and \
+                        self.track_under(now) is None:
+                    self.log(f'walk over {o.type} {o.id}: Nav2 stopped, but the dog is '
+                             f'{along - depth:.2f} m past its far edge: crossed')
+                    ok = True
+        if not ok:
             ok = self.walk_over_straight(o, past)
         if ok:
             self.crossed_pub.publish(UInt32(data=int(o.id)))
