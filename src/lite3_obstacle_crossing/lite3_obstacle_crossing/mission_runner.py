@@ -5649,10 +5649,12 @@ class MissionRunner(Node):
         # stairs top had its far floor unseen and was rejected 42 times (518, round 142)
         w, ws = self.open_widths(grid, x, y, ox, oy, bounds=self.bounds)
         self.get_logger().info(f'exit: outline at ({x:.2f},{y:.2f}) out ({ox:.1f},{oy:.1f}): '
-                               f'open {[round(v, 2) for v in ws]}')
+                               f'open {[round(v, 2) for v in ws]}', throttle_duration_sec=3.0)
         if w < min_w:
-            self.log(f'exit: the way out at ({x:.1f},{y:.1f}) is open for only {w:.2f} m: '
-                     'a gap between wall boards, not the exit')
+            # throttled: r330 A 549 printed this 232 times in 11 s
+            self.get_logger().info(f'exit: the way out at ({x:.1f},{y:.1f}) is open for only '
+                                   f'{w:.2f} m: a gap between wall boards, not the exit',
+                                   throttle_duration_sec=3.0)
             return True
         # open for more than a cell all the way across: the exit is one cell wide, and the real
         # gaps read 0.75-1.0 m at their narrowest; a stretch of outer wall missing from the map
