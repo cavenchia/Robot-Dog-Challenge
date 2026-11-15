@@ -3506,11 +3506,24 @@ class MissionRunner(Node):
                 free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], yaw,
                                      skip=0.35, max_range=d + 0.3, half_width=0.22)
                 walk = min(free - 0.3, d)
-                if walk > 0.4:
+                hit = self.__dict__.setdefault('cw_wall_hit', set())
+                if walk > 0.4 and tgt not in hit:
                     self.log(f'walk: no Nav2 way into cell {tgt}: walking {walk:.2f} m '
                              'straight at it')
                     self.face(tx, ty, min_deg=5.0, dwell=0.5)
+                    p0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
                     self.walk_straight(walk, gait, ignore=None)
+                    p1 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or p0
+                    if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < 0.15:
+                        # stalled at once: a wall the map doesn't show (board joints). r325 F
+                        # 541b drove straight into walls 10+ times, 16 collisions: no more
+                        # straight walks at this cell, and this try counts as the second
+                        hit.add(tgt)
+                        self.log(f'walk: straight walk at cell {tgt} stalled at once: a wall; '
+                                 'backing off, no more straight walks at it')
+                        self.back_off(0.15)
+                        tries[tgt] = max(tries.get(tgt, 0), 1)
+                        self.cw_pick_t = time.monotonic() - 10.0
                     return 'acted'
         facing = math.atan2(gy - robot[1], gx - robot[0])
         return (0.0, 'frontier', SimpleNamespace(goal=(gx, gy), centroid=(tx, ty), size=1.0,
