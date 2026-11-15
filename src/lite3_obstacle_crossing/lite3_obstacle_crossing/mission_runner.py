@@ -664,6 +664,29 @@ class MissionRunner(Node):
             finally:
                 self.crossing = False
                 self.cross_end_t = time.monotonic()
+        if name == 'navigate_to_pose' and not self.done_type('stairs'):
+            # a Nav2 walk over the stairs counts too: 542 r275 (laptop) walked its real stairs
+            # as a terrain cell, the scorer counted them, and it looked for the stairs until
+            # 38 s left. Terrain walks rise 0.04 m at most, the stairs 0.15 m
+            rise = [None]
+            outer2 = stop_if
+
+            def walk_rise():
+                zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                if zt is not None and self.floor_z is not None:
+                    dz = zt[0] - self.floor_z
+                    if rise[0] is None or dz > rise[0]:
+                        rise[0] = dz
+                return outer2() if outer2 is not None else None
+            r = self._run_action(client, goal, name, timeout, walk_rise)
+            if rise[0] is not None and rise[0] >= STAIRS_CLIMB + 0.02:
+                self.__dict__.setdefault('crossed_types', set())
+                if 'stairs' not in self.crossed_types:
+                    self.log(f'walk: body rose {rise[0]:+.2f} m over the start floor: walked '
+                             'over the stairs, the stairs are done')
+                    self.crossed_types.add('stairs')
+                    self.stairs_t = time.monotonic()
+            return r
         return self._run_action(client, goal, name, timeout, stop_if)
 
     def _run_action(self, client, goal, name, timeout, stop_if=None):
