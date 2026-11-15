@@ -3575,8 +3575,9 @@ class MissionRunner(Node):
                         score -= 0.4 * max(0, a2 - a_n)
                         # and a step back towards the start costs: 547 r346 G went (3,1) ->
                         # (3,0) -> (2,0), back beside the curtain, before row 4 (the stairs row
-                        # is 5) was ever tried from the cells it had walked
-                        score += 0.6 * max(0, cells.ahead(c) - a_n)
+                        # is 5) was ever tried from the cells it had walked. 0.6 m a row was
+                        # not enough (r351 H b, same sweep): last, unless nothing else is left
+                        score += 10.0 * max(0, cells.ahead(c) - a_n)
                     if far and not any(o.type == 'stairs' for o in live_obs):
                         # stairs unseen past the curtain: the least-seen part of the course
                         # first, 0.25 m per unvisited cell within 2 (coordinator's set 17 541
