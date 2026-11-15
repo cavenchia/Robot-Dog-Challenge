@@ -3342,7 +3342,15 @@ class MissionRunner(Node):
         if tgt is None:
             lead_cells = set()
             if self.done_curtain():
-                for o in (self.obstacles.obstacles if self.obstacles else []):
+                live = list(self.obstacles.obstacles if self.obstacles else [])
+                ids = {o.id for o in live}
+                # remembered stairs glimpses the detector dropped count like unknowns: r318 H
+                # remembered the real one at 41 s / 72 s and no pick went near it
+                hint_obs = [o for o in getattr(self, 'hints', {}).values() if o.id not in ids]
+                for o in live + hint_obs:
+                    if o.id not in ids and not o.crossed:
+                        o = SimpleNamespace(id=o.id, crossed=False, type='unknown',
+                                            entry_pose=o.entry_pose)
                     # typed stairs only now: unknown/hint leads were mostly false and walked the
                     # dog away from 541's real stairs (r314-r315 I, J: "stairs lead" picks south)
                     # Untyped ones count too when they are further along than any cell
