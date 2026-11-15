@@ -2754,12 +2754,15 @@ class MissionRunner(Node):
     def stairs_in_wall(self, o, bounds=None):
         """A stairs track at the outer wall that climbs into it: the wall's 10 cm base read as a
         step. 540 r288 A crossed "stairs 7" at (0.06,2.31), yaw -179, depth 0.09 m, for its last
-        66 s (two tries, Nav2 never got near the line-up spot) with the real stairs 2 m away."""
+        66 s (two tries, Nav2 never got near the line-up spot) with the real stairs 2 m away.
+        0.6 m, not 0.25: no stairs fit between an entry 0.48 m from the wall and the wall (542
+        r356/r358 I: "stairs 4" at (0.48,2.67) yaw 160, the platform edge by the west wall, went
+        "stairs next" after the curtain three times, its line-up spot never reached, 50-95 s)."""
         b = bounds or getattr(self, 'bounds', None)
         if b is None or o.type != 'stairs':
             return False
         x, y, yaw = pose_xyyaw(o.entry_pose)
-        if b.inside(x, y, 0.25):
+        if b.inside(x, y, 0.6):
             return False
         ux, uy = b.outward(x, y)
         return math.cos(yaw) * ux + math.sin(yaw) * uy > 0.5

@@ -26,6 +26,8 @@ def test_wall_base_read_as_stairs():
 
 def test_real_stairs_kept():
     assert not MissionRunner.stairs_in_wall(me, track(1.0, 4.59, 0))      # 540's real one
+    assert MissionRunner.stairs_in_wall(me, track(0.48, 2.67, 160))      # 542 platform edge
+    assert not MissionRunner.stairs_in_wall(me, track(1.02, 2.67, 180))  # a cell from the wall
     assert not MissionRunner.stairs_in_wall(me, track(0.51, 3.06, 90))    # 546, edge column
     assert not MissionRunner.stairs_in_wall(me, track(0.15, 2.3, 0))      # facing in
     assert not MissionRunner.stairs_in_wall(me, track(0.06, 2.31, -179, 'curtain'))
