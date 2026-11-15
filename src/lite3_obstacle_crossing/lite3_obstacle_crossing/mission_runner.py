@@ -1988,6 +1988,10 @@ class MissionRunner(Node):
                 # pinned against a wall: 541 and 546 spent 52-58 s at (2.0,0.6) turning on the
                 # spot by the curtain cell, a collision each time (r192-r211)
                 self.log('look round: not turning (against something?): stopping it')
+                # and off whatever it is against: 547 r260 I stayed pinned at the curtain's
+                # far side 64 s after this, 3 collisions, until a get-loose (also r255, r258)
+                self.back_off(0.3)
+                self.clear_global_costmap()
                 break
 
     def inspect_unknown(self, type_name, skip=None):
