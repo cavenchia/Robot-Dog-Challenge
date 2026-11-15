@@ -2486,6 +2486,10 @@ class MissionRunner(Node):
 
     def on_obstacles(self, m):
         self.obstacles = m
+        seen = self.__dict__.setdefault('track_seen', {})
+        now = time.monotonic()
+        for o in m.obstacles:
+            seen.setdefault(o.id, now)
         # note stairs glimpses on every update, not only when the explore step plans: 511's
         # three on-target tracks lived 6 s while it walked to a terrain cell and were gone by
         # the next plan (round 167)
@@ -2619,8 +2623,14 @@ class MissionRunner(Node):
             # a "stairs?" whose look spot Nav2 couldn't reach, past the curtain: cross it from
             # its line-up spot instead of more looks. 546 r273 I had its real stairs 23 at
             # 111 s, three unreachable look spots (95 s), then crossed it straight off at 229 s
+            # (only one seen after the curtain: 541 r273 B took its false stairs? 17 from the
+            # start side, 90 s with a terrain cell crossed on the way)
+            ct_d = getattr(self, 'curtain_t', None)
             direct = o.type == 'stairs' and not o.confirmed and self.done_curtain() and \
-                len(getattr(self, 'look_fail', {}).get(o.id, [])) >= 1
+                len(getattr(self, 'look_fail', {}).get(o.id, [])) >= 1 and \
+                ct_d is not None and \
+                getattr(self, 'hint_t', {}).get(o.id, getattr(self, 'track_seen', {}).get(
+                    o.id, time.monotonic())) > ct_d
             if direct and o.id not in self.__dict__.setdefault('direct_logged', set()):
                 self.direct_logged.add(o.id)
                 self.log(f'explore: stairs? {o.id}: look spot out of reach: crossing it from '
@@ -3525,6 +3535,11 @@ class MissionRunner(Node):
                     if NEEDS_PERSON in msg and not self.carry_on_after_stall(o, msg):
                         raise NeedsOperator(msg)
                     if 'pre-stage' in msg and self.prestage_suspect(o.id):
+                        continue
+                    if 'no matching confirmed obstacle' in msg:
+                        # an unconfirmed lead the crossing manager won't take: not a reason to
+                        # cross the cells round it first (541 r273 B, 55 s on terrain 40)
+                        state['blocked'].add(o.id)
                         continue
                     sus = self.__dict__.setdefault('curtain_suspects', set())
                     tried_sus = self.__dict__.setdefault('curtain_suspects_tried', set())
