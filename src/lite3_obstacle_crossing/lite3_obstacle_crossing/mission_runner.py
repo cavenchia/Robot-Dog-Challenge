@@ -2774,7 +2774,10 @@ class MissionRunner(Node):
         needed") and stood in the final cell 10-18 s later, missions 0-1 of 5 (caven
         2026-11-15: give the rooms near the exit a chance)."""
         d = min((math.hypot(x - robot[0], y - robot[1]) for x, y in self.exits), default=None)
-        if d is None or d > 2.5:
+        # 3.5 m, not 2.5: 549 r364 A, stairs crossed 2 cells from the exit, read the full
+        # reserve, headed out with 138 s left and 0/9 scans and stopped in the final cell 11 s
+        # later (the exit points lie past the outline, ~2.6 m off from there)
+        if d is None or d > 3.5:
             return reserve
         return min(reserve, 1.5 * d / self.get_parameter('exit_speed').value + 30.0)
 
