@@ -3489,6 +3489,13 @@ class MissionRunner(Node):
                     # walk went (3,2)->(3,1)->(3,0), away from them
                     if o.crossed or o.type not in ('stairs', 'unknown'):
                         continue
+                    # one look done (or tried) and still not confirmed stairs: no lead. 547
+                    # r348 F a: stairs? 7 at (2.0,4.0), no look spot, still pulled the walk
+                    # to (3,1)/(2,1) while the stairs are at y 5.6
+                    lk = getattr(self, 'cw_stairs_looks', set())
+                    if o.id in lk and not (o.type == 'stairs' and
+                                           getattr(o, 'confirmed', False)):
+                        continue
                     if not self.past_curtain(o):
                         continue
                     lc = cells.of(*pose_xyyaw(o.entry_pose)[:2])
