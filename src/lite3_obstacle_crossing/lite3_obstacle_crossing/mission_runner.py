@@ -2340,6 +2340,37 @@ class MissionRunner(Node):
                     return cx, cy, a
         return None
 
+    def cell_look_spot(self, x, y, robot):
+        """A look at the cell a lead at (x, y) is in from the middle of a neighbouring cell
+        with an open side to it: (vx, vy, facing) nearest the dog, or None. Also the cell
+        across the cell edge nearest the lead (tracks sit up to half a cell off)."""
+        cells = self.cells
+        c = cells.of(x, y)
+        if c is None:
+            return None
+        (cx, cy), _ = cell_centre(cells, c)
+        targets = [c]
+        # the neighbour across the nearest edge
+        near = min(cells.neighbours(c), default=None,
+                   key=lambda n: math.hypot(cell_centre(cells, n)[0][0] - x,
+                                            cell_centre(cells, n)[0][1] - y))
+        if near is not None:
+            targets.append(near)
+        best = None
+        for t in targets:
+            (tx, ty), _ = cell_centre(cells, t)
+            for n in cells.neighbours(t):
+                if n in targets:
+                    continue
+                (nx, ny), _ = cell_centre(cells, n)
+                if not (self.known_free(nx, ny) and self.goal_clear(nx, ny) and
+                        self.in_sight(nx, ny, tx, ty)):
+                    continue
+                d = math.hypot(nx - robot[0], ny - robot[1])
+                if best is None or d < best[0]:
+                    best = (d, nx, ny, math.atan2(ty - ny, tx - nx))
+        return best[1:] if best is not None else None
+
     def goal_clear(self, x, y):
         """Is the global costmap free round (x, y)? True when there is no costmap yet."""
         m = self.costmap
@@ -2773,6 +2804,24 @@ class MissionRunner(Node):
                     vx, vy, fy = spot
                     d = math.hypot(vx - robot[0], vy - robot[1])
                     out.append((d + 2.0, 'inspect', (o, vx, vy, fy)))
+            elif o.type == 'unknown' and o.id in state.get('side_looked', ()) and \
+                    o.id not in state.setdefault('cell_looked', set()) and \
+                    (o.id in getattr(self, 'hint_ids', ()) or
+                     o.id in getattr(self, 'ever_stairs', ())) and \
+                    self.done_curtain() and not self.done_type('stairs') and \
+                    getattr(self, 'cells', None) is not None and bounds.inside(x, y, 0.3):
+                # looked at from in front and from the side, still untyped: once more from the
+                # middle of a neighbouring cell, facing its cell. Stairs climbed east-west show
+                # only a handrail from the south and the track's yaw follows that: 541's real
+                # stairs (1.28,4.59) were looked at from (0.2-0.4,3.6-4.0), behind the wall
+                # below them, every run (r285 local); from the middle of (0,4) they face the
+                # dog. The lead sits up to half a cell off, so its cell and the one across
+                # the nearest cell edge
+                spot = self.cell_look_spot(x, y, robot)
+                if spot is not None:
+                    vx, vy, fy = spot
+                    d = math.hypot(vx - robot[0], vy - robot[1])
+                    out.append((d + 2.5, 'inspect', (o, vx, vy, fy)))
             elif o.type == 'unknown' and o.id not in state['inspected']:
                 # 1.6 m back is often inside a wall or outside the arena in 1.2 m cells: the
                 # farthest spot that is free floor on the SLAM map, else look from where it is
@@ -3622,7 +3671,9 @@ class MissionRunner(Node):
             elif kind == 'inspect':
                 o, vx, vy, yaw = data
                 if o.id in state['inspected']:
-                    state.setdefault('side_looked', set()).add(o.id)
+                    if o.id in state.setdefault('side_looked', set()):
+                        state.setdefault('cell_looked', set()).add(o.id)
+                    state['side_looked'].add(o.id)
                 state['inspected'].add(o.id)
                 self.__dict__.setdefault('look_yaw', {})[o.id] = yaw
                 if o.type == 'curtain' and not o.confirmed:
