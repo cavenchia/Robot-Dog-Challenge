@@ -3319,6 +3319,11 @@ class MissionRunner(Node):
                     state['cross_fail'][o.id] = n
                     pre = self.__dict__.setdefault('prestage_only', {})
                     pre[o.id] = pre.get(o.id, True) and 'pre-stage' in msg
+                    if o.type == 'curtain' and 'CURTAIN_CHECK' in msg and NOT_PASSABLE in msg:
+                        # two "no"s from one line-up spot: 548 r258 E (and r255) gave its
+                        # real curtain up 0.55 m short of it and never crossed it. One more
+                        # ask from another spot later, like an unreached line-up spot
+                        pre[o.id] = True
                     at = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                     if at is not None:
                         state.setdefault('fail_at', {})[o.id] = at[:2]
@@ -3585,7 +3590,7 @@ class MissionRunner(Node):
 
     def retry_unreached(self, state, robot, left):
         """Stairs or a curtain given up on only because Nav2 never reached its line-up spot
-        get one more go once the dog is somewhere else: 543 r257 J found its real stairs at
+        (or the curtain check said "no" twice from one spot) get one more go once the dog is somewhere else: 543 r257 J found its real stairs at
         150 s, gave them up after two pre-stage aborts and explored on "stairs not found" to
         the end; 549 did the same with its curtain from the start area."""
         if left is not None and left < 60.0:
@@ -3603,13 +3608,14 @@ class MissionRunner(Node):
             if fx is not None and math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
                 continue
             tried.add(o.id)
-            self.log(f'explore: {o.type} {o.id}: line-up spot was out of reach from '
+            self.log(f'explore: {o.type} {o.id}: given up from '
                      f'({fx[0]:.1f},{fx[1]:.1f}), one more go from here' if fx is not None
                      else f'explore: {o.type} {o.id}: one more go at the line-up spot')
             state['blocked'].discard(o.id)
             state['cross_fail'].pop(o.id, None)
             state.get('routed_to_lineup', set()).discard(o.id)
             self.gave_up = getattr(self, 'gave_up', set()) - {o.id}
+            getattr(self, 'not_cells', set()).discard(o.id)
 
     def done_type(self, type_name):
         if type_name in getattr(self, 'crossed_types', ()):
