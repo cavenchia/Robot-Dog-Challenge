@@ -4942,7 +4942,11 @@ class MissionRunner(Node):
                 # the exit cell was never looked at before the stop ended the run), then back
                 # to this spot for the stop
                 spot = robot
-                if self.scan_convenient(robot, max_d=2.0, budget=False):
+                # (it also returns True for "not on the way" with no move: 546 r323 D logged
+                # this with nothing scanned)
+                n0 = len(self.scanned)
+                if self.scan_convenient(robot, max_d=2.0, budget=False) and \
+                        len(self.scanned) > n0:
                     self.log(f'exit: scanned an item by the final cell with {left:.0f} s left: '
                              'back for the stop')
                     self.goto(spot[0], spot[1], math.degrees(spot[2]), timeout=15.0)
