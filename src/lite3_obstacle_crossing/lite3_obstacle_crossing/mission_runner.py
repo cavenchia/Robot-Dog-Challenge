@@ -1943,6 +1943,10 @@ class MissionRunner(Node):
             (x, y), _ = cell_centre(cells, n)
             if near_any((x, y), curt, 0.6 * cells.cell):
                 continue
+            if n in getattr(self, 'new_cell_failed', set()):
+                # a walk there failed before: 544 r272 J walked at cell (4,3) three times and
+                # was pinned on the west wall each time, 10 collisions
+                continue
             path = self.plan_path(x, y)
             if path:
                 # never stood in first, then the one left longest ago: 549 r240 H had every
@@ -1979,6 +1983,7 @@ class MissionRunner(Node):
                  f'at ({x:.1f},{y:.1f})')
         if not self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
                          timeout=25.0):
+            self.__dict__.setdefault('new_cell_failed', set()).add(n)
             here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             self.back_over_last(here)
         return True
