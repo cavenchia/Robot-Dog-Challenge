@@ -3218,6 +3218,13 @@ class MissionRunner(Node):
         if not ct and not self.done_curtain():
             ct = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'curtain' and
                   math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 3.0]
+        if not ct and not self.done_curtain() and \
+                time.monotonic() - getattr(self, 'cw_curtain_defer_t', 1e18) > 45.0:
+            # the other way led round past it (r317 J 541: never crossed, no curtain points):
+            # any typed curtain gateway, nearest first, once the 45 s are used up
+            ct = sorted([t for t in targets if t[1] == 'gateway' and
+                         t[2][0].type == 'curtain'],
+                        key=lambda t: math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]))
         if ct and self.get_parameter('curtain_policy').value == 'last':
             # caven 2026-11-15 (sets 18-20): the curtain is a shortcut past half the course,
             # its rooms and often the way out. With another way on, take that first; the
