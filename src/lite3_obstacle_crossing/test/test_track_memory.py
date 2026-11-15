@@ -1,0 +1,19 @@
+"""A track the detector dropped is still found by id for a crossing (542 r355 F)."""
+from types import SimpleNamespace
+
+from lite3_obstacle_crossing.crossing_manager import CrossingManager
+
+
+def test_dropped_track_found_by_id():
+    cm = SimpleNamespace(type_override={})
+    cm.as_asked = lambda o: CrossingManager.as_asked(cm, o)
+    cm.remembered = lambda i, max_age=240.0: CrossingManager.remembered(cm, i, max_age)
+    cm.robot = lambda frame: None
+    cm.p = {'global_frame': 'map'}
+    stairs = SimpleNamespace(id=38, type='stairs', confirmed=False, crossed=False)
+    CrossingManager.on_obstacles(cm, SimpleNamespace(obstacles=[stairs]))
+    CrossingManager.on_obstacles(cm, SimpleNamespace(obstacles=[]))     # dropped
+    assert CrossingManager.find_track(cm, 38, 'stairs') is stairs
+    assert CrossingManager.track_by_id(cm, 38) is stairs
+    assert CrossingManager.find_track(cm, 39, 'stairs') is None
+    assert CrossingManager.remembered(cm, 38, max_age=-1.0) is None

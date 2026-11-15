@@ -277,6 +277,13 @@ class CrossingManager(Node):
     # ---------------------------------------------------------------- inputs
     def on_obstacles(self, msg):
         self.obstacles = msg
+        # the last state of every track by id: an unconfirmed "stairs?" is dropped by the
+        # detector a few seconds after it goes out of view, and the mission's "cross it from its
+        # line-up spot" then aborted with "no matching confirmed obstacle" (542 r355 F b: 60 s)
+        mem = self.__dict__.setdefault('track_memory', {})
+        now = time.monotonic()
+        for o in msg.obstacles:
+            mem[o.id] = (now, o)
 
     def on_imu(self, msg):
         q = msg.orientation
@@ -356,6 +363,8 @@ class CrossingManager(Node):
     def find_track(self, obstacle_id, type_name):
         if self.obstacles is None:
             return None
+        if obstacle_id and not any(o.id == obstacle_id for o in self.obstacles.obstacles):
+            return self.remembered(obstacle_id)
         robot = self.robot(self.p['global_frame'])
         best, best_d = None, None
         for o in self.obstacles.obstacles:
@@ -385,7 +394,15 @@ class CrossingManager(Node):
         for o in self.obstacles.obstacles:
             if o.id == obstacle_id:
                 return self.as_asked(o)
-        return None
+        return self.remembered(obstacle_id)
+
+    def remembered(self, obstacle_id, max_age=240.0):
+        """A track the detector has dropped, as last seen (within max_age s), or None. Asked
+        for by id only; squaring up then switches to its re-detected track (fresh_neighbour)."""
+        got = getattr(self, 'track_memory', {}).get(obstacle_id)
+        if got is None or time.monotonic() - got[0] > max_age or got[1].crossed:
+            return None
+        return self.as_asked(got[1])
 
     def as_asked(self, o):
         """The track with the type the mission asked to cross it as, when that is the
