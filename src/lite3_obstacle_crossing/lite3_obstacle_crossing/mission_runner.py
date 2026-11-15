@@ -3361,7 +3361,7 @@ class MissionRunner(Node):
             if now - getattr(self, 'cw_target_t', now) > 45.0:
                 self.log(f'walk: 45 s on cell {tgt} without getting in')
                 tries[tgt] = 2
-            if tries[tgt] >= 2:
+            if tries.get(tgt, 0) >= 2:
                 # the way in from that side only: 541's stairs cell is walled to the south and
                 # open to the west (r312 H blocked it outright from the south)
                 fr = getattr(self, 'cw_from', cur)
