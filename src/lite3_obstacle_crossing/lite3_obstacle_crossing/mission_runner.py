@@ -2662,6 +2662,21 @@ class MissionRunner(Node):
             elif o.type == 'unknown' and o.depth < 0.10:
                 # a 5-6 cm deep "step" at the foot of a wall (grid sims): nothing to look at
                 continue
+            elif o.type == 'unknown' and o.id in state['inspected'] and \
+                    o.id not in state.setdefault('side_looked', set()) and \
+                    o.id in getattr(self, 'look_yaw', {}) and self.done_curtain() and \
+                    not self.done_type('stairs') and bounds.inside(x, y, 0.3):
+                # looked at once and still untyped: once more from the side. Stairs climbed
+                # east-west and seen side-on from the south never get a stairs vote: 542's
+                # real stairs seen 27 times 0.1 m off with none (r258 B, r266 B), 541 and 547
+                # the same every run
+                a0 = self.look_yaw[o.id] + math.pi / 2
+                spot = self.look_spot(x, y, a0, (1.2, 0.9, 0.7)) or \
+                    self.look_spot(x, y, a0 + math.pi, (1.2, 0.9, 0.7))
+                if spot is not None:
+                    vx, vy, fy = spot
+                    d = math.hypot(vx - robot[0], vy - robot[1])
+                    out.append((d + 2.0, 'inspect', (o, vx, vy, fy)))
             elif o.type == 'unknown' and o.id not in state['inspected']:
                 # 1.6 m back is often inside a wall or outside the arena in 1.2 m cells: the
                 # farthest spot that is free floor on the SLAM map, else look from where it is
@@ -3471,7 +3486,10 @@ class MissionRunner(Node):
                         self.__dict__.setdefault('gave_up_t', {})[o.id] = time.monotonic()
             elif kind == 'inspect':
                 o, vx, vy, yaw = data
+                if o.id in state['inspected']:
+                    state.setdefault('side_looked', set()).add(o.id)
                 state['inspected'].add(o.id)
+                self.__dict__.setdefault('look_yaw', {})[o.id] = yaw
                 if o.type == 'curtain' and not o.confirmed:
                     looks = state.setdefault('curtain_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
