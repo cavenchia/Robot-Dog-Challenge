@@ -3248,6 +3248,9 @@ class MissionRunner(Node):
             if not short and self.cell_walk_has_options(robot):
                 self.get_logger().info(f'walk: curtain {ct[0][2][0].id} seen: the other way '
                                        'first', throttle_duration_sec=20.0)
+                # kept as the curtain whatever it is typed later: r328 H 541b left curtain 1
+                # for later, its votes flipped to terrain_cell and it was never crossed
+                self.__dict__.setdefault('curtain_suspects', set()).add(ct[0][2][0].id)
                 ct = []
             else:
                 self.log(f'walk: curtain {ct[0][2][0].id} now '
