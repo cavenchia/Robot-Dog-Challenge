@@ -2710,9 +2710,18 @@ class MissionRunner(Node):
         if self.done_type('stairs') or self.obstacles is None:
             return False
         gave = getattr(self, 'gave_up', set())
+        cells = getattr(self, 'cells', None)
+
+        def far_enough(o):
+            # not in the start row or the next: the stairs sit near the end. 541 r344 F b
+            # went "stairs first, whatever the time" for a stairs track at (1.6,0.4) by the
+            # start with the curtain never crossed, stalled on it and ran out
+            if cells is None:
+                return True
+            return cells.ahead(cells.of(*pose_xyyaw(o.entry_pose)[:2])) > 1
         return any(o.type == 'stairs' and o.confirmed and not o.crossed and
                    o.id not in state['blocked'] and o.id not in gave and
-                   o.id not in state['crossed'] and self.track_in_course(o)
+                   o.id not in state['crossed'] and self.track_in_course(o) and far_enough(o)
                    for o in self.obstacles.obstacles)
 
     def track_in_course(self, o, margin=0.3):
