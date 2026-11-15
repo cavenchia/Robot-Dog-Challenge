@@ -453,7 +453,7 @@ class MissionRunner(Node):
         if budget and getattr(self, 'scan_spent', 0.0) > self.get_parameter('scan_budget').value:
             return False
         best = None
-        for k, o in self.items.items():
+        for k, o in list(self.items.items()):  # the scene callback adds to it (r353 J crash)
             if k in self.scanned or self.scan_tries.get(k, 0) >= 2:
                 continue
             if types is not None and not str(o['type']).startswith(types):
