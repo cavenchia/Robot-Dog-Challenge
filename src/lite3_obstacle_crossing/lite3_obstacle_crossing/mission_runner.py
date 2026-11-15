@@ -3349,8 +3349,16 @@ class MissionRunner(Node):
                         self.sleep(1.0)       # /obstacles catches up with a crossing on the way
                         now = next((t for t in (self.obstacles.obstacles if self.obstacles
                                                 else []) if t.id == o.id), None)
-                        if o.id in state['crossed'] or o.id in getattr(self, 'crossed_ids', ()) or \
-                                (now is not None and now.crossed):
+                        here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                        ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+                        # and only with the dog past its entry: 542 r271 B's curtain 16 read
+                        # "crossed on the route" after the terrain cell before it, with the dog
+                        # still at its line-up spot, and was never tried (5th round lost on it)
+                        past = here is None or math.cos(eyaw) * (here[0] - ex) + \
+                            math.sin(eyaw) * (here[1] - ey) > 0.3
+                        if past and (o.id in state['crossed'] or
+                                     o.id in getattr(self, 'crossed_ids', ()) or
+                                     (now is not None and now.crossed)):
                             # the route crossed it on the way: a second try at the curtain
                             # behind the dog cost 24 s and failed (4x6c round 119 seed 515)
                             state['crossed'].add(o.id)
