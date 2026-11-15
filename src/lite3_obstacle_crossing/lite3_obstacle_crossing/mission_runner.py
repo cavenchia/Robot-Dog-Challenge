@@ -3263,6 +3263,19 @@ class MissionRunner(Node):
                 if o.type in ('stairs', 'curtain') and o.id not in via and \
                         state['cross_fail'].get(o.id, 0) > 0:
                     b = self.track_over(data[1], data[2], skip=o.id, state=state)
+                    if b is None and robot is not None:
+                        # or a terrain cell between the dog and it: 549's curtain line-up spot
+                        # (1.7,1.2) sits past the gravel/washboard cells round its start, so
+                        # Nav2 never plans there and the curtain was given up every run
+                        # (r260 F, r263 A, r264 A/F)
+                        d = math.hypot(data[1] - robot[0], data[2] - robot[1])
+                        for k in range(1, int(d / 0.2)):
+                            f = k * 0.2 / d
+                            b = self.track_over(robot[0] + f * (data[1] - robot[0]),
+                                                robot[1] + f * (data[2] - robot[1]),
+                                                skip=o.id, state=state)
+                            if b is not None:
+                                break
                     if b is not None:
                         # the line-up spot is on another cell: Nav2 can't plan onto it and
                         # the straight drive stalls at its edge. 544's curtain sat right behind
@@ -3270,7 +3283,7 @@ class MissionRunner(Node):
                         # the blocks crossing carried on through the curtain (r214-r220)
                         via.add(o.id)
                         self.log(f'explore: {o.type} {o.id} line-up spot ({data[1]:.1f},'
-                                 f'{data[2]:.1f}) is on {b.type} {b.id}: crossing that first')
+                                 f'{data[2]:.1f}) is on or past {b.type} {b.id}: crossing that first')
                         o = b
                 self.log(f'explore: crossing {o.type} {o.id}')
                 # cells explored before this crossing: the pose timer marks the ones walked
