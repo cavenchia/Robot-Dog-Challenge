@@ -125,9 +125,10 @@ def sim_check(view, n=0):
     truth = view.truth()
     if truth is None:
         return None
-    x, y, _ = view.entry()
-    rng = random.Random(f'{x:.1f},{y:.1f},{n}')   # the same answers for the same spot each run
-    wrong = rng.random() < float(p.get('curtain_check_error', 0.05))
+    # a fresh draw every ask and every run: seeding by the spot made the line-up spot of 548's
+    # real curtain at (3.8,1.9) answer "no" to both asks in every run (draws 0.038 and 0.005;
+    # r255 and r279 J)
+    wrong = random.random() < float(p.get('curtain_check_error', 0.05))
     v = truth != wrong
     view.log.info(f'CURTAIN_CHECK (sim): truth {truth}, answer {v}'
                   + (' (a wrong answer, as the VLM sometimes gives)' if wrong else ''))
