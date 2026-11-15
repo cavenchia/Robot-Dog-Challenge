@@ -4779,6 +4779,9 @@ class MissionRunner(Node):
         others = sorted([e for e in self.exits if not self.in_start_half(e[0], e[1])],
                         key=lambda e: (side(e), math.hypot(e[0] - robot[0],
                                                                        e[1] - robot[1])))
+        # only through the far wall: 541 r266 F walked out east "by a side wall" with 26 s
+        # left, the exit north (the exit step keeps to the far wall since 136a115)
+        others = [e for e in others if not side(e)]
         # none of the open areas either with no gap seen: they're walls missing from the map,
         # and 548 walked 1.25 m east into one, pinned for 95 s (r207)
         for x, y in others[:0 if choice or not self.exit_gap_seen() else 5]:
