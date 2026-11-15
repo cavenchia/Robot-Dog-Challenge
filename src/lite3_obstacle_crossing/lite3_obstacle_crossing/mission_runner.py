@@ -5228,6 +5228,43 @@ class MissionRunner(Node):
     def final_mode(self):
         return bool(self.get_parameter('exit_final_cell').value)
 
+    def far_row_sweep(self):
+        """Both must-dos done and the exit step found no way out: walk the cells along the far
+        (exit) wall, nearest first, and stop in the one whose outer wall is open (raises
+        LastStop). The exit gap is the one cell of the far wall with no board; the outline
+        checks saw only side-wall holes in the map and never offered it: 542 r359 J (61 s
+        left), r363 I (92 s), 544 r366 C (77 s), all with the stairs crossed."""
+        cells = getattr(self, 'cells', None)
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if cells is None or robot is None:
+            return
+        row = []
+        for i in range(cells.ni):
+            for j in range(cells.nj):
+                (cx, cy), _ = cell_centre(cells, (i, j))
+                if self.exit_wall_dir((cx, cy, 0.0)) is not None:
+                    row.append((math.hypot(cx - robot[0], cy - robot[1]), cx, cy))
+        self.log(f'exit: no way out found: walking the {len(row)} cells along the exit wall')
+        for _, cx, cy in sorted(row):
+            left = self.time_left()
+            if left is not None and left < 12.0:
+                return
+            sy = math.degrees(self.start_pose[2]) if self.start_pose is not None else 0.0
+            self.goto(cx, cy, sy, timeout=min(25.0, max(5.0, (left or 60.0) - 8.0)))
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if robot is not None and math.hypot(cx - robot[0], cy - robot[1]) > 0.5:
+                t0 = time.monotonic()
+                self.route_walk(cx, cy, 'exit row', max_legs=4, tol=0.35,
+                                stop_if=lambda: time.monotonic() - t0 > 25.0)
+                robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            fc = self.final_cell_at(robot) if robot is not None else None
+            if fc is not None:
+                self.log(f'exit: the exit wall is open at ({fc[0]:.1f},{fc[1]:.1f}): stopping '
+                         'here as the final cell')
+                self.last_stop_done = True
+                self.last_stop_dir = fc[2:4]
+                raise LastStop()
+
     def last_stop_check(self):
         """In the last 4 s, stairs and curtain done, standing in a cell on the exit (far)
         wall: raise LastStop so the run ends with the stop there. Runs ended at time-up in
@@ -6298,6 +6335,11 @@ class MissionRunner(Node):
                         self.last_stop_done = True
                         self.last_stop_dir = d
                         raise LastStop()
+                    if self.final_mode() and self.done_type('stairs') and self.done_curtain() \
+                            and not getattr(self, 'far_swept', False) and \
+                            (self.time_left() or 0.0) > 20.0:
+                        self.far_swept = True
+                        self.far_row_sweep()        # raises LastStop in the final cell
                     self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
                     # given-up tracks get a second chance, but not a third
                     self.gave_up = {k for k, c in getattr(self, 'gave_up_total', {}).items()
