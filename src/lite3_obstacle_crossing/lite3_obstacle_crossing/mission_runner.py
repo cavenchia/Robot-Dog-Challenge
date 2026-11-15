@@ -3236,7 +3236,16 @@ class MissionRunner(Node):
             self.log(f'walk: in cell {tgt}')
             tgt = None
         if tgt is not None:
-            tries[tgt] = tries.get(tgt, 0) + 1
+            # a try is a real attempt: 4 s or more since the pick. A step that returned at once
+            # (no plan, a look first) blocked cells in under a second (r311 J: three in 0.6 s)
+            now = time.monotonic()
+            quick = self.__dict__.setdefault('cw_quick', {})
+            if now - getattr(self, 'cw_pick_t', 0.0) >= 4.0 or quick.get(tgt, 0) >= 3:
+                tries[tgt] = tries.get(tgt, 0) + 1
+                quick[tgt] = 0
+            else:
+                quick[tgt] = quick.get(tgt, 0) + 1
+            self.cw_pick_t = now
             if tries[tgt] >= 2:
                 # the way in from that side only: 541's stairs cell is walled to the south and
                 # open to the west (r312 H blocked it outright from the south)
@@ -3303,6 +3312,7 @@ class MissionRunner(Node):
                 return None
             tgt, self.cw_from = opts[0][1], opts[0][2]
             tries[tgt] = 0
+            self.cw_pick_t = time.monotonic()
             self.log(f'walk: cell {cur} -> cell {tgt} ({why}'
                      f'{", stairs lead" if lead_cells else ""})')
         self.cw_target = tgt
