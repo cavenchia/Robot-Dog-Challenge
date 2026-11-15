@@ -2457,7 +2457,32 @@ class MissionRunner(Node):
                 d = math.hypot(nx - robot[0], ny - robot[1])
                 if best is None or d < best[0]:
                     best = (d, nx, ny, math.atan2(ty - ny, tx - nx))
+        if best is None and near is not None:
+            # no seen neighbour: the cell beside the one across the edge that SLAM has never
+            # seen at all. 541's stairs cell (1,4) has walls on three sides; its open side
+            # faces (0,4), unseen until the dog stands there, and every look came from behind
+            # the wall below (r296-r297, 9 runs). Nav2 plans through unknown space
+            (tx, ty), _ = cell_centre(cells, near)
+            for n in cells.neighbours(near):
+                if n in targets:
+                    continue
+                (nx, ny), _ = cell_centre(cells, n)
+                if self.map_unknown(nx, ny):
+                    d = math.hypot(nx - robot[0], ny - robot[1])
+                    if best is None or d < best[0]:
+                        best = (d, nx, ny, math.atan2(ty - ny, tx - nx))
         return best[1:] if best is not None else None
+
+    def map_unknown(self, x, y, r=0.2):
+        """Has SLAM seen nothing at all within r m of (x, y)? False when there is no map."""
+        if self.map is None:
+            return False
+        g = Grid.from_msg(self.map)
+        i, j = g.cell(x, y)
+        k = max(1, int(round(r / g.res)))
+        if i - k < 0 or j - k < 0 or i + k >= g.data.shape[0] or j + k >= g.data.shape[1]:
+            return False
+        return bool(np.all(g.data[i - k:i + k + 1, j - k:j + k + 1] < 0))
 
     def goal_clear(self, x, y):
         """Is the global costmap free round (x, y)? True when there is no costmap yet."""
