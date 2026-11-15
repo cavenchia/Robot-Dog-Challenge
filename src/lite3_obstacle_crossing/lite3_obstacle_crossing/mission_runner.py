@@ -2472,13 +2472,18 @@ class MissionRunner(Node):
         now = {o.id: o for o in self.obstacles.obstacles}
         known = [pose_xyyaw(o.entry_pose)[:2] for o in now.values()
                  if o.confirmed and o.type not in ('unknown', 'stairs')]
+        # tracks ever typed stairs: 546 r273 D's real stairs read "stairs" 5 times, then
+        # "unknown" 64 times, and "stairs next" went to another unknown first
+        ever = self.__dict__.setdefault('ever_stairs', set())
+        ever.update(i for i, o in now.items() if o.type == 'stairs')
         for o in now.values():
             if o.crossed or o.id in keep or (o.confirmed and o.type != 'unknown'):
                 continue
             # a confirmed "unknown" too: 514's stairs stayed one, 67 views 0.2 m off the real
             # ones, never tried (4x6b_boards round 149)
             stairsy = (o.type == 'stairs' and not o.confirmed) or (
-                o.type == 'unknown' and o.entry_step_height >= 0.12 and o.max_height >= 0.18)
+                o.type == 'unknown' and (o.id in ever or
+                                         (o.entry_step_height >= 0.12 and o.max_height >= 0.18)))
             if not stairsy:
                 continue
             x, y, _ = pose_xyyaw(o.entry_pose)
@@ -3173,7 +3178,10 @@ class MissionRunner(Node):
                             # furthest along the course first: the stairs sit near the far
                             # end. 543 r247 C took leads at y 3.0 and 3.6 and never the real
                             # one at y 4.5; 544 F looked at two false ones first (r238)
-                            st.sort(key=lambda t: -(cm.along(t[2][1], t[2][2]) or 0.0))
+                            # (one once typed stairs before any other)
+                            ev = getattr(self, 'ever_stairs', set())
+                            st.sort(key=lambda t: (t[2][0].id not in ev,
+                                                   -(cm.along(t[2][1], t[2][2]) or 0.0)))
                             st = st[:1]   # the pick below goes by cost: only this one
                         sn = self.__dict__.setdefault('stairs_next_unknown', set())
                         tl0 = self.time_left()
