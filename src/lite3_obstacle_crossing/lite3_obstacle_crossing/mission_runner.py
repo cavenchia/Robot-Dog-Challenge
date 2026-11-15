@@ -3174,6 +3174,15 @@ class MissionRunner(Node):
                     if spec.get('look_around', self.get_parameter('explore_look_around').value):
                         self.look_around(self.get_parameter('explore_look_dwell').value)
                     continue
+                if o.type in ('stairs', 'curtain') and self.bounds is not None and \
+                        not self.bounds.inside(data[1], data[2], 0.0):
+                    # its line-up spot is outside the outer wall: seen side-on or a mis-typed
+                    # track. 548 r259 J tried "stairs 22" with its line-up spot at (4.2,2.7),
+                    # past the 4.08 m wall, twice for 60 s (likely its real curtain side-on)
+                    self.log(f'explore: {o.type} {o.id} line-up spot ({data[1]:.1f},'
+                             f'{data[2]:.1f}) is outside the course: not crossing it from there')
+                    state['blocked'].add(o.id)
+                    continue
                 refused = self.__dict__.setdefault('side_on_refused', set())
                 if o.id in getattr(self, 'side_on', ()) and o.id not in refused and \
                         o.type not in ('stairs', 'curtain') and len(self.cells.first) > 3:
