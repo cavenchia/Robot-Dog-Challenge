@@ -3742,6 +3742,10 @@ class MissionRunner(Node):
             if getattr(self, 'gave_up_total', {}).get(o.id, 0) > 1 or \
                     time.monotonic() - getattr(self, 'gave_up_t', {}).get(o.id, 0.0) < 30.0:
                 continue
+            if not self.track_in_course(o, -0.15):
+                # on or past the outer wall: 548 r267 J checked "curtain 8" at (4.1,1.7), past
+                # the 4.08 m east wall, a second time after two "no"s
+                continue
             fx = state.get('fail_at', {}).get(o.id)
             if fx is not None and math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
                 continue
