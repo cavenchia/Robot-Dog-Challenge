@@ -3921,7 +3921,15 @@ class MissionRunner(Node):
                 if o.type == 'curtain' and o.confirmed and not o.crossed and
                 o.id not in state['blocked'] and o.id not in state['crossed'] and
                 not state['cross_fail'].get(o.id) and
-                self.bounds.inside(*pose_xyyaw(o.entry_pose)[:2], 0.15)]
+                self.bounds.inside(*pose_xyyaw(o.entry_pose)[:2], 0.15) and
+                self.bounds.inside(*self.far_side(o, 0.8), 0.0)]
+
+    def far_side(self, o, d):
+        """The point d m past track o's entry along its crossing direction. A curtain whose
+        far side is past the outer wall leads nowhere: 548's false curtain 9 at the east wall
+        got "curtain first" and 55 s of curtain checks (r266, r275 I)."""
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        return x + d * math.cos(yaw), y + d * math.sin(yaw)
 
     def room_look(self, robot):
         """Just in a new floor cell with walls on three sides (a dead end: the scene rooms
