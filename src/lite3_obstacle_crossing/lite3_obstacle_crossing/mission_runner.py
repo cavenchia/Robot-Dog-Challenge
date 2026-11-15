@@ -1914,7 +1914,9 @@ class MissionRunner(Node):
         wide = getattr(self, 'pin_wide', None)
         if wide is None or math.hypot(robot[0] - wide[0], robot[1] - wide[1]) > 0.8:
             self.pin_wide = (robot[0], robot[1], now)
-        elif now - wide[2] > 60.0 and now - getattr(self, 'unpin_t', -1e9) > 40.0:
+        elif now - wide[2] > 45.0 and now - getattr(self, 'unpin_t', -1e9) > 40.0:
+            # 45 s: 541 sat 65-84 s within 0.8 m of its post-curtain junction in most r285-r287
+            # runs (looks at leads, a look round), the stairs two cells on never seen
             # 60 s, not 75: get-loose stalls of 35-70 s in most r257-r268 J fails
             # milling about in one corner, never 0.3 m still for long but never 0.8 m away
             # either: 549 r254 J spent ~200 s round (0.5,1.0) on goals with no plan, 5
