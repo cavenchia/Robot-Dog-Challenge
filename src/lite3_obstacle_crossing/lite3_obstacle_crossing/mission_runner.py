@@ -3471,6 +3471,11 @@ class MissionRunner(Node):
                         # for 100 s after its curtain (r206)
                         # A third while over 100 s are left: the real glimpse was often the
                         # third or later and never looked at (549 A, 541 B r232)
+                        # one lead twice at most: 541 r299 J and r301 J picked the same false
+                        # "maybe stairs" (2.0-2.3,2.5) again and again, its look out of reach,
+                        # with the real glimpse at y 3.8-5.0 never looked at
+                        snc = self.__dict__.setdefault('stairs_next_picks', {})
+                        st = [t for t in st if snc.get(t[2][0].id, 0) < 2]
                         cm = getattr(self, 'cells', None)
                         if cm is not None and len(st) > 1:
                             # furthest along the course first: the stairs sit near the far
@@ -3488,6 +3493,7 @@ class MissionRunner(Node):
                             st = []
                         elif st:
                             sn.add(st[0][2][0].id)
+                            snc[st[0][2][0].id] = snc.get(st[0][2][0].id, 0) + 1
                     if st:
                         self.get_logger().info(f'explore: curtain done, {st[0][2][0].type} '
                                                f'{st[0][2][0].id} seen: stairs next',
