@@ -3275,8 +3275,14 @@ class MissionRunner(Node):
                     self.face(ox, oy, min_deg=10.0, dwell=2.5)
                     reached = True
                 else:
+                    ox0, oy0, _ = pose_xyyaw(o.entry_pose)
+                    close = o.type in ('unknown', 'stairs') and \
+                        math.hypot(ox0 - robot[0], oy0 - robot[1]) < 3.0
+                    # 10 s when the lead is close enough to look at from here if the walk
+                    # fails: 542 r252 F spent 78 s on three 20 s looks at its real stairs?
                     reached = self.goto(vx, vy, math.degrees(yaw),
-                                        timeout=20.0 if spec.get('depth_first') else 40.0)
+                                        timeout=(10.0 if close else 20.0)
+                                        if spec.get('depth_first') else 40.0)
                     if reached:
                         self.sleep(2.5)
                     else:
