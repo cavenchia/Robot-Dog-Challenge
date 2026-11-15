@@ -3831,6 +3831,12 @@ class MissionRunner(Node):
                     lf.append((vx, vy))
                     if len(lf) < 2:
                         state['inspected'].discard(o.id)
+                        # and still a stairs-next lead: the look never happened. 541 r291 G
+                        # had its real stairs as unknown 26, the look cut short by a pinned
+                        # walk, and never picked it again (stairs next wants 0 looks)
+                        hl = getattr(self, 'hint_looks', {})
+                        if hl.get(o.id, 0) > 0:
+                            hl[o.id] -= 1
                         self.log(f'explore: no way to the look spot for unknown {o.id}: '
                                  f'one more look from another spot')
                 if reached and o.id in getattr(self, 'hint_ids', ()):
