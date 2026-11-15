@@ -5096,7 +5096,9 @@ class MissionRunner(Node):
             return
         cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
         sy = self.start_pose[2]
-        for ox, oy in outward_sides(self.bounds, robot[0], robot[1], near=cell - 0.15):
+        # well inside the row, not on its inner edge: 540 r334 A stopped at (2.30,5.23) by the
+        # scorer, 0.85 m off the exit wall and in the cell below the final one
+        for ox, oy in outward_sides(self.bounds, robot[0], robot[1], near=0.6 * cell):
             if math.cos(sy) * ox + math.sin(sy) * oy > 0.7:
                 self.last_stop_dir = (ox, oy)
                 raise LastStop()
