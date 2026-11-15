@@ -5092,16 +5092,24 @@ class MissionRunner(Node):
             return
         self.last_stop_done = True
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame, timeout=0.2)
-        if robot is None:
-            return
+        d = self.exit_wall_dir(robot)
+        if d is not None:
+            self.last_stop_dir = d
+            raise LastStop()
+
+    def exit_wall_dir(self, robot):
+        """The outward direction of the exit (far) wall if the dog stands well inside a cell
+        on it, else None."""
+        if robot is None or self.bounds is None or self.start_pose is None:
+            return None
         cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
         sy = self.start_pose[2]
         # well inside the row, not on its inner edge: 540 r334 A stopped at (2.30,5.23) by the
         # scorer, 0.85 m off the exit wall and in the cell below the final one
         for ox, oy in outward_sides(self.bounds, robot[0], robot[1], near=0.6 * cell):
             if math.cos(sy) * ox + math.sin(sy) * oy > 0.7:
-                self.last_stop_dir = (ox, oy)
-                raise LastStop()
+                return (ox, oy)
+        return None
 
     def final_cell_at(self, robot):
         """The final cell (the one with its outer wall missing) if the dog stands in it:
@@ -6115,6 +6123,18 @@ class MissionRunner(Node):
                 while not ok and kind == 'exit' and explore_spec is not None and again < 6 and \
                         (self.time_left() or 0.0) > 10.0:
                     again += 1
+                    robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    d = self.exit_wall_dir(robot) if self.final_mode() and \
+                        self.done_type('stairs') and self.done_curtain() else None
+                    if d is not None:
+                        # already in a cell on the exit wall: stop here. 542 r339 B stood in the
+                        # final cell with 56 s left, explored again away from it and ended there
+                        # at time-up, not stopped (10 points)
+                        self.log(f'exit failed with {self.time_left():.0f} s left, but in a '
+                                 'cell on the exit wall: stopping here')
+                        self.last_stop_done = True
+                        self.last_stop_dir = d
+                        raise LastStop()
                     self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
                     # given-up tracks get a second chance, but not a third
                     self.gave_up = {k for k, c in getattr(self, 'gave_up_total', {}).items()
