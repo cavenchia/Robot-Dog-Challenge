@@ -1874,6 +1874,13 @@ class MissionRunner(Node):
                     for k in range(4))
         if sides < 2:
             return False
+        # room to turn round: just past 541's curtain, at (1.7,2.2) between the ramp and the
+        # wall 0.3 m east, the turn hit the wall, stalled ~26 s and needed a get-loose in most
+        # runs (r288-r289 H, I). The next cell's look is enough there
+        if min(free_distance(grid, robot[0], robot[1], k * math.pi / 6, skip=0.0,
+                             max_range=1.0, half_width=0.05)
+               for k in range(12)) < self.config.robot_length / 2 + 0.05:
+            return False
         done.append(tuple(robot[:2]))
         self.log(f'explore: stairs not seen yet: looking round at the junction '
                  f'({robot[0]:.1f},{robot[1]:.1f}), {sides} open sides (scan {len(done)})')
