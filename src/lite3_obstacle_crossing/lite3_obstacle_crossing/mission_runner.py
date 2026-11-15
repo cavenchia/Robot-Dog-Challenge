@@ -3215,6 +3215,11 @@ class MissionRunner(Node):
             # (+30 s more with the stairs still to do: on 541 they sit past the curtain)
             short = left is not None and \
                 left < reserve + (90.0 if self.done_type('stairs') else 120.0)
+            # at most 45 s of the other way: r313 J and H spent 90-140 s in the start area's
+            # dead ends (541, 545, 546) and crossed the curtain at 150-220 s
+            t_def = self.__dict__.setdefault('cw_curtain_defer_t', time.monotonic())
+            if time.monotonic() - t_def > 45.0:
+                short = True
             if not short and self.cell_walk_has_options(robot):
                 self.get_logger().info(f'walk: curtain {ct[0][2][0].id} seen: the other way '
                                        'first', throttle_duration_sec=20.0)
@@ -3222,6 +3227,7 @@ class MissionRunner(Node):
             else:
                 self.log(f'walk: curtain {ct[0][2][0].id} now '
                          f'({"time" if short else "nowhere else to go"})')
+                # (time: under the reserve margin, or 45 s of the other way used up)
         if ct:
             self.get_logger().info(f'walk: curtain {ct[0][2][0].id}: curtain first',
                                    throttle_duration_sec=20.0)
