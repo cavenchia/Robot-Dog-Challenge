@@ -867,14 +867,14 @@ class MissionRunner(Node):
         sign = 1.0 if angle >= 0 else -1.0
         angle = abs(angle)
         t_end = time.monotonic() + angle / self.spin_speed * 2 + 3
-        # pinned: no 3 deg of progress in 3 s ends it. The junction look round past 541's
+        # pinned: no 3 deg of progress in 6 s ends it (3 s could cut a slow start). The junction look round past 541's
         # curtain ran each 90 deg step to its timeout, ~29 s, then "not turning" (r293 J)
         best, best_t = 0.0, time.monotonic()
         while turned < angle and time.monotonic() < t_end:
             self.check_pause()
             if abs(turned) > best + math.radians(3):
                 best, best_t = abs(turned), time.monotonic()
-            elif time.monotonic() - best_t > 3.0:
+            elif time.monotonic() - best_t > 6.0:
                 break
             t = Twist()
             t.angular.z = sign * self.spin_speed
