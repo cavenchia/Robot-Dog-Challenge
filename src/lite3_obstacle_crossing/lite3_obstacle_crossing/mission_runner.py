@@ -3272,7 +3272,7 @@ class MissionRunner(Node):
         if lineup_cell is not None:
             if getattr(self, 'cw_target', None) != lineup_cell:
                 self.cw_tries = {}
-                self.cw_pick_t = time.monotonic()
+                self.cw_pick_t = self.cw_target_t = time.monotonic()
                 self.cw_from = cells.of(robot[0], robot[1])
             self.cw_target = lineup_cell
         if self.done_curtain() and not self.done_type('stairs') and lineup_cell is None:
@@ -3316,6 +3316,11 @@ class MissionRunner(Node):
             else:
                 quick[tgt] = quick.get(tgt, 0) + 1
             self.cw_pick_t = now
+            # or 45 s on one cell however many tries: r316 G spent 81 s on (1,0) in one long
+            # walk that never returned
+            if now - getattr(self, 'cw_target_t', now) > 45.0:
+                self.log(f'walk: 45 s on cell {tgt} without getting in')
+                tries[tgt] = 2
             if tries[tgt] >= 2:
                 # the way in from that side only: 541's stairs cell is walled to the south and
                 # open to the west (r312 H blocked it outright from the south)
@@ -3410,7 +3415,7 @@ class MissionRunner(Node):
                 return None
             tgt, self.cw_from = opts[0][1], opts[0][2]
             tries[tgt] = 0
-            self.cw_pick_t = time.monotonic()
+            self.cw_pick_t = self.cw_target_t = time.monotonic()
             self.log(f'walk: cell {cur} -> cell {tgt} ({why}'
                      f'{", stairs lead" if lead_cells else ""})')
         self.cw_target = tgt
