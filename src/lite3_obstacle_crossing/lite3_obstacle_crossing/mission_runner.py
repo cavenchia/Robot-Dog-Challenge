@@ -2696,6 +2696,17 @@ class MissionRunner(Node):
         ux, uy = b.outward(x, y)
         return math.cos(yaw) * ux + math.sin(yaw) * uy > 0.5
 
+    def near_exit_reserve(self, robot, reserve):
+        """The reserve, or less beside a seen way out: within 2.5 m of one, 1.5x the straight
+        line at exit_speed + 30 s. r313 C: 543 and 544 headed out with 140 s left ("112 s
+        needed") and stood in the final cell 10-18 s later, missions 0-1 of 5 (caven
+        2026-11-15: give the rooms near the exit a chance)."""
+        d = min((math.hypot(x - robot[0], y - robot[1]) for x, y in self.exits[:4]),
+                default=None)
+        if d is None or d > 2.5:
+            return reserve
+        return min(reserve, 1.5 * d / self.get_parameter('exit_speed').value + 30.0)
+
     def exit_reserve(self, state):
         """Seconds to keep back for the walk out: the plan to the nearest exit seen so far at
         exit_speed, plus exit_margin. Re-planned every 10 s. 0 while no exit is known (the
@@ -3492,6 +3503,10 @@ class MissionRunner(Node):
                 continue
             left = self.time_left()
             reserve = self.exit_reserve(state) if left is not None else 0.0
+            if left is not None and self.done_type('stairs') and self.done_curtain() and \
+                    not self.missions_done():
+                # must-dos done, missions to find: the real walk beside a seen way out
+                reserve = self.near_exit_reserve(robot, reserve)
             # set by record_view on first entering a cell; acted on once, in that cell
             new_cell = getattr(self, 'new_cell', None) is not None and \
                 self.new_cell == self.cells.of(robot[0], robot[1])
