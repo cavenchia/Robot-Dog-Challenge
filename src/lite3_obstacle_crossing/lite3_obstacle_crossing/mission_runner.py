@@ -1579,7 +1579,17 @@ class MissionRunner(Node):
         if not self.time_limit or o is None:
             return False
         if o.type == 'stairs' and self.raised():
-            return False
+            m = re.search(r'([0-9.]+) m onto the obstacle', msg)
+            went_in = float(m.group(1)) if m else None
+            if went_in is None or went_in > 0.5:
+                return False
+            # just over the crossing manager's own 0.35 m back-out: front feet on the first
+            # step at most. Back out straight along the line it came in on; waiting for a
+            # person ended 541 r297 H's mission at 130 s, 0.38 m onto a false stairs
+            self.get_logger().warn(f'{o.type} {o.id}: {msg}; only {went_in:.2f} m on and the '
+                                   'clock is running: backing out straight')
+            self.back_off(went_in + 0.1)
+            return True
         # 'stairs' with the body still level is a platform or cell read as stairs (round 8
         # seed 9 waited 200 s for a person 0.62 m onto one)
         self.get_logger().warn(f'{o.type} {o.id}: {msg}; the clock is running, carrying on')
