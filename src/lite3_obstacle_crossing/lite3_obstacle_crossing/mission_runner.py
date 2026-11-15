@@ -3226,6 +3226,17 @@ class MissionRunner(Node):
                                        throttle_duration_sec=20.0)
                 self.cw_target = None
                 return st[0]
+            # a "stairs?" glimpse close by: one look at it (540 r315 A stood by its stairs? 14
+            # for 190 s and never looked)
+            looked = self.__dict__.setdefault('cw_stairs_looks', set())
+            sl = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'stairs' and
+                  t[2][0].id not in looked and self.past_curtain(t[2][0]) and
+                  math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 2.5]
+            if sl:
+                looked.add(sl[0][2][0].id)
+                self.log(f'walk: stairs? {sl[0][2][0].id} close by: one look')
+                self.cw_target = None
+                return sl[0]
         cur = cells.of(robot[0], robot[1])
         if cur is None:
             return None
