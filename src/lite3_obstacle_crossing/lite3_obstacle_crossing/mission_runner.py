@@ -1858,7 +1858,8 @@ class MissionRunner(Node):
         wide = getattr(self, 'pin_wide', None)
         if wide is None or math.hypot(robot[0] - wide[0], robot[1] - wide[1]) > 0.8:
             self.pin_wide = (robot[0], robot[1], now)
-        elif now - wide[2] > 75.0 and now - getattr(self, 'unpin_t', -1e9) > 40.0:
+        elif now - wide[2] > 60.0 and now - getattr(self, 'unpin_t', -1e9) > 40.0:
+            # 60 s, not 75: get-loose stalls of 35-70 s in most r257-r268 J fails
             # milling about in one corner, never 0.3 m still for long but never 0.8 m away
             # either: 549 r254 J spent ~200 s round (0.5,1.0) on goals with no plan, 5
             # collisions, before a get-loose fired at 158 s
@@ -1882,7 +1883,9 @@ class MissionRunner(Node):
         # back at a spot it was pinned at before: 25 s, not 45 (542 r244 G lost 130 s at
         # its curtain exit before the second get-loose)
         again = prev is not None and math.hypot(prev[0] - anchor[0], prev[1] - anchor[1]) < 1.0
-        if now - anchor[2] < (25.0 if again else 35.0) or \
+        # 28 s, not 35: it is only checked between explore steps, so stalls ran 40-70 s
+        # (543 r268 J 71 s just past its curtain, 547 r268 J 38 s and 41 s)
+        if now - anchor[2] < (25.0 if again else 28.0) or \
                 now - getattr(self, 'unpin_t', -1e9) < (40.0 if again else 60.0):
             return
         self.unpin_t = now
