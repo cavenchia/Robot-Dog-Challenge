@@ -1617,9 +1617,12 @@ class CrossingManager(Node):
                 # 0.3 m in when the nose check stopped it (round 56 seed 501: 0.40 m in, "needs
                 # a person"); 0.5 m after a plain stall
                 least_in = 0.3 if 'off the nose' in str(e) else 0.5
+                # (not the stairs: 546 r301 D stalled 0.52 m into a 0.95 m stairs crossing
+                # with a wall at the nose, took it as crossed, and the scorer had it beside
+                # them; the mission then left without the stairs)
                 if i == len(plan) - 1 and went_in >= least_in and not (t is not None and
                                                                  t.push_through) \
-                        and self.wall_at_nose():
+                        and o.type != 'stairs' and self.wall_at_nose():
                     # stalled with the nose at a wall the map didn't show when planning: a cell
                     # in a 90 deg turn (4x5 seed 302, rounds 21-28: "too far to back out, needs
                     # a person" on the first crossing every round). The dog is on the cell;
