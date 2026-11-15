@@ -1101,6 +1101,11 @@ class MissionRunner(Node):
             self.walk_straight(d, gait)
             return not self.raised()
         t, rest = hit
+        if t.type == 'curtain' and not self.raised():
+            # a curtain cell is flat floor: nothing to step off. r324 J 541b stood by its
+            # crossed curtain and "walked on to turn in the middle" into the cloth 4 times,
+            # 10 collisions and ~170 s there
+            return True
         if t.type == 'course_step' and not self.raised():
             # a step the dog is not up on is not under it: 549 started beside its false
             # course_step 2 and walked into the wall "to turn in the middle" all run (r181)
