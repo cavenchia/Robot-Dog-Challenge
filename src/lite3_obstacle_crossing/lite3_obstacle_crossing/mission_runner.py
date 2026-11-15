@@ -1687,6 +1687,10 @@ class MissionRunner(Node):
         progress for 6 s, or at a typed obstacle the detector finds just ahead (explore then
         crosses it the proper way)."""
         if gait in self.config.gaits:
+            # standing still first: 547 r281 and r290 E failed only on "gait switch to
+            # rug_h_step while moving", the exit walk's switch right after a face() turn
+            self.stop()
+            self.sleep(0.6)
             cmds.wait_for_subscriber(self.simple_pub, 5.0, self.get_logger(), self)
             self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, self.config.gaits[gait]))
             self.sleep(1.5)
