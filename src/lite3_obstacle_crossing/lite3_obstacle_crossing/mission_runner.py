@@ -347,6 +347,7 @@ class MissionRunner(Node):
             # every cell walked through counts, crossings included: from the explore loop only
             # 545 stayed "in" its start cell for 140 s while it crossed two (r185)
             self.new_cell = cells.current
+            self.__dict__.setdefault('cell_first_t', {})[cells.current] = time.monotonic()
             self.log(f'explore: new cell {cells.current} ({len(cells.first)} visited)')
         if self.views:
             x, y, yaw = self.views[-1]
@@ -4769,6 +4770,15 @@ class MissionRunner(Node):
         sx, sy = self.bounds.start[:2]
         x, y = pose_xyyaw(o.entry_pose)[:2]
         cells = getattr(self, 'cells', None)
+        # in a cell the dog stood in before it went through the curtain: start side, however
+        # far along. 542's curtain crosses sideways (yaw 0), and stairs 20 at (0.49,2.88), in
+        # cell (2,3) walked before the curtain, read as past it: "stairs first" walked the dog
+        # back for its last 125 s (r361 G a)
+        ct = getattr(self, 'curtain_t', None)
+        lc = cells.of(x, y) if cells is not None else None
+        t_in = getattr(self, 'cell_first_t', {}).get(lc)
+        if ct is not None and t_in is not None and t_in < ct - 5.0:
+            return False
         cf = getattr(self, 'curtain_far', None) or cxy
         a, ac = (cells.along(x, y), cells.along(*cf[:2])) if cells is not None else (None, None)
         if a is not None and ac is not None:
