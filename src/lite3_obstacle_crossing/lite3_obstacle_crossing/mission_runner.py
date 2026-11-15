@@ -1819,6 +1819,13 @@ class MissionRunner(Node):
         if len(done) >= int(self.get_parameter('stairs_scan_max').value) or \
                 near_any(robot[:2], done, 1.0) or self.map is None or self.raised():
             return False
+        # not on a terrain cell or against the outer wall: 543 and 544 looked round at
+        # (0.1,3.4) on the cell just past their curtain, couldn't turn, and sat 38-43 s until
+        # a get-loose (r273 C, also r264 C)
+        b = getattr(self, 'bounds', None)
+        if self.track_under(robot) is not None or \
+                (b is not None and not b.inside(robot[0], robot[1], 0.3)):
+            return False
         # not in the start cell: a turn on the spot before SLAM has a map skewed 549's map by
         # ~25 deg (round 173), and the start cell faces its open side anyway
         if self.start_pose is not None and \
