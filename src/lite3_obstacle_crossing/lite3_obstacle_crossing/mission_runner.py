@@ -3399,7 +3399,8 @@ class MissionRunner(Node):
                   cells.ahead(cells.of(t[2][1], t[2][2])) > far / 2]
             sl = sorted(sl + ul, key=lambda t: (-cells.ahead(cells.of(t[2][1], t[2][2])),
                                                 t[2][0].type != 'stairs'))
-            if sl:
+            if sl and len(looked) < 5:
+                # at most 5 such looks a run: 541 r341 I took 9, ~175 s, all false
                 looked.add(sl[0][2][0].id)
                 self.log(f'walk: stairs? {sl[0][2][0].id} close by: one look')
                 self.cw_target = None
