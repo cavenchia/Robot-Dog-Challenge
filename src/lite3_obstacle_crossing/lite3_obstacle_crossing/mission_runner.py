@@ -2398,6 +2398,26 @@ class MissionRunner(Node):
                     return cx, cy, a
         return None
 
+    def lead_near_edge(self, o):
+        """A lead within 0.3 m of an edge of its cell: what it glimpsed is as likely in the
+        cell across that edge. 541's real stairs show as unknowns at (1.6,3.9), 0.2 m south of
+        their cell, and the side look from (1.8,3.0) saw only the wall (r294 H)."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return False
+        x, y, _ = pose_xyyaw(o.entry_pose)
+        c = cells.of(x, y)
+        if c is None:
+            return False
+        (cx, cy), _ = cell_centre(cells, c)
+        b = getattr(self, 'bounds', None)
+        if b is not None:
+            u, v = b.local(x, y)
+            cu, cv = b.local(cx, cy)
+        else:
+            u, v, cu, cv = x, y, cx, cy
+        return max(abs(u - cu), abs(v - cv)) > 0.5 * cells.cell - 0.3
+
     def cell_look_spot(self, x, y, robot):
         """A look at the cell a lead at (x, y) is in from the middle of a neighbouring cell
         with an open side to it: (vx, vy, facing) nearest the dog, or None. Also the cell
@@ -2876,7 +2896,10 @@ class MissionRunner(Node):
             elif o.type == 'unknown' and o.id in state['inspected'] and \
                     o.id not in state.setdefault('side_looked', set()) and \
                     o.id in getattr(self, 'look_yaw', {}) and self.done_curtain() and \
-                    not self.done_type('stairs') and bounds.inside(x, y, 0.3):
+                    not self.done_type('stairs') and bounds.inside(x, y, 0.3) and \
+                    not ((o.id in getattr(self, 'hint_ids', ()) or
+                          o.id in getattr(self, 'ever_stairs', ())) and
+                         self.lead_near_edge(o)):
                 # looked at once and still untyped: once more from the side. Stairs climbed
                 # east-west and seen side-on from the south never get a stairs vote: 542's
                 # real stairs seen 27 times 0.1 m off with none (r258 B, r266 B), 541 and 547
@@ -2888,7 +2911,9 @@ class MissionRunner(Node):
                     vx, vy, fy = spot
                     d = math.hypot(vx - robot[0], vy - robot[1])
                     out.append((d + 2.0, 'inspect', (o, vx, vy, fy)))
-            elif o.type == 'unknown' and o.id in state.get('side_looked', ()) and \
+            elif o.type == 'unknown' and \
+                    (o.id in state.get('side_looked', ()) or
+                     (o.id in state['inspected'] and self.lead_near_edge(o))) and \
                     o.id not in state.setdefault('cell_looked', set()) and \
                     (o.id in getattr(self, 'hint_ids', ()) or
                      o.id in getattr(self, 'ever_stairs', ())) and \
@@ -3790,7 +3815,8 @@ class MissionRunner(Node):
             elif kind == 'inspect':
                 o, vx, vy, yaw = data
                 if o.id in state['inspected']:
-                    if o.id in state.setdefault('side_looked', set()):
+                    if o.id in state.setdefault('side_looked', set()) or \
+                            (o.type == 'unknown' and self.lead_near_edge(o)):
                         state.setdefault('cell_looked', set()).add(o.id)
                     state['side_looked'].add(o.id)
                 state['inspected'].add(o.id)
