@@ -1410,6 +1410,7 @@ class MissionRunner(Node):
         and curtain done, yet "looking at unknown 27" until the reserve sent it out at 65 s)."""
         self.__dict__.setdefault('crossed_types', set())
         self.__dict__.setdefault('crossed_ids', set()).add(o.id)
+        self.__dict__.setdefault('crossed_order', []).append(o)
         done_as = re.search(r'\((\w+)\)\s*$', msg or '')
         now = next((t for t in (self.obstacles.obstacles if self.obstacles else [])
                     if t.id == o.id), None)
@@ -1928,8 +1929,37 @@ class MissionRunner(Node):
         new, _, _, x, y, n = min(options)
         self.log(f'explore: stuck here twice: walking to {"cell" if new else "new cell"} {n} '
                  f'at ({x:.1f},{y:.1f})')
-        self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])), timeout=25.0)
+        if not self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
+                         timeout=25.0):
+            here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            self.back_over_last(here)
         return True
+
+    def back_over_last(self, robot):
+        """Boxed in just past a terrain cell: walk back over it in H-Step, once per cell.
+        549 r257 A crossed terrain_cell 1 out of its start cell into a cell whose only other
+        ways were a room and walls, and spent 190 s there on goals with no plan: Nav2 doesn't
+        plan back over a cell. True if it walked."""
+        done = self.__dict__.setdefault('backed_over', set())
+        for o in reversed(getattr(self, 'crossed_order', [])):
+            if o.id in done or o.type in ('stairs', 'curtain'):
+                continue
+            x, y, yaw = pose_xyyaw(o.entry_pose)
+            ux, uy = math.cos(yaw), math.sin(yaw)
+            along = (robot[0] - x) * ux + (robot[1] - y) * uy
+            lateral = -(robot[0] - x) * uy + (robot[1] - y) * ux
+            if not (0.2 < along < o.depth + 1.3) or abs(lateral) > 0.6:
+                return False      # not just past the last one: nothing to walk back over
+            done.add(o.id)
+            self.log(f'explore: boxed in past {o.type} {o.id}: walking back over it')
+            self.set_state(f'EXPLORE:BACK_OVER:{o.type}')
+            self.face(x, y, min_deg=5.0, dwell=0.5, force=True)
+            went = self.walk_straight(along + 0.6, 'rug_h_step', ignore={o.id}) or 0.0
+            self.log(f'explore: back over {o.type} {o.id}: walked {went:.2f} of '
+                     f'{along + 0.6:.2f} m')
+            self.clear_global_costmap()
+            return True
+        return False
 
     def look_around(self, dwell, steps=4):
         """One full turn on the spot in `steps` steps (90 deg by default), dwell s at each:
