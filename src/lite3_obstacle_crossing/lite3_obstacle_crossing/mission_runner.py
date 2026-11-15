@@ -4130,7 +4130,18 @@ class MissionRunner(Node):
         # r251 E crossed its stairs, saw no gap, walked to a side wall and "stopped in the
         # final cell" 2.7 m from the real one (also 548 r250 E, 547 r233 E)
         other = [r for r in other if far_wall(r)]
-        for r in sorted(good, key=lambda r: (not far_wall(r), r)) + \
+        def wide(r):
+            # a gap seen open the width of a missing wall first, nearest after that: 548 r260 H
+            # and 545 r259 F left "at (3.5,6.1)" and "(3.2,6.1)", the nearest of 7 and 36 seen
+            # gaps along the far wall, with the real exit at x 1.53
+            if grid is None:
+                return False
+            n = self.bounds.outward(r[1], r[2])
+            # on the outline itself (0 and 0.1 m out): inside it the cell floor is wide
+            # anywhere, and past it the floor is often unseen
+            ws = self.open_widths(grid, r[1], r[2], *n, seen=True, bounds=self.bounds)[1]
+            return min(ws[2:4]) >= 0.7
+        for r in sorted(good, key=lambda r: (not far_wall(r), not wide(r), r)) + \
                 sorted(other, key=lambda r: (not far_wall(r), r)):
             # one goal per gap: 4x6 round 38 seed 401 sent the same one twice, 47 s each
             if not near_any(r[1:], [q[1:] for q in ranked], 0.6):
