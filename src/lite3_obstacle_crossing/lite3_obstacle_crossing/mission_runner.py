@@ -3392,7 +3392,11 @@ class MissionRunner(Node):
             here = cells.ahead(cells.of(robot[0], robot[1]))
             far = max((cells.ahead((i, j)) for i in range(cells.ni) for j in range(cells.nj)),
                       default=0)
-            ul = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'unknown' and
+            # two at most a run: 541 r343 H b spent ~150 s on three false east-side unknowns
+            # whose look spots were never reachable
+            ulooked = self.__dict__.setdefault('cw_unknown_looks', set())
+            ul = [t for t in targets if len(ulooked) < 2 and
+                  t[1] == 'inspect' and t[2][0].type == 'unknown' and
                   t[2][0].id not in looked and self.past_curtain(t[2][0]) and
                   math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 2.0 and
                   cells.ahead(cells.of(t[2][1], t[2][2])) >= here and
@@ -3402,6 +3406,8 @@ class MissionRunner(Node):
             if sl and len(looked) < 5:
                 # at most 5 such looks a run: 541 r341 I took 9, ~175 s, all false
                 looked.add(sl[0][2][0].id)
+                if sl[0][2][0].type == 'unknown':
+                    ulooked.add(sl[0][2][0].id)
                 self.log(f'walk: stairs? {sl[0][2][0].id} close by: one look')
                 self.cw_target = None
                 return sl[0]
