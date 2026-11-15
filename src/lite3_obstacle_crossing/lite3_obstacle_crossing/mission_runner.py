@@ -3175,10 +3175,19 @@ class MissionRunner(Node):
         cells = self.cells
         blocked = getattr(self, 'cw_blocked', set())
         cur = cells.of(robot[0], robot[1])
+        checked = 0
         for c in ([cur] if cur is not None else []) + list(cells.last):
             for n in cells.neighbours(c):
                 if n not in cells.first and (c, n) not in blocked and self.cell_open_to(c, n):
-                    return True
+                    # and Nav2 can get there: 541's other way from the start is a blocks
+                    # cell never passable from there, 25-35 s lost before the curtain
+                    # anyway (r312 laptop, 2 of 3 runs)
+                    (nx, ny), _ = cell_centre(cells, n)
+                    if self.plan_path(nx, ny) is not None:
+                        return True
+                    checked += 1
+                    if checked >= 6:
+                        return False
         return False
 
     def cell_walk_pick(self, targets, robot, state, left, reserve):
