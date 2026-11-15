@@ -2588,7 +2588,16 @@ class MissionRunner(Node):
                 # These were nearly all false and cost the first minute (r182 542: 60 s on
                 # three; r177 541: 25 s on four); the stairs sit near the end of the course
                 continue
-            if (not o.confirmed or hint) and (o.type == 'stairs' or hint) and \
+            # a "stairs?" whose look spot Nav2 couldn't reach, past the curtain: cross it from
+            # its line-up spot instead of more looks. 546 r273 I had its real stairs 23 at
+            # 111 s, three unreachable look spots (95 s), then crossed it straight off at 229 s
+            direct = o.type == 'stairs' and not o.confirmed and self.done_curtain() and \
+                len(getattr(self, 'look_fail', {}).get(o.id, [])) >= 1
+            if direct and o.id not in self.__dict__.setdefault('direct_logged', set()):
+                self.direct_logged.add(o.id)
+                self.log(f'explore: stairs? {o.id}: look spot out of reach: crossing it from '
+                         'its line-up spot instead')
+            if not direct and (not o.confirmed or hint) and (o.type == 'stairs' or hint) and \
                     not self.done_type('stairs') and \
                     (self.__dict__.setdefault('hint_looks', {}) if hint else
                      state.setdefault('stairs_looks', {})).get(o.id, 0) < 2:   # a hint's first walk often times out (518 r154)
@@ -2623,7 +2632,7 @@ class MissionRunner(Node):
                 out.append((d - in_bonus - 1.0 - lead, 'inspect',
                             (o, vx, vy, fy)))
                 continue
-            if not o.confirmed:
+            if not o.confirmed and not direct:
                 t = self.tentative_curtain_look(o, x, y, yaw, robot, state)
                 if t is not None:
                     out.append(t)
