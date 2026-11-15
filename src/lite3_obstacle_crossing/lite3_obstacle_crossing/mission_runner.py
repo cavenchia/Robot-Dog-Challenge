@@ -3228,12 +3228,36 @@ class MissionRunner(Node):
                 self.log(f'walk: curtain {ct[0][2][0].id} now '
                          f'({"time" if short else "nowhere else to go"})')
                 # (time: under the reserve margin, or 45 s of the other way used up)
+        lineup_cell = None
+        if ct:
+            # its line-up spot in another cell with no Nav2 way there (often on a terrain cell
+            # Nav2 treats as a wall): walk into that cell first, the way the cell walk crosses
+            # terrain. r317 D 546 and r313 laptop 541: back from the other way, both curtain
+            # tries "Nav2 could not reach the pre-stage pose"
+            o = ct[0][2][0]
+            ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+            lx, ly = ex - 0.85 * math.cos(eyaw), ey - 0.85 * math.sin(eyaw)
+            lc, cur0 = cells.of(lx, ly), cells.of(robot[0], robot[1])
+            lt = self.__dict__.setdefault('cw_lineup_tries', {})
+            if lc is not None and cur0 is not None and lc != cur0 and \
+                    lt.get(o.id, 0) < 3 and self.plan_path(lx, ly) is None:
+                lt[o.id] = lt.get(o.id, 0) + 1
+                self.log(f'walk: curtain {o.id}: no Nav2 way to its line-up spot '
+                         f'({lx:.2f},{ly:.2f}): into cell {lc} first')
+                lineup_cell = lc
+                ct = []
         if ct:
             self.get_logger().info(f'walk: curtain {ct[0][2][0].id}: curtain first',
                                    throttle_duration_sec=20.0)
             self.cw_target = None
             return ct[0]
-        if self.done_curtain() and not self.done_type('stairs'):
+        if lineup_cell is not None:
+            if getattr(self, 'cw_target', None) != lineup_cell:
+                self.cw_tries = {}
+                self.cw_pick_t = time.monotonic()
+                self.cw_from = cells.of(robot[0], robot[1])
+            self.cw_target = lineup_cell
+        if self.done_curtain() and not self.done_type('stairs') and lineup_cell is None:
             st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs' and
                   self.past_curtain(t[2][0])]
             if st:
@@ -3258,7 +3282,7 @@ class MissionRunner(Node):
         blocked = self.__dict__.setdefault('cw_blocked', set())
         tries = self.__dict__.setdefault('cw_tries', {})
         tgt = getattr(self, 'cw_target', None)
-        if tgt is not None and (tgt == cur or tgt in cells.first):
+        if tgt is not None and (tgt == cur or (tgt in cells.first and tgt != lineup_cell)):
             self.log(f'walk: in cell {tgt}')
             tgt = None
         if tgt is not None:
