@@ -1443,6 +1443,8 @@ class MissionRunner(Node):
             if m:
                 self.crossed_types.add(m.group(1))
         rise = getattr(self, 'cross_rise', None)
+        if rise is not None:
+            self.log(f'{o.type} {o.id}: body rose {rise:+.2f} m over the start floor on that crossing')
         if rise is not None and rise >= STAIRS_CLIMB and 'stairs' not in self.crossed_types:
             # climbed like the stairs, whatever the label: 542 r253 J crossed its real stairs
             # as course_step 27 (the scorer counted them) and went looking for the stairs
