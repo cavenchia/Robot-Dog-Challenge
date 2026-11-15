@@ -2312,6 +2312,10 @@ class MissionRunner(Node):
         if left is None:
             return self.cross_timeout
         cap = self.get_parameter('clock_cross_max').value
+        if otype == 'curtain':
+            # +20 s: its line-up and VLM check take 40-50 s before the walk through, and 60 s
+            # fired just as the check said yes (548 r269 I, a second 30 s try after)
+            cap += 20.0
         if otype in ('stairs', 'curtain'):
             return max(30.0, min(self.cross_timeout, cap, left - 5.0))
         keep = self.exit_reserve(self._clock_state) if self.exits else 0.0
