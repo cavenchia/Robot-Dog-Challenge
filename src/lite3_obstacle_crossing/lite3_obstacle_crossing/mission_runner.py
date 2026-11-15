@@ -3238,6 +3238,29 @@ class MissionRunner(Node):
                     # its line-up spot is outside the outer wall: seen side-on or a mis-typed
                     # track. 548 r259 J tried "stairs 22" with its line-up spot at (4.2,2.7),
                     # past the 4.08 m wall, twice for 60 s (likely its real curtain side-on)
+                    looks = self.__dict__.setdefault('outside_looks', {})
+                    looks[o.id] = looks.get(o.id, 0) + 1
+                    if looks[o.id] <= 2:
+                        # a look from inside first: the track's entry is often at the wrong
+                        # end or side (547 r265 E's real stairs tracked at (0.5,5.6), entry at
+                        # the west wall); a closer view moves it, then the next pick can cross
+                        ox, oy, _ = pose_xyyaw(o.entry_pose)
+                        u, v = self.bounds.local(data[1], data[2])
+                        cell = self.cells.cell if getattr(self, 'cells', None) else 1.0
+                        b = self.bounds
+                        u = min(max(u, b.xmin + 0.4 * cell), b.xmax - 0.4 * cell)
+                        v = min(max(v, b.ymin + 0.4 * cell), b.ymax - 0.4 * cell)
+                        sx, sy, syaw = b.start
+                        lx = sx + math.cos(syaw) * u - math.sin(syaw) * v
+                        ly = sy + math.sin(syaw) * u + math.cos(syaw) * v
+                        self.log(f'explore: {o.type} {o.id} line-up spot ({data[1]:.1f},'
+                                 f'{data[2]:.1f}) is outside the course: looking at it from '
+                                 f'({lx:.1f},{ly:.1f}) instead')
+                        if math.hypot(lx - robot[0], ly - robot[1]) > 0.3:
+                            self.goto(lx, ly, math.degrees(math.atan2(oy - ly, ox - lx)),
+                                      timeout=15.0)
+                        self.face(ox, oy, min_deg=10.0, dwell=2.5)
+                        continue
                     self.log(f'explore: {o.type} {o.id} line-up spot ({data[1]:.1f},'
                              f'{data[2]:.1f}) is outside the course: not crossing it from there')
                     state['blocked'].add(o.id)
