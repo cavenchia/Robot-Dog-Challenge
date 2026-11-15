@@ -199,6 +199,9 @@ class MissionRunner(Node):
         # 'targets': the older ranking of every frontier, crossing and lead each step.
         # LITE3_EXPLORE_MODE in the environment sets the default (sim A/B runs)
         self.declare_parameter('explore_mode', os.environ.get('LITE3_EXPLORE_MODE', 'targets'))
+        # cells mode: 'last' takes another way on before a seen curtain (caven 2026-11-15, sets
+        # 18-20), 'first' crosses it as soon as it is typed (caven 2026-11-14)
+        self.declare_parameter('curtain_policy', os.environ.get('LITE3_CURTAIN_POLICY', 'last'))
         # Before ending explore: look squarely at walls with unknown space behind them that the
         # camera never faced (a curtain is a wall to SLAM; see explore.unseen_barriers).
         # explore {scan_walls: true}: before ending, face every wall the camera hasn't seen from
@@ -3151,6 +3154,24 @@ class MissionRunner(Node):
             return math.hypot(data.goal[0] - k[1][0], data.goal[1] - k[1][1]) < 0.7
         return data[0].id == k[1]
 
+    def cell_open_to(self, a, b):
+        """No wall on the SLAM map between the middles of cells a and b (unseen counts as
+        open; the curtain's cloth counts as a wall)."""
+        (ax, ay), _ = cell_centre(self.cells, a)
+        (bx, by), _ = cell_centre(self.cells, b)
+        return self.in_sight(ax, ay, bx, by, near=0.25)
+
+    def cell_walk_has_options(self, robot):
+        """An unvisited, unblocked, open cell next to the dog's cell or any visited one."""
+        cells = self.cells
+        blocked = getattr(self, 'cw_blocked', set())
+        cur = cells.of(robot[0], robot[1])
+        for c in ([cur] if cur is not None else []) + list(cells.last):
+            for n in cells.neighbours(c):
+                if n not in cells.first and n not in blocked and self.cell_open_to(c, n):
+                    return True
+        return False
+
     def cell_walk_pick(self, targets, robot, state, left, reserve):
         """explore_mode 'cells': the one next target, as an explore target tuple, or None to
         fall back to the usual ranking (nothing left to walk to).
@@ -3168,6 +3189,21 @@ class MissionRunner(Node):
         if not ct and not self.done_curtain():
             ct = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'curtain' and
                   math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 3.0]
+        if ct and self.get_parameter('curtain_policy').value == 'last':
+            # caven 2026-11-15 (sets 18-20): the curtain is a shortcut past half the course,
+            # its rooms and often the way out. With another way on, take that first; the
+            # curtain when the walk has nowhere left to go, or with ~90 s more than the exit
+            # needs (a crossing and a check take 40-60 s)
+            # (+30 s more with the stairs still to do: on 541 they sit past the curtain)
+            short = left is not None and \
+                left < reserve + (90.0 if self.done_type('stairs') else 120.0)
+            if not short and self.cell_walk_has_options(robot):
+                self.get_logger().info(f'walk: curtain {ct[0][2][0].id} seen: the other way '
+                                       'first', throttle_duration_sec=20.0)
+                ct = []
+            else:
+                self.log(f'walk: curtain {ct[0][2][0].id} now '
+                         f'({"time" if short else "nowhere else to go"})')
         if ct:
             self.get_logger().info(f'walk: curtain {ct[0][2][0].id}: curtain first',
                                    throttle_duration_sec=20.0)
@@ -3211,10 +3247,7 @@ class MissionRunner(Node):
                         lead_cells.update(cells.neighbours(lc))
             far = self.done_curtain() and not self.done_type('stairs')
 
-            def open_to(a, b):
-                (ax, ay), _ = cell_centre(cells, a)
-                (bx, by), _ = cell_centre(cells, b)
-                return self.in_sight(ax, ay, bx, by, near=0.25)
+            open_to = self.cell_open_to
 
             def options(c):
                 out = []
