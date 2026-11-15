@@ -1649,8 +1649,10 @@ class CrossingManager(Node):
                     done = total
                     break
                 if t is not None and t.push_through and \
-                        went_in >= p['cross_standoff'] + o.depth + 0.35:
-                    # the body 0.35 m past the cloth's far face: it did give way, the stall is
+                        went_in >= p['cross_standoff'] + o.depth + 0.20:
+                    # (0.20, not 0.35: 545 r367 D stalled at 0.79 of 1.37 m, scored as crossed,
+                    # and went the long way round)
+                    # the body 0.2 m past the cloth's far face: it did give way, the stall is
                     # on the floor beyond (545 r356 D stalled at 0.99 of 1.37 m through its
                     # real curtain, took it as "not a curtain" and never crossed it again; the
                     # scorer had it crossed). A wall stops the nose at the face, ~0.15 m in
