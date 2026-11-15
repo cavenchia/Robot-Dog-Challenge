@@ -3450,7 +3450,12 @@ class MissionRunner(Node):
                                t[2][0].type in ('course_step', 'terrain_cell') and
                                t[2][0].id not in tried_ss and
                                t[2][0].entry_step_height >= 0.14 and
-                               t[2][0].max_height >= 0.20 and self.past_curtain(t[2][0])]
+                               t[2][0].max_height >= 0.20 and
+                               # not a wall's foot: 541 r304 J crossed course_step 13 (0.55 m
+                               # high, the walls' height, 1.65 m deep) as the stairs and took
+                               # the stairs as done
+                               t[2][0].max_height < 0.50 and t[2][0].depth <= 1.3 and
+                               self.past_curtain(t[2][0])]
                         if sus:
                             o_s = sus[0][2][0]
                             tried_ss.add(o_s.id)
