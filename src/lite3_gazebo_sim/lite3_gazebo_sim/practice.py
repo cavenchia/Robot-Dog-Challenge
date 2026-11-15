@@ -476,9 +476,10 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
         st, tr = report['status'], report['track']
         if sc_final is not None and t_mission[0] is not None and \
                 report.get('final_cell_time') is None and in_final_cell(sc_final, st['x'], st['y']):
-            # the clock stops in the final cell (TA, 2026-11-13); the run ends there
+            # first time in the final cell. The run no longer ends here (caven 2026-11-15):
+            # passing through it while exploring ended runs with a room beside it unscanned.
+            # It ends on the mission's own stop (MISSION COMPLETE) or at the time limit
             report['final_cell_time'] = round(time.monotonic() - t_mission[0], 1)
-            report['mission_time'] = report['final_cell_time']
         if not tr or math.hypot(st['x'] - tr[-1][0], st['y'] - tr[-1][1]) > 0.2:
             tr.append((st['x'], st['y']))
         # views with how long the dog held each one (a photo or a QR decode needs it still)
@@ -521,6 +522,7 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
     t_mission = [None]
 
     def on_mission(m):
+        report['mission_state'] = m.data
         if t_mission[0] is None and m.data.startswith('STEP:'):
             t_mission[0] = time.monotonic()
         if m.data in ('COMPLETE', 'FAILED') and t_mission[0] is not None and \
@@ -558,8 +560,12 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
                 while proc.poll() is None:
                     if time.monotonic() - t0 > timeout:
                         raise subprocess.TimeoutExpired(cmd, timeout)
-                    if report.get('final_cell_time') is not None:
-                        wait_final_stop(report, sc_final)
+                    if report.get('mission_state') in ('COMPLETE', 'FAILED'):
+                        # the mission's own end: stopped in the final cell (+10) or given up
+                        st = report.get('status') or {}
+                        if sc_final is not None and st and \
+                                in_final_cell(sc_final, st.get('x', 0), st.get('y', 0)):
+                            wait_final_stop(report, sc_final, timeout=6.0)
                         break
                     if time_limit and t_mission[0] is not None and \
                             time.monotonic() - t_mission[0] > time_limit:

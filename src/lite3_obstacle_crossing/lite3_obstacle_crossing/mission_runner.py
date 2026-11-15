@@ -514,7 +514,16 @@ class MissionRunner(Node):
         if not self.do_scan(o):
             # one go per item: a second try from the same wrong side cost 21 s (4x6c round
             # 130 seed 515)
-            self.scan_tries[k] = 2
+            # but one retry after a "not square in view": the spot came from a far, rough
+            # estimate (543 r300: Survivor-2 seen from 2.9 m, 0.4 m off, never tried again;
+            # r302 scanned it, M05). The next try plans a new spot from the refined estimate
+            rt = self.__dict__.setdefault('scan_retried', set())
+            if k not in rt:
+                rt.add(k)
+                self.scan_tries[k] = 1
+                self.log(f'scan: {o["name"]}: one more try later from a new spot')
+            else:
+                self.scan_tries[k] = 2
         self.note_scan_time(sx, sy, t_scan)
         return True
 
@@ -4726,6 +4735,20 @@ class MissionRunner(Node):
                     self.log(f'exit: "out" at ({robot[0]:.1f},{robot[1]:.1f}) by a side wall: '
                              'not the final cell')
                     return False
+            left = self.time_left()
+            if robot is not None and left is not None and left > 25.0 and \
+                    not self.missions_done():
+                # a mission item by the final cell first (caven 2026-11-15: the room next to
+                # the exit cell was never looked at before the stop ended the run), then back
+                # to this spot for the stop
+                spot = robot
+                if self.scan_convenient(robot, max_d=2.0, budget=False):
+                    self.log(f'exit: scanned an item by the final cell with {left:.0f} s left: '
+                             'back for the stop')
+                    self.goto(spot[0], spot[1], math.degrees(spot[2]), timeout=15.0)
+                    self.stop()
+                    self.sleep(0.5)
+                    robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or spot
             if robot is not None and self.bounds is not None:
                 fc = self.final_cell_at(robot)
                 ch = getattr(self, 'exit_choice', None)
