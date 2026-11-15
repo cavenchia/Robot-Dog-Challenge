@@ -2857,6 +2857,28 @@ class MissionRunner(Node):
                 # an unknown on the outer wall line is the wall: 549 looked at unknown 6 at
                 # (0.65,-0.07) three times from the start and never left it (r202)
                 continue
+            cells_ = getattr(self, 'cells', None)
+            if cells_ is not None and (o.type == 'unknown' or
+                                       (o.type == 'stairs' and not o.confirmed)):
+                # leads in a cell already stood in and looked at twice: dropped (caven
+                # 2026-11-15, set 17 541: "stairs?"/"unknown?" leads round the logs cell at
+                # (2.4,3.4) looked at from 235 s to the end, the west column never tried)
+                lxy = self.__dict__.setdefault('lead_xy', {})
+                lxy[o.id] = (x, y)
+                lc_ = cells_.of(x, y)
+                if lc_ is not None and lc_ in cells_.first and self.done_curtain() and \
+                        not self.done_type('stairs'):
+                    lf_ = getattr(self, 'look_fail', {})
+                    tried = sum(1 for i, (ax, ay) in lxy.items() if i != o.id and
+                                cells_.of(ax, ay) == lc_ and
+                                (i in state.get('inspected', ()) or lf_.get(i)))
+                    tried += len(lf_.get(o.id, []))
+                    if tried >= 2:
+                        if o.id not in self.__dict__.setdefault('lead_cell_dropped', set()):
+                            self.lead_cell_dropped.add(o.id)
+                            self.log(f'explore: {o.type}? {o.id}: cell {lc_} visited and '
+                                     f'{tried} leads there looked at already: dropped')
+                        continue
             fx = state.setdefault('fail_at', {}).get(o.id)
             if fx is not None and o.type not in MUST_BONUS and \
                     math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
