@@ -1985,6 +1985,11 @@ class MissionRunner(Node):
             grid = Grid.from_msg(self.map)
             best = None
             for n in cells.neighbours(c):
+                if n in getattr(self, 'straight_failed', set()):
+                    # a straight walk at it stalled before: 543 r280 J walked 1.47 m at cell
+                    # (4,3) four times from the same spot, into the wall at (1.0,3.25), 11
+                    # collisions
+                    continue
                 (x, y), _ = cell_centre(cells, n)
                 d = math.hypot(x - robot[0], y - robot[1])
                 yaw = math.atan2(y - robot[1], x - robot[0])
@@ -2000,6 +2005,9 @@ class MissionRunner(Node):
                      f'cell {n}')
             self.face(x, y, min_deg=5.0, dwell=0.5)
             self.walk_straight(walk, gait, ignore=None)
+            here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if here is None or math.hypot(here[0] - robot[0], here[1] - robot[1]) < 0.5 * walk:
+                self.__dict__.setdefault('straight_failed', set()).add(n)
             return True
         new, _, _, x, y, n = min(options)
         self.log(f'explore: stuck here twice: walking to {"cell" if new else "new cell"} {n} '
