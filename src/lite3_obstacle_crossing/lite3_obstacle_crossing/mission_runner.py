@@ -3312,9 +3312,15 @@ class MissionRunner(Node):
                 time.monotonic() - getattr(self, 'cw_curtain_defer_t', 1e18) > 45.0:
             # the other way led round past it (r317 J 541: never crossed, no curtain points):
             # any typed curtain gateway, nearest first, once the 45 s are used up
-            ct = sorted([t for t in targets if t[1] == 'gateway' and
-                         t[2][0].type == 'curtain'],
-                        key=lambda t: math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]))
+            # (or a curtain? left for later still waiting for its look, at any distance: 546
+            # r350 D looked at curtain? 4 once from 1 m, it stayed untyped, and the walk
+            # spent the rest of the run in blocked start-side cells)
+            sus = getattr(self, 'curtain_suspects', set())
+            ct = sorted([t for t in targets if
+                         (t[1] == 'gateway' and t[2][0].type == 'curtain') or
+                         (t[1] == 'inspect' and t[2][0].id in sus)],
+                        key=lambda t: (t[1] != 'gateway',
+                                       math.hypot(t[2][1] - robot[0], t[2][2] - robot[1])))
         if ct and self.get_parameter('curtain_policy').value == 'last':
             # caven 2026-11-15 (sets 18-20): the curtain is a shortcut past half the course,
             # its rooms and often the way out. With another way on, take that first; the
@@ -4456,6 +4462,7 @@ class MissionRunner(Node):
                             continue
                     n = state['cross_fail'].get(o.id, 0) + 1
                     state['cross_fail'][o.id] = n
+                    state.setdefault('fail_t', {})[o.id] = time.monotonic()
                     pre = self.__dict__.setdefault('prestage_only', {})
                     pre[o.id] = pre.get(o.id, True) and 'pre-stage' in msg
                     if o.type == 'curtain' and 'CURTAIN_CHECK' in msg and NOT_PASSABLE in msg:
@@ -4861,10 +4868,19 @@ class MissionRunner(Node):
         # and a cell to be tried as the curtain ("a wall right behind its edge"): 540 r292 A
         # said "trying it as the curtain next" and went to frontiers, the curtain never crossed
         sus = getattr(self, 'curtain_suspects', set())
+        pre = getattr(self, 'prestage_only', {})
+        now = time.monotonic()
+
+        def retry(i):
+            # one failed try that never reached the line-up spot: a must-do again 40 s later,
+            # from wherever the walk got to. 547 r345 I/F and r347 G: "pre-stage unreachable"
+            # once under curtain first, the curtain never tried again and never crossed
+            return state['cross_fail'].get(i, 0) == 1 and pre.get(i) and \
+                now - state.get('fail_t', {}).get(i, now) > 40.0
         return [o.id for o in (self.obstacles.obstacles if self.obstacles else [])
                 if (o.type == 'curtain' or o.id in sus) and o.confirmed and not o.crossed and
                 o.id not in state['blocked'] and o.id not in state['crossed'] and
-                (o.id in sus or not state['cross_fail'].get(o.id)) and
+                (o.id in sus or not state['cross_fail'].get(o.id) or retry(o.id)) and
                 self.bounds.inside(*pose_xyyaw(o.entry_pose)[:2], 0.15) and
                 self.bounds.inside(*self.far_side(o, 0.8), 0.0)]
 
