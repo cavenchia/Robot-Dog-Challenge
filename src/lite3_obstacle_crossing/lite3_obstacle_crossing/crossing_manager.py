@@ -1631,6 +1631,16 @@ class CrossingManager(Node):
                                            'in a turn, taking it as crossed')
                     done = total
                     break
+                if t is not None and t.push_through and \
+                        went_in >= p['cross_standoff'] + o.depth + 0.35:
+                    # the body 0.35 m past the cloth's far face: it did give way, the stall is
+                    # on the floor beyond (545 r356 D stalled at 0.99 of 1.37 m through its
+                    # real curtain, took it as "not a curtain" and never crossed it again; the
+                    # scorer had it crossed). A wall stops the nose at the face, ~0.15 m in
+                    self.get_logger().warn(f'{e}: {went_in:.2f} m in, through the cloth: '
+                                           'taking it as crossed')
+                    done = total
+                    break
                 if t is not None and t.push_through:
                     # it should have given way (a curtain) and didn't: a wall, a prop, or a
                     # curtain weighted down. Back out and never try this one again.
