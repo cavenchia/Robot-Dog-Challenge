@@ -3308,6 +3308,22 @@ class MissionRunner(Node):
                     continue
                 if o.type in ('stairs', 'curtain') and self.bounds is not None and \
                         not self.bounds.inside(data[1], data[2], 0.0):
+                    # a closer line-up first: the entry is often right, only the standoff runs
+                    # past the outer wall. 543's real stairs entry at (0.9,4.6) put the spot at
+                    # (-0.0,4.5) and they were refused (r274 C, r275 C); the crossing manager
+                    # fits its own standoff to the wall behind
+                    ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+                    for st in (0.6, 0.5, 0.4):
+                        sx, sy = ex - st * math.cos(eyaw), ey - st * math.sin(eyaw)
+                        if self.bounds.inside(ex, ey, 0.2) and \
+                                self.bounds.inside(sx, sy, 0.25):
+                            self.log(f'explore: {o.type} {o.id} line-up spot ({data[1]:.1f},'
+                                     f'{data[2]:.1f}) is outside the course: lining up '
+                                     f'{st:.1f} m out at ({sx:.1f},{sy:.1f}) instead')
+                            data = (o, sx, sy)
+                            break
+                if o.type in ('stairs', 'curtain') and self.bounds is not None and \
+                        not self.bounds.inside(data[1], data[2], 0.0):
                     # its line-up spot is outside the outer wall: seen side-on or a mis-typed
                     # track. 548 r259 J tried "stairs 22" with its line-up spot at (4.2,2.7),
                     # past the 4.08 m wall, twice for 60 s (likely its real curtain side-on)
