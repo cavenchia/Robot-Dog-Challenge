@@ -1671,8 +1671,9 @@ class CrossingManager(Node):
         try:
             req = gh.request
             # by id as the curtain: cross it as the curtain whatever /obstacles calls it now
-            self.type_override = {req.obstacle_id: 'curtain'} \
-                if req.obstacle_id and req.obstacle_type == 'curtain' else {}
+            # (and as the stairs: a stairs flight read as a course step, 541 r286-r287)
+            self.type_override = {req.obstacle_id: req.obstacle_type} \
+                if req.obstacle_id and req.obstacle_type in ('curtain', 'stairs') else {}
             o = None
             for _ in range(20):          # give /obstacles a moment after start-up
                 o = self.find_track(req.obstacle_id, req.obstacle_type)

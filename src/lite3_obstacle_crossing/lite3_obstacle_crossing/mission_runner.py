@@ -3283,6 +3283,25 @@ class MissionRunner(Node):
                     st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs'
                           and self.past_curtain(t[2][0])]
                     if not st:
+                        # no stairs track, but a step track as tall as the stairs past the
+                        # curtain: tried once as the stairs. 541's real stairs read as
+                        # course_step 26/27 (0.16-0.30 m steps) or terrain_cell 14 and were
+                        # never typed (r286 B, r287 B)
+                        tried_ss = self.__dict__.setdefault('stairs_suspects_tried', set())
+                        sus = [t for t in targets if t[1] == 'gateway' and
+                               t[2][0].type in ('course_step', 'terrain_cell') and
+                               t[2][0].id not in tried_ss and
+                               t[2][0].entry_step_height >= 0.14 and
+                               t[2][0].max_height >= 0.20 and self.past_curtain(t[2][0])]
+                        if sus:
+                            o_s = sus[0][2][0]
+                            tried_ss.add(o_s.id)
+                            self.__dict__.setdefault('stairs_suspects', set()).add(o_s.id)
+                            self.log(f'explore: no stairs track; {o_s.type} {o_s.id} has a '
+                                     f'{o_s.entry_step_height:.2f} m step, '
+                                     f'{o_s.max_height:.2f} m high: trying it as the stairs')
+                            st = sus[:1]
+                    if not st:
                         # a stairs? glimpse remembered before the curtain is no better than any
                         # other start-side lead: 542 looked at its false stairs? 9 (44 s) twice
                         # right after the curtain (r204)
@@ -3560,7 +3579,7 @@ class MissionRunner(Node):
                 g = CrossObstacle.Goal()
                 g.obstacle_id = o.id
                 g.obstacle_type = 'curtain' if o.id in getattr(self, 'curtain_suspects', set()) \
-                    else o.type
+                    else 'stairs' if o.id in getattr(self, 'stairs_suspects', set()) else o.type
                 t_cross = time.monotonic()
                 self.cross_from = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                 r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time(o.type))
