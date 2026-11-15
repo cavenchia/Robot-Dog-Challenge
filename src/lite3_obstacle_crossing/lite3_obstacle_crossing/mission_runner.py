@@ -3794,8 +3794,13 @@ class MissionRunner(Node):
                 # gaps, walked into the outer wall and stood the last 53 s
                 new_way = len(self.exits) > reexplore and self.done_type('stairs') and \
                     self.exit_gap_seen()
-                if new_way or (left is not None and left < 20.0):
-                    why = 'a new way out seen' if new_way else 'time up'
+                # or 45 s on with both must-dos done: 548 r343 E failed its exit with 131 s
+                # left (a 1.25 m pose jump), explored 120 s and retried with 13 s left
+                stale = self.done_type('stairs') and self.done_curtain() and \
+                    time.monotonic() - getattr(self, 'reexplore_t', time.monotonic()) > 45.0
+                if new_way or stale or (left is not None and left < 20.0):
+                    why = 'a new way out seen' if new_way else \
+                        ('45 s of exploring again' if stale else 'time up')
                     self.log(f'explore: {why} with {left or 0:.0f} s left: trying the exit again')
                     return True
             elif left is not None and self.exits and left < reserve + 30.0 and \
@@ -6208,6 +6213,7 @@ class MissionRunner(Node):
                         self.log('exploration ended at once: looking round before trying again')
                         self.look_around(self.get_parameter('explore_look_dwell').value)
                     self.reexplore_exits = len(self.exits)
+                    self.reexplore_t = time.monotonic()
                     t_ex = time.monotonic()
                     try:
                         self.run_with_recovery(i, 'explore', explore_spec)
