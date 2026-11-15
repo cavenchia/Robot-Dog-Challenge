@@ -3345,6 +3345,9 @@ class MissionRunner(Node):
                 # open to the west (r312 H blocked it outright from the south)
                 fr = getattr(self, 'cw_from', cur)
                 self.log(f'walk: cell {tgt} not reached from {fr} in 2 tries: blocked that way')
+                # Nav2 had a plan and made no progress: next time treat it as no plan (a look,
+                # then one straight walk). 548 r330 E: (0,2) by Nav2 "no progress" for 225 s
+                self.__dict__.setdefault('cw_nav_failed', set()).add(tgt)
                 blocked.add((fr, tgt))
                 tries[tgt] = 0
                 tgt = None
@@ -3479,7 +3482,7 @@ class MissionRunner(Node):
             gy = ty + (robot[1] - ty) / max(d, 1e-6) * back
             if self.goal_clear(gx, gy):
                 break
-        if self.plan_path(gx, gy) is None:
+        if self.plan_path(gx, gy) is None or tgt in getattr(self, 'cw_nav_failed', ()):
             # no Nav2 way: the cell is usually a terrain cell Nav2 treats as a wall (r310 G:
             # 6 of 10 picks "blocked" at once, most of them crossable). Any tracked cell in it
             # or leading into it first, nearest
