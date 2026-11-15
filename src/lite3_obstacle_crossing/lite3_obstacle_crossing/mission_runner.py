@@ -4283,7 +4283,13 @@ class MissionRunner(Node):
                 # right gap seen and 100 s on the clock
                 routed = True
                 robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
-                for gx, gy in self.gap_routes(grid, robot)[:2]:
+                routes = self.gap_routes(grid, robot)[:2]
+                if self.final_mode():
+                    # the gap chosen first: 543 r263 F left at (1.5,6.1), the right column,
+                    # then routed east over blocks 31 and terrain 36 to another gap and ran
+                    # out of time (the same on the laptop in r255, r258, r261 and r264)
+                    routes = [(x, y)] + [g for g in routes if math.hypot(g[0] - x, g[1] - y) > 0.6]
+                for gx, gy in routes[:2]:
                     self.log(f'exit: Nav2 did not get out; taking the route on the SLAM map to '
                              f'({gx:.1f},{gy:.1f})')
                     if self.final_mode():
