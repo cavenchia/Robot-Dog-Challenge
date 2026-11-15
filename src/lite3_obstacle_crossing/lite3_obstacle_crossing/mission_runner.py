@@ -3316,6 +3316,11 @@ class MissionRunner(Node):
             self.log(f'walk: cell {cur} -> cell {tgt} ({why}'
                      f'{", stairs lead" if lead_cells else ""})')
         self.cw_target = tgt
+        # never the curtain on the way to a plain cell: with the curtain left for later its
+        # gateway led into the target cell and was crossed at once (r311 I, both runs)
+        sus = getattr(self, 'curtain_suspects', set())
+        targets = [t for t in targets if t[1] == 'frontier' or
+                   (t[2][0].type != 'curtain' and t[2][0].id not in sus)]
         # a crossing into it if a tracked cell lies on the way, else Nav2 to its middle
         for t in targets:
             if t[1] == 'gateway' and self.target_cell('gateway', t[2]) == tgt and \
