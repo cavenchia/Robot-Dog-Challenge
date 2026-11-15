@@ -1554,6 +1554,10 @@ class MissionRunner(Node):
                 return False
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             if robot is None or self.map is None:
+                # said out loud: 542 r262 B logged nothing for its last 108 s after a cancel
+                self.get_logger().warn(
+                    f'waiting: {"no robot pose (map -> base TF)" if robot is None else "no map"}',
+                    throttle_duration_sec=10.0)
                 self.sleep(0.5)
                 continue
             if math.hypot(gx - robot[0], gy - robot[1]) < tol:
@@ -2083,6 +2087,10 @@ class MissionRunner(Node):
                 return True
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             if robot is None or self.map is None:
+                # said out loud: 542 r262 B logged nothing for its last 108 s after a cancel
+                self.get_logger().warn(
+                    f'waiting: {"no robot pose (map -> base TF)" if robot is None else "no map"}',
+                    throttle_duration_sec=10.0)
                 self.sleep(0.5)
                 continue
             fronts = [f for f in find_frontiers(Grid.from_msg(self.map),
@@ -2772,6 +2780,10 @@ class MissionRunner(Node):
             self.check_pause()
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             if robot is None or self.map is None:
+                # said out loud: 542 r262 B logged nothing for its last 108 s after a cancel
+                self.get_logger().warn(
+                    f'waiting: {"no robot pose (map -> base TF)" if robot is None else "no map"}',
+                    throttle_duration_sec=10.0)
                 self.sleep(0.5)
                 continue
             left = self.time_left()
