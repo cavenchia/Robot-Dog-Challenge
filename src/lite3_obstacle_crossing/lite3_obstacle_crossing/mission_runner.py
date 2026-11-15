@@ -3416,9 +3416,15 @@ class MissionRunner(Node):
                   math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 2.0 and
                   cells.ahead(cells.of(t[2][1], t[2][2])) >= here and
                   cells.ahead(cells.of(t[2][1], t[2][2])) > far / 2]
-            sl = sorted(sl + ul, key=lambda t: (-cells.ahead(cells.of(t[2][1], t[2][2])),
-                                                t[2][0].type != 'stairs'))
+            # not where a look went already under another id: 547 r346 I took three looks at
+            # stairs? 36, 41 and 46, all near (3.5,4.2), ~115 s, all false
+            lxy = self.__dict__.setdefault('cw_look_xy', [])
+            sl = sorted([t for t in sl + ul if all(
+                math.hypot(t[2][1] - x, t[2][2] - y) > 0.8 for x, y in lxy)],
+                key=lambda t: (-cells.ahead(cells.of(t[2][1], t[2][2])),
+                               t[2][0].type != 'stairs'))
             if sl and len(looked) < 5:
+                lxy.append((sl[0][2][1], sl[0][2][2]))
                 # at most 5 such looks a run: 541 r341 I took 9, ~175 s, all false
                 looked.add(sl[0][2][0].id)
                 if sl[0][2][0].type == 'unknown':
