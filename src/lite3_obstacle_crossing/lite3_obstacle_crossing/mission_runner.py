@@ -3325,7 +3325,6 @@ class MissionRunner(Node):
         if tgt is None:
             lead_cells = set()
             if self.done_curtain():
-                hints = getattr(self, 'hint_ids', set()) | getattr(self, 'ever_stairs', set())
                 for o in (self.obstacles.obstacles if self.obstacles else []):
                     # typed stairs only now: unknown/hint leads were mostly false and walked the
                     # dog away from 541's real stairs (r314-r315 I, J: "stairs lead" picks south)
