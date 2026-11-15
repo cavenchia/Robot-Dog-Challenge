@@ -1929,10 +1929,40 @@ class MissionRunner(Node):
                              max_range=1.0, half_width=0.05)
                for k in range(12)) < self.config.robot_length / 2 + 0.05:
             return False
+        # only towards what the 360 deg LiDAR already sees and the camera has not typed: the
+        # types come from the front depth camera alone, the Mid-360 adds untyped candidates
+        # anywhere round the dog. A full turn (20-26 s) at 541's junction past the curtain
+        # faced walls on three sides (caven 15 Nov: "why does the dog need to spin?")
+        cands = []
+        for t in list(self.obstacles.obstacles if self.obstacles else []) + \
+                list(self.unexplored.obstacles if self.unexplored else []):
+            if getattr(t, 'crossed', False) or t.type not in ('unknown', 'unexplored'):
+                continue
+            tx, ty, _ = pose_xyyaw(t.entry_pose)
+            d = math.hypot(tx - robot[0], ty - robot[1])
+            if 0.5 < d < 3.0 and self.in_sight(robot[0], robot[1], tx, ty):
+                b = math.atan2(ty - robot[1], tx - robot[0])
+                err = math.atan2(math.sin(b - robot[2]), math.cos(b - robot[2]))
+                if abs(err) > math.radians(30):     # in the camera's view already otherwise
+                    cands.append((abs(err), tx, ty))
         done.append(tuple(robot[:2]))
-        self.log(f'explore: stairs not seen yet: looking round at the junction '
-                 f'({robot[0]:.1f},{robot[1]:.1f}), {sides} open sides (scan {len(done)})')
-        self.look_around(0.8, steps=4)
+        if not cands:
+            self.log(f'explore: stairs not seen yet: nothing untyped in sight of the junction '
+                     f'({robot[0]:.1f},{robot[1]:.1f}): no look round (scan {len(done)})')
+            return False
+        self.log(f'explore: stairs not seen yet: facing {len(cands)} untyped LiDAR '
+                 f'candidate(s) from the junction ({robot[0]:.1f},{robot[1]:.1f}) '
+                 f'(scan {len(done)})')
+        faced = []
+        for _, tx, ty in sorted(cands)[:6]:
+            b = math.atan2(ty - robot[1], tx - robot[0])
+            if any(abs(math.atan2(math.sin(b - f), math.cos(b - f))) < math.radians(30)
+                   for f in faced):
+                continue
+            if len(faced) >= 3:
+                break
+            faced.append(b)
+            self.face(tx, ty, min_deg=20.0, dwell=0.8)
         # standing still on purpose is not being pinned: the 27 s look round put 541 within
         # 0.3 m for 40 s, and a get-loose fired right after it in most r298-r300 runs
         rb = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
