@@ -49,9 +49,11 @@ The dog finds obstacles itself: nothing in the mission says where an obstacle is
 
 import json
 import math
+import os
 import re
 import threading
 import time
+from types import SimpleNamespace
 import numpy as np
 
 import rclpy
@@ -192,6 +194,11 @@ class MissionRunner(Node):
         # stairs scan: until the stairs are seen, one look round in each new cell with 2+ open
         # sides on the map, at most stairs_scan_max per run, 1 m apart, not in the start cell
         self.declare_parameter('stairs_scan_max', 4)
+        # 'cells' (caven 2026-11-15: "it should just go"): one target at a time, the next
+        # unvisited cell, kept until reached or failed twice; only the must-dos interrupt.
+        # 'targets': the older ranking of every frontier, crossing and lead each step.
+        # LITE3_EXPLORE_MODE in the environment sets the default (sim A/B runs)
+        self.declare_parameter('explore_mode', os.environ.get('LITE3_EXPLORE_MODE', 'targets'))
         # Before ending explore: look squarely at walls with unknown space behind them that the
         # camera never faced (a curtain is a wall to SLAM; see explore.unseen_barriers).
         # explore {scan_walls: true}: before ending, face every wall the camera hasn't seen from
@@ -3144,6 +3151,113 @@ class MissionRunner(Node):
             return math.hypot(data.goal[0] - k[1][0], data.goal[1] - k[1][1]) < 0.7
         return data[0].id == k[1]
 
+    def cell_walk_pick(self, targets, robot, state, left, reserve):
+        """explore_mode 'cells': the one next target, as an explore target tuple, or None to
+        fall back to the usual ranking (nothing left to walk to).
+        - must-dos first: a typed curtain (or a curtain to look at), then typed stairs past it
+        - else the committed cell: the next unvisited cell, kept until the dog stands in it or
+          two tries failed (then that cell is blocked)
+        - a new one: an unvisited open neighbour of the dog's cell, furthest along the course
+          first and cells with a stairs lead in or next to them before others; with none, the
+          unvisited neighbour of the most recently visited cell that has one (backtracking)
+        No glimpse chasing: walking into a cell and facing its walls is what types things."""
+        cells = self.cells
+        # must-dos
+        cw = self.curtain_waiting(state)
+        ct = [t for t in targets if t[1] != 'frontier' and t[2][0].id in cw]
+        if not ct and not self.done_curtain():
+            ct = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'curtain' and
+                  math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 3.0]
+        if ct:
+            self.get_logger().info(f'walk: curtain {ct[0][2][0].id}: curtain first',
+                                   throttle_duration_sec=20.0)
+            self.cw_target = None
+            return ct[0]
+        if self.done_curtain() and not self.done_type('stairs'):
+            st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs' and
+                  self.past_curtain(t[2][0])]
+            if st:
+                self.get_logger().info(f'walk: stairs {st[0][2][0].id}: stairs next',
+                                       throttle_duration_sec=20.0)
+                self.cw_target = None
+                return st[0]
+        cur = cells.of(robot[0], robot[1])
+        if cur is None:
+            return None
+        blocked = self.__dict__.setdefault('cw_blocked', set())
+        tries = self.__dict__.setdefault('cw_tries', {})
+        tgt = getattr(self, 'cw_target', None)
+        if tgt is not None and (tgt == cur or tgt in cells.first):
+            self.log(f'walk: in cell {tgt}')
+            tgt = None
+        if tgt is not None:
+            tries[tgt] = tries.get(tgt, 0) + 1
+            if tries[tgt] >= 2:
+                self.log(f'walk: cell {tgt} not reached in 2 tries: blocked')
+                blocked.add(tgt)
+                tgt = None
+        if tgt is None:
+            lead_cells = set()
+            if self.done_curtain():
+                hints = getattr(self, 'hint_ids', set()) | getattr(self, 'ever_stairs', set())
+                for o in (self.obstacles.obstacles if self.obstacles else []):
+                    if o.crossed or not (o.type == 'stairs' or o.id in hints):
+                        continue
+                    if not self.past_curtain(o):
+                        continue
+                    lc = cells.of(*pose_xyyaw(o.entry_pose)[:2])
+                    if lc is not None:
+                        lead_cells.add(lc)
+                        lead_cells.update(cells.neighbours(lc))
+            far = self.done_curtain() and not self.done_type('stairs')
+
+            def open_to(a, b):
+                (ax, ay), _ = cell_centre(cells, a)
+                (bx, by), _ = cell_centre(cells, b)
+                return self.in_sight(ax, ay, bx, by, near=0.25)
+
+            def options(c):
+                out = []
+                for n in cells.neighbours(c):
+                    if n in cells.first or n in blocked or not open_to(c, n):
+                        continue
+                    score = -(1.0 if n in lead_cells else 0.0) - \
+                        (0.5 if far else 0.3) * min(max(cells.ahead(n), 0), 6)
+                    out.append((score, n))
+                return sorted(out)
+            opts = options(cur)
+            why = 'next'
+            if not opts:
+                # backtrack: the most recently visited cell with an untried open neighbour
+                for c in sorted(cells.last, key=lambda c: -cells.last[c]):
+                    opts = options(c)
+                    if opts:
+                        why = f'back to the branch at {c}'
+                        break
+            if not opts:
+                self.cw_target = None
+                return None
+            tgt = opts[0][1]
+            tries.setdefault(tgt, 0)
+            self.log(f'walk: cell {cur} -> cell {tgt} ({why}'
+                     f'{", stairs lead" if tgt in lead_cells else ""})')
+        self.cw_target = tgt
+        # a crossing into it if a tracked cell lies on the way, else Nav2 to its middle
+        for t in targets:
+            if t[1] == 'gateway' and self.target_cell('gateway', t[2]) == tgt and \
+                    cells.of(t[2][1], t[2][2]) == cur:
+                return t
+        (tx, ty), _ = cell_centre(cells, tgt)
+        for back in (0.0, 0.2, 0.35):
+            d = math.hypot(tx - robot[0], ty - robot[1])
+            gx = tx + (robot[0] - tx) / max(d, 1e-6) * back
+            gy = ty + (robot[1] - ty) / max(d, 1e-6) * back
+            if self.goal_clear(gx, gy):
+                break
+        facing = math.atan2(gy - robot[1], gx - robot[0])
+        return (0.0, 'frontier', SimpleNamespace(goal=(gx, gy), centroid=(tx, ty), size=1.0,
+                                                 facing=facing))
+
     def do_explore(self, spec):
         spec = spec if isinstance(spec, dict) else {}
         if self.start_pose is None:
@@ -3449,7 +3563,15 @@ class MissionRunner(Node):
                 f'obstacles to cross, {kinds.count("inspect")} to look at; best {kinds[0]}',
                 throttle_duration_sec=5.0)
             # Euclidean first, then the real plan length for the best few (walls in between)
-            if stairs_now:
+            walk = None
+            if self.get_parameter('explore_mode').value == 'cells' and not stairs_now and \
+                    getattr(self, 'cells', None) is not None:
+                walk = self.cell_walk_pick(targets, robot, state, left, reserve)
+                if walk is not None:
+                    targets = [walk]
+            if walk is not None:
+                pass
+            elif stairs_now:
                 st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs']
                 if self.done_curtain() and any(self.past_curtain(t[2][0]) for t in st):
                     # the stairs sit past the curtain: 541 r295 F crossed a false "stairs"
