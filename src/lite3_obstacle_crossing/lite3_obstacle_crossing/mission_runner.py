@@ -3808,6 +3808,13 @@ class MissionRunner(Node):
                         # an unknown? seen 13 s into a 50 s crossing back there, r207)
                         self.curtain_t = t_cross + 0.4 * (time.monotonic() - t_cross)
                         self.curtain_xy = pose_xyyaw(o.entry_pose)[:2]
+                        # its far side: 541 r309 J took unknown 14 at (0.5,1.5), beside the
+                        # curtain cell on the start side, for stairs next (the entry pose sits
+                        # on the start side, so it read as past it)
+                        cyaw = pose_xyyaw(o.entry_pose)[2]
+                        cd = min(max(float(o.depth), 0.0), 1.3)
+                        self.curtain_far = (self.curtain_xy[0] + cd * math.cos(cyaw),
+                                            self.curtain_xy[1] + cd * math.sin(cyaw))
                     if o.type == 'curtain' and '(curtain)' in msg and \
                             self.curtain_bounce(o, before_seen):
                         continue
@@ -4143,7 +4150,8 @@ class MissionRunner(Node):
         sx, sy = self.bounds.start[:2]
         x, y = pose_xyyaw(o.entry_pose)[:2]
         cells = getattr(self, 'cells', None)
-        a, ac = (cells.along(x, y), cells.along(*cxy[:2])) if cells is not None else (None, None)
+        cf = getattr(self, 'curtain_far', None) or cxy
+        a, ac = (cells.along(x, y), cells.along(*cf[:2])) if cells is not None else (None, None)
         if a is not None and ac is not None:
             # along the course towards the far end, not straight-line distance: 542 took
             # unknowns at (2.0,3.0) and (3.4,1.6), back towards the start row but further
