@@ -5008,7 +5008,9 @@ class MissionRunner(Node):
                              'not the final cell')
                     return False
             left = self.time_left()
-            if robot is not None and left is not None and left > 25.0 and \
+            # 45 s: 548 r332 E reached the final cell with 30 s left, tried QR-1 (out of
+            # reach, 25 s) and stopped at 295 s, too late for the stop's points
+            if robot is not None and left is not None and left > 45.0 and \
                     not self.missions_done():
                 # a mission item by the final cell first (caven 2026-11-15: the room next to
                 # the exit cell was never looked at before the stop ended the run), then back
