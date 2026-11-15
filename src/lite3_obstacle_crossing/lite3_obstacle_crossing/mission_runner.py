@@ -3783,8 +3783,13 @@ class MissionRunner(Node):
                             len(self.look_fail[o.id]) < 3:
                         looks[o.id] -= 1
                 elif not reached and o.type == 'unknown' and \
-                        o.id in getattr(self, 'stairs_next_unknown', ()) and \
+                        (o.id in getattr(self, 'stairs_next_unknown', ()) or
+                         (o.id in getattr(self, 'hint_ids', ()) and self.done_curtain() and
+                          not self.done_type('stairs'))) and \
                         math.hypot(vx - robot[0], vy - robot[1]) >= 0.2:
+                    # (or a remembered glimpse past the curtain with the stairs still to do:
+                    # 541 r286 F dropped unknown? 33 at (1.1,4.1), 0.5 m from its real stairs,
+                    # after one unreachable look spot and never saw them again)
                     # a stairs-next lead whose look spot Nav2 couldn't reach: one more look
                     # from another spot. 546 never looked at its real stairs, unknown 14, after
                     # "no way there" from (0.5,2.3) (r221)
