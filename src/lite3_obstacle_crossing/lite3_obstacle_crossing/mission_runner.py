@@ -2513,7 +2513,20 @@ class MissionRunner(Node):
         if self.bounds is None:
             return True
         x, y, _ = pose_xyyaw(o.entry_pose)
-        return self.bounds.inside(x, y, -margin)
+        return self.bounds.inside(x, y, -margin) and not self.stairs_in_wall(o)
+
+    def stairs_in_wall(self, o, bounds=None):
+        """A stairs track at the outer wall that climbs into it: the wall's 10 cm base read as a
+        step. 540 r288 A crossed "stairs 7" at (0.06,2.31), yaw -179, depth 0.09 m, for its last
+        66 s (two tries, Nav2 never got near the line-up spot) with the real stairs 2 m away."""
+        b = bounds or getattr(self, 'bounds', None)
+        if b is None or o.type != 'stairs':
+            return False
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        if b.inside(x, y, 0.25):
+            return False
+        ux, uy = b.outward(x, y)
+        return math.cos(yaw) * ux + math.sin(yaw) * uy > 0.5
 
     def exit_reserve(self, state):
         """Seconds to keep back for the walk out: the plan to the nearest exit seen so far at
@@ -2647,6 +2660,13 @@ class MissionRunner(Node):
                     skipped.add(o.id)
                     self.log(f'explore: curtain {o.id} at ({x:.1f},{y:.1f}) is in the outer '
                              'wall: not a curtain to cross')
+                continue
+            if self.stairs_in_wall(o, bounds):
+                skipped = self.__dict__.setdefault('stairs_wall_skips', set())
+                if o.id not in skipped:
+                    skipped.add(o.id)
+                    self.log(f'explore: stairs {o.id} at ({x:.1f},{y:.1f}) climb into the outer '
+                             'wall: not stairs to cross')
                 continue
             if o.type == 'stairs' and self.done_type('stairs'):
                 # one stairs per course: 545 r229 G tried a second, false one (a platform) for
