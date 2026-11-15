@@ -6269,6 +6269,16 @@ class MissionRunner(Node):
                     robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                     d = self.exit_wall_dir(robot) if self.final_mode() and \
                         self.done_type('stairs') and self.done_curtain() else None
+                    # with time left, only beside a way out seen: the far wall has 4 cells and
+                    # 548 r358 E stopped at (2.6,5.6) with ~55 s left, one cell east of the
+                    # exit (1.53), "not in the final cell"
+                    near_way = robot is not None and min(
+                        (math.hypot(x - robot[0], y - robot[1]) for x, y in self.exits),
+                        default=9.0) < 1.3
+                    if d is not None and not near_way and (self.time_left() or 0.0) > 25.0:
+                        self.log(f'exit failed with {self.time_left():.0f} s left in a cell on '
+                                 'the exit wall with no way out seen beside it: exploring again')
+                        d = None
                     if d is not None:
                         # already in a cell on the exit wall: stop here. 542 r339 B stood in the
                         # final cell with 56 s left, explored again away from it and ended there
