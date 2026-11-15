@@ -2953,7 +2953,8 @@ class MissionRunner(Node):
                     out.append((d + 2.0, 'inspect', (o, vx, vy, fy)))
             elif o.type == 'unknown' and \
                     (o.id in state.get('side_looked', ()) or
-                     (o.id in state['inspected'] and self.lead_near_edge(o))) and \
+                     ((o.id in state['inspected'] or getattr(self, 'look_fail', {}).get(o.id))
+                      and self.lead_near_edge(o))) and \
                     o.id not in state.setdefault('cell_looked', set()) and \
                     (o.id in getattr(self, 'hint_ids', ()) or
                      o.id in getattr(self, 'ever_stairs', ())) and \
