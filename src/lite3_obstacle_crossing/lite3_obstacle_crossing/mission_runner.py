@@ -1838,6 +1838,25 @@ class MissionRunner(Node):
         if robot is None:
             return
         now = time.monotonic()
+        wide = getattr(self, 'pin_wide', None)
+        if wide is None or math.hypot(robot[0] - wide[0], robot[1] - wide[1]) > 0.8:
+            self.pin_wide = (robot[0], robot[1], now)
+        elif now - wide[2] > 75.0 and now - getattr(self, 'unpin_t', -1e9) > 40.0:
+            # milling about in one corner, never 0.3 m still for long but never 0.8 m away
+            # either: 549 r254 J spent ~200 s round (0.5,1.0) on goals with no plan, 5
+            # collisions, before a get-loose fired at 158 s
+            self.unpin_t = now
+            self.unpin_xy = (wide[0], wide[1])
+            self.pin_wide = None
+            self.pin_anchor = None
+            self.log(f'explore: within 0.8 m of ({wide[0]:.1f},{wide[1]:.1f}) for '
+                     f'{now - wide[2]:.0f} s: walking to a new cell')
+            self.back_off(0.3)
+            here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            self.clear_global_costmap()
+            if not self.walk_to_new_cell(here):
+                self.side_step(here, 0.3)
+            return
         anchor = getattr(self, 'pin_anchor', None)
         if anchor is None or math.hypot(robot[0] - anchor[0], robot[1] - anchor[1]) > 0.3:
             self.pin_anchor = (robot[0], robot[1], now)
