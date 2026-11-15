@@ -3348,7 +3348,8 @@ class MissionRunner(Node):
                 self.set_state(f'EXPLORE:CROSS:{o.type}')
                 g = CrossObstacle.Goal()
                 g.obstacle_id = o.id
-                g.obstacle_type = o.type
+                g.obstacle_type = 'curtain' if o.id in getattr(self, 'curtain_suspects', set()) \
+                    else o.type
                 t_cross = time.monotonic()
                 self.cross_from = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                 r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time(o.type))
@@ -3400,6 +3401,21 @@ class MissionRunner(Node):
                         raise NeedsOperator(msg)
                     if 'pre-stage' in msg and self.prestage_suspect(o.id):
                         continue
+                    sus = self.__dict__.setdefault('curtain_suspects', set())
+                    tried_sus = self.__dict__.setdefault('curtain_suspects_tried', set())
+                    if 'wall foot' in msg and o.id not in tried_sus and \
+                            not self.done_curtain() and self.bounds is not None and \
+                            self.bounds.inside(*pose_xyyaw(o.entry_pose)[:2], 0.3):
+                        # a "wall" right behind a cell edge inside the course: the curtain's
+                        # cloth more often than a wall foot. 540's real curtain read as
+                        # terrain_cell 1 every run and was given up (r258 F, r264 G, r267 A).
+                        # One go as the curtain: the curtain check says whether it is one
+                        tried_sus.add(o.id)
+                        sus.add(o.id)
+                        self.log(f'explore: {o.type} {o.id}: a wall right behind its edge '
+                                 f'inside the course: trying it as the curtain next')
+                        continue
+                    sus.discard(o.id)
                     routed = state.setdefault('routed_to_lineup', set())
                     left_now = self.time_left()
                     if o.type in ('stairs', 'curtain') and o.id not in routed and \

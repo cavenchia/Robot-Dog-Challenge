@@ -31,6 +31,7 @@ Failure recovery (one crossing goal makes up to cross_attempts attempts):
     goal with "manual override". The mission runner decides what happens next.
 """
 
+import copy
 import math
 import threading
 import time
@@ -360,7 +361,7 @@ class CrossingManager(Node):
         for o in self.obstacles.obstacles:
             if obstacle_id:
                 if o.id == obstacle_id:
-                    return o
+                    return self.as_asked(o)
                 continue
             if not o.confirmed or o.crossed:
                 continue
@@ -383,8 +384,19 @@ class CrossingManager(Node):
             return None
         for o in self.obstacles.obstacles:
             if o.id == obstacle_id:
-                return o
+                return self.as_asked(o)
         return None
+
+    def as_asked(self, o):
+        """The track with the type the mission asked to cross it as, when that is the
+        curtain: a curtain cell read as a terrain cell with a "wall foot" (the cloth) behind
+        its edge was never tried as the curtain (540 r267 A, r258 F)."""
+        want = getattr(self, 'type_override', {}).get(o.id)
+        if want is None or o.type == want:
+            return o
+        o = copy.deepcopy(o)
+        o.type = want
+        return o
 
     def is_fresh(self, o):
         age = (self.get_clock().now() - Time.from_msg(o.last_seen)).nanoseconds * 1e-9
@@ -1646,6 +1658,9 @@ class CrossingManager(Node):
             return result
         try:
             req = gh.request
+            # by id as the curtain: cross it as the curtain whatever /obstacles calls it now
+            self.type_override = {req.obstacle_id: 'curtain'} \
+                if req.obstacle_id and req.obstacle_type == 'curtain' else {}
             o = None
             for _ in range(20):          # give /obstacles a moment after start-up
                 o = self.find_track(req.obstacle_id, req.obstacle_type)
