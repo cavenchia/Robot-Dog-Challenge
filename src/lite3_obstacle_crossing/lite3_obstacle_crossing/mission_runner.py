@@ -4080,7 +4080,22 @@ class MissionRunner(Node):
                         # stairs? at (1.1-1.5,3.3) from the east, and the walk went east every
                         # time (r365-r367 G, H, J)
                         if tall:
-                            for n in cells.neighbours(lc):
+                            # within 0.3 m of an edge: only the cell across that edge. 541
+                            # r484 D: unknown? 18 at (2.0,2.4), on the (2,2)/(2,1) edge, made
+                            # (2,1), (2,3) and (3,2) leads, and the walk took (3,2) away from
+                            # the stairs column
+                            (lcx, lcy), _ = cell_centre(cells, lc)
+                            ox_, oy_ = pose_xyyaw(o.entry_pose)[:2]
+                            half = 0.5 * cells.cell
+                            nbs = list(cells.neighbours(lc))
+                            near = []
+                            for n in nbs:
+                                (ncx, ncy), _ = cell_centre(cells, n)
+                                ex, ey = (lcx + ncx) / 2, (lcy + ncy) / 2
+                                ux, uy = (ncx - lcx) / (2 * half), (ncy - lcy) / (2 * half)
+                                if abs((ox_ - ex) * ux + (oy_ - ey) * uy) < 0.3:
+                                    near.append(n)
+                            for n in (near or nbs):
                                 if n not in cells.first and n not in rooms:
                                     lead_cells.add(n)
                                     lead_ids.setdefault(n, []).append(o.id)
