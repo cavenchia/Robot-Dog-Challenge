@@ -5490,6 +5490,21 @@ class MissionRunner(Node):
                 ox, oy = ch[2:] if ch else (fc[2:] if fc else
                                             self.bounds.outward(robot[0], robot[1]))
                 self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
+                # 0.3 m on towards the gap first, where the floor is clear: past the cell's
+                # inner 0.3 m everything out to and through the opening counts, and 550 r428 H a
+                # and r422 a "stopped in the final cell" with the map 0.4-0.55 m ahead of the
+                # dog, short of the cell
+                gait = self.get_parameter('explore_walk_gait').value
+                if gait and self.map is not None:
+                    here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                    free = free_distance(Grid.from_msg(self.map), here[0], here[1], here[2],
+                                         skip=0.35, max_range=1.0, half_width=0.2)
+                    d = min(0.3, free - self.config.robot_length / 2 - 0.1)
+                    if d > 0.1:
+                        self.log(f'exit: {d:.2f} m on towards the gap before the stop')
+                        self.walk_straight(d, gait)
+                        robot = lookup_xyyaw(self.tf_buffer, self.frame,
+                                             self.robot_frame) or robot
                 self.stop()
                 self.log(f'exit: stopped in the final cell at ({robot[0]:.1f},{robot[1]:.1f}), '
                          f'facing the drone target')
