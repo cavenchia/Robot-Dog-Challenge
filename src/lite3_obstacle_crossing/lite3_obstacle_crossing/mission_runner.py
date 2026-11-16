@@ -3522,6 +3522,9 @@ class MissionRunner(Node):
         # must-dos
         cw = self.curtain_waiting(state)
         ct = [t for t in targets if t[1] != 'frontier' and t[2][0].id in cw]
+        # the best-seen curtain first: 549 r433 E took a one-look curtain? 20 (one vote) as
+        # "curtain first" and never tried the real one (18, 17 looks, curtain 10 votes)
+        ct.sort(key=lambda t: (not t[2][0].confirmed, -int(t[2][0].observations)))
         if not ct and not self.done_curtain():
             ct = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'curtain' and
                   math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 3.0]
@@ -4349,6 +4352,7 @@ class MissionRunner(Node):
                 # ranking, to be tried from somewhere else
                 cw = self.curtain_waiting(state)
                 ct = [t for t in targets if t[1] != 'frontier' and t[2][0].id in cw]
+                ct.sort(key=lambda t: (not t[2][0].confirmed, -int(t[2][0].observations)))
                 if ct:
                     self.get_logger().info(f'explore: curtain {ct[0][2][0].id} seen: curtain first',
                                            throttle_duration_sec=20.0)
