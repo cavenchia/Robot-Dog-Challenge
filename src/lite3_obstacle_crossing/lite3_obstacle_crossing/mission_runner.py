@@ -4301,8 +4301,10 @@ class MissionRunner(Node):
                 al = math.hypot(ax, ay)
                 if al > 1e-6:
                     off_axis = abs((robot[0] - fx) * ay - (robot[1] - fy) * ax) / al > 0.25
+            # (and only a branch open to the target: 556 r481 I b went back to (0,1), walled
+            # off from the curtain's line-up cell (1,1), right after leaving it for that wall)
             if fr is not None and (fr != cur or off_axis) and fr in cells.first and \
-                    (fr, tgt) not in ff:
+                    (fr, tgt) not in ff and self.cell_open_to(fr, tgt):
                 (fx, fy), _ = cell_centre(cells, fr)
                 if self.plan_path(fx, fy) is not None:
                     ff.add((fr, tgt))
