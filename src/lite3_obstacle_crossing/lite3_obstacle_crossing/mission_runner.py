@@ -1486,7 +1486,9 @@ class MissionRunner(Node):
         if past is None:            # a wall or another cell right behind it: its far half
             cell = self.cells.cell if getattr(self, 'cells', None) else 1.02
             tried_sus = self.__dict__.setdefault('curtain_suspects_tried', set())
-            if depth > 1.25 * cell and o.id not in tried_sus and not self.done_curtain() and \
+            # one such try a run: 550/552's south-row terrain cells (2.0-3.0,0.5) were tried
+            # as the curtain 1-2 times a run, 20-40 s each, "not a curtain" every time (set 30 J)
+            if depth > 1.25 * cell and not tried_sus and not self.done_curtain() and \
                     not any(t.type == 'curtain' for t in
                             (self.obstacles.obstacles if self.obstacles else [])) and \
                     self.bounds is not None and self.bounds.inside(x, y, 0.3) and \
