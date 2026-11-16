@@ -4999,6 +4999,13 @@ class MissionRunner(Node):
                                      f'{o.type} {o.id} from here')
                             self.face(ox, oy, min_deg=10.0, dwell=2.5)
                             self.sleep(1.0)
+                        # a look from wherever the walk got to doesn't use up the lead: 556
+                        # r443 H b, real stairs? 23 looked at from the side, dropped as "looked,
+                        # not confirmed", and the walk went north-east. Once per track
+                        fh = self.__dict__.setdefault('cw_from_here_looks', set())
+                        if o.id not in fh:
+                            fh.add(o.id)
+                            getattr(self, 'cw_stairs_looks', set()).discard(o.id)
                 if not reached and o.type == 'stairs' and \
                         math.hypot(vx - robot[0], vy - robot[1]) >= 0.2:
                     # the spot was out of reach, not the stairs: a look from another side
