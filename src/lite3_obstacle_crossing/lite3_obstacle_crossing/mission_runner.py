@@ -3537,8 +3537,12 @@ class MissionRunner(Node):
                     lc = cells.of(*pose_xyyaw(o.entry_pose)[:2])
                     if lc is None:
                         continue
-                    if o.type == 'unknown' and cells.ahead(lc) <= max(
-                            (cells.ahead(c) for c in cells.first), default=0):
+                    reach = max((cells.ahead(c) for c in cells.first), default=0)
+                    # a tall one (0.2 m+) up to a row back counts: 546's stairs sit sideways
+                    # beside the curtain's far cell, seen as unknown (0.4,2.9) right after
+                    # the curtain in 3 of 4 runs (r365-r366 G, H), and every lead went east
+                    tall = getattr(o, 'max_height', 0.0) >= 0.2
+                    if o.type == 'unknown' and cells.ahead(lc) <= reach - (1 if tall else 0):
                         continue
                     if o.type != 'stairs' and lc in cells.first:
                         # already stood in and looked at, still untyped: not the stairs. The
