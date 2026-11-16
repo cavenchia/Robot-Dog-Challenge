@@ -3602,8 +3602,32 @@ class MissionRunner(Node):
             along = cy * (mx - ox) + sy * (my - oy)
             if -0.25 <= along <= max(float(o.depth), 0.0) + 0.25 and \
                     abs(-sy * (mx - ox) + cy * (my - oy)) < 0.6:
+                if along > 0.5 * max(float(o.depth), 0.0) and self.wall_line_on_edge(mx, my,
+                                                                                    ux, uy):
+                    # its far edge with a wall along it on the map: the way on from that cell
+                    # turns. 547's ramp in (3,2) opened the walled (3,2)->(4,2) and plan runs
+                    # went for it (r467 F b ~20 s, r469 H b 108 s stuck at (1.4,3.0))
+                    continue
                 return True
         return False
+
+    def wall_line_on_edge(self, mx, my, ux, uy):
+        """A wall along the cell edge through (mx, my) (normal (ux, uy)) on the SLAM map: 60%+
+        of the points along its middle 0.8 m occupied within 0.08 m of the edge line."""
+        if getattr(self, 'map', None) is None:
+            return False
+        g = Grid.from_msg(self.map)
+        H, W = g.data.shape
+        hit = n = 0
+        for k in range(-8, 9):
+            t = 0.05 * k
+            n += 1
+            for d in (-0.08, -0.04, 0.0, 0.04, 0.08):
+                i, j = g.cell(mx - uy * t + ux * d, my + ux * t + uy * d)
+                if 0 <= i < H and 0 <= j < W and g.data[i, j] >= OCC_MIN:
+                    hit += 1
+                    break
+        return hit >= 0.6 * n
 
     def cell_walk_has_options(self, robot):
         """An unvisited, unblocked, open cell next to the dog's cell or any visited one."""
