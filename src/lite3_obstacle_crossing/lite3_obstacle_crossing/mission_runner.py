@@ -744,6 +744,19 @@ class MissionRunner(Node):
         nav = name == 'navigate_to_pose'
         handle = self.wait_future(client.send_goal_async(goal, feedback_callback=feedback)
                                   if nav else client.send_goal_async(goal), 10.0)
+        if handle is not None and not handle.accepted and name == 'cross_obstacle' and \
+                self.manager_state not in ('', 'IDLE'):
+            # the manager is still busy with a goal the mission gave up on (a cancel it only
+            # sees between steps): 549 r385 J's curtain check went on in the background, was
+            # confirmed and then cancelled, and the new try was rejected. Wait for it, once
+            self.log(f'{name}: the crossing manager is still busy ({self.manager_state}): '
+                     'waiting for it')
+            end = time.monotonic() + 30.0
+            while time.monotonic() < end and self.manager_state not in ('', 'IDLE'):
+                self.check_pause()
+                time.sleep(0.2)
+            time.sleep(0.5)         # the busy lock goes a moment after the IDLE state
+            handle = self.wait_future(client.send_goal_async(goal), 10.0)
         if handle is None or not handle.accepted:
             self.get_logger().error(f'{name} goal rejected')
             return None
