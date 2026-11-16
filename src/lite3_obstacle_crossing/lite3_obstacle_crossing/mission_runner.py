@@ -2949,10 +2949,29 @@ class MissionRunner(Node):
         x, y, yaw = pose_xyyaw(o.entry_pose)
         h = 0.5 * max(float(o.depth), 0.0)
         pts = ((x, y), (x + h * math.cos(yaw), y + h * math.sin(yaw)))
+        g = Grid.from_msg(self.map) if getattr(self, 'map', None) is not None else None
+
+        def walled(ax, ay, bx, by):
+            # a wall on the map between the room item and the track: the cell next door, not
+            # the room. 549 r459 E wrote off unknown 23 on the stairs as a prop at 125 s, 558
+            # r459 G a the triangles in (4,0) beside the bathroom; the item itself hangs on a
+            # wall, so the first and last 0.15 m don't count
+            if g is None:
+                return False
+            d = math.hypot(bx - ax, by - ay)
+            H, W = g.data.shape
+            t = 0.15
+            while t < d - 0.15:
+                i, j = g.cell(ax + (bx - ax) * t / d, ay + (by - ay) * t / d)
+                if 0 <= i < H and 0 <= j < W and g.data[i, j] >= OCC_MIN:
+                    return True
+                t += g.res * 0.5
+            return False
         for it in self.items.values():
             if not str(it.get('type', '')).startswith('room_'):
                 continue
-            if any(math.hypot(px - it['x'], py - it['y']) < 0.6 for px, py in pts):
+            if any(math.hypot(px - it['x'], py - it['y']) < 0.6 and
+                   not walled(it['x'], it['y'], px, py) for px, py in pts):
                 return True
         return False
 
