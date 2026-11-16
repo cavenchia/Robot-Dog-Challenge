@@ -1537,6 +1537,17 @@ class MissionRunner(Node):
                 return False
             far = max(depth / 2, depth - 0.25)
             past = (x + far * c, y + far * s_)
+            mid = (x + 0.5 * cell * c, y + 0.5 * cell * s_)
+            if self.bounds is not None and not self.bounds.inside(*past, 0.2) and \
+                    off <= math.radians(40) and self.bounds.inside(*mid, 0.2):
+                # a terrain cell in a turn of the route, crossed towards the outer wall: a full
+                # cell in, the way on is to a side (caven 2026-11-11: terrain in the 90 deg turns
+                # too). Onto its middle, where the walk turns in 30 deg steps and goes on. 558's
+                # rubble in (3,0), the only way to (4,0) and the stairs, was "outside the
+                # course" in every run (r459 G b), 6 runs stopped there
+                self.log(f'walk over {o.type} {o.id}: a turn cell at the outer wall: onto its '
+                         'middle')
+                past = mid
             if self.bounds is not None and not self.bounds.inside(*past, 0.2):
                 # a track seen side-on points out of the course (round 58 seed 507: a goal at
                 # (4.7,0.2) on a 4 m wide course): no walk-over, the crossing manager lines up. Only
@@ -3874,7 +3885,7 @@ class MissionRunner(Node):
                     def into(t):
                         ex, ey, eyw = pose_xyyaw(t[2][0].entry_pose)
                         if self.bounds is not None and not self.bounds.inside(
-                                ex + 0.9 * math.cos(eyw), ey + 0.9 * math.sin(eyw), 0.2):
+                                ex + 0.5 * math.cos(eyw), ey + 0.5 * math.sin(eyw), 0.2):
                             return False
                         return cells.of(ex, ey) == tgt or \
                             self.target_cell('gateway', t[2]) == tgt
@@ -4147,7 +4158,7 @@ class MissionRunner(Node):
             def in_tgt(t):
                 ex, ey, ey_ = pose_xyyaw(t[2][0].entry_pose)
                 if self.bounds is not None and not self.bounds.inside(
-                        ex + 0.9 * math.cos(ey_), ey + 0.9 * math.sin(ey_), 0.2):
+                        ex + 0.5 * math.cos(ey_), ey + 0.5 * math.sin(ey_), 0.2):
                     # a track pointing out of the course is no way in: 548 r334/r338 E
                     # crossed terrain_cell 7 "into" (0,1) towards the outer wall and stood
                     # wedged there from 108 s to the end, 5-11 collisions
