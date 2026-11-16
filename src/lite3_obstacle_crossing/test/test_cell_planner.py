@@ -28,6 +28,7 @@ def runner(tracks, walls, rooms=(), visited=((0.51, 0.51),), curtain_done=False)
                          room_cells=lambda: set(rooms), done_curtain=lambda: curtain_done,
                          log=lambda m: None)
     me.obstacle_kind = lambda o: MissionRunner.obstacle_kind(me, o)
+    me.plan_edge_look = lambda *a: False
     w = {frozenset(e) for e in walls}
 
     def open_to(a, b):
@@ -85,3 +86,16 @@ def test_556_after_the_curtain_goes_west_when_east_is_walled():
     opts = MissionRunner.plan_options(me, (2.55, 3.57, math.pi / 2), (3, 1), set(), True,
                                       3, set(), tracks, open_to)
     assert opts and opts[0][1:] == ((3, 2), (3, 1)), opts
+
+
+def test_edge_look_faces_walled_edges_further_along_once():
+    cells = CellMap(Bounds((0.51, 0.51, math.pi / 2), -0.51, 5.61, -3.57, 0.51), 1.02)
+    cells.visit(0.51, 0.51)
+    faced = []
+    me = SimpleNamespace(cells=cells, room_cells=lambda: set(), log=lambda m: None,
+                         face=lambda x, y, **k: faced.append((round(x, 2), round(y, 2))))
+    # (0,3) start: north (1,3) reads walled, east (0,2) open
+    open_to = lambda a, b: b != (1, 3)
+    assert MissionRunner.plan_edge_look(me, (0.51, 0.51, 0.0), (0, 3), open_to)
+    assert len(faced) == 1
+    assert not MissionRunner.plan_edge_look(me, (0.51, 0.51, 0.0), (0, 3), open_to)

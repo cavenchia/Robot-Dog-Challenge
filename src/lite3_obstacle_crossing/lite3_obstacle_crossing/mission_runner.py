@@ -4355,6 +4355,34 @@ class MissionRunner(Node):
             return 'terrain'
         return None
 
+    def plan_edge_look(self, robot, cur, open_to):
+        """Stairs still to find past the curtain: face each edge of the dog's cell into an
+        unvisited cell further along that reads walled on the map, once, for 1.5 s, so terrain
+        there (which marks the map like a wall) gets typed and the edge opens. 547 r465 G b
+        stood in (3,3), the gravel turn cell, with the tilted cell (4,3) north of it (the only
+        way to the stairs) read as a wall; it never faced north and planned back east, then
+        stood 86 s. True if it turned."""
+        cells = self.cells
+        if cur is None:
+            return False
+        (cx, cy), _ = cell_centre(cells, cur)
+        if math.hypot(robot[0] - cx, robot[1] - cy) > 0.45:
+            return False
+        looks = self.__dict__.setdefault('plan_edge_looks', set())
+        todo = [n for n in cells.neighbours(cur)
+                if n not in cells.first and (cur, n) not in looks and
+                cells.ahead(n) >= cells.ahead(cur) and n not in self.room_cells() and
+                not open_to(cur, n)]
+        if not todo:
+            return False
+        todo.sort(key=lambda n: -cells.ahead(n))
+        for n in todo:
+            looks.add((cur, n))
+            (nx, ny), _ = cell_centre(cells, n)
+            self.log(f'plan: edge {cur} -> {n} reads walled: looking at it 1.5 s')
+            self.face(nx, ny, min_deg=10.0, dwell=1.5)
+        return True
+
     def plan_options(self, robot, cur, blocked, far, crow, lead_cells, live_obs, open_to):
         """explore_mode 'plan': the next cell to walk to on the best whole route, as the cells
         walk's options list [(score, target cell, from cell)] (empty: nothing left). Moves are
@@ -4444,6 +4472,8 @@ class MissionRunner(Node):
                 v += 2.0 * a
             return v
 
+        if far and not stairs_seen:
+            self.plan_edge_look(robot, cur, open_to)
         yaw = robot[2] if len(robot) > 2 else 0.0
         ahead_c = cells.of(robot[0] + 1.02 * math.cos(yaw), robot[1] + 1.02 * math.sin(yaw))
         h = heading_of(cur, ahead_c) if ahead_c is not None else None
