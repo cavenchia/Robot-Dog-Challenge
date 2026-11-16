@@ -1,3 +1,4 @@
+import math
 """A track the detector dropped is still found by id for a crossing (542 r355 F)."""
 from types import SimpleNamespace
 
@@ -18,3 +19,14 @@ def test_dropped_track_found_by_id():
     assert CrossingManager.track_by_id(cm, 38) is stairs
     assert CrossingManager.find_track(cm, 39, 'stairs') is None
     assert CrossingManager.remembered(cm, 38, max_age=-1.0) is None
+
+
+def test_onto_cell_line():
+    from lite3_obstacle_crossing.explore import Bounds, CellMap
+    from lite3_obstacle_crossing.mission_runner import MissionRunner
+    # start at (0.5,0.5) facing +x on a 4 x 6 course from the corner (0,0)
+    cm = SimpleNamespace(cells=CellMap(Bounds((0.5, 0.5, 0.0), -0.5, 5.62, -0.5, 3.58), 1.02))
+    x, y = MissionRunner.onto_cell_line(cm, 1.43, -0.15, 0.0)
+    assert abs(x - 1.43) < 1e-9 and abs(y - 0.51) < 1e-9
+    x, y = MissionRunner.onto_cell_line(cm, 0.3, 1.2, math.pi / 2)
+    assert abs(x - 0.51) < 1e-9 and abs(y - 1.2) < 1e-9

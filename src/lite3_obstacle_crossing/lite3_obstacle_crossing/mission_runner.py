@@ -1393,6 +1393,26 @@ class MissionRunner(Node):
                 return True
         return False
 
+    def onto_cell_line(self, x, y, ax):
+        """(x, y) moved sideways onto the middle line of its row of cells along map yaw ax
+        (a multiple of 90 deg), inside the course. 550 r428 G b: terrain_cell 4 east of the
+        start read at (0.72,0.23) yaw -28, 1.6 m deep; squared about its middle it still ran
+        along y = -0.15, outside the course, and every walk over it was refused."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return x, y
+        b = cells.bounds
+        sx, sy, syaw = b.start
+        co, si = math.cos(syaw), math.sin(syaw)
+        u, v = b.local(x, y)
+        if abs(math.cos(ax - syaw)) > 0.7:      # along the course's u axis: fix v
+            j = min(max(int(math.floor((v - b.ymin) / cells.cell)), 0), cells.nj - 1)
+            v = b.ymin + (j + 0.5) * cells.cell
+        else:
+            i = min(max(int(math.floor((u - b.xmin) / cells.cell)), 0), cells.ni - 1)
+            u = b.xmin + (i + 0.5) * cells.cell
+        return sx + co * u - si * v, sy + si * u + co * v
+
     def walk_over(self, o, state=None):
         """Nav2 to a spot just past the far edge of walkable track o, heading along it. True if
         it got there; the track is then marked crossed, as the crossing manager would."""
@@ -1410,6 +1430,7 @@ class MissionRunner(Node):
             # blocks at yaw -22 to -37 gave "its far side is outside the course"
             h = 0.5 * max(float(o.depth), 0.0)
             mx, my = x + h * math.cos(yaw), y + h * math.sin(yaw)
+            mx, my = self.onto_cell_line(mx, my, ax)
             x, y, yaw = mx - h * math.cos(ax), my - h * math.sin(ax), ax
         c, s_ = math.cos(yaw), math.sin(yaw)
         past = None
