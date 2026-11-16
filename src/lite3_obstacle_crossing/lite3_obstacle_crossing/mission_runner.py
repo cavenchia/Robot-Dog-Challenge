@@ -4423,7 +4423,7 @@ class MissionRunner(Node):
             a = max(cells.ahead(n), 0)
             if far and not stairs_seen:
                 # the stairs sit near the end: the far rows, and any stairs lead
-                v += 5.0 * a
+                v += 10.0 * a
                 # (a small pull: most "stairs leads" in sets 31-32 were false and sent the
                 # walk east on 541, 546, 556 and 558 while the stairs were elsewhere)
                 if any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in lead_cells):
