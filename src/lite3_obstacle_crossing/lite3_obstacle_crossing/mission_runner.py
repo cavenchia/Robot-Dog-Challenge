@@ -1599,10 +1599,10 @@ class MissionRunner(Node):
         # out without the real stairs)
         if rise is not None and rise >= 0.015:
             self.z_live = True
-        # (0.10, not 0.06: real stairs crossings rise 0.12-0.15 m (62 of r360-r373); 546 r371 I
-        # crossed the floor platform at (2.55,4.59) as stairs 35, "done", with the real ones
-        # never found)
-        if z_live and rise is not None and rise < 0.10 and 'stairs' in self.crossed_types and \
+        # (0.08, not 0.06: real stairs crossings rise 0.12-0.15 m (62 of r360-r373), once
+        # +0.10 (546 r372 G, over time on them); 546 r371 I crossed the floor platform at
+        # (2.55,4.59) as stairs 35, "done", with the real ones never found)
+        if z_live and rise is not None and rise < 0.08 and 'stairs' in self.crossed_types and \
                 not hasattr(self, 'stairs_t') and \
                 (o.type == 'stairs' or (msg and '(stairs)' in msg)):
             # "crossed" as the stairs without climbing: not the stairs. 541 r292 G crossed
