@@ -4166,6 +4166,12 @@ class MissionRunner(Node):
         sus = getattr(self, 'curtain_suspects', set())
         targets = [t for t in targets if t[1] == 'frontier' or
                    (t[2][0].type != 'curtain' and t[2][0].id not in sus)]
+        # nor a track already refused as "its far side is outside the course" (seen side-on
+        # or a turn cell): crossing it again used up the cell's tries. 547 r469 G b: (4,3) from
+        # (3,3) "blocked that way" after two refusals of terrain_cell 31; the straight walk at
+        # the cell, reached only at 252 s, got in
+        side_on = getattr(self, 'side_on', set())
+        targets = [t for t in targets if t[1] == 'frontier' or t[2][0].id not in side_on]
         # a crossing into it if a tracked cell lies on the way, else Nav2 to its middle
         for t in targets:
             if t[1] == 'gateway' and self.target_cell('gateway', t[2]) == tgt and \
