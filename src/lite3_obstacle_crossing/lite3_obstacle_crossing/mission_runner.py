@@ -1405,7 +1405,11 @@ class MissionRunner(Node):
             if depth > 1.25 * cell and o.id not in tried_sus and not self.done_curtain() and \
                     not any(t.type == 'curtain' for t in
                             (self.obstacles.obstacles if self.obstacles else [])) and \
-                    self.bounds is not None and self.bounds.inside(x, y, 0.3):
+                    self.bounds is not None and self.bounds.inside(x, y, 0.3) and \
+                    math.hypot(x - self.bounds.start[0], y - self.bounds.start[1]) > 0.8:
+                # (not one entered from the start cell: 548's first cell east, entry 0.5 m from
+                # the start, went through the pre-stage, square-up and two curtain checks, ~70
+                # s by the start wall, in 3 of J's runs, r376-r378)
                 # over a cell long with something right behind it: a cell and the curtain
                 # cell past it read as one track. 540's curtain behind terrain_cell 1/2 was
                 # "walked over" to the cloth and never crossed (r269 A, r270 A). One go as
