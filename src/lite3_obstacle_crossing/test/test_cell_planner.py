@@ -29,6 +29,8 @@ def runner(tracks, walls, rooms=(), visited=((0.51, 0.51),), curtain_done=False)
                          log=lambda m: None)
     me.obstacle_kind = lambda o: MissionRunner.obstacle_kind(me, o)
     me.plan_edge_look = lambda *a: False
+    me.plan_far_wall_look = lambda *a: False
+    me.done_type = lambda t: False
     w = {frozenset(e) for e in walls}
 
     def open_to(a, b):

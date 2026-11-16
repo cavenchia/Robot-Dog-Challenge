@@ -4451,6 +4451,31 @@ class MissionRunner(Node):
             self.face(nx, ny, min_deg=10.0, dwell=1.5)
         return True
 
+    def plan_far_wall_look(self, robot, cur):
+        """Stairs and curtain done, in a cell of the far row: face the far wall (where the exit
+        is, booklet v5) once from that cell for 1.5 s, so its gap gets on the map. 541 r475,
+        r477 and r478 I b planned (4,1) -> (5,1) -> (5,0) after the stairs, never faced north
+        and found "0 ways out through a seen gap" from the exit's own cell. True if it turned."""
+        cells = self.cells
+        sp = self.start_pose
+        if cur is None or sp is None:
+            return False
+        top = max((cells.ahead((i, j)) for i in range(cells.ni) for j in range(cells.nj)),
+                  default=0)
+        if cells.ahead(cur) < top:
+            return False
+        looked = self.__dict__.setdefault('plan_far_looks', set())
+        if cur in looked:
+            return False
+        (cx, cy), _ = cell_centre(cells, cur)
+        if math.hypot(robot[0] - cx, robot[1] - cy) > 0.6:
+            return False
+        looked.add(cur)
+        self.log(f'plan: in the far row at {cur}: facing the far wall 1.5 s for the exit gap')
+        self.face(robot[0] + math.cos(sp[2]), robot[1] + math.sin(sp[2]), min_deg=10.0,
+                  dwell=1.5)
+        return True
+
     def plan_options(self, robot, cur, blocked, far, crow, lead_cells, live_obs, open_to):
         """explore_mode 'plan': the next cell to walk to on the best whole route, as the cells
         walk's options list [(score, target cell, from cell)] (empty: nothing left). Moves are
@@ -4578,6 +4603,8 @@ class MissionRunner(Node):
 
         if far and not stairs_seen:
             self.plan_edge_look(robot, cur, open_to)
+        if self.done_curtain() and self.done_type('stairs'):
+            self.plan_far_wall_look(robot, cur)
         yaw = robot[2] if len(robot) > 2 else 0.0
         ahead_c = cells.of(robot[0] + 1.02 * math.cos(yaw), robot[1] + 1.02 * math.sin(yaw))
         h = heading_of(cur, ahead_c) if ahead_c is not None else None
