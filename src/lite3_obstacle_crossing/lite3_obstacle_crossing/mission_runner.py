@@ -3577,9 +3577,23 @@ class MissionRunner(Node):
             # tries "Nav2 could not reach the pre-stage pose"
             o = ct[0][2][0]
             ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+            # the curtain hangs in the middle of its cell: a track up to 0.4 m off its row's
+            # middle line is taken on it. 552 r431-r437 (notes/sim_worker/curtain_lineup_552.md):
+            # the curtain at x 3.57 tracked at x 3.31-3.35; all 21 first-time crossings started
+            # on the column (x 3.5-3.8), the 5 failures from the west / south-west
+            eax = round(eyaw / (math.pi / 2)) * (math.pi / 2)
+            sx, sy = self.onto_cell_line(ex, ey, eax)
+            if math.hypot(sx - ex, sy - ey) < 0.4:
+                ex, ey = sx, sy
             lx, ly = ex - 0.85 * math.cos(eyaw), ey - 0.85 * math.sin(eyaw)
             lc, cur0 = cells.of(lx, ly), cells.of(robot[0], robot[1])
             lt = self.__dict__.setdefault('cw_lineup_tries', {})
+            # off the curtain's column (more than 0.3 m sideways of its axis line, behind it):
+            # the floor cell behind it on the axis first, once, where the crossing's in-line
+            # drive works
+            rv = -math.sin(eax) * (robot[0] - ex) + math.cos(eax) * (robot[1] - ey)
+            ru = math.cos(eax) * (robot[0] - ex) + math.sin(eax) * (robot[1] - ey)
+            off_col = abs(rv) > 0.3 and ru < -0.3
             # the line-up cell is a terrain cell: the floor cell straight behind it on the
             # curtain's axis instead, so the crossing's in-line direct drive (the only way onto
             # the pre-stage that worked) starts from there. 4x6v6 556/557 r405-r406: walking
@@ -3587,7 +3601,7 @@ class MissionRunner(Node):
             bx, by = ex - 1.87 * math.cos(eyaw), ey - 1.87 * math.sin(eyaw)
             bc = cells.of(bx, by)
             if lc is not None and lc != cur0 and bc is not None and \
-                    lt.get(o.id, 0) < 1 and self.plan_path(lx, ly) is None:
+                    lt.get(o.id, 0) < 1 and (off_col or self.plan_path(lx, ly) is None):
                 if bc == cur0:
                     lc = None           # already in line behind it: the crossing goes from here
                 elif self.cell_open_to(bc, lc):
@@ -3603,12 +3617,14 @@ class MissionRunner(Node):
                 lc = getattr(self, 'cw_curtain_seen_cell', None)
             if lc is not None and cur0 is not None and lc != cur0 and \
                     lt.get(o.id, 0) < 1 and (self.plan_path(lx, ly) is None or
+                                             (off_col and lc == bc) or
                                              state['cross_fail'].get(o.id, 0) > 0):
                 # (or a try already failed there: Nav2 plans it but the crossing's own
                 # pre-stage drive doesn't get there, r316-r317 F/laptop 541)
                 # Once per curtain: on 541 it looped 3x and cost 100-160 s (r320 H)
                 lt[o.id] = lt.get(o.id, 0) + 1
-                self.log(f'walk: curtain {o.id}: no Nav2 way to its line-up spot '
+                self.log(f'walk: curtain {o.id}: '
+                         f'{"off its column" if off_col and lc == bc else "no Nav2 way to its line-up spot"} '
                          f'({lx:.2f},{ly:.2f}): into cell {lc} first')
                 lineup_cell = lc
                 ct = []
