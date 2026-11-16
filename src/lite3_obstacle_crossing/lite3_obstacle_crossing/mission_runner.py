@@ -1392,6 +1392,9 @@ class MissionRunner(Node):
     def walk_over(self, o, state=None):
         """Nav2 to a spot just past the far edge of walkable track o, heading along it. True if
         it got there; the track is then marked crossed, as the crossing manager would."""
+        if self.in_seen_room(o):
+            self.log(f'walk over {o.type} {o.id}: in a seen room, a prop: not walking over it')
+            return False
         x, y, yaw = pose_xyyaw(o.entry_pose)
         t = self.config.type_by_name(o.type)
         depth = t.extent(o.depth) if t is not None else o.depth
@@ -2790,6 +2793,24 @@ class MissionRunner(Node):
         x, y, _ = pose_xyyaw(o.entry_pose)
         return self.bounds.inside(x, y, -margin) and not self.stairs_in_wall(o)
 
+    def in_seen_room(self, o):
+        """Is terrain track o a prop in a room scene seen already (entry or middle within
+        0.6 m of the room)? A room is a dead end, never a terrain cell to cross: 550/552's
+        bathroom tub tracked as terrain_triangles 0.31-0.36 m from the room was "crossed" at
+        2 s every run, leaving the dog raised in the doorway, then walls on every straight
+        walk out (notes/sim_worker/start_corner_552_550.md proposal A; r422 G a, 8 collisions)"""
+        if o.type in ('curtain', 'stairs') or not getattr(self, 'items', None):
+            return False
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        h = 0.5 * max(float(o.depth), 0.0)
+        pts = ((x, y), (x + h * math.cos(yaw), y + h * math.sin(yaw)))
+        for it in self.items.values():
+            if not str(it.get('type', '')).startswith('room_'):
+                continue
+            if any(math.hypot(px - it['x'], py - it['y']) < 0.6 for px, py in pts):
+                return True
+        return False
+
     def stairs_in_wall(self, o, bounds=None):
         """A stairs track at the outer wall that climbs into it: the wall's 10 cm base read as a
         step. 540 r288 A crossed "stairs 7" at (0.06,2.31), yaw -179, depth 0.09 m, for its last
@@ -2977,6 +2998,14 @@ class MissionRunner(Node):
                     skipped.add(o.id)
                     self.log(f'explore: curtain {o.id} at ({x:.1f},{y:.1f}) is in the outer '
                              'wall: not a curtain to cross')
+                continue
+            if self.in_seen_room(o):
+                skipped = self.__dict__.setdefault('room_prop_skips', set())
+                if o.id not in skipped:
+                    skipped.add(o.id)
+                    self.log(f'explore: {o.type} {o.id} at ({x:.1f},{y:.1f}) is in a seen room: '
+                             'a prop, not a cell to cross')
+                self.__dict__.setdefault('no_guard', set()).add(o.id)
                 continue
             if self.stairs_in_wall(o, bounds):
                 skipped = self.__dict__.setdefault('stairs_wall_skips', set())
