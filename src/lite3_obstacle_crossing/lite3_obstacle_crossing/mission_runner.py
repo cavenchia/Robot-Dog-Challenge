@@ -3252,7 +3252,10 @@ class MissionRunner(Node):
             # (only one seen after the curtain: 541 r273 B took its false stairs? 17 from the
             # start side, 90 s with a terrain cell crossed on the way)
             ct_d = getattr(self, 'curtain_t', None)
+            # (seen 3+ times: 541 r452 D / r460 D crossed a 1-vote stairs? 33 straight off,
+            # three pre-stage square-ups failed, about 100 s each run on a false track)
             direct = o.type == 'stairs' and not o.confirmed and self.done_curtain() and \
+                getattr(o, 'observations', 3) >= 3 and \
                 len(getattr(self, 'look_fail', {}).get(o.id, [])) >= 1 and \
                 ct_d is not None and \
                 getattr(self, 'hint_t', {}).get(o.id, getattr(self, 'track_seen', {}).get(
