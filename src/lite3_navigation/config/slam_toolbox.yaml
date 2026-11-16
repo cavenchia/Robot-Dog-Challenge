@@ -77,7 +77,11 @@ slam_toolbox:
     angle_variance_penalty: 1.0
 
     fine_search_angle_offset: 0.00349
-    coarse_search_angle_offset: 0.175
+    # 0.087 (5 deg), not 0.175: the jumps left after a022c24/94dade6 are +-10-12 deg heading
+    # snaps to the edge of the 10 deg window, often in out-and-back pairs 1 s apart, with the
+    # map 0.5-1.2 m off for a while (550 r427-r429 H, notes/sim_worker/jumps_550.md). Odometry
+    # yaw between two processed scans (0.2 m / 0.2 rad apart) is off by far less than 5 deg
+    coarse_search_angle_offset: 0.087
     coarse_angle_resolution: 0.0349
     minimum_angle_penalty: 0.9
     minimum_distance_penalty: 0.5
