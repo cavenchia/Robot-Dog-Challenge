@@ -3773,7 +3773,17 @@ class MissionRunner(Node):
             bc = cells.of(bx, by)
             if lc is not None and lc != cur0 and bc is not None and \
                     lt.get(o.id, 0) < n_lt and (off_col or self.plan_path(lx, ly) is None):
-                if bc == cur0:
+                wb = self.__dict__.setdefault('cw_walled_behind', set())
+                if bc == cur0 and o.id not in wb and not self.cell_open_to(bc, lc):
+                    # in line behind it, but walled off from the line-up cell now the wall is
+                    # seen: into the line-up cell itself, once more. 556 r481 B: (0,1) chosen
+                    # at 36 s before its wall to (1,1) was seen, the crossing from (0,1) failed
+                    # the pre-stage 3 times, and the next go came only at 185 s
+                    wb.add(o.id)
+                    lt[o.id] = min(lt.get(o.id, 0), n_lt - 1)
+                    self.log(f'walk: curtain {o.id}: cell {bc} behind it is walled off from its '
+                             f'line-up cell {lc}: into {lc} instead')
+                elif bc == cur0:
                     lc = None           # already in line behind it: the crossing goes from here
                 elif self.cell_open_to(bc, lc):
                     # (not through a wall: 556's (2,0) is walled off from its line-up cell (2,1),
