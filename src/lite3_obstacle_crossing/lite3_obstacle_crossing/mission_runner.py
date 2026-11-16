@@ -5295,6 +5295,22 @@ class MissionRunner(Node):
                         self.log(f'explore: {o.type} {o.id} line-up spot ({data[1]:.1f},'
                                  f'{data[2]:.1f}) is on or past {b.type} {b.id}: crossing that first')
                         o = b
+                routed0 = state.setdefault('routed_to_lineup', set())
+                left0 = self.time_left()
+                if o.type == 'curtain' and o.id not in routed0 and robot is not None and \
+                        math.hypot(data[1] - robot[0], data[2] - robot[1]) > 0.5 and \
+                        (left0 is None or left0 > 70.0) and \
+                        self.plan_path(data[1], data[2]) is None:
+                    # no Nav2 plan to its line-up spot: the SLAM route there first, not after
+                    # three 8 s Nav2 tries at the pre-stage and their back-offs. 556 and 558
+                    # (set 35, r479-r484 B): the line-up spot on a terrain cell, the pre-stage
+                    # failed 3-6 times (25-50 s), then the SLAM route got there
+                    routed0.add(o.id)
+                    self.log(f'explore: {o.type} {o.id}: no Nav2 plan to its line-up spot '
+                             f'({data[1]:.1f},{data[2]:.1f}): the SLAM route there first')
+                    t_rw0 = time.monotonic()
+                    self.route_walk(data[1], data[2], 'line-up', max_legs=6, tol=0.3,
+                                    stop_if=lambda: time.monotonic() - t_rw0 > 45.0)
                 self.log(f'explore: crossing {o.type} {o.id}')
                 # cells explored before this crossing: the pose timer marks the ones walked
                 # through during it (r186: every curtain "led to explored cells" that way)
