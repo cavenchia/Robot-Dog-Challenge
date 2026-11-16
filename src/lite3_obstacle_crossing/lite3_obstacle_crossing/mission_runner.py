@@ -6627,6 +6627,29 @@ class MissionRunner(Node):
         # 2026-11-12). The explore loop picks the nearest of them next.
         return True
 
+    def last_stop_deeper(self, robot):
+        """Stopping in a cell on the exit wall at time-up: still near the cell's inner edge
+        (the exit wall 0.7 m+ ahead), a short straight walk towards it first, so the stop is
+        well inside the cell. 552 r459 A stopped 5 cm short of the final cell's scoring line
+        (0.3 m in) with 9 s left."""
+        d = getattr(self, 'last_stop_dir', None)
+        gait = self.get_parameter('explore_walk_gait').value
+        if d is None or not gait or self.map is None or (self.time_left() or 0.0) < 6.0:
+            return
+        if self.track_under(robot) is not None or self.raised():
+            return                      # no turning on terrain or a step
+        yaw = math.atan2(d[1], d[0])
+        free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], yaw,
+                             skip=0.35, max_range=1.2, half_width=0.22)
+        if free < 0.7:
+            return
+        walk = min(free - 0.4, 0.4)
+        self.log(f'exit: the exit wall {free:.2f} m ahead: {walk:.2f} m further into the cell '
+                 'before stopping')
+        self.face(robot[0] + math.cos(yaw), robot[1] + math.sin(yaw), min_deg=10.0, dwell=0.0)
+        self.walk_straight(walk, gait, ignore=None)
+        self.stop()
+
     def curtain_bounce(self, c, before_seen):
         """Just through the curtain into cells already explored (caven 2026-11-14: then turn
         round and go back through it, and carry on from that side). True if it went back."""
@@ -6636,6 +6659,13 @@ class MissionRunner(Node):
             return False
         now = cells.of(p[0], p[1])
         if now is None or now not in before_seen:
+            return False
+        # and the cell past the curtain's own: a curtain hangs in the middle of its cell, so
+        # just through it the dog can still be in that cell. 540 r456 E crossed the curtain
+        # cell earlier as "terrain_cell 2" and backed out, then the real crossing ended in
+        # (2,3), "explored already", and it went back to the start side with (3,3) unseen
+        far = cells.of(*self.far_side(c, 1.2))
+        if far is not None and far != now and far not in before_seen:
             return False
         self.log(f'explore: through curtain {c.id} into cell {now}, explored already: '
                  'turning round and back through it')
@@ -7214,6 +7244,9 @@ class MissionRunner(Node):
             # cell; if it is the wrong cell the run ends the same as at time-up
             self.stop()
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if robot is not None:
+                self.last_stop_deeper(robot)
+                robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             if robot is not None:
                 ox, oy = self.last_stop_dir
                 self.log(f'exit: time up in a cell on the exit wall at ({robot[0]:.1f},'
