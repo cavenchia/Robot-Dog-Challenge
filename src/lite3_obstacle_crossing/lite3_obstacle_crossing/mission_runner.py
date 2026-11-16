@@ -5266,18 +5266,35 @@ class MissionRunner(Node):
                 if self.exit_wall_dir((cx, cy, 0.0)) is not None:
                     row.append((math.hypot(cx - robot[0], cy - robot[1]), cx, cy))
         self.log(f'exit: no way out found: walking the {len(row)} cells along the exit wall')
+        # any cell's open wall counts, not only the last exit try's target: 548 r367 E walked
+        # the row for 90 s and was in the final cell, not stopped, at 300 s
+        self.final_xy = None
+
+        def in_final():
+            here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            left_ = self.time_left()
+            if left_ is not None and left_ < 4.0:
+                return 'time up'
+            return 'in the final cell' if here is not None and \
+                self.final_cell_at(here) is not None else None
         for _, cx, cy in sorted(row):
             left = self.time_left()
-            if left is not None and left < 12.0:
+            if left is not None and left < 4.0:
+                self.last_stop_check()
                 return
             sy = math.degrees(self.start_pose[2]) if self.start_pose is not None else 0.0
-            self.goto(cx, cy, sy, timeout=min(25.0, max(5.0, (left or 60.0) - 8.0)))
+            self.goto(cx, cy, sy, timeout=min(25.0, max(5.0, (left or 60.0) - 4.0)),
+                      stop_if=in_final)
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-            if robot is not None and math.hypot(cx - robot[0], cy - robot[1]) > 0.5:
+            if robot is not None and math.hypot(cx - robot[0], cy - robot[1]) > 0.5 and \
+                    in_final() is None:
                 t0 = time.monotonic()
                 self.route_walk(cx, cy, 'exit row', max_legs=4, tol=0.35,
-                                stop_if=lambda: time.monotonic() - t0 > 25.0)
+                                stop_if=lambda: time.monotonic() - t0 > 25.0 or
+                                in_final() is not None)
                 robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if self.time_left() is not None and self.time_left() < 4.0:
+                self.last_stop_check()
             fc = self.final_cell_at(robot) if robot is not None else None
             if fc is not None:
                 self.log(f'exit: the exit wall is open at ({fc[0]:.1f},{fc[1]:.1f}): stopping '
