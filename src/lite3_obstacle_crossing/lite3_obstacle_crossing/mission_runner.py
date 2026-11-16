@@ -2933,7 +2933,20 @@ class MissionRunner(Node):
                 return False
             # and past the curtain once it is crossed: 547 r349 J a took a trough at
             # (3.6,2.2), beside the curtain row, for "stairs first, whatever the time", 90 s
-            return not self.done_curtain() or self.past_curtain(o)
+            if self.done_curtain():
+                return self.past_curtain(o)
+            # the curtain not crossed yet, and the track further along the course than a seen
+            # curtain: the curtain is the way there. 556 r488 B: hurdles at (2.7,3.0), behind
+            # curtain 5, typed stairs; "stairs first" from 197 s chased it with 6 pre-stage
+            # failures and the curtain was never crossed
+            a = cells.along(*pose_xyyaw(o.entry_pose)[:2])
+            for c in self.obstacles.obstacles:
+                if c.type != 'curtain' or c.crossed or not c.confirmed:
+                    continue
+                ac = cells.along(*pose_xyyaw(c.entry_pose)[:2])
+                if a is not None and ac is not None and a > ac + 0.3:
+                    return False
+            return True
         # seen 5+ times: 546 r464 D went "whatever the time" at 224 s for track 33, typed
         # stairs on 1 vote of 4 (later terrain_triangles, 17 votes), 55 s on a false stairs
         # and typed stairs on a fair share of its votes: 556 r486 B crossed track 48, triangles
