@@ -4987,7 +4987,12 @@ class MissionRunner(Node):
                         # "maybe stairs" (2.0-2.3,2.5) again and again, its look out of reach,
                         # with the real glimpse at y 3.8-5.0 never looked at
                         snc = self.__dict__.setdefault('stairs_next_picks', {})
-                        st = [t for t in st if snc.get(t[2][0].id, 0) < 2]
+                        # once when its look spot was out of reach and the lead is untyped:
+                        # 541 r475 G b went 33, 34, 33 from 156 s to 248 s, each look spot out
+                        # of reach, both leads false, and never went west of (3,2)
+                        lfl = getattr(self, 'look_fail', {})
+                        st = [t for t in st if snc.get(t[2][0].id, 0) <
+                              (1 if lfl.get(t[2][0].id) and t[2][0].type == 'unknown' else 2)]
                         cm = getattr(self, 'cells', None)
                         if cm is not None and len(st) > 1:
                             # furthest along the course first: the stairs sit near the far
