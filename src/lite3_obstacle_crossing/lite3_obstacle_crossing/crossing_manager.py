@@ -1696,8 +1696,12 @@ class CrossingManager(Node):
                                            'in a turn, taking it as crossed')
                     done = total
                     break
+                # capped at 1.57 m past the entry: the cloth hangs mid-cell, so a track the
+                # detector merged with the terrain behind it (540 r414 E: curtain 1 1.74 m deep,
+                # stalled 2.21 of 2.89 m in, 1.2 m past the cloth) is through by then. It backed
+                # out 2.26 m through the curtain, timed out, and walked back the long way
                 if t is not None and t.push_through and \
-                        went_in >= p['cross_standoff'] + o.depth + 0.20:
+                        went_in >= p['cross_standoff'] + min(o.depth + 0.20, 1.57):
                     # (0.20, not 0.35: 545 r367 D stalled at 0.79 of 1.37 m, scored as crossed,
                     # and went the long way round)
                     # the body 0.2 m past the cloth's far face: it did give way, the stall is
