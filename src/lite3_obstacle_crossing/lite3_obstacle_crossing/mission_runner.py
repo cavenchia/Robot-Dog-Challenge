@@ -6015,12 +6015,37 @@ class MissionRunner(Node):
         co, si = math.cos(syaw), math.sin(syaw)
         lu = co * ox + si * oy
         lv = -si * ox + co * oy
+        u0, v0 = b.local(x, y)
+
+        def mid_of(t, lo, along_v):
+            mid = lo + (math.floor((t - lo) / cell) + 0.5) * cell
+            # within 0.2 m of a cell line the gap point is often the gap's wall end: the
+            # side whose cell middle on the outline is open. 556 r449 H b: gap point (0.9,6.1)
+            # on the x=1.02 line, the stop went into col 0 behind the exit wall, 0.6 m off
+            # the final cell
+            k = round((t - lo) / cell)
+            if abs(t - (lo + k * cell)) < 0.2 and getattr(self, 'map', None) is not None:
+                try:
+                    grid = Grid.from_msg(self.map)
+                    ws = []
+                    for m in (lo + (k - 0.5) * cell, lo + (k + 0.5) * cell):
+                        pu, pv = (u0, m) if along_v else (m, v0)
+                        wx, wy = sx + co * pu - si * pv, sy + si * pu + co * pv
+                        ws.append((gap_stretch(grid, wx, wy, ox, oy, search=0.1, band=0.1,
+                                               bounds=b)[2], m))
+                    # one side clearly open, the other walled (unseen reads open: no call)
+                    (wa, ma), (wb, mb) = ws
+                    if max(wa, wb) > 0.3 and abs(wa - wb) > 0.3:
+                        return (ma if wa > wb else mb), 0.65   # all the way to its middle
+                except Exception:   # a map read must never stop the exit
+                    pass
+            return mid, 0.3
         if abs(lu) >= abs(lv):
-            mid = b.ymin + (math.floor((v - b.ymin) / cell) + 0.5) * cell
-            v += min(max(mid - v, -0.3), 0.3)
+            mid, cap = mid_of(v, b.ymin, True)
+            v += min(max(mid - v, -cap), cap)
         else:
-            mid = b.xmin + (math.floor((u - b.xmin) / cell) + 0.5) * cell
-            u += min(max(mid - u, -0.3), 0.3)
+            mid, cap = mid_of(u, b.xmin, False)
+            u += min(max(mid - u, -cap), cap)
         u = min(max(u, b.xmin + 0.3 * cell), b.xmax - 0.3 * cell)
         v = min(max(v, b.ymin + 0.3 * cell), b.ymax - 0.3 * cell)
         return sx + co * u - si * v, sy + si * u + co * v
