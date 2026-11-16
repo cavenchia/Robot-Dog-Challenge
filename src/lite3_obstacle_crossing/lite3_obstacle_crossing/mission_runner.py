@@ -4107,7 +4107,13 @@ class MissionRunner(Node):
                 self.log(f'walk: nothing left: trying the {len(blocked)} blocked cells again')
                 blocked.clear()
                 tries.clear()
-                opts = options()
+                if self.get_parameter('explore_mode').value == 'plan':
+                    # the planner again, not the old ranking (r459 F b: after "blocked cells
+                    # again" the walk's own picks decided for the rest of the run)
+                    opts = self.plan_options(robot, cur, blocked, far, crow, lead_cells,
+                                             live_obs, open_to)
+                else:
+                    opts = options()
             if not opts:
                 self.cw_target = None
                 return None
