@@ -2282,8 +2282,11 @@ class MissionRunner(Node):
             # went through Nav2 (3 recoveries) and at 113 s the timer went north to the room
             nav_failed = getattr(self, 'cw_nav_failed', set()) | \
                 getattr(self, 'new_cell_failed', set())
+            # not into a seen room cell, a dead end: 552 r438 G b walked straight at the
+            # bathroom (1,2) twice from the gravel cell, out of the corner only at 175 s
+            rooms = self.room_cells()
             pocket = [n for n in cells.neighbours(c) if n in nav_failed and
-                      self.cell_open_to(c, n) and
+                      n not in rooms and self.cell_open_to(c, n) and
                       not near_any(cell_centre(cells, n)[0], curt, 0.6 * cells.cell)]
         if not options or pocket:
             # no plan to any of them: walk straight at the neighbour cell with the most clear
