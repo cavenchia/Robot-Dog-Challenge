@@ -4130,6 +4130,25 @@ class MissionRunner(Node):
                 self.log(f'walk: no Nav2 way into cell {tgt}: crossing '
                          f'{g[0][2][0].type} {g[0][2][0].id} into it')
                 return g[0]
+            # picked as a backtrack from a cell the dog is not in: that branch cell first, by
+            # Nav2, and the look and straight walk from there. 556 r447 H b: (3,2) picked from
+            # (3,1) while in (2,0); the look and a 0.4 m "walk" from (2,0) used both tries in
+            # 15 s and blocked the only way west (the washboard, untracked) to the stairs
+            fr = getattr(self, 'cw_from', None)
+            ff = self.__dict__.setdefault('cw_from_first', set())
+            if fr is not None and fr != cur and fr in cells.first and (fr, tgt) not in ff:
+                (fx, fy), _ = cell_centre(cells, fr)
+                if self.plan_path(fx, fy) is not None:
+                    ff.add((fr, tgt))
+                    self.log(f'walk: no Nav2 way into cell {tgt} from {cur}: to its branch '
+                             f'cell {fr} first')
+                    self.__dict__.setdefault('cw_cell_looked', set()).discard(tgt)
+                    self.__dict__.setdefault('cw_wall_hit', set()).discard(tgt)
+                    tries[tgt] = -1     # the walk there is not a try
+                    self.cw_pick_t = self.cw_target_t = time.monotonic()
+                    return (0.0, 'frontier', SimpleNamespace(
+                        goal=(fx, fy), centroid=(tx, ty), size=1.0,
+                        facing=math.atan2(ty - fy, tx - fx)))
             # not looked at yet: face it for 2 s so the camera can type a terrain cell there
             # first (541: the west column to the stairs is blocks and checker; straight walks
             # in the walking gait stalled on (2,3) and blocked it every run, r313-r314)
