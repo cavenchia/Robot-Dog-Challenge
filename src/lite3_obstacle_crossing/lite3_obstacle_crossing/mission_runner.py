@@ -3072,9 +3072,14 @@ class MissionRunner(Node):
                 # somewhere else. With nothing else left it tried two unknowns from the same
                 # spot for the last minute instead of heading out (4x6b round 81 seed 506)
                 continue
-            if o.type in ('curtain', 'curtain?') and not bounds.inside(x, y, 0.15) and \
-                    abs(math.cos(yaw) * bounds.outward(x, y)[0] +
-                        math.sin(yaw) * bounds.outward(x, y)[1]) > 0.5:
+            if o.type in ('curtain', 'curtain?') and (
+                    (not bounds.inside(x, y, 0.15) and
+                     abs(math.cos(yaw) * bounds.outward(x, y)[0] +
+                         math.sin(yaw) * bounds.outward(x, y)[1]) > 0.5) or
+                    # or crossed into the outer wall: 552 r438 F a, curtain 5 at (0.49,0.39)
+                    # yaw -158 (1 curtain vote) in the start corner, "nowhere else to go",
+                    # 160 s of crossing tries that never got to the curtain check
+                    not bounds.inside(*self.far_side(o, 0.8), 0.0)):
                 # (crossed along the wall, it's a curtain in an edge column seen at one end:
                 # 548's real curtain tracked at (3.9,2.1), 0.1 m from the wall (r203))
                 # a curtain hangs between two cells, never in the outer wall: a panel on the
@@ -3616,6 +3621,14 @@ class MissionRunner(Node):
                     (bcx, bcy), _ = cell_centre(cells, bc)
                     if self.plan_path(bcx, bcy) is not None:
                         lc = bc
+                    elif off_col:
+                        self.get_logger().info(
+                            f'walk: curtain {o.id} off its column: no plan into cell {bc} '
+                            'behind it', throttle_duration_sec=30.0)
+                elif off_col:
+                    self.get_logger().info(
+                        f'walk: curtain {o.id} off its column: cell {bc} behind it not open to '
+                        f'its line-up cell {lc}', throttle_duration_sec=30.0)
             if lc is not None and lc == cur0:
                 # its line-up cell is this one but Nav2 can't get there (on a terrain cell):
                 # back to where it was first seen from. r315 F 541: from the east side both
