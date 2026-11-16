@@ -63,3 +63,18 @@ def test_near_tie_needs_stairs_high_top():
     for k, v in enumerate(['terrain_cell'] * 12 + ['stairs'] * 10):
         tr.update([cand(0.14, 0.20)], [v], 0.1 * k)
     assert tr.tracks[0].type == 'terrain_cell'
+
+
+def test_curtain_wins_on_recent_looks():
+    # 558: the platform edge first, the cloth after: {cell 49, curtain 20}
+    tr = Tracker()
+    votes = ['terrain_cell'] * 40 + ['curtain', 'curtain', 'terrain_cell'] * 9 + ['curtain'] * 2
+    for k, v in enumerate(votes):
+        tr.update([cand(0.10, 0.10)], [v], 0.1 * k)
+    assert tr.tracks[0].type == 'curtain'
+    # a few curtain looks in a long terrain run stay terrain
+    tr = Tracker()
+    votes = ['terrain_cell'] * 40 + ['curtain', 'terrain_cell', 'terrain_cell'] * 10
+    for k, v in enumerate(votes):
+        tr.update([cand(0.10, 0.10)], [v], 0.1 * k)
+    assert tr.tracks[0].type == 'terrain_cell'

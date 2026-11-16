@@ -193,6 +193,9 @@ def load_config(path):
                   robot_length=float(raw.get('robot_length', 0.61)), generic_by_step=generic)
 
 
+RECENT = 30
+
+
 @dataclass
 class Track:
     id: int
@@ -211,6 +214,7 @@ class Track:
     crossed: bool = False
     inherited: bool = False         # crossed only because it was born in a crossed region
     type_votes: dict = field(default_factory=dict)
+    recent: list = field(default_factory=list)      # the last RECENT type names voted
     inner_height: float = 0.0
     clearance: float = 0.0
 
@@ -278,6 +282,7 @@ class Tracker:
             best.last_seen = now
             if tname:
                 best.type_votes[tname] = best.type_votes.get(tname, 0) + 1
+                best.recent = (best.recent + [tname])[-RECENT:]
             # the most-voted real type wins; 'unknown' only if nothing else was ever seen
             named = {k: v for k, v in best.type_votes.items() if k != 'unknown'}
             others = sum(v for k, v in named.items() if k != 'stairs')
@@ -330,6 +335,14 @@ class Tracker:
                 # near a tie the curtain wins too (a must-do; the camera check still asks): 548
                 # r375 I's real curtain {terrain_cell 11, curtain 9, course_step 4} turned
                 # terrain_cell during its look, was never picked again and never crossed
+                best.type = 'curtain'
+            if best.type in ('terrain_cell', 'course_step') and \
+                    named.get('curtain', 0) >= 10 and \
+                    best.recent.count('curtain') >= 0.6 * max(best.recent.count(best.type), 1):
+                # or near a tie over the last RECENT looks: 558's curtain stands on a
+                # platform, its track saw the platform edge (terrain_cell) for the first 30-50
+                # looks and the cloth after, {cell 49, curtain 20} and {cell 50, curtain 13}, no
+                # curtain try in r415/r425/r431 (notes/sim_worker/curtain_typing_558.md)
                 best.type = 'curtain'
             if best.inherited and best.crossed and best.type in DISTINCT_TYPES and \
                     not self.in_crossed_region(best.x, best.y, types=(best.type,)):
