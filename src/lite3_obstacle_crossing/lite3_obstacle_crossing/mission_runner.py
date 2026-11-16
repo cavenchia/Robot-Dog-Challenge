@@ -5729,19 +5729,21 @@ class MissionRunner(Node):
         # snapping moved 545's target into the next cell (r225)
         b = self.bounds
         u, v = b.local(px, py)
-        # along the wall, up to 0.2 m towards the middle of the cell the gap is in: 549 r367
+        # along the wall, up to 0.3 m towards the middle of the cell the gap is in: 549 r367
         # stopped "in the final cell" at the gap's x 0.28 m from the cell's side, its pose
         # 0.3 m off, and the scorer had it 0.13 m outside the cell (stairs and curtain done)
+        # 0.3, not 0.2: 550 r427 H b aimed at the gap's edge (0.8,6.2), its middle at 0.51,
+        # and hit the end of the exit wall three times in 34 s
         sx, sy, syaw = b.start
         co, si = math.cos(syaw), math.sin(syaw)
         lu = co * ox + si * oy
         lv = -si * ox + co * oy
         if abs(lu) >= abs(lv):
             mid = b.ymin + (math.floor((v - b.ymin) / cell) + 0.5) * cell
-            v += min(max(mid - v, -0.2), 0.2)
+            v += min(max(mid - v, -0.3), 0.3)
         else:
             mid = b.xmin + (math.floor((u - b.xmin) / cell) + 0.5) * cell
-            u += min(max(mid - u, -0.2), 0.2)
+            u += min(max(mid - u, -0.3), 0.3)
         u = min(max(u, b.xmin + 0.3 * cell), b.xmax - 0.3 * cell)
         v = min(max(v, b.ymin + 0.3 * cell), b.ymax - 0.3 * cell)
         return sx + co * u - si * v, sy + si * u + co * v
