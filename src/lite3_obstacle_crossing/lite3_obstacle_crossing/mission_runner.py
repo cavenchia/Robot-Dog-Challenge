@@ -1379,6 +1379,35 @@ class MissionRunner(Node):
         """A confirmed track Nav2 walks over by itself (nav_through_types)."""
         return o.confirmed and o.type in self.nav_through
 
+    def free_over_terrain(self, g, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15):
+        """free_distance, with occupied map cells on an uncrossed terrain track counted as
+        floor: the start pocket's blocks show as obstacles on the SLAM map, so the straight
+        walk at the cell past them found under 0.8 m clear and was never taken (550 r429 G b,
+        r430 G b walked north into the room instead)."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        H, W = g.data.shape
+        terrain = [t for t in (self.obstacles.obstacles if self.obstacles else [])
+                   if not t.crossed and t.depth >= 0.05 and
+                   (t.type.startswith('terrain') or t.type == 'course_step')]
+        d = skip
+        while d <= max_range:
+            for off in (-half_width, 0.0, half_width):
+                px, py = x + d * c - off * s, y + d * s + off * c
+                i, j = g.cell(px, py)
+                if 0 <= i < H and 0 <= j < W and g.data[i, j] >= OCC_MIN and \
+                        not any(self.point_on_track(t, px, py, 0.1) for t in terrain):
+                    return d
+            d += g.res * 0.5
+        return max_range
+
+    def point_on_track(self, t, x, y, margin):
+        tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+        tt = self.config.type_by_name(t.type)
+        d = tt.extent(t.depth) if tt is not None else t.depth
+        u = math.cos(tyaw) * (x - tx) + math.sin(tyaw) * (y - ty)
+        v = -math.sin(tyaw) * (x - tx) + math.cos(tyaw) * (y - ty)
+        return -margin < u < d + margin and abs(v) < t.face_width / 2 + margin
+
     def on_other_track(self, x, y, oid, margin=0.15):
         """Is (x, y) on a track other than oid (not crossed, any type, typed or not)?"""
         for t in (self.obstacles.obstacles if self.obstacles else []):
@@ -2272,8 +2301,9 @@ class MissionRunner(Node):
                 (x, y), _ = cell_centre(cells, n)
                 d = math.hypot(x - robot[0], y - robot[1])
                 yaw = math.atan2(y - robot[1], x - robot[0])
-                free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35,
-                                     max_range=d + 0.3, half_width=0.22)
+                free = (self.free_over_terrain if pocket else free_distance)(
+                    grid, robot[0], robot[1], yaw, skip=0.35, max_range=d + 0.3,
+                    half_width=0.22)
                 walk = min(free - 0.3, d)
                 if walk > 0.5 and (best is None or walk > best[0]):
                     best = (walk, x, y, n)

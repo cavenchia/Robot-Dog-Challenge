@@ -44,3 +44,25 @@ def test_square_to_grid_keeps_the_entry():
     assert abs(sq.entry_pose.orientation.z) < 1e-9
     assert abs(sq.depth - 1.6 * math.cos(yaw)) < 1e-9
     assert o.depth == 1.6                        # the track itself untouched
+
+
+def test_free_over_terrain():
+    import numpy as np
+    from geometry_msgs.msg import Pose
+    from lite3_obstacle_crossing.explore import Grid
+    from lite3_obstacle_crossing.mission_runner import MissionRunner
+    data = np.zeros((40, 40), dtype=np.int16)
+    data[:, 20:24] = 100                       # x 1.0-1.2 occupied
+    g = SimpleNamespace(data=data, res=0.05,
+                        cell=lambda x, y: (int(y / 0.05), int(x / 0.05)))
+    p = Pose()
+    p.position.x, p.position.y, p.orientation.w = 0.9, 1.0, 1.0
+    blocks = SimpleNamespace(type='terrain_blocks', crossed=False, depth=0.6, face_width=1.0,
+                             entry_pose=p)
+    me = SimpleNamespace(obstacles=SimpleNamespace(obstacles=[blocks]),
+                         config=SimpleNamespace(type_by_name=lambda n: None))
+    me.point_on_track = lambda t, x, y, m: MissionRunner.point_on_track(me, t, x, y, m)
+    assert MissionRunner.free_over_terrain(me, g, 0.5, 1.0, 0.0, max_range=1.5) == 1.5
+    blocks.crossed = True
+    assert MissionRunner.free_over_terrain(me, g, 0.5, 1.0, 0.0, max_range=1.5) < 0.55
+    assert Grid  # imported for the real type's cell() convention
