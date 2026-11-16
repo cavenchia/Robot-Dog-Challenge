@@ -96,7 +96,11 @@ class CurtainView:
         # and through it, not across it (within 40 deg of its axis): 541 r425 D crossed
         # terrain_cell 4 east "as the curtain" past the real one (yaw 90) 1 m away, answered
         # yes, and logged the curtain done with the real one never crossed
-        return any(math.hypot(cx - x, cy - y) < r and abs(math.cos(cyaw - yaw)) >= 0.77
+        # and in its doorway (0.65 m sideways at most; the gap is 0.94 m): 558 r433/r444/r445
+        # B, a terrain cell beside the curtain cell 0.9-1.0 m off sideways was "the curtain",
+        # crossed and the real one never tried (notes/sim_worker/false_curtain_558.md)
+        return any(math.hypot(cx - x, cy - y) < r and abs(math.cos(cyaw - yaw)) >= 0.77 and
+                   abs(-math.sin(cyaw) * (x - cx) + math.cos(cyaw) * (y - cy)) < 0.65
                    for cx, cy, cyaw in cache[1])
 
     def hold(self, seconds):

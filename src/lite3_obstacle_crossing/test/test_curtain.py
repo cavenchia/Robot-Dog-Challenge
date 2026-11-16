@@ -49,6 +49,9 @@ def test_sim_check_answers_from_the_truth(tmp_path):
     assert CURTAIN_CHECK(CurtainView(cm, real)) is True
     assert CURTAIN_CHECK(CurtainView(cm, fake)) is False
     assert abs(CurtainView(cm, real).distance() - 0.9) < 1e-6
+    # through the cell beside it (1 m off sideways, same axis): not the curtain (558 r445 B)
+    beside = SimpleNamespace(type='curtain', id=3, entry=(1.0, 3.5, 0.0))
+    assert CurtainView(cm, beside).truth() is False
     # always wrong at error rate 1: two "no"s on the real one give it up
     cm.p['curtain_check_error'] = 1.0
     assert sim_check(CurtainView(cm, real)) is False
