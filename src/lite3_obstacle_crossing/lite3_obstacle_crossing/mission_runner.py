@@ -3140,6 +3140,19 @@ class MissionRunner(Node):
                              'a prop, not a cell to cross')
                 self.__dict__.setdefault('no_guard', set()).add(o.id)
                 continue
+            if o.type not in ('curtain', 'stairs', 'unknown') and \
+                    o.id not in getattr(self, 'curtain_suspects', set()) and \
+                    not bounds.inside(*self.far_side(o, 0.5), 0.0):
+                # a cell crossed out of the course: the outer wall's foot. 558 r448 B
+                # "crossed" terrain_cell 16 at (1.74,0.05) yaw -91 south into the wall, three
+                # attempts stalled at 0.13-0.17 m, 75 s and most of 4 collisions
+                skipped = self.__dict__.setdefault('cell_wall_skips', set())
+                if o.id not in skipped:
+                    skipped.add(o.id)
+                    self.log(f'explore: {o.type} {o.id} at ({x:.1f},{y:.1f}) crosses into the '
+                             'outer wall: not a cell to cross')
+                self.__dict__.setdefault('no_guard', set()).add(o.id)
+                continue
             if self.stairs_in_wall(o, bounds):
                 skipped = self.__dict__.setdefault('stairs_wall_skips', set())
                 if o.id not in skipped:
