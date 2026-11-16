@@ -1587,7 +1587,9 @@ class MissionRunner(Node):
             if now is not None:
                 along = c * (now[0] - x) + s_ * (now[1] - y)
                 lat = -s_ * (now[0] - x) + c * (now[1] - y)
-                if along > depth + 0.15 and abs(lat) < 0.5 and \
+                # (just past it, not anywhere further on the line: 549 r461 E "crossed"
+                # course_step 2 by the start from 4.26 m past it)
+                if depth + 0.15 < along < depth + 1.0 and abs(lat) < 0.5 and \
                         self.track_under(now) is None:
                     self.log(f'walk over {o.type} {o.id}: Nav2 stopped, but the dog is '
                              f'{along - depth:.2f} m past its far edge: crossed')
