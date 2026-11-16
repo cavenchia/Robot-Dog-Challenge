@@ -315,6 +315,13 @@ class Tracker:
                 # and the real stairs went untried as triangles {triangles 27, stairs 22} and
                 # {stairs 23, triangles 22} (4x6c round 117 seed 510, fresh check seed 536)
                 best.type = 'stairs'
+            if best.type in ('terrain_cell', 'course_step') and \
+                    named.get('curtain', 0) >= 6 and \
+                    named['curtain'] >= 0.6 * named[best.type]:
+                # near a tie the curtain wins too (a must-do; the camera check still asks): 548
+                # r375 I's real curtain {terrain_cell 11, curtain 9, course_step 4} turned
+                # terrain_cell during its look, was never picked again and never crossed
+                best.type = 'curtain'
             if best.inherited and best.crossed and best.type in DISTINCT_TYPES and \
                     not self.in_crossed_region(best.x, best.y, types=(best.type,)):
                 # a curtain or the stairs is its own cell, not the far side of the terrain cell

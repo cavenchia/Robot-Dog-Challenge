@@ -32,3 +32,11 @@ def test_platform_height_top_does_not():
 def test_blocks_height_top_does_not():
     # 546's blocks: 0.15 on a 0.1 base
     assert run(0.25) == 'unknown'
+
+
+def test_curtain_wins_near_tie_with_terrain_cell():
+    tr = Tracker()
+    votes = ['curtain'] * 9 + ['terrain_cell'] * 11 + ['course_step'] * 4
+    for k, v in enumerate(votes):
+        tr.update([cand(0.10, 0.10)], [v], 0.1 * k)
+    assert tr.tracks[0].type == 'curtain'
