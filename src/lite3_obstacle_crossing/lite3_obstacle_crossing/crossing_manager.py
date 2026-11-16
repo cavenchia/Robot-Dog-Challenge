@@ -218,6 +218,11 @@ class CrossingManager(Node):
         self.create_subscription(Imu, self.p['imu_topic'], self.on_imu, 50,
                                  callback_group=self.cb)
         self.map = None
+        self.grid = None                # the mission's course grid (/mission/grid)
+        self.create_subscription(
+            String, '/mission/grid', self.on_grid,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       reliability=ReliabilityPolicy.RELIABLE), callback_group=self.cb)
         self.t_goal = time.monotonic()
         self.create_subscription(
             OccupancyGrid, self.p['map_topic'], lambda m: setattr(self, 'map', m),
@@ -412,7 +417,44 @@ class CrossingManager(Node):
         if want is not None and o.type != want:
             o = copy.deepcopy(o)
             o.type = want
-        return self.square_to_grid(o)
+        return self.curtain_on_cell_line(self.square_to_grid(o))
+
+    def on_grid(self, msg):
+        try:
+            import json
+            g = json.loads(msg.data)
+            self.grid = (tuple(float(v) for v in g['start']),
+                         tuple(float(v) for v in g['bounds']), float(g['cell']))
+        except (ValueError, KeyError, TypeError):
+            pass
+
+    def curtain_on_cell_line(self, o):
+        """A curtain track up to 0.4 m sideways of its cell row's middle line, moved onto it:
+        the curtain hangs in the middle of its cell. 552 r439 H b: the real curtain at x 3.57
+        tracked at x 3.3, the push hit the cell's edge ("did not give way"); every first-time
+        crossing in r431-r437 I started on the column (notes/sim_worker/curtain_lineup_552.md)"""
+        if o is None or o.type != 'curtain' or self.grid is None:
+            return o
+        (sx, sy, syaw), (xmin, xmax, ymin, ymax), cell = self.grid
+        if cell <= 0.0:
+            return o
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        co, si = math.cos(syaw), math.sin(syaw)
+        u, v = co * (x - sx) + si * (y - sy), -si * (x - sx) + co * (y - sy)
+        if abs(math.cos(yaw - syaw)) > 0.7:     # crossed along u: the middle line fixes v
+            j = math.floor((v - ymin) / cell)
+            nv = ymin + (j + 0.5) * cell
+            nu = u
+        else:
+            i = math.floor((u - xmin) / cell)
+            nu = xmin + (i + 0.5) * cell
+            nv = v
+        if math.hypot(nu - u, nv - v) >= 0.4 or (nu - u, nv - v) == (0.0, 0.0):
+            return o
+        o = copy.deepcopy(o)
+        o.entry_pose.position.x = sx + co * nu - si * nv
+        o.entry_pose.position.y = sy + si * nu + co * nv
+        return o
 
     def square_to_grid(self, o):
         """A terrain track 15-40 deg off the course grid crossed along the grid instead,

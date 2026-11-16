@@ -276,6 +276,8 @@ class MissionRunner(Node):
                                              velocity_qos(gp('cmd_vel_best_effort')))
         self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
         self.state_pub = self.create_publisher(String, MISSION_STATE_TOPIC, latched_qos())
+        # the course grid for the crossing manager (curtain entries onto their cell's middle)
+        self.grid_pub = self.create_publisher(String, '/mission/grid', latched_qos())
         self.obstacles = None
         self._hint_lock = threading.RLock()
         self.create_subscription(ObstacleArray, '/obstacles', self.on_obstacles, 10,
@@ -4078,6 +4080,10 @@ class MissionRunner(Node):
             self.cells = CellMap(bounds, spec.get('cell'))
             self.log(f'explore: {self.cells.ni} x {self.cells.nj} cells of '
                      f'{self.cells.cell:.2f} m, depth-first')
+            self.grid_pub.publish(String(data=json.dumps({
+                'start': [float(v) for v in bounds.start],
+                'bounds': [bounds.xmin, bounds.xmax, bounds.ymin, bounds.ymax],
+                'cell': float(self.cells.cell)})))
         self.explore_commit = None
         timeout = float(spec.get('timeout', 900.0))
         start = time.monotonic()
