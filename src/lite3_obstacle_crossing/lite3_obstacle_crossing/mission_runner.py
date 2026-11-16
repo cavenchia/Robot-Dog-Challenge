@@ -3672,7 +3672,9 @@ class MissionRunner(Node):
                     self.get_logger().info(
                         f'walk: curtain {o.id} off its column: cell {bc} behind it not open to '
                         f'its line-up cell {lc}', throttle_duration_sec=30.0)
-            if lc is not None and lc == cur0:
+            if lc is not None and lc == cur0 and not off_col:
+                # (not when off the column: in the line-up cell already, the crossing goes
+                # from here. 556 r445 F bounced between (0,1) and (1,1) for 90-200 s)
                 # its line-up cell is this one but Nav2 can't get there (on a terrain cell):
                 # back to where it was first seen from. r315 F 541: from the east side both
                 # tries "pre-stage unreachable"; from the start side it crossed at 18-60 s
