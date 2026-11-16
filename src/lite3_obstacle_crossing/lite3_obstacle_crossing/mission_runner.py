@@ -80,6 +80,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
 from . import location_report
+from .cell_planner import heading_of, next_step, plan_route
 from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dead_end_opening, crosses_through_gap, find_frontiers, gap_share,
                       gap_centre, gap_stretch, grid_route, seen_exit_gap, outward_sides,
                       fit_standoff, free_standoff,
@@ -1704,7 +1705,15 @@ class MissionRunner(Node):
         rise = getattr(self, 'cross_rise', None)
         if rise is not None:
             self.log(f'{o.type} {o.id}: body rose {rise:+.2f} m over the start floor on that crossing')
-        if rise is not None and rise >= STAIRS_CLIMB and 'stairs' not in self.crossed_types:
+        # (not off a terrain cell's own height with typed stairs tracked elsewhere: 558 r452 G
+        # a rose 0.11 m on terrain_triangles 31 next to stairs 35 and left them uncrossed; the
+        # real flights read +0.15 m)
+        other = o.type != 'stairs' and any(
+            t.type == 'stairs' and t.id != o.id and not t.crossed and
+            getattr(t, 'confirmed', False)
+            for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []))
+        if rise is not None and rise >= (0.13 if other or o.type.startswith('terrain') else
+                                         STAIRS_CLIMB) and 'stairs' not in self.crossed_types:
             # climbed like the stairs, whatever the label: 542 r253 J crossed its real stairs
             # as course_step 27 (the scorer counted them) and went looking for the stairs
             # again with 44 s left; 542 r249 B the same as terrain_cell 58
@@ -4077,7 +4086,12 @@ class MissionRunner(Node):
                             abs(a - n[0]) + abs(b - n[1]) <= 2 and (a, b) not in cells.first)
                     out.append((score, n, c))
                 return sorted(out)
-            opts = options()
+            if self.get_parameter('explore_mode').value == 'plan':
+                # the whole route on the grid (docs: Navigation review and redesign)
+                opts = self.plan_options(robot, cur, blocked, far, crow, lead_cells, live_obs,
+                                         open_to)
+            else:
+                opts = options()
             why = 'next'
             if opts and opts[0][2] != cur:
                 why = f'back to the branch at {opts[0][2]}'
@@ -4196,6 +4210,124 @@ class MissionRunner(Node):
         facing = math.atan2(gy - robot[1], gx - robot[0])
         return (0.0, 'frontier', SimpleNamespace(goal=(gx, gy), centroid=(tx, ty), size=1.0,
                                                  facing=facing))
+
+    OBSTACLE_KINDS = ('curtain', 'stairs', 'course_step')
+
+    def obstacle_kind(self, o):
+        """The planner's kind of a track's cell: 'curtain', 'stairs', 'terrain' or None."""
+        t = str(getattr(o, 'type', ''))
+        if t in ('curtain', 'stairs'):
+            return t
+        if t.startswith('terrain') or t == 'course_step':
+            return 'terrain'
+        return None
+
+    def plan_options(self, robot, cur, blocked, far, crow, lead_cells, live_obs, open_to):
+        """explore_mode 'plan': the next cell to walk to on the best whole route, as the cells
+        walk's options list [(score, target cell, from cell)] (empty: nothing left). Moves are
+        one cell N/S/E/W; a terrain cell is a crossing from the cell before it on its axis,
+        never a wall; an obstacle cell is passed straight through; the goal is the cell whose
+        value beats its time by most, kept unless another wins by 15 s."""
+        cells = self.cells
+        rooms = self.room_cells()
+        nav_failed = getattr(self, 'cw_nav_failed', set())
+        kind, gate = {}, {}
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            k = self.obstacle_kind(o)
+            if k is None or getattr(o, 'entry_pose', None) is None:
+                continue
+            x, y, yaw = pose_xyyaw(o.entry_pose)
+            cx, cy = math.cos(yaw), math.sin(yaw)
+            n = cells.of(x + 0.5 * cx, y + 0.5 * cy)
+            c = cells.of(x - 0.5 * cx, y - 0.5 * cy)
+            if n is None:
+                continue
+            kind.setdefault(n, k)
+            if c is not None and abs(c[0] - n[0]) + abs(c[1] - n[1]) == 1:
+                gate[(c, n)] = o
+        done_c = self.done_curtain()
+
+        def edge_cost(c, n):
+            if (c, n) in blocked:
+                return None
+            o = gate.get((c, n))
+            extra = 20.0 if n in nav_failed else 0.0
+            if o is not None:
+                k = self.obstacle_kind(o)
+                if o.crossed:
+                    return 60.0 + extra
+                if k == 'stairs':
+                    return 45.0 + extra if done_c else None
+                if k == 'curtain':
+                    return 50.0 + extra
+                return 35.0 + extra
+            if kind.get(n) is not None:
+                return None          # into an obstacle cell from its side: no way
+            if not open_to(c, n):
+                return None
+            if n in rooms and n in cells.first:
+                extra += 30.0        # a seen room is a dead end, not a way through
+            return (5.0 if n in cells.first else 10.0) + extra
+
+        def through_only(c):
+            return kind.get(c) is not None
+
+        stairs_seen = any(o.type == 'stairs' for o in live_obs)
+
+        def region(n):
+            """Unvisited, untyped cells reachable from n without passing a visited cell (unseen
+            walls count open), up to 12: what going there can still show. A dead-end pocket
+            whose cells are all seen (552's gravel cell and bathroom north of the start) is
+            worth nothing; the course beyond a terrain cell is."""
+            seen, todo = {n}, [n]
+            while todo and len(seen) < 13:
+                c = todo.pop(0)
+                for m in cells.neighbours(c):
+                    if m in seen or m in cells.first or m in rooms or not open_to(c, m):
+                        continue
+                    seen.add(m)
+                    todo.append(m)
+            return sum(1 for m in seen if m != n and kind.get(m) is None)
+
+        def value(n):
+            if n in cells.first or n in rooms:
+                return 0.0
+            if far and crow is not None and cells.ahead(n) < crow:
+                return 0.0           # not back behind the curtain while the stairs are to find
+            # a cell whose content is known (a typed obstacle) is only a way through
+            v = 0.0 if kind.get(n) is not None else 25.0
+            v += 6.0 * region(n)
+            if v <= 0.0:
+                return 0.0
+            a = max(cells.ahead(n), 0)
+            if far and not stairs_seen:
+                # the stairs sit near the end: the far rows, and any stairs lead
+                v += 5.0 * a
+                if any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in lead_cells):
+                    v += 25.0
+            else:
+                v += 2.0 * a
+            return v
+
+        yaw = robot[2] if len(robot) > 2 else 0.0
+        ahead_c = cells.of(robot[0] + 1.02 * math.cos(yaw), robot[1] + 1.02 * math.sin(yaw))
+        h = heading_of(cur, ahead_c) if ahead_c is not None else None
+        keep = getattr(self, 'plan_goal', None)
+        best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only, keep=keep)
+        if best is None:
+            self.plan_goal = None
+            return []
+        goal, path, t, score = best
+        self.plan_goal = goal
+        step = next_step(path, lambda a, b: b not in cells.first or (a, b) in gate or b == goal)
+        if step is None:
+            return []
+        a, b = step
+        if (goal, tuple(path)) != getattr(self, 'plan_logged', None):
+            self.plan_logged = (goal, tuple(path))
+            self.log(f'plan: goal {goal} in {t:.0f} s by {" ".join(str(c) for c in path)}; '
+                     f'next {a} -> {b}')
+        return [(score, b, a)]
 
     def do_explore(self, spec):
         spec = spec if isinstance(spec, dict) else {}
@@ -4516,7 +4648,7 @@ class MissionRunner(Node):
                 throttle_duration_sec=5.0)
             # Euclidean first, then the real plan length for the best few (walls in between)
             walk = None
-            if self.get_parameter('explore_mode').value == 'cells' and not stairs_now and \
+            if self.get_parameter('explore_mode').value in ('cells', 'plan') and not stairs_now and \
                     getattr(self, 'cells', None) is not None:
                 walk = self.cell_walk_pick(targets, robot, state, left, reserve)
                 if walk == 'acted':
