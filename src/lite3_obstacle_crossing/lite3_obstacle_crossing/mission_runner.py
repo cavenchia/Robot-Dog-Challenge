@@ -2908,7 +2908,10 @@ class MissionRunner(Node):
         if b.inside(x, y, 0.6):
             return False
         ux, uy = b.outward(x, y)
-        return math.cos(yaw) * ux + math.sin(yaw) * uy > 0.5
+        # more than 45 deg into it, not 60: 552 r437 F a ruled out the real flight (entry
+        # (2.8,5.61) yaw 180, along the north wall) seen first as "stairs? 28" at (2.48,6.01)
+        # yaw 145-150 from the side, and found no other stairs
+        return math.cos(yaw) * ux + math.sin(yaw) * uy > 0.7
 
     def near_exit_reserve(self, robot, reserve):
         """The reserve, or less beside a seen way out: within 2.5 m of one, 1.5x the straight

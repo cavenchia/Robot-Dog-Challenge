@@ -31,6 +31,9 @@ def test_real_stairs_kept():
     assert not MissionRunner.stairs_in_wall(me, track(0.51, 3.06, 90))    # 546, edge column
     assert not MissionRunner.stairs_in_wall(me, track(0.15, 2.3, 0))      # facing in
     assert not MissionRunner.stairs_in_wall(me, track(0.06, 2.31, -179, 'curtain'))
+    # 552 r437 F: the real flight along the north wall, seen side-on at yaw 145-150
+    assert not MissionRunner.stairs_in_wall(me, track(2.48, 6.01, 145))
+    assert not MissionRunner.stairs_in_wall(me, track(2.48, 6.01, 150))
 
 
 def test_exit_gap_point_on_cell_border_moves_to_dog_side():
