@@ -3776,6 +3776,7 @@ class MissionRunner(Node):
                          f'({"time" if short else "nowhere else to go"})')
                 # (time: under the reserve margin, or 45 s of the other way used up)
         lineup_cell = None
+        force_goal = None
         if ct:
             # its line-up spot in another cell with no Nav2 way there (often on a terrain cell
             # Nav2 treats as a wall): walk into that cell first, the way the cell walk crosses
@@ -3868,14 +3869,32 @@ class MissionRunner(Node):
                                              state['cross_fail'].get(o.id, 0) > 0):
                 # (or a try already failed there: Nav2 plans it but the crossing's own
                 # pre-stage drive doesn't get there, r316-r317 F/laptop 541)
-                # Once per curtain: on 541 it looped 3x and cost 100-160 s (r320 H)
-                if not going:
+                # plan mode, the line-up cell 2+ cells away: the planner's route there, one cell
+                # (or crossing) at a time, for up to 100 s, not a Nav2 goal or a straight walk
+                # at it. 556 r481-r483 F/G/I/J b: "into (1,1) first" from the start corner, Nav2
+                # refused the stones cell, straight walks hit the (0,1)/(1,1) wall, the curtain
+                # came at 169-250 s or never; the way is (0,2) -> (1,2) -> (1,1), the route
+                # the course was built on
+                pf = self.__dict__.setdefault('plan_force_t', {})
+                if self.get_parameter('explore_mode').value == 'plan' and \
+                        abs(lc[0] - cur0[0]) + abs(lc[1] - cur0[1]) > 1 and \
+                        lc not in getattr(self, 'plan_force_none', ()) and \
+                        time.monotonic() - pf.setdefault(o.id, time.monotonic()) < 100.0:
+                    if getattr(self, 'plan_force_goal', None) != lc:
+                        self.log(f'walk: curtain {o.id}: line-up cell {lc} 2+ cells away: '
+                                 'the planner\'s route there')
+                        self.cw_target = None
+                    force_goal = lc
+                    ct = []
+                elif not going:
                     lt[o.id] = lt.get(o.id, 0) + 1
                     self.log(f'walk: curtain {o.id}: '
                              f'{"off its column" if off_col else "no Nav2 way to its line-up spot"}'
                              f' ({lx:.2f},{ly:.2f}): into cell {lc} first')
-                lineup_cell = lc
-                ct = []
+                if force_goal is None:
+                    lineup_cell = lc
+                    ct = []
+        self.plan_force_goal = force_goal
         if ct:
             self.get_logger().info(f'walk: curtain {ct[0][2][0].id}: curtain first',
                                    throttle_duration_sec=20.0)
@@ -4643,7 +4662,12 @@ class MissionRunner(Node):
                     todo.append(m)
             return sum(1 for m in seen if m != n and kind.get(m) is None)
 
+        force = getattr(self, 'plan_force_goal', None)
+
         def value(n):
+            if force is not None:
+                # the curtain's line-up cell (cell_walk_pick): that cell only
+                return 500.0 if n == force else 0.0
             if n in cells.first or n in rooms:
                 return 0.0
             if far and crow is not None and cells.ahead(n) < crow:
@@ -4674,6 +4698,13 @@ class MissionRunner(Node):
         h = heading_of(cur, ahead_c) if ahead_c is not None else None
         keep = getattr(self, 'plan_goal', None)
         best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only, keep=keep)
+        if best is None and force is not None:
+            # no route to the curtain's line-up cell: the usual goals, and not forced again
+            self.log(f'plan: no route to the curtain line-up cell {force}')
+            self.__dict__.setdefault('plan_force_none', set()).add(force)
+            self.plan_force_goal = force = None
+            best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only,
+                              keep=keep)
         if best is None:
             self.plan_goal = None
             return []
