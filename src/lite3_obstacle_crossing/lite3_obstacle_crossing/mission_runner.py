@@ -5318,10 +5318,12 @@ class MissionRunner(Node):
         if left is None or left > 6.0 or not self.done_type('stairs') or \
                 not self.done_curtain():
             return
-        self.last_stop_done = True
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame, timeout=0.2)
         d = self.exit_wall_dir(robot)
         if d is not None:
+            # (set only when stopping: set on the first check, a dog walking into the exit row
+            # in its last seconds was never stopped there, 548 r377 H)
+            self.last_stop_done = True
             self.last_stop_dir = d
             raise LastStop()
 
