@@ -322,9 +322,11 @@ class MissionRunner(Node):
         self.scene_image = None
         if self.get_parameter('scene_image_topic').value:
             try:
-                from sensor_msgs.msg import Image
+                from sensor_msgs.msg import CompressedImage, Image
+                topic = self.get_parameter('scene_image_topic').value
+                # on the dog: .../compressed (JPEG, what the spotter reads too); sim: raw
                 self.create_subscription(
-                    Image, self.get_parameter('scene_image_topic').value,
+                    CompressedImage if topic.endswith('compressed') else Image, topic,
                     lambda m: setattr(self, 'scene_image', (time.monotonic(), m)),
                     QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
                     callback_group=cb)
