@@ -1470,6 +1470,24 @@ class CrossingManager(Node):
                     # 25 s try failed the same way and ran the mission's minute out (4x6c
                     # round 98: the curtains on 512 and 518, both crossed after the route)
                     break
+        if not ok and o.type == 'curtain' and self.map is not None and \
+                time.monotonic() - self.t_goal < p['cross_budget']:
+            # the cloth gap is ~0.9 m wide: line up off its middle, on the side with floor. 549's
+            # line-up spot fell on the troughs beside the gap and Nav2 never got there in 5 of 6
+            # runs (r385-r388); the square-up brings the dog back onto the axis from there
+            sx, sy, syaw = self.staging_pose(o, first)
+            g = Grid.from_msg(self.map)
+            room = {sg: free_distance(g, sx, sy, syaw + sg * math.pi / 2, skip=0.05,
+                                      max_range=0.6) for sg in (1, -1)}
+            sg = max(room, key=room.get)
+            if room[sg] >= 0.45:
+                off = 0.22
+                tx, ty = sx - sg * off * math.sin(syaw), sy + sg * off * math.cos(syaw)
+                self.get_logger().warn(f'line-up spot out of reach: trying {off:.2f} m to the '
+                                       f'{"left" if sg > 0 else "right"} of the gap middle')
+                if self.navigate((tx, ty, syaw), gh):
+                    self.standoff = first
+                    ok = True
         if not ok and not tried_direct and self.direct_approach(o, gh, first):
             ok = True               # self.standoff: where direct_approach lined up
         if not ok:
