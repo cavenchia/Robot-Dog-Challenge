@@ -3126,8 +3126,13 @@ class MissionRunner(Node):
                          math.sin(yaw) * bounds.outward(x, y)[1]) > 0.5) or
                     # or crossed into the outer wall: 552 r438 F a, curtain 5 at (0.49,0.39)
                     # yaw -158 (1 curtain vote) in the start corner, "nowhere else to go",
-                    # 160 s of crossing tries that never got to the curtain check
-                    not bounds.inside(*self.far_side(o, 0.8), 0.0)):
+                    # 160 s of crossing tries that never got to the curtain check. Only when
+                    # it heads at the wall: 550 r456 A's real curtain (edge column, crossed
+                    # along the wall) tracked at (4.00,2.24) yaw 76, its far side 0.1 m out,
+                    # was dropped and never tried
+                    (not bounds.inside(*self.far_side(o, 0.8), 0.0) and
+                     abs(math.cos(yaw) * bounds.outward(*self.far_side(o, 0.8))[0] +
+                         math.sin(yaw) * bounds.outward(*self.far_side(o, 0.8))[1]) > 0.4)):
                 # (crossed along the wall, it's a curtain in an edge column seen at one end:
                 # 548's real curtain tracked at (3.9,2.1), 0.1 m from the wall (r203))
                 # a curtain hangs between two cells, never in the outer wall: a panel on the
