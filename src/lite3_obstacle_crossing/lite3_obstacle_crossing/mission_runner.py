@@ -2271,7 +2271,17 @@ class MissionRunner(Node):
                 # never stood in first, then the one left longest ago: 549 r240 H had every
                 # neighbour visited, got no walk and was pinned at (1.7,2.6) three times
                 ds = round(math.hypot(x - sxy[0], y - sxy[1]), 1) if sxy else 0.0
-                options.append((ds, n in cells.first, cells.last.get(n, -1), len(path), x, y, n))
+                # before the curtain, not back towards the start: 552 r439 G walked from
+                # (0,1)/(0,0) back to (0,2) at 118 s and 156 s, after 80-110 s getting out
+                back = False
+                if not self.done_curtain() and n in cells.first and \
+                        getattr(self, 'bounds', None) is not None:
+                    st = self.bounds.start
+                    (ccx, ccy), _ = cell_centre(cells, c)
+                    back = math.hypot(x - st[0], y - st[1]) < \
+                        math.hypot(ccx - st[0], ccy - st[1]) - 0.3
+                options.append((ds, n in cells.first, back, cells.last.get(n, -1), len(path),
+                                x, y, n))
         # in the start pocket, a neighbour Nav2 already gave up on gets the straight walk
         # first: 550 r425-r427 G, when (0,2) was "blocked that way" by Nav2 before the 20 s
         # timer, this walk went north into the room at (1,3) and the dog was out at 72-118 s;
@@ -2324,7 +2334,7 @@ class MissionRunner(Node):
             if here is None or math.hypot(here[0] - robot[0], here[1] - robot[1]) < 0.5 * walk:
                 self.__dict__.setdefault('straight_failed', set()).add(n)
             return True
-        _, new, _, _, x, y, n = min(options)
+        _, new, _, _, _, x, y, n = min(options)
         self.log(f'explore: stuck here twice: walking to {"cell" if new else "new cell"} {n} '
                  f'at ({x:.1f},{y:.1f})')
         if not self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
