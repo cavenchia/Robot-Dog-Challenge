@@ -3615,6 +3615,10 @@ class MissionRunner(Node):
             rv = -math.sin(eax) * (robot[0] - ex) + math.cos(eax) * (robot[1] - ey)
             ru = math.cos(eax) * (robot[0] - ex) + math.sin(eax) * (robot[1] - ey)
             off_col = abs(rv) > 0.3 and ru < -0.3
+            # two goes from off the column: 552 r438 I b's walk into (1,0) was stopped by a
+            # terrain track 0.79 m ahead, the one go was spent and the crossing ran from the
+            # side, pre-stage refused 3 times (~85 s)
+            n_lt = 2 if off_col else 1
             # the line-up cell is a terrain cell: the floor cell straight behind it on the
             # curtain's axis instead, so the crossing's in-line direct drive (the only way onto
             # the pre-stage that worked) starts from there. 4x6v6 556/557 r405-r406: walking
@@ -3622,7 +3626,7 @@ class MissionRunner(Node):
             bx, by = ex - 1.87 * math.cos(eyaw), ey - 1.87 * math.sin(eyaw)
             bc = cells.of(bx, by)
             if lc is not None and lc != cur0 and bc is not None and \
-                    lt.get(o.id, 0) < 1 and (off_col or self.plan_path(lx, ly) is None):
+                    lt.get(o.id, 0) < n_lt and (off_col or self.plan_path(lx, ly) is None):
                 if bc == cur0:
                     lc = None           # already in line behind it: the crossing goes from here
                 elif self.cell_open_to(bc, lc):
@@ -3645,7 +3649,7 @@ class MissionRunner(Node):
                 # tries "pre-stage unreachable"; from the start side it crossed at 18-60 s
                 lc = getattr(self, 'cw_curtain_seen_cell', None)
             if lc is not None and cur0 is not None and lc != cur0 and \
-                    lt.get(o.id, 0) < 1 and (self.plan_path(lx, ly) is None or
+                    lt.get(o.id, 0) < n_lt and (self.plan_path(lx, ly) is None or
                                              (off_col and lc == bc) or
                                              state['cross_fail'].get(o.id, 0) > 0):
                 # (or a try already failed there: Nav2 plans it but the crossing's own
