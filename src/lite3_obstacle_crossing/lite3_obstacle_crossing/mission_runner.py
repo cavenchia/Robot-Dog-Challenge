@@ -5525,7 +5525,8 @@ class MissionRunner(Node):
                 # and r422 a "stopped in the final cell" with the map 0.4-0.55 m ahead of the
                 # dog, short of the cell
                 gait = self.get_parameter('explore_walk_gait').value
-                if gait and self.map is not None:
+                lt = self.time_left()
+                if gait and self.map is not None and (lt is None or lt > 8.0):
                     here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
                     free = free_distance(Grid.from_msg(self.map), here[0], here[1], here[2],
                                          skip=0.35, max_range=1.0, half_width=0.2)
@@ -5996,6 +5997,12 @@ class MissionRunner(Node):
                 # body-in-the-cell margin (0.3 m), with MISSION COMPLETE
                 if p is not None and math.hypot(p[0] - tx, p[1] - ty) < 0.15:
                     return 'in the final cell'
+                # anywhere in it with the clock nearly out: the stop needs its 2 s still
+                # before 300 s. 552 r433 G b walked on in the final cell to time-up, no stop
+                lt = self.time_left()
+                if p is not None and lt is not None and lt < 12.0 and \
+                        self.final_cell_at(p) is not None:
+                    return 'in the final cell, time nearly up'
                 return None
             if (self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=t_go,
                           stop_if=near_final) or near_final()) and \
