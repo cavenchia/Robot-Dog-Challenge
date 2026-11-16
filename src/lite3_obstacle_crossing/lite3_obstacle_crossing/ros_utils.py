@@ -76,6 +76,21 @@ def lookup_z_tilt(buffer, target, source):
     return tf.transform.translation.z, math.atan2(math.hypot(zx, zy), zz)
 
 
+def lookup_side_lean(buffer, target, source):
+    """How far `source` leans sideways (roll, rad, from the body z axis across its heading),
+    or None. A slope taken head-on (a ramp) leans along the heading, not across it."""
+    try:
+        tf = buffer.lookup_transform(target, source, Time())
+    except Exception:
+        return None
+    q = tf.transform.rotation
+    zx = 2 * (q.x * q.z + q.w * q.y)
+    zy = 2 * (q.y * q.z - q.w * q.x)
+    yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+    side = -zx * math.sin(yaw) + zy * math.cos(yaw)
+    return abs(math.asin(max(-1.0, min(1.0, side))))
+
+
 def make_pose(x, y, yaw, z=0.0):
     p = Pose()
     p.position.x, p.position.y, p.position.z = float(x), float(y), float(z)

@@ -88,7 +88,7 @@ from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dea
                       unseen_barriers, open_run_across)
 from .obstacle_types import load_config
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
-from .ros_utils import lookup_xyyaw, lookup_z_tilt, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
+from .ros_utils import lookup_xyyaw, lookup_z_tilt, lookup_side_lean, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
 
 ON_FAIL = ('operator', 'skip', 'stop')
 NEEDS_PERSON = 'needs a person'     # crossing_manager says this when it stopped on the obstacle
@@ -1149,7 +1149,13 @@ class MissionRunner(Node):
             if not gait or self.map is None:
                 return False
             zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-            if zt is not None and zt[1] > math.radians(7):
+            # leaning along the heading only (a ramp taken head-on) is no side slope: 541 and
+            # 547 held 20-40 s on "raised and leaning 12-13 deg" just past the curtain in 5 of 6
+            # runs (r472-r474 F, G), the ramp cell in line with the way on
+            side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+            pitch_only = zt is not None and zt[1] < math.radians(16) and \
+                side is not None and side < math.radians(4)
+            if zt is not None and zt[1] > math.radians(7) and not pitch_only:
                 # leaning: on a ramp or ridge, where walking on blind went over the side (4x6b
                 # rounds 52, 54, 56, seed 503: three falls off the sim triangles this way)
                 self.get_logger().info(f'raised and leaning {math.degrees(zt[1]):.0f} deg on an '
@@ -1160,7 +1166,8 @@ class MissionRunner(Node):
             # mixed course 18, 7 collisions)
             free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
                                  skip=0.35, max_range=1.5, half_width=0.27)
-            d = min(0.6, free - self.config.robot_length / 2 - 0.10)
+            d = min(0.4 if zt is not None and zt[1] > math.radians(7) else 0.6,
+                    free - self.config.robot_length / 2 - 0.10)
             if d < 0.2:
                 return False
             self.log(f'raised off the floor on an untracked cell: walking {d:.2f} m on '
