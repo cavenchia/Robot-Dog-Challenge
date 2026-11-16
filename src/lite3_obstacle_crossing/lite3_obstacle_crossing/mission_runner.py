@@ -6403,6 +6403,13 @@ class MissionRunner(Node):
                     near_way = robot is not None and min(
                         (math.hypot(x - robot[0], y - robot[1]) for x, y in self.exits),
                         default=9.0) < 1.3
+                    if d is not None and near_way and (self.time_left() or 0.0) > 40.0 and \
+                            not getattr(self, 'far_swept', False):
+                        # time for the row first: 549 r387 J stopped beside a "way" with 64 s
+                        # left, one cell west of the final cell (map 0.7 m off)
+                        self.log(f'exit failed with {self.time_left():.0f} s left in a cell on '
+                                 'the exit wall: walking the row before stopping')
+                        d = None
                     if d is not None and not near_way and (self.time_left() or 0.0) > 25.0:
                         self.log(f'exit failed with {self.time_left():.0f} s left in a cell on '
                                  'the exit wall with no way out seen beside it: exploring again')
