@@ -1400,6 +1400,8 @@ class MissionRunner(Node):
             self.log(f'walk over {o.type} {o.id}: in a seen room, a prop: not walking over it')
             return False
         x, y, yaw = pose_xyyaw(o.entry_pose)
+        t = self.config.type_by_name(o.type)
+        depth = t.extent(o.depth) if t is not None else o.depth
         ax = round(yaw / (math.pi / 2)) * (math.pi / 2)
         off = abs(math.atan2(math.sin(yaw - ax), math.cos(yaw - ax)))
         if o.type not in ('stairs', 'curtain', 'unknown') and \
@@ -2215,7 +2217,17 @@ class MissionRunner(Node):
                 # neighbour visited, got no walk and was pinned at (1.7,2.6) three times
                 ds = round(math.hypot(x - sxy[0], y - sxy[1]), 1) if sxy else 0.0
                 options.append((ds, n in cells.first, cells.last.get(n, -1), len(path), x, y, n))
-        if not options:
+        # in the start pocket, a neighbour Nav2 already gave up on gets the straight walk
+        # first: 550 r425-r427 G, when (0,2) was "blocked that way" by Nav2 before the 20 s
+        # timer, this walk went north into the room at (1,3) and the dog was out at 72-118 s;
+        # with (0,2) not yet blocked the straight walk east had it out by 31-35 s
+        pocket, best = [], None
+        if options and self.pin_wide_limit(robot) < 45.0:
+            nav_failed = getattr(self, 'cw_nav_failed', set())
+            pocket = [n for n in cells.neighbours(c) if n in nav_failed and
+                      self.cell_open_to(c, n) and
+                      not near_any(cell_centre(cells, n)[0], curt, 0.6 * cells.cell)]
+        if not options or pocket:
             # no plan to any of them: walk straight at the neighbour cell with the most clear
             # floor on the map. 549 r245 G was pinned at (1.8,2.4) three times, every
             # neighbour unplannable, and side-stepped back into the same spot for 240 s
@@ -2224,7 +2236,7 @@ class MissionRunner(Node):
                 return False
             grid = Grid.from_msg(self.map)
             best = None
-            for n in cells.neighbours(c):
+            for n in (pocket or cells.neighbours(c)):
                 if n in getattr(self, 'straight_failed', set()):
                     # a straight walk at it stalled before: 543 r280 J walked 1.47 m at cell
                     # (4,3) four times from the same spot, into the wall at (1.0,3.25), 11
@@ -2238,11 +2250,12 @@ class MissionRunner(Node):
                 walk = min(free - 0.3, d)
                 if walk > 0.5 and (best is None or walk > best[0]):
                     best = (walk, x, y, n)
-            if best is None:
+            if best is None and not options:
                 return False
+        if best is not None and (not options or pocket):
             walk, x, y, n = best
-            self.log(f'explore: stuck here twice, no plan: walking {walk:.2f} m straight towards '
-                     f'cell {n}')
+            self.log(f'explore: stuck here twice, {"Nav2 failed there" if pocket else "no plan"}: '
+                     f'walking {walk:.2f} m straight towards cell {n}')
             self.face(x, y, min_deg=5.0, dwell=0.5)
             self.walk_straight(walk, gait, ignore=None)
             here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
