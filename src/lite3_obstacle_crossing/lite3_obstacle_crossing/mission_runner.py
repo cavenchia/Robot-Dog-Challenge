@@ -3548,6 +3548,13 @@ class MissionRunner(Node):
                         # already stood in and looked at, still untyped: not the stairs. The
                         # set 17 541 video looped round the logs cell (2.4,3.4) on such leads
                         # and never tried the west column with the real stairs entry
+                        # A tall one: its unvisited neighbours instead, the stairs seen side-on
+                        # from the cell beside them. 546's stairs at x 0.51 read as unknown or
+                        # stairs? at (1.1-1.5,3.3) from the east, and the walk went east every
+                        # time (r365-r367 G, H, J)
+                        if tall:
+                            lead_cells.update(n for n in cells.neighbours(lc)
+                                              if n not in cells.first)
                         continue
                     lead_cells.add(lc)
             far = self.done_curtain() and not self.done_type('stairs')
