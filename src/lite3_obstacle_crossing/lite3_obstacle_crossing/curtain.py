@@ -89,11 +89,15 @@ class CurtainView:
             import yaml
             with open(path) as f:
                 sc = yaml.safe_load(f)
-            pts = [(float(o['x']), float(o['y'])) for o in sc.get('world', [])
-                   if o.get('type') == 'curtain']
+            pts = [(float(o['x']), float(o['y']), math.radians(float(o.get('yaw_deg', 0.0))))
+                   for o in sc.get('world', []) if o.get('type') == 'curtain']
             cache = self.cm._curtain_truth = (path, pts)
-        x, y, _ = self.entry()
-        return any(math.hypot(cx - x, cy - y) < r for cx, cy in cache[1])
+        x, y, yaw = self.entry()
+        # and through it, not across it (within 40 deg of its axis): 541 r425 D crossed
+        # terrain_cell 4 east "as the curtain" past the real one (yaw 90) 1 m away, answered
+        # yes, and logged the curtain done with the real one never crossed
+        return any(math.hypot(cx - x, cy - y) < r and abs(math.cos(cyaw - yaw)) >= 0.77
+                   for cx, cy, cyaw in cache[1])
 
     def hold(self, seconds):
         """Stand still (the VLM's time in the sim)."""
