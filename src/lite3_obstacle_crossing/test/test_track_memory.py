@@ -7,6 +7,7 @@ from lite3_obstacle_crossing.crossing_manager import CrossingManager
 def test_dropped_track_found_by_id():
     cm = SimpleNamespace(type_override={})
     cm.as_asked = lambda o: CrossingManager.as_asked(cm, o)
+    cm.square_to_grid = lambda o: CrossingManager.square_to_grid(cm, o)
     cm.remembered = lambda i, max_age=240.0: CrossingManager.remembered(cm, i, max_age)
     cm.robot = lambda frame: None
     cm.p = {'global_frame': 'map'}

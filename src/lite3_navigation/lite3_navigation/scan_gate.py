@@ -23,11 +23,18 @@ through but every return closer than near_cut m (the curtain cloth, handrails, t
 stepped through) is blanked out, so SLAM keeps tracking on the far walls with no backlog to
 catch up on. mode "drop" is the old behaviour.
 
-Parameters: mode (near_cut | drop), near_cut (m, 1.2), hold_timeout (s, 120): a hold left on
-longer than this opens the gate anyway, so a
+Round 426 (2026-11-16, notes/sim_worker/jumps_550.md): 21 of 31 jumps still came inside
+holds, ~10 deg heading snaps from cut scans with almost nothing left in them (the dog facing
+the cloth). So in near_cut mode a cut scan that keeps less than min_keep of its returns is
+dropped instead, and map -> odom is held (republished with fresh stamps, as in drop mode)
+until a scan with enough far returns comes through.
+
+Parameters: mode (near_cut | drop), near_cut (m, 1.2), min_keep (0.3), hold_timeout (s, 120):
+a hold left on longer than this opens the gate anyway, so a
 crashed crossing can't leave SLAM blind for the rest of the run. map_frame / odom_frame.
 """
 
+import math
 import time
 
 import rclpy
@@ -45,6 +52,14 @@ def cut_near(ranges, near):
     return [r if not (r < near) else float('inf') for r in ranges]
 
 
+def kept_fraction(before, after):
+    """Share of before's valid (finite, > 0) returns still valid in after; 1.0 if none."""
+    n = sum(1 for r in before if math.isfinite(r) and r > 0.0)
+    if n == 0:
+        return 1.0
+    return sum(1 for r in after if math.isfinite(r) and r > 0.0) / n
+
+
 def gate_open(hold, since, now, timeout):
     """True when scans go through: no hold, or a hold older than timeout s."""
     return not hold or (since is not None and now - since > timeout)
@@ -56,6 +71,8 @@ class ScanGate(Node):
         self.timeout = float(self.declare_parameter('hold_timeout', 120.0).value)
         self.mode = str(self.declare_parameter('mode', 'near_cut').value)
         self.near = float(self.declare_parameter('near_cut', 1.2).value)
+        self.min_keep = float(self.declare_parameter('min_keep', 0.3).value)
+        self.starved = False
         self.hold, self.since, self.dropped, self.warned = False, None, 0, False
         self.pub = self.create_publisher(LaserScan, 'scan_out', qos_profile_sensor_data)
         self.create_subscription(LaserScan, 'scan_in', self.on_scan, qos_profile_sensor_data)
@@ -72,7 +89,7 @@ class ScanGate(Node):
 
     def republish(self):
         """While held: the frozen map -> odom with a fresh stamp."""
-        if self.mode != 'drop' or not self.hold or self.held_tf is None or \
+        if not (self.mode == 'drop' or self.starved) or not self.hold or self.held_tf is None or \
                 gate_open(self.hold, self.since, time.monotonic(), self.timeout):
             return
         t = TransformStamped()
@@ -86,12 +103,9 @@ class ScanGate(Node):
             return
         self.hold = bool(m.data)
         self.since = time.monotonic() if self.hold else None
-        self.held_tf = None
+        self.held_tf, self.starved = None, False
         if self.hold and self.mode == 'drop':
-            try:
-                self.held_tf = self.buffer.lookup_transform(self.map, self.odom, Time()).transform
-            except Exception as e:
-                self.get_logger().warn(f'no {self.map} -> {self.odom} to hold: {e!r}')
+            self.hold_tf()
         self.warned = False
         if self.mode == 'drop':
             self.get_logger().info('SLAM scans held' if self.hold else
@@ -101,6 +115,12 @@ class ScanGate(Node):
                                    if self.hold else
                                    f'SLAM scans flowing again ({self.dropped} cut)')
         self.dropped = 0
+
+    def hold_tf(self):
+        try:
+            self.held_tf = self.buffer.lookup_transform(self.map, self.odom, Time()).transform
+        except Exception as e:
+            self.get_logger().warn(f'no {self.map} -> {self.odom} to hold: {e!r}')
 
     def on_scan(self, m):
         if gate_open(self.hold, self.since, time.monotonic(), self.timeout):
@@ -112,8 +132,15 @@ class ScanGate(Node):
         elif self.mode == 'drop':
             self.dropped += 1
         else:
-            m.ranges = cut_near(m.ranges, self.near)
+            cut = cut_near(m.ranges, self.near)
             self.dropped += 1
+            if kept_fraction(m.ranges, cut) < self.min_keep:
+                if not self.starved:
+                    self.starved = True
+                    self.hold_tf()      # SLAM's latest map -> odom, before the empty scans
+                return
+            self.starved = False
+            m.ranges = cut
             self.pub.publish(m)
 
 
