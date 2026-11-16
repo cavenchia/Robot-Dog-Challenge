@@ -4428,18 +4428,26 @@ class MissionRunner(Node):
         cells = self.cells
         rooms = self.room_cells()
         nav_failed = getattr(self, 'cw_nav_failed', set())
-        kind, gate = {}, {}
+        kind, gate, kind_of = {}, {}, {}
         for o in (self.obstacles.obstacles if self.obstacles else []):
             k = self.obstacle_kind(o)
+            if k is None and getattr(o, 'type', '') == 'unknown' and \
+                    not getattr(o, 'crossed', False) and \
+                    float(getattr(o, 'max_height', 0.0)) >= 0.15:
+                # a tall unknown: maybe the stairs not typed yet. Not a plain cell to walk
+                # through: 541 r473 G b routed (4,3)->(4,2)->(4,1) over the untyped stairs
+                # (unknown 35 on them from 149 s), a fall risk on the real course
+                k = 'tall'
             if k is None or getattr(o, 'entry_pose', None) is None:
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
             cx, cy = math.cos(yaw), math.sin(yaw)
             n = cells.of(x + 0.5 * cx, y + 0.5 * cy)
             c = cells.of(x - 0.5 * cx, y - 0.5 * cy)
-            if n is None:
-                continue
+            if n is None or (k == 'tall' and n in cells.first):
+                continue             # (a tall unknown in a cell stood in already: a prop)
             kind.setdefault(n, k)
+            kind_of[o.id] = k
             if c is not None and abs(c[0] - n[0]) + abs(c[1] - n[1]) == 1:
                 gate[(c, n)] = o
         done_c = self.done_curtain()
@@ -4450,7 +4458,9 @@ class MissionRunner(Node):
             o = gate.get((c, n))
             extra = 20.0 if n in nav_failed else 0.0
             if o is not None:
-                k = self.obstacle_kind(o)
+                k = kind_of.get(o.id) or self.obstacle_kind(o)
+                if k == 'tall':
+                    return None
                 if o.crossed:
                     return 60.0 + extra
                 if k == 'stairs':
