@@ -5041,6 +5041,12 @@ class MissionRunner(Node):
                     if self.walk_to_new_cell(here):
                         self.room_cell = None
                     break
+        # looking on purpose is not being pinned: the scan and the room look at 548's start
+        # room kept the dog within 0.3 m for 34 s, and a get-loose backed it into the wall
+        # right after (r380 I, H, E: collisions at (0.66-0.68,0.96-1.06))
+        rb = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if rb is not None:
+            self.pin_anchor = (rb[0], rb[1], time.monotonic())
         return True
 
     def cell_glance(self, bounds, robot):
