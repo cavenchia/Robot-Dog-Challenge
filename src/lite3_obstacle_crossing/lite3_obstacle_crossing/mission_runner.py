@@ -3909,6 +3909,13 @@ class MissionRunner(Node):
                             getattr(o, 'max_height', 0.0) < 0.15 and \
                             getattr(o, 'observations', 2) < 2:
                         continue
+                    # nor a low step however often seen: 546 r447 D unknown 13, a 0.05 m step at
+                    # (1.43,2.36), made (2,1)/(2,3)/(3,2) the leads and the walk went east (the
+                    # real flight's first step reads 0.13-0.16 m)
+                    if not hint and o.type == 'unknown' and \
+                            getattr(o, 'max_height', 0.0) < 0.15 and \
+                            getattr(o, 'entry_step_height', 0.1) < 0.08:
+                        continue
                     # typed stairs only now: unknown/hint leads were mostly false and walked the
                     # dog away from 541's real stairs (r314-r315 I, J: "stairs lead" picks south)
                     # Untyped ones count too when they are further along than any cell
