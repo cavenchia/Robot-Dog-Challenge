@@ -6412,10 +6412,23 @@ class MissionRunner(Node):
                     # with time left, only beside a way out seen: the far wall has 4 cells and
                     # 548 r358 E stopped at (2.6,5.6) with ~55 s left, one cell east of the
                     # exit (1.53), "not in the final cell"
+                    # the gap the exit chose counts too: 549 r391 A stood in the final cell
+                    # by its pose ("leaving at (1.7,6.1)") with 58 s left, logged "no way out
+                    # seen beside it", explored again and stopped a cell west
+                    ways = list(self.exits)
+                    ec = getattr(self, 'exit_choice', None)
+                    if ec is not None:
+                        ways.append(ec[:2])
+                    if getattr(self, 'final_xy', None) is not None:
+                        ways.append(self.final_xy)
                     near_way = robot is not None and min(
-                        (math.hypot(x - robot[0], y - robot[1]) for x, y in self.exits),
+                        (math.hypot(x - robot[0], y - robot[1]) for x, y in ways),
                         default=9.0) < 1.3
-                    if d is not None and near_way and (self.time_left() or 0.0) > 40.0 and \
+                    fx = getattr(self, 'final_xy', None)
+                    in_final = robot is not None and fx is not None and \
+                        math.hypot(fx[0] - robot[0], fx[1] - robot[1]) < 0.6
+                    if d is not None and near_way and not in_final and \
+                            (self.time_left() or 0.0) > 40.0 and \
                             not getattr(self, 'far_swept', False):
                         # time for the row first: 549 r387 J stopped beside a "way" with 64 s
                         # left, one cell west of the final cell (map 0.7 m off)
