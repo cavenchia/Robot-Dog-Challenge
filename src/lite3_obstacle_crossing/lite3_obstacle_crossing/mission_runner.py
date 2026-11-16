@@ -4465,10 +4465,31 @@ class MissionRunner(Node):
                 gate[(c, n)] = o
         done_c = self.done_curtain()
 
+        edge_looks = getattr(self, 'plan_edge_looks', set())
+        wall_seen = {}
+
+        def walled_after_look(c, n):
+            """An edge looked at (plan_edge_look) with a wall line on the map along it. 541
+            r476 G b looked at (3,2) -> (4,2) at 146 s, read walled (a real wall), then
+            planned (4,2) by that edge at 212 s and stood 150 s in (3,2)."""
+            if (c, n) not in edge_looks:
+                return False
+            if (c, n) not in wall_seen:
+                (ax, ay), _ = cell_centre(cells, c)
+                (bx, by), _ = cell_centre(cells, n)
+                d = math.hypot(bx - ax, by - ay) or 1.0
+                wall_seen[(c, n)] = self.wall_line_on_edge(
+                    (ax + bx) / 2, (ay + by) / 2, (bx - ax) / d, (by - ay) / d)
+            return wall_seen[(c, n)]
+
         def edge_cost(c, n):
             if (c, n) in blocked:
                 return None
             o = gate.get((c, n))
+            if (o is None or (not o.crossed and (kind_of.get(o.id) or
+                                                  self.obstacle_kind(o)) not in
+                              ('stairs', 'curtain'))) and walled_after_look(c, n):
+                return None
             extra = 20.0 if n in nav_failed else 0.0
             if o is not None:
                 k = kind_of.get(o.id) or self.obstacle_kind(o)
