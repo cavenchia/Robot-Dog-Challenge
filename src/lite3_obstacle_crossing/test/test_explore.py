@@ -291,3 +291,16 @@ def test_dead_end_room():
     (x, y), yaws = cell_centre(cm, (1, 0))
     # one cell ahead of a start facing +y in the map
     assert abs(x - 1.0) < 1e-9 and abs(y - 3.0) < 1e-9 and abs(yaws[0] - math.pi / 2) < 1e-9
+
+
+def test_open_run_across_finds_the_doorway_from_its_edge():
+    from lite3_obstacle_crossing.explore import open_run_across
+    g = room()
+    # standing at the doorway's lower end (y 1.5-2.5), facing out through the right wall
+    run = open_run_across(g, 3.4, 1.55, 1.0, 0.0)
+    assert run is not None
+    lo, hi = run
+    assert -0.15 <= lo <= 0.05 and 0.8 <= hi <= 1.0, run
+    # facing a solid wall stretch: the nearest run is the doorway, above
+    run = open_run_across(g, 3.4, 0.8, 1.0, 0.0)
+    assert run is not None and run[0] > 0.5, run

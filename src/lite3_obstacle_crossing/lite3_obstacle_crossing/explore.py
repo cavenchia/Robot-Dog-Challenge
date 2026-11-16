@@ -443,6 +443,29 @@ def free_distance(g: Grid, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15)
     return max_range
 
 
+def open_run_across(g: Grid, x, y, ox, oy, span=1.0, reach=1.3, step=0.05):
+    """Standing at (x, y) facing out (ox, oy): the open run of the wall ahead, found on the map
+    itself rather than at the outline (which drifts from the map). At offsets t along the wall
+    (-span..span, + to the left of out), a ray straight out is open when nothing occupied is
+    within reach. Returns (t_lo, t_hi) of the open run at or nearest t = 0, or None."""
+    tx, ty = -oy, ox
+    yaw = math.atan2(oy, ox)
+    n = int(round(span / step))
+    ts = [k * step for k in range(-n, n + 1)]
+    opn = [free_distance(g, x + t * tx, y + t * ty, yaw, skip=0.0, max_range=reach,
+                         half_width=0.0) >= reach - 1e-6 for t in ts]
+    runs, start = [], None
+    for k, o in enumerate(opn + [False]):
+        if o and start is None:
+            start = k
+        elif not o and start is not None:
+            runs.append((ts[start], ts[k - 1]))
+            start = None
+    if not runs:
+        return None
+    return min(runs, key=lambda r: 0.0 if r[0] <= 0.0 <= r[1] else min(abs(r[0]), abs(r[1])))
+
+
 def gap_centre(g: Grid, x, y, ox, oy, **kw):
     """The middle of the open stretch of the outline through (x, y) (see gap_stretch)."""
     return gap_stretch(g, x, y, ox, oy, **kw)[:2]

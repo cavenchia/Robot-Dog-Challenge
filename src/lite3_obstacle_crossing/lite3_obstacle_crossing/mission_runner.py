@@ -85,7 +85,7 @@ from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dea
                       gap_centre, gap_stretch, grid_route, seen_exit_gap, outward_sides,
                       fit_standoff, free_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
-                      unseen_barriers)
+                      unseen_barriers, open_run_across)
 from .obstacle_types import load_config
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .ros_utils import lookup_xyyaw, lookup_z_tilt, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
@@ -6060,6 +6060,9 @@ class MissionRunner(Node):
                 # dog, short of the cell
                 gait = self.get_parameter('explore_walk_gait').value
                 lt = self.time_left()
+                if gait and self.map is not None and (lt is None or lt > 12.0):
+                    robot = self.centre_in_gap(robot, ox, oy, gait) or robot
+                    lt = self.time_left()
                 if gait and self.map is not None and (lt is None or lt > 8.0):
                     here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
                     free = free_distance(Grid.from_msg(self.map), here[0], here[1], here[2],
@@ -6729,6 +6732,30 @@ class MissionRunner(Node):
         # no look round: it knows where it is going, the frontiers back here (caven
         # 2026-11-12). The explore loop picks the nearest of them next.
         return True
+
+    def centre_in_gap(self, robot, ox, oy, gait):
+        """In the final cell facing out: when the dog stands within 0.3 m of the gap's end on
+        the map (or outside it), step sideways towards the middle of the open run first. 547
+        r467 J b "stopped in the final cell at (2.5,5.7)", the scorer had it at (3.02,5.66),
+        0.04 m short of the cell (pose 0.5 m off after a jump); 541 r467 D the same, 0.05 m
+        short. The outline drifts with the map, so the run is read off the map ahead. Returns
+        the new pose, or None if it did not move."""
+        here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        run = open_run_across(Grid.from_msg(self.map), here[0], here[1], ox, oy)
+        if run is None or run[1] - run[0] < 0.7:
+            return None
+        mid = 0.5 * (run[0] + run[1])
+        if run[0] + 0.3 <= 0.0 <= run[1] - 0.3 or abs(mid) > 0.7:
+            return None
+        tx, ty = -oy, ox
+        d = mid
+        gx, gy = here[0] + d * tx, here[1] + d * ty
+        self.log(f'exit: {abs(d):.2f} m from the middle of the gap on the map (open '
+                 f'{run[0]:+.2f}..{run[1]:+.2f}): stepping across to ({gx:.1f},{gy:.1f})')
+        self.face(gx, gy, min_deg=10.0, dwell=0.2)
+        self.walk_straight(abs(d), gait)
+        self.face(gx + ox, gy + oy, min_deg=8.0, dwell=0.3)
+        return lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
 
     def last_stop_deeper(self, robot):
         """Stopping in a cell on the exit wall at time-up: still near the cell's inner edge
