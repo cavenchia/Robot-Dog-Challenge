@@ -3724,7 +3724,10 @@ class MissionRunner(Node):
                         # (3,0) -> (2,0), back beside the curtain, before row 4 (the stairs row
                         # is 5) was ever tried from the cells it had walked. 0.6 m a row was
                         # not enough (r351 H b, same sweep): last, unless nothing else is left
-                        score += 10.0 * max(0, cells.ahead(c) - a_n)
+                        # 3 m a row, not 10: 559's stairs pocket (1,2)/(0,2) is entered from
+                        # (1,3) one row back, over blocks, and 12/12 set 28 runs never went
+                        # there; forward cells still win unless they are 3 m+ further
+                        score += 3.0 * max(0, cells.ahead(c) - a_n)
                     if far and not any(o.type == 'stairs' for o in live_obs):
                         # stairs unseen past the curtain: the least-seen part of the course
                         # first, 0.25 m per unvisited cell within 2 (coordinator's set 17 541
