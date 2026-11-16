@@ -1323,10 +1323,11 @@ class CrossingManager(Node):
                 # the obstacle we came for is crossed; don't back out over the cells behind
                 self.get_logger().warn(f'chain stopped: {e}; staying put')
                 return
-            if t.type == 'curtain' and more < full - 0.15:
+            if more < full - 0.15 and (t.type == 'curtain' or more < 0.5 * full):
                 # cut short by a wall: not over it. 540 r388/r392 A chained 0.17-0.22 m onto
                 # curtain 1 (the cloth on the map is the "wall") and marked it crossed; the
-                # mission never came back to the real curtain
+                # mission never came back to the real curtain. r396 A: the same track typed
+                # terrain_cell at the time (22 curtain votes), 0.17 of 1.64 m, marked crossed
                 self.get_logger().info(f'{t.type} {t.id}: chain cut short ({more:.2f} of '
                                        f'{full:.2f} m), not marked crossed')
                 return
