@@ -6505,7 +6505,7 @@ class MissionRunner(Node):
         self.unseen_exit_ok = False
         for attempt in range(3):
             self.unseen_rejected = 0
-            good, other = [], []
+            good, other, side = [], [], []
             for x, y in self.exits:
                 poses = self.plan_path(x, y)
                 if poses is None:
@@ -6522,7 +6522,15 @@ class MissionRunner(Node):
                     continue
                 if self.slit(grid, *cross):
                     continue
+                if self.bounds.local(*cross)[0] < self.bounds.xmax - 0.5:
+                    # out through a side wall: the final cell is in the far wall (booklet v5).
+                    # 541 r477 H b took a false gap on the west wall at (-0.04,5.08) and spent
+                    # 85 s there with the stairs done; only if nothing else is left
+                    side.append((path_length(poses), *cross))
+                    continue
                 (good if ok else other).append((path_length(poses), *cross))
+            if not good and not other and side:
+                other = side
             self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
                      f'(of {len(self.exits)} open areas seen outside the bounds)')
             if good or other or attempt == 2:
