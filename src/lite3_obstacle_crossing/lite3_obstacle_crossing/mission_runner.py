@@ -5276,13 +5276,13 @@ class MissionRunner(Node):
         def in_final():
             here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             left_ = self.time_left()
-            if left_ is not None and left_ < 4.0:
+            if left_ is not None and left_ < 6.0:
                 return 'time up'
             return 'in the final cell' if here is not None and \
                 self.final_cell_at(here) is not None else None
         for _, cx, cy in sorted(row):
             left = self.time_left()
-            if left is not None and left < 4.0:
+            if left is not None and left < 6.0:
                 self.last_stop_check()
                 return
             sy = math.degrees(self.start_pose[2]) if self.start_pose is not None else 0.0
@@ -5296,7 +5296,7 @@ class MissionRunner(Node):
                                 stop_if=lambda: time.monotonic() - t0 > 25.0 or
                                 in_final() is not None)
                 robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-            if self.time_left() is not None and self.time_left() < 4.0:
+            if self.time_left() is not None and self.time_left() < 6.0:
                 self.last_stop_check()
             fc = self.final_cell_at(robot) if robot is not None else None
             if fc is not None:
@@ -5307,7 +5307,7 @@ class MissionRunner(Node):
                 raise LastStop()
 
     def last_stop_check(self):
-        """In the last 4 s, stairs and curtain done, standing in a cell on the exit (far)
+        """In the last 6 s (4 s left a 545 r377 D stop at 300 s uncounted), stairs and curtain done, standing in a cell on the exit (far)
         wall: raise LastStop so the run ends with the stop there. Runs ended at time-up in
         the final cell, not stopped, 10 points short (r322-r333: B 542, D 545/546, H 541,
         C 544, A 549): the stop only counts when the mission ends itself."""
@@ -5315,7 +5315,7 @@ class MissionRunner(Node):
                 self.bounds is None or self.start_pose is None:
             return
         left = self.time_left()
-        if left is None or left > 4.0 or not self.done_type('stairs') or \
+        if left is None or left > 6.0 or not self.done_type('stairs') or \
                 not self.done_curtain():
             return
         self.last_stop_done = True
