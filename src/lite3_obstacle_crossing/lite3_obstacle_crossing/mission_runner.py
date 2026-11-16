@@ -3456,6 +3456,36 @@ class MissionRunner(Node):
                 self.cw_from = cells.of(robot[0], robot[1])
             self.cw_target = lineup_cell
         if self.done_curtain() and not self.done_type('stairs') and lineup_cell is None:
+            # the stairs' line-up spot on a platform / terrain cell Nav2 can't plan onto: the
+            # open floor cell straight behind it on their axis first, as for the curtain
+            # (011f964). 559 r411 J b: stairs 15 found at 98 s, line-up (0.6,2.5) on the
+            # platform cell "not free floor", pre-stage unreachable twice, given up
+            st0 = sorted([t for t in targets if t[1] == 'gateway' and
+                          t[2][0].type == 'stairs' and self.past_curtain(t[2][0])],
+                         key=lambda t: -min(t[2][0].observations, 30))
+            if st0:
+                o = st0[0][2][0]
+                ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+                lx, ly = ex - 0.85 * math.cos(eyaw), ey - 0.85 * math.sin(eyaw)
+                bx, by = ex - 1.87 * math.cos(eyaw), ey - 1.87 * math.sin(eyaw)
+                lc, bc = cells.of(lx, ly), cells.of(bx, by)
+                cur0 = cells.of(robot[0], robot[1])
+                slt = self.__dict__.setdefault('cw_stairs_lineup_tries', {})
+                if slt.get(o.id, 0) < 1 and None not in (lc, bc, cur0) and \
+                        cur0 not in (lc, bc) and self.cell_open_to(bc, lc) and \
+                        self.plan_path(lx, ly) is None:
+                    (bcx, bcy), _ = cell_centre(cells, bc)
+                    if self.plan_path(bcx, bcy) is not None:
+                        slt[o.id] = 1
+                        self.log(f'walk: stairs {o.id}: no Nav2 way to its line-up spot '
+                                 f'({lx:.2f},{ly:.2f}): into cell {bc} behind it first')
+                        lineup_cell = bc
+                        if getattr(self, 'cw_target', None) != bc:
+                            self.cw_tries = {}
+                            self.cw_pick_t = self.cw_target_t = time.monotonic()
+                            self.cw_from = cur0
+                        self.cw_target = bc
+        if self.done_curtain() and not self.done_type('stairs') and lineup_cell is None:
             st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs' and
                   self.past_curtain(t[2][0])]
             # the better-seen stairs first (up to 30 clouds, then in the usual order): 542 r362
