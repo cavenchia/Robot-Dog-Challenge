@@ -3517,7 +3517,9 @@ class MissionRunner(Node):
                 tgt = None
         if tgt is None:
             lead_cells = set()
-            if self.done_curtain():
+            # no leads once the stairs are crossed: 548 r383 J took a 30 s side trip to (5,2)
+            # and (5,3) on "stairs lead" picks after them
+            if self.done_curtain() and not self.done_type('stairs'):
                 live = list(self.obstacles.obstacles if self.obstacles else [])
                 ids = {o.id for o in live}
                 # remembered stairs glimpses the detector dropped count like unknowns: r318 H
