@@ -1300,6 +1300,7 @@ class CrossingManager(Node):
             if more <= 0.05:
                 continue
             robot = self.robot(self.p['global_frame'])
+            full = more
             if self.map is not None and robot is not None and self.p['wall_clearance'] >= 0:
                 free = free_distance(Grid.from_msg(self.map), *robot, skip=0.3)
                 room = free - self.config.robot_length / 2 - self.p['wall_clearance']
@@ -1321,6 +1322,13 @@ class CrossingManager(Node):
             except Retryable as e:
                 # the obstacle we came for is crossed; don't back out over the cells behind
                 self.get_logger().warn(f'chain stopped: {e}; staying put')
+                return
+            if t.type == 'curtain' and more < full - 0.15:
+                # cut short by a wall: not over it. 540 r388/r392 A chained 0.17-0.22 m onto
+                # curtain 1 (the cloth on the map is the "wall") and marked it crossed; the
+                # mission never came back to the real curtain
+                self.get_logger().info(f'{t.type} {t.id}: chain cut short ({more:.2f} of '
+                                       f'{full:.2f} m), not marked crossed')
                 return
             self.crossed_pub.publish(UInt32(data=t.id))
             done += more
