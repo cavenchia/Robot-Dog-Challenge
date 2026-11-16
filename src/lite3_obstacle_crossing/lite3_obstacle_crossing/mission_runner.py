@@ -2101,7 +2101,8 @@ class MissionRunner(Node):
         wide = getattr(self, 'pin_wide', None)
         if wide is None or math.hypot(robot[0] - wide[0], robot[1] - wide[1]) > 0.8:
             self.pin_wide = (robot[0], robot[1], now)
-        elif now - wide[2] > 45.0 and now - getattr(self, 'unpin_t', -1e9) > 40.0:
+        elif now - wide[2] > self.pin_wide_limit(wide) and \
+                now - getattr(self, 'unpin_t', -1e9) > 40.0:
             # 45 s: 541 sat 65-84 s within 0.8 m of its post-curtain junction in most r285-r287
             # runs (looks at leads, a look round), the stairs two cells on never seen
             # 60 s, not 75: get-loose stalls of 35-70 s in most r257-r268 J fails
@@ -2146,6 +2147,17 @@ class MissionRunner(Node):
             return
         self.side_step(here, 0.3)
         self.pin_anchor = None
+
+    def pin_wide_limit(self, wide):
+        """How long milling within 0.8 m may last before the walk to a new cell: 45 s, but
+        20 s in the start pocket before the curtain. 552/550 (notes/sim_worker/
+        start_corner_552_550.md): every other mover refused there (terrain behind, leaning,
+        a wall at the nose) and only this walk ever got the dog out, at 46-259 s or never."""
+        b = getattr(self, 'bounds', None)
+        if b is not None and not self.done_curtain() and \
+                math.hypot(wide[0] - b.start[0], wide[1] - b.start[1]) < 1.6:
+            return 20.0
+        return 45.0
 
     def walk_to_new_cell(self, robot):
         """Stuck a second time in the same spot: walk to the middle of a neighbouring cell
