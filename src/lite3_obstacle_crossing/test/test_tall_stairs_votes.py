@@ -56,3 +56,10 @@ def test_stairs_win_near_tie_with_terrain_cell():
 
 def test_few_stairs_votes_stay_terrain_cell():
     assert _typed(['terrain_cell'] * 20 + ['stairs'] * 6) == 'terrain_cell'
+
+
+def test_near_tie_needs_stairs_high_top():
+    tr = Tracker()
+    for k, v in enumerate(['terrain_cell'] * 12 + ['stairs'] * 10):
+        tr.update([cand(0.14, 0.20)], [v], 0.1 * k)
+    assert tr.tracks[0].type == 'terrain_cell'
