@@ -3975,6 +3975,11 @@ class MissionRunner(Node):
                 tgt = None
         if tgt is None:
             lead_cells = set()
+            # leads seen 5+ times and 0.13 m+ high (or typed stairs): a firmer pull. 546
+            # r475 D: unknown 14 at (0.65,3.31), the real stairs seen 7 times, made (3,3) the
+            # lead from 82 s to 286 s while the walk went (3,1) -> (3,0) -> (4,1); every run
+            # that stepped into (2,3) right after the curtain passed (r455, r459, r467, r471)
+            strong_leads = set()
             # no leads once the stairs are crossed: 548 r383 J took a 30 s side trip to (5,2)
             # and (5,3) on "stairs lead" picks after them
             if self.done_curtain() and not self.done_type('stairs'):
@@ -4064,6 +4069,9 @@ class MissionRunner(Node):
                         continue
                     lead_cells.add(lc)
                     lead_ids.setdefault(lc, []).append(o.id)
+                    if getattr(o, 'observations', 1) >= 5 and (
+                            o.type == 'stairs' or getattr(o, 'max_height', 0.0) >= 0.13):
+                        strong_leads.add(lc)
                 if lead_ids:
                     self.get_logger().info(f'walk: stairs leads {dict(sorted(lead_ids.items()))}',
                                            throttle_duration_sec=20.0)
@@ -4131,6 +4139,11 @@ class MissionRunner(Node):
                              default=9)
                     score = L - (1.0 if c == cur else 0.0) - 0.6 * max(0, 3 - dl) - \
                         (0.5 if far else 0.3) * min(max(cells.ahead(n), 0), 6)
+                    if any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in strong_leads):
+                        # in or beside a firm lead: 2.5 m more, so the cell beside the
+                        # flight beats a neighbour one row further along (546's (2,3) lost
+                        # to (3,1) by 1.3 m on the old pull)
+                        score -= 2.5
                     if far:
                         # one step on: an open unvisited cell further along beyond it. 541
                         # r330 J and most fails: from (3,2) the east cell (3,1) beat the west
@@ -4189,7 +4202,7 @@ class MissionRunner(Node):
             tries[tgt] = 0
             self.cw_pick_t = self.cw_target_t = time.monotonic()
             self.log(f'walk: cell {cur} -> cell {tgt} ({why}'
-                     f'{", stairs lead" if lead_cells else ""})')
+                     f'{", by a stairs lead" if any(abs(tgt[0] - lc[0]) + abs(tgt[1] - lc[1]) <= 1 for lc in lead_cells) else ", leads elsewhere" if lead_cells else ""})')
         self.cw_target = tgt
         # never the curtain on the way to a plain cell: with the curtain left for later its
         # gateway led into the target cell and was crossed at once (r311 I, both runs)
