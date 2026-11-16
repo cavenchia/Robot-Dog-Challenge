@@ -1090,6 +1090,10 @@ class MissionRunner(Node):
         for t in self.obstacles.obstacles:
             if t.id in getattr(self, 'not_cells', ()):
                 continue
+            if t.type != 'unknown' and self.in_seen_room(t):
+                # a room prop (550's bathroom tub): the dog in the doorway beside it is on
+                # the floor, not "on terrain_triangles 1" with slow turns (r425 G, both runs)
+                continue
             if t.type == 'unknown':
                 # wall feet and cell side boards beside a platform cell (challenge course
                 # 2026-11-10: a 1.7 m "unknown" along the wall froze every turn in a corner).
