@@ -4469,7 +4469,12 @@ class MissionRunner(Node):
         def through_only(c):
             return kind.get(c) is not None
 
-        stairs_seen = any(o.type == 'stairs' for o in live_obs)
+        # stairs that settle the search: confirmed, seen 5+ times, past the curtain. Any stairs
+        # track dropped the far pull and the leads: 547 r469 F b saw stairs? at 222 s, never
+        # planned toward them and went back to rows 0-1 (r468 F b the same)
+        stairs_seen = any(o.type == 'stairs' and getattr(o, 'confirmed', False) and
+                          int(getattr(o, 'observations', 5)) >= 5 and self.past_curtain(o)
+                          for o in live_obs)
 
         def region(n):
             """Unvisited, untyped cells reachable from n without passing a visited cell (unseen
@@ -4500,12 +4505,12 @@ class MissionRunner(Node):
             if far and not stairs_seen:
                 # the stairs sit near the end: the far rows, and any stairs lead
                 v += 10.0 * a
-                # (a small pull: most "stairs leads" in sets 31-32 were false and sent the
-                # walk east on 541, 546, 556 and 558 while the stairs were elsewhere)
-                if any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in lead_cells):
-                    v += 10.0
             else:
                 v += 2.0 * a
+            if far and any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in lead_cells):
+                # (a small pull: most "stairs leads" in sets 31-32 were false and sent the
+                # walk east on 541, 546, 556 and 558 while the stairs were elsewhere)
+                v += 10.0
             return v
 
         if far and not stairs_seen:
