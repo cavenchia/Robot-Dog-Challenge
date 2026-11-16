@@ -4422,7 +4422,9 @@ class MissionRunner(Node):
         if cur is None:
             return False
         (cx, cy), _ = cell_centre(cells, cur)
-        if math.hypot(robot[0] - cx, robot[1] - cy) > 0.45:
+        # 0.6 m, not 0.45: 541 r476 H b came into (2,3) sideways off the logs, near its east
+        # edge, never looked north at (3,3) (the checker, the only way on) and went back east
+        if math.hypot(robot[0] - cx, robot[1] - cy) > 0.6:
             return False
         looks = self.__dict__.setdefault('plan_edge_looks', set())
         todo = [n for n in cells.neighbours(cur)
