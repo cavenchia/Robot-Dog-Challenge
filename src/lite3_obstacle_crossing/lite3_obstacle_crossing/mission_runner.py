@@ -4267,6 +4267,19 @@ class MissionRunner(Node):
         walk = min(free - 0.3, d)
         if walk < d - 0.2 or walk < 0.4:
             return None
+        # seen clear, not just not seen: unknown counts as clear in free_distance, and 558's
+        # start-cell wall at x 1.02 (board joints) was not on the map at 10 s, so the first
+        # plan step stalled at 0.16 m into it (r457 F b, G b). Every point of the strip
+        # around the cell edge must be known free floor
+        g = Grid.from_msg(self.map)
+        mx, my = (fx + tx) / 2.0, (fy + ty) / 2.0
+        c_, s_ = math.cos(yaw), math.sin(yaw)
+        for t in (-0.25, -0.1, 0.0, 0.1, 0.25):
+            for off in (-0.2, 0.0, 0.2):
+                i, j = g.cell(mx + t * c_ - off * s_, my + t * s_ + off * c_)
+                H, W = g.data.shape
+                if not (0 <= i < H and 0 <= j < W) or g.data[i, j] < 0:
+                    return None
         self.log(f'walk: plan step {cur} -> {tgt}: square to the grid, {walk:.2f} m straight')
         self.face(robot[0] + math.cos(yaw), robot[1] + math.sin(yaw), min_deg=5.0, dwell=0.3)
         p0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
