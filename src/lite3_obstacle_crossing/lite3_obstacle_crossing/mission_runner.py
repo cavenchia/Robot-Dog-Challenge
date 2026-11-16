@@ -3707,8 +3707,14 @@ class MissionRunner(Node):
                 # back to where it was first seen from. r315 F 541: from the east side both
                 # tries "pre-stage unreachable"; from the start side it crossed at 18-60 s
                 lc = getattr(self, 'cw_curtain_seen_cell', None)
+            # already on its way there: keep going (up to 40 s) instead of using up a try on
+            # every pick. 556 r446/r448 I: the walk into (1,1) was cut by a "track ahead" stop,
+            # the next pick 7-14 s later took the second try, the one after crossed from the
+            # side (136-168 s from the first pick to the crossing)
+            going = lc is not None and getattr(self, 'cw_target', None) == lc and \
+                time.monotonic() - getattr(self, 'cw_target_t', 0.0) < 40.0
             if lc is not None and cur0 is not None and lc != cur0 and \
-                    lt.get(o.id, 0) < n_lt and (self.plan_path(lx, ly) is None or
+                    (lt.get(o.id, 0) < n_lt or going) and (self.plan_path(lx, ly) is None or
                                              # (off the column, into whichever cell: 556
                                              # r442 I, behind it walled off, the crossings
                                              # from the side failed on the pre-stage twice)
@@ -3717,10 +3723,11 @@ class MissionRunner(Node):
                 # (or a try already failed there: Nav2 plans it but the crossing's own
                 # pre-stage drive doesn't get there, r316-r317 F/laptop 541)
                 # Once per curtain: on 541 it looped 3x and cost 100-160 s (r320 H)
-                lt[o.id] = lt.get(o.id, 0) + 1
-                self.log(f'walk: curtain {o.id}: '
-                         f'{"off its column" if off_col else "no Nav2 way to its line-up spot"} '
-                         f'({lx:.2f},{ly:.2f}): into cell {lc} first')
+                if not going:
+                    lt[o.id] = lt.get(o.id, 0) + 1
+                    self.log(f'walk: curtain {o.id}: '
+                             f'{"off its column" if off_col else "no Nav2 way to its line-up spot"}'
+                             f' ({lx:.2f},{ly:.2f}): into cell {lc} first')
                 lineup_cell = lc
                 ct = []
         if ct:
