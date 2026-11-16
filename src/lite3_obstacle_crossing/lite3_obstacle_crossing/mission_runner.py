@@ -1424,6 +1424,33 @@ class MissionRunner(Node):
                 return True
         return False
 
+    def gateway_cell_first(self, t, robot):
+        """A walk (frontier target) to the middle of the cell holding gateway t's stand-off
+        spot when the dog is in another cell 1.5 m+ from it, once per track and cell; else
+        None. 556 r445 G b: "crossing terrain_cell 40 into (3,2)" from (2,0), 2 m off, "no
+        direct way" to the pre-stage, then the way west to the stairs marked blocked."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return None
+        sx, sy = t[2][1], t[2][2]
+        if math.hypot(sx - robot[0], sy - robot[1]) <= 1.5:
+            return None
+        ac, cur = cells.of(sx, sy), cells.of(robot[0], robot[1])
+        if ac is None or ac == cur:
+            return None
+        seen = self.__dict__.setdefault('cw_gate_approach', set())
+        if (t[2][0].id, ac) in seen:
+            return None
+        (ax, ay), _ = cell_centre(cells, ac)
+        if self.plan_path(ax, ay) is None:
+            return None
+        seen.add((t[2][0].id, ac))
+        self.log(f'walk: {t[2][0].type} {t[2][0].id}: into cell {ac} by its stand-off spot '
+                 'first')
+        return (0.0, 'frontier', SimpleNamespace(
+            goal=(ax, ay), centroid=(ax, ay), size=1.0,
+            facing=math.atan2(ay - robot[1], ax - robot[0])))
+
     def onto_cell_line(self, x, y, ax):
         """(x, y) moved sideways onto the middle line of its row of cells along map yaw ax
         (a multiple of 90 deg), inside the course. 550 r428 G b: terrain_cell 4 east of the
@@ -3807,10 +3834,15 @@ class MissionRunner(Node):
                     if g:
                         bx_.add(tgt)
                         g.sort(key=lambda t: math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]))
-                        self.log(f'walk: cell {tgt} not reached by Nav2 in 2 tries: crossing '
-                                 f'{g[0][2][0].type} {g[0][2][0].id} into it')
                         tries[tgt] = 0
                         self.cw_pick_t = self.cw_target_t = time.monotonic()
+                        first = self.gateway_cell_first(g[0], robot)
+                        if first is not None:
+                            # the crossing itself next pick, by the no-Nav2-way branch
+                            self.__dict__.setdefault('cw_nav_failed', set()).add(tgt)
+                            return first
+                        self.log(f'walk: cell {tgt} not reached by Nav2 in 2 tries: crossing '
+                                 f'{g[0][2][0].type} {g[0][2][0].id} into it')
                         return g[0]
                 # the way in from that side only: 541's stairs cell is walled to the south and
                 # open to the west (r312 H blocked it outright from the south)
@@ -4055,6 +4087,9 @@ class MissionRunner(Node):
             g = [t for t in targets if t[1] == 'gateway' and in_tgt(t)]
             if g:
                 g.sort(key=lambda t: math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]))
+                first = self.gateway_cell_first(g[0], robot)
+                if first is not None:
+                    return first
                 self.log(f'walk: no Nav2 way into cell {tgt}: crossing '
                          f'{g[0][2][0].type} {g[0][2][0].id} into it')
                 return g[0]
