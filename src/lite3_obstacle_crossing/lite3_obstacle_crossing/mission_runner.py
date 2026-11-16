@@ -2187,6 +2187,10 @@ class MissionRunner(Node):
             (x, y), _ = cell_centre(cells, n)
             if near_any((x, y), curt, 0.6 * cells.cell):
                 continue
+            if not self.cell_open_to(c, n):
+                # a wall on the map between: 559 r419 H walked at (0,2) through the sealed
+                # y=2.04 wall from (0,1) here twice
+                continue
             if n in getattr(self, 'new_cell_failed', set()):
                 # a walk there failed before: 544 r272 J walked at cell (4,3) three times and
                 # was pinned on the west wall each time, 10 collisions
@@ -3331,6 +3335,11 @@ class MissionRunner(Node):
         # terrain_cell 38 0.47 m ahead and (4,3), the only way to the stairs, was never offered
         for o in (self.obstacles.obstacles if self.obstacles else []):
             if o.crossed or not (o.type.startswith('terrain') or o.type == 'course_step'):
+                continue
+            if o.id in getattr(self, 'not_cells', ()):
+                # pushed at and found a wall foot, not a cell: 559's terrain_cell 1 at (0.5,1.9)
+                # is the foot of the sealed y=2.04 wall and kept it "open" (r419 H b: 3 picks
+                # of (0,2) through it, the last a 1.10 m straight walk into the wall)
                 continue
             ox, oy, oyaw = pose_xyyaw(o.entry_pose)
             if math.hypot(ox - mx, oy - my) >= 0.7:
