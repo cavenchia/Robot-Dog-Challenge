@@ -27,3 +27,8 @@ def test_tall_top_keeps_stairs():
 
 def test_platform_height_top_does_not():
     assert run(0.20) == 'unknown'
+
+
+def test_blocks_height_top_does_not():
+    # 546's blocks: 0.15 on a 0.1 base
+    assert run(0.25) == 'unknown'

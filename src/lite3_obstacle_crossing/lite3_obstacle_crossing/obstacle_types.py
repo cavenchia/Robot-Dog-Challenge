@@ -285,7 +285,9 @@ class Tracker:
             # 0.06-0.08 averaged but inner 0.29-0.31 (a terrain cell reads 0.09-0.20, 542's
             # platform-edge false stairs 0.19-0.22), stayed "unknown" next to the dog (r357 A,
             # r359 A: "stairs not found" with it 0.4 m ahead)
-            tall = best.inner_height >= 0.24 and named.get('stairs', 0) >= 5 and \
+            # 0.27, not 0.24: 546's blocks (0.15 on a 0.1 base, inner 0.25) kept their stairs
+            # votes as a confident false stairs at (2.8,0.5) in 3 runs (r366-r370 I)
+            tall = best.inner_height >= 0.27 and named.get('stairs', 0) >= 5 and \
                 named.get('stairs', 0) >= others
             if best.entry_step_height < STAIRS_MIN_STEP and not tall and \
                     not (named.get('stairs', 0) >= 8 and named.get('stairs', 0) >= 3 * others):
