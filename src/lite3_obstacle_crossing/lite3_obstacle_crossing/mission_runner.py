@@ -3652,14 +3652,17 @@ class MissionRunner(Node):
                 lc = getattr(self, 'cw_curtain_seen_cell', None)
             if lc is not None and cur0 is not None and lc != cur0 and \
                     lt.get(o.id, 0) < n_lt and (self.plan_path(lx, ly) is None or
-                                             (off_col and lc == bc) or
+                                             # (off the column, into whichever cell: 556
+                                             # r442 I, behind it walled off, the crossings
+                                             # from the side failed on the pre-stage twice)
+                                             off_col or
                                              state['cross_fail'].get(o.id, 0) > 0):
                 # (or a try already failed there: Nav2 plans it but the crossing's own
                 # pre-stage drive doesn't get there, r316-r317 F/laptop 541)
                 # Once per curtain: on 541 it looped 3x and cost 100-160 s (r320 H)
                 lt[o.id] = lt.get(o.id, 0) + 1
                 self.log(f'walk: curtain {o.id}: '
-                         f'{"off its column" if off_col and lc == bc else "no Nav2 way to its line-up spot"} '
+                         f'{"off its column" if off_col else "no Nav2 way to its line-up spot"} '
                          f'({lx:.2f},{ly:.2f}): into cell {lc} first')
                 lineup_cell = lc
                 ct = []
