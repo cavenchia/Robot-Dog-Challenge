@@ -4868,6 +4868,11 @@ class MissionRunner(Node):
         if cells is None or getattr(o, 'entry_pose', None) is None:
             return True
         x, y, yaw = pose_xyyaw(o.entry_pose)
+        # square to the grid within 15 deg: the stairs stand along a cell; 546 r411 D's false
+        # stairs? 32/33 at yaw 18/36 deg on the terrain cells pulled the leads east again
+        off = abs(math.degrees(yaw)) % 90.0
+        if min(off, 90.0 - off) > 15.0:
+            return False
         c = cells.of(x, y)
         if c is None:
             return True
