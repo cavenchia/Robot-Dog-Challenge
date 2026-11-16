@@ -2946,6 +2946,9 @@ class MissionRunner(Node):
                     skipped.add(o.id)
                     self.log(f'explore: stairs {o.id} at ({x:.1f},{y:.1f}) climb into the outer '
                              'wall: not stairs to cross')
+                # nor a track to stop walks for: 542 r362 (laptop) stopped a walk "stairs 4
+                # 0.85 m ahead" 75 s after ruling it out here, then "stuck here twice"
+                self.__dict__.setdefault('no_guard', set()).add(o.id)
                 continue
             cm_s = getattr(self, 'cells', None)
             mx = x + 0.5 * max(o.depth, 0.3) * math.cos(yaw)
@@ -3417,6 +3420,10 @@ class MissionRunner(Node):
         if self.done_curtain() and not self.done_type('stairs') and lineup_cell is None:
             st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs' and
                   self.past_curtain(t[2][0])]
+            # the better-seen stairs first (up to 30 clouds, then in the usual order): 542 r362
+            # (laptop) went for a 12-cloud false stairs and crossed it, with the real one
+            # (39) tracked, and had no time left for it
+            st.sort(key=lambda t: -min(t[2][0].observations, 30))
             if st:
                 self.get_logger().info(f'walk: stairs {st[0][2][0].id}: stairs next',
                                        throttle_duration_sec=20.0)
