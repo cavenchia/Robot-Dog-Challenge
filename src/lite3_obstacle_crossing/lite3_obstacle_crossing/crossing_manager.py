@@ -409,10 +409,33 @@ class CrossingManager(Node):
         curtain: a curtain cell read as a terrain cell with a "wall foot" (the cloth) behind
         its edge was never tried as the curtain (540 r267 A, r258 F)."""
         want = getattr(self, 'type_override', {}).get(o.id)
-        if want is None or o.type == want:
+        if want is not None and o.type != want:
+            o = copy.deepcopy(o)
+            o.type = want
+        return self.square_to_grid(o)
+
+    def square_to_grid(self, o):
+        """A terrain track 15-40 deg off the course grid crossed along the grid instead,
+        about its middle: the cells sit square on the grid (the map's axes are the start
+        heading's). 550's blocks east of the start read as yaw -22 to -37 from the corner,
+        "its far side is outside the course", two 60 s timeouts and two 47-70 s crossings in
+        r421-r425 (notes/sim_worker/start_step_550.md); tracks at yaw 2-10 went fine."""
+        if o.type in ('stairs', 'curtain', 'unknown'):
             return o
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        ax = round(yaw / (math.pi / 2)) * (math.pi / 2)
+        off = abs(math.atan2(math.sin(yaw - ax), math.cos(yaw - ax)))
+        if off < math.radians(15) or off > math.radians(40):
+            return o
+        h = 0.5 * max(float(o.depth), 0.0)
+        mx, my = x + h * math.cos(yaw), y + h * math.sin(yaw)
         o = copy.deepcopy(o)
-        o.type = want
+        o.entry_pose.position.x = mx - h * math.cos(ax)
+        o.entry_pose.position.y = my - h * math.sin(ax)
+        o.entry_pose.orientation.x = 0.0
+        o.entry_pose.orientation.y = 0.0
+        o.entry_pose.orientation.z = math.sin(ax / 2)
+        o.entry_pose.orientation.w = math.cos(ax / 2)
         return o
 
     def is_fresh(self, o):
