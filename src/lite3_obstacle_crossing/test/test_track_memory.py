@@ -66,3 +66,18 @@ def test_free_over_terrain():
     blocks.crossed = True
     assert MissionRunner.free_over_terrain(me, g, 0.5, 1.0, 0.0, max_range=1.5) < 0.55
     assert Grid  # imported for the real type's cell() convention
+
+
+def test_room_cell_dead_end():
+    from lite3_obstacle_crossing.explore import Bounds, CellMap
+    from lite3_obstacle_crossing.mission_runner import MissionRunner
+    cells = CellMap(Bounds((0.51, 0.51, 0.0), -0.51, 3.57, -0.51, 5.61), 1.02)
+    cells.first = {(0, 0): 1, (0, 1): 2, (1, 1): 3}
+    me = SimpleNamespace(cells=cells, obstacles=None,
+                         items={'Room-4': {'type': 'room_bathroom', 'x': 1.62, 'y': 1.57}},
+                         in_sight=lambda *a, **k: True)
+    me.room_cells = lambda: MissionRunner.room_cells(me)
+    assert me.room_cells() == {(1, 1)}
+    assert not MissionRunner.cell_open_to(me, (1, 1), (2, 1))     # unvisited, from the room
+    assert MissionRunner.cell_open_to(me, (1, 1), (0, 1))         # the way in
+    assert MissionRunner.cell_open_to(me, (0, 1), (0, 2))         # not a room cell

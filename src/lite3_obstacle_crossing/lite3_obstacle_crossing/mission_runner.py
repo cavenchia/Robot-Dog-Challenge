@@ -3425,6 +3425,21 @@ class MissionRunner(Node):
             return math.hypot(data.goal[0] - k[1][0], data.goal[1] - k[1][1]) < 0.7
         return data[0].id == k[1]
 
+    def room_cells(self):
+        """Cells with a seen room scene well inside them (within 0.45 m of the middle)."""
+        out = set()
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return out
+        for it in (getattr(self, 'items', None) or {}).values():
+            if not str(it.get('type', '')).startswith('room_'):
+                continue
+            c = cells.of(it['x'], it['y'])
+            if c is not None and math.hypot(cell_centre(cells, c)[0][0] - it['x'],
+                                            cell_centre(cells, c)[0][1] - it['y']) < 0.45:
+                out.add(c)
+        return out
+
     def cell_open_to(self, a, b):
         """No wall on the SLAM map between the middles of cells a and b (unseen counts as
         open; the curtain's cloth counts as a wall)."""
@@ -3436,6 +3451,13 @@ class MissionRunner(Node):
         d = math.hypot(bx - ax, by - ay)
         if d < 1e-6:
             return True
+        # a seen room's cell is a dead end: once the dog has stood in it, the way it came in
+        # is its only opening. 552's bathroom (1,2) is walled S/E/N, the walls' board joints
+        # read open, and the walk tried (1,1) and (2,2) through them from inside the room for
+        # 45 s each, often twice (notes/sim_worker/start_pocket_552.md)
+        first = self.cells.first
+        if a in first and b not in first and a in self.room_cells():
+            return False
         ux, uy = (bx - ax) / d, (by - ay) / d
         mx, my = (ax + bx) / 2, (ay + by) / 2
         if self.in_sight(mx - 0.45 * ux, my - 0.45 * uy, mx + 0.3 * ux, my + 0.3 * uy,
