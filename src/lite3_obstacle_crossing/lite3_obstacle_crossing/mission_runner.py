@@ -2927,7 +2927,10 @@ class MissionRunner(Node):
             # and past the curtain once it is crossed: 547 r349 J a took a trough at
             # (3.6,2.2), beside the curtain row, for "stairs first, whatever the time", 90 s
             return not self.done_curtain() or self.past_curtain(o)
+        # seen 5+ times: 546 r464 D went "whatever the time" at 224 s for track 33, typed
+        # stairs on 1 vote of 4 (later terrain_triangles, 17 votes), 55 s on a false stairs
         return any(o.type == 'stairs' and o.confirmed and not o.crossed and
+                   int(getattr(o, 'observations', 5)) >= 5 and
                    o.id not in state['blocked'] and o.id not in gave and
                    o.id not in state['crossed'] and self.track_in_course(o) and far_enough(o)
                    for o in self.obstacles.obstacles)
