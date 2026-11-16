@@ -81,6 +81,9 @@ slam_toolbox:
     coarse_angle_resolution: 0.0349
     minimum_angle_penalty: 0.9
     minimum_distance_penalty: 0.5
-    use_response_expansion: true
+    # false: a near-empty held scan (curtain cloth cut by scan_gate) got +20 deg of angle
+    # search up to 3x and snapped to the window edge: 10 of 307 curtain crossings jumped
+    # 30/50/70 deg, 2-4 m (r355-r406, notes/sim_worker/curtain_slam_jumps.md)
+    use_response_expansion: false
     min_pass_through: 2
     occupancy_threshold: 0.1
