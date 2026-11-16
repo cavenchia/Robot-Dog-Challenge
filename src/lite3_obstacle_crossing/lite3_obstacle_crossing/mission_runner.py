@@ -2874,7 +2874,7 @@ class MissionRunner(Node):
             stairsy = (o.type == 'stairs' and not o.confirmed) or (
                 o.type == 'unknown' and (o.id in ever or
                                          (o.entry_step_height >= 0.12 and o.max_height >= 0.18)))
-            if not stairsy:
+            if not stairsy or not self.stairs_shaped(o):
                 continue
             x, y, _ = pose_xyyaw(o.entry_pose)
             seen_xy = self.__dict__.setdefault('hint_xy', [])
@@ -3422,7 +3422,9 @@ class MissionRunner(Node):
                     lt.get(o.id, 0) < 1 and self.plan_path(lx, ly) is None:
                 if bc == cur0:
                     lc = None           # already in line behind it: the crossing goes from here
-                else:
+                elif self.cell_open_to(bc, lc):
+                    # (not through a wall: 556's (2,0) is walled off from its line-up cell (2,1),
+                    # r408 I pinned there 38 s)
                     (bcx, bcy), _ = cell_centre(cells, bc)
                     if self.plan_path(bcx, bcy) is not None:
                         lc = bc
@@ -3470,6 +3472,7 @@ class MissionRunner(Node):
             looked = self.__dict__.setdefault('cw_stairs_looks', set())
             sl = [t for t in targets if t[1] == 'inspect' and t[2][0].type == 'stairs' and
                   t[2][0].id not in looked and self.past_curtain(t[2][0]) and
+                  self.stairs_shaped(t[2][0]) and
                   math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 2.5]
             # (in the dog's own row too: 541 r340 J b stood in the stairs cell (4,2) with
             # unknown 20 at (1.6,4.4) beside it and walked away)
@@ -3485,6 +3488,7 @@ class MissionRunner(Node):
             ul = [t for t in targets if len(ulooked) < 2 and
                   t[1] == 'inspect' and t[2][0].type == 'unknown' and
                   t[2][0].id not in looked and self.past_curtain(t[2][0]) and
+                  self.stairs_shaped(t[2][0]) and
                   math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 2.0 and
                   cells.ahead(cells.of(t[2][1], t[2][2])) >= here and
                   cells.ahead(cells.of(t[2][1], t[2][2])) > far / 2]
@@ -3552,9 +3556,18 @@ class MissionRunner(Node):
                 # remembered stairs glimpses the detector dropped count like unknowns: r318 H
                 # remembered the real one at 41 s / 72 s and no pick went near it
                 hint_obs = [o for o in getattr(self, 'hints', {}).values() if o.id not in ids]
+                # a remembered hint now under a confirmed non-stairs track is that track: 556
+                # r405/r406/r408 hints 36, 40, 34 were typed terrain_cell later, stayed leads
+                known = [pose_xyyaw(t.entry_pose)[:2] for t in live
+                         if t.confirmed and t.type not in ('unknown', 'stairs')]
+                hint_obs = [h for h in hint_obs
+                            if not near_any(pose_xyyaw(h.entry_pose)[:2], known, 0.6)]
+                ever = getattr(self, 'ever_stairs', set())
                 for o in live + hint_obs:
                     hint = o.id not in ids
-                    if hint and not o.crossed:
+                    if not self.stairs_shaped(o):
+                        continue
+                    if hint and not o.crossed and o.id in ever:
                         # a remembered glimpse already passed the stairs-like check (step 0.12+,
                         # 0.18 m+ high): counts as tall. 549 r391 G a: the real stairs remembered
                         # at 86 s in the unvisited west column were cut by the reach rule
@@ -4839,6 +4852,27 @@ class MissionRunner(Node):
             if -0.05 <= a <= max(t.depth, 1.0) and abs(b) <= max(t.face_width, 0.8) / 2 + 0.1:
                 return t
         return None
+
+    def stairs_shaped(self, o):
+        """Could this untyped / "stairs?" track be the stairs by its shape? Not wider than
+        1.3 m or deeper than 1.2 m (the stairs fill one cell), and its entry within 0.42 m of a
+        cell's centre line across it. 556 r405-r408 (notes/sim_worker/stairs_leads_556.md): the
+        corner track (3.1,3.0) where four cells meet (0.49 m off) and wide hints on the
+        blocks/logs/hurdles cells (1.3-2.5 m) pulled every stairs lead east; the real stairs
+        sat 0.03-0.06 m off their centre line. Typed, confirmed stairs always pass."""
+        if o.type == 'stairs' and getattr(o, 'confirmed', False):
+            return True
+        if getattr(o, 'face_width', 0.0) > 1.3 or getattr(o, 'depth', 0.0) > 1.2:
+            return False
+        cells = getattr(self, 'cells', None)
+        if cells is None or getattr(o, 'entry_pose', None) is None:
+            return True
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        c = cells.of(x, y)
+        if c is None:
+            return True
+        (cx, cy), _ = cell_centre(cells, c)
+        return abs(-math.sin(yaw) * (x - cx) + math.cos(yaw) * (y - cy)) <= 0.42
 
     def past_curtain(self, o):
         """Is a track further from the start than the curtain was? A glimpse between the start
