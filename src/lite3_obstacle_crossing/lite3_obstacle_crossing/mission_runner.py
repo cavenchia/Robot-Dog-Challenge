@@ -3412,6 +3412,20 @@ class MissionRunner(Node):
             lx, ly = ex - 0.85 * math.cos(eyaw), ey - 0.85 * math.sin(eyaw)
             lc, cur0 = cells.of(lx, ly), cells.of(robot[0], robot[1])
             lt = self.__dict__.setdefault('cw_lineup_tries', {})
+            # the line-up cell is a terrain cell: the floor cell straight behind it on the
+            # curtain's axis instead, so the crossing's in-line direct drive (the only way onto
+            # the pre-stage that worked) starts from there. 4x6v6 556/557 r405-r406: walking
+            # into the terrain line-up cell itself stuck 55 s on the rubble, 170 s lost
+            bx, by = ex - 1.87 * math.cos(eyaw), ey - 1.87 * math.sin(eyaw)
+            bc = cells.of(bx, by)
+            if lc is not None and lc != cur0 and bc is not None and \
+                    lt.get(o.id, 0) < 1 and self.plan_path(lx, ly) is None:
+                if bc == cur0:
+                    lc = None           # already in line behind it: the crossing goes from here
+                else:
+                    (bcx, bcy), _ = cell_centre(cells, bc)
+                    if self.plan_path(bcx, bcy) is not None:
+                        lc = bc
             if lc is not None and lc == cur0:
                 # its line-up cell is this one but Nav2 can't get there (on a terrain cell):
                 # back to where it was first seen from. r315 F 541: from the east side both
@@ -4410,7 +4424,8 @@ class MissionRunner(Node):
                 # only after a failed try at it: crossing the cell first cost 540 its pass
                 # (62 s, timed out, r222 G) and failed at the pre-stage in 4 of 9 runs
                 if o.type in ('stairs', 'curtain') and o.id not in via and \
-                        state['cross_fail'].get(o.id, 0) > 0:
+                        (state['cross_fail'].get(o.id, 0) > 0 or
+                         (o.type == 'curtain' and self.plan_path(data[1], data[2]) is None)):
                     b = self.track_over(data[1], data[2], skip=o.id, state=state)
                     if b is None and robot is not None:
                         # or a terrain cell between the dog and it: 549's curtain line-up spot
@@ -4425,6 +4440,14 @@ class MissionRunner(Node):
                                                 skip=o.id, state=state)
                             if b is not None:
                                 break
+                    if b is not None and o.type == 'curtain':
+                        # only a track in line with the curtain: 556 r406 took ramp 15 at right
+                        # angles to it, square-up blocked 3x at +15 deg, 17 s lost. 557's blocks
+                        # run with the curtain axis and lead straight onto its pre-stage
+                        byaw = pose_xyyaw(b.entry_pose)[2]
+                        cyaw = pose_xyyaw(o.entry_pose)[2]
+                        if abs(math.cos(byaw - cyaw)) < 0.9:
+                            b = None
                     if b is not None:
                         # the line-up spot is on another cell: Nav2 can't plan onto it and
                         # the straight drive stalls at its edge. 544's curtain sat right behind
