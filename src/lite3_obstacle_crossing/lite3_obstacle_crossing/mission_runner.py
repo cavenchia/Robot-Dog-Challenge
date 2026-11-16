@@ -4224,9 +4224,61 @@ class MissionRunner(Node):
                         tries[tgt] = max(tries.get(tgt, 0), 1)
                         self.cw_pick_t = time.monotonic() - 10.0
                     return 'acted'
+        if self.get_parameter('explore_mode').value == 'plan':
+            step = self.plan_floor_step(cells, cur, tgt, robot, tx, ty)
+            if step is not None:
+                return step
         facing = math.atan2(gy - robot[1], gx - robot[0])
         return (0.0, 'frontier', SimpleNamespace(goal=(gx, gy), centroid=(tx, ty), size=1.0,
                                                  facing=facing))
+
+    def plan_floor_step(self, cells, cur, tgt, robot, tx, ty):
+        """Plan mode's one-cell move over plain floor: square to the grid and walk straight to
+        the next cell's middle when the SLAM map shows the way clear, instead of a Nav2 goal
+        (focus runs r411-r453 stood still 72-86 s a run with 8-9 Nav2 failures; set 32 plan
+        runs stood still ~45% of the time). None: leave it to Nav2."""
+        if cur is None or abs(cur[0] - tgt[0]) + abs(cur[1] - tgt[1]) != 1:
+            return None
+        gait = self.get_parameter('explore_walk_gait').value
+        if not gait or self.map is None:
+            return None
+        if tgt in getattr(self, 'cw_wall_hit', set()) or \
+                tgt in getattr(self, 'cw_nav_failed', ()):
+            return None
+        live = list(self.obstacles.obstacles if self.obstacles else [])
+        for o in live:
+            if o.crossed or self.obstacle_kind(o) is None:
+                continue
+            ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+            if cells.of(ex + 0.5 * math.cos(eyaw), ey + 0.5 * math.sin(eyaw)) == tgt:
+                return None             # something to cross in it: the crossing code's job
+        (fx, fy), _ = cell_centre(cells, cur)
+        ax, ay = tx - fx, ty - fy
+        al = math.hypot(ax, ay)
+        if al < 1e-6:
+            return None
+        off = abs((robot[0] - fx) * ay - (robot[1] - fy) * ax) / al
+        if off > 0.25:
+            return None                 # off the cell line: Nav2 gets it there
+        d = math.hypot(tx - robot[0], ty - robot[1])
+        yaw = math.atan2(ay, ax)        # along the grid, not at a slant
+        free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], yaw,
+                             skip=0.35, max_range=d + 0.3, half_width=0.22)
+        walk = min(free - 0.3, d)
+        if walk < d - 0.2 or walk < 0.4:
+            return None
+        self.log(f'walk: plan step {cur} -> {tgt}: square to the grid, {walk:.2f} m straight')
+        self.face(robot[0] + math.cos(yaw), robot[1] + math.sin(yaw), min_deg=5.0, dwell=0.3)
+        p0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        self.walk_straight(walk, gait, ignore=None)
+        p1 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or p0
+        if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < min(0.35, 0.6 * walk):
+            self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
+            self.log(f'walk: plan step at cell {tgt} stalled: a wall the map does not show; '
+                     'backing off, Nav2 from here')
+            self.back_off(0.15)
+        self.cw_pick_t = time.monotonic()
+        return 'acted'
 
     OBSTACLE_KINDS = ('curtain', 'stairs', 'course_step')
 
