@@ -3573,6 +3573,29 @@ class MissionRunner(Node):
                 out.add(c)
         return out
 
+    def edge_seen_open(self, a, b):
+        """cell_open_to(a, b), and the strip across their shared edge is all seen on the map
+        (unknown is not open here)."""
+        if not self.cell_open_to(a, b):
+            return False
+        if self.map is None:
+            return True
+        (ax, ay), _ = cell_centre(self.cells, a)
+        (bx, by), _ = cell_centre(self.cells, b)
+        d = math.hypot(bx - ax, by - ay)
+        if d < 1e-6:
+            return True
+        ux, uy = (bx - ax) / d, (by - ay) / d
+        mx, my = (ax + bx) / 2.0, (ay + by) / 2.0
+        g = Grid.from_msg(self.map)
+        H, W = g.data.shape
+        for t in (-0.2, 0.0, 0.2):
+            for off in (-0.2, 0.0, 0.2):
+                i, j = g.cell(mx + t * ux - off * uy, my + t * uy + off * ux)
+                if not (0 <= i < H and 0 <= j < W) or g.data[i, j] < 0:
+                    return False
+        return True
+
     def cell_open_to(self, a, b):
         """No wall on the SLAM map between the middles of cells a and b (unseen counts as
         open; the curtain's cloth counts as a wall)."""
@@ -3788,6 +3811,14 @@ class MissionRunner(Node):
                              f'line-up cell {lc}: into {lc} instead')
                 elif bc == cur0:
                     lc = None           # already in line behind it: the crossing goes from here
+                elif off_col and not self.edge_seen_open(bc, lc):
+                    # off the column, the edge from the cell behind to the line-up cell not seen
+                    # yet: not into that cell on a guess. 556 r482 J / r483 G: (0,1) picked from
+                    # the start corner at 15 s, its wall to (1,1) (a dead-end room) seen only
+                    # once in it, then (1,1) refused by Nav2; the curtain came at 160-250 s
+                    self.get_logger().info(
+                        f'walk: curtain {o.id} off its column: edge {bc} -> {lc} not seen open '
+                        'yet', throttle_duration_sec=30.0)
                 elif self.cell_open_to(bc, lc):
                     # (not through a wall: 556's (2,0) is walled off from its line-up cell (2,1),
                     # r408 I pinned there 38 s)
