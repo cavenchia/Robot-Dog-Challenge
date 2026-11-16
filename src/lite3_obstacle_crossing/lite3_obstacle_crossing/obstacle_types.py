@@ -316,6 +316,13 @@ class Tracker:
                 # {stairs 23, triangles 22} (4x6c round 117 seed 510, fresh check seed 536)
                 best.type = 'stairs'
             if best.type in ('terrain_cell', 'course_step') and \
+                    named.get('stairs', 0) >= 6 and \
+                    named['stairs'] >= 0.8 * named[best.type]:
+                # the same near-tie rule for a terrain cell or a course step: real stairs
+                # stayed terrain_cell 0.15 m from the dog for 86 s (542 r383 B), and 546's
+                # stairs read terrain_cell or course_step from the east (set 23)
+                best.type = 'stairs'
+            if best.type in ('terrain_cell', 'course_step') and \
                     named.get('curtain', 0) >= 6 and \
                     named['curtain'] >= 0.6 * named[best.type]:
                 # near a tie the curtain wins too (a must-do; the camera check still asks): 548

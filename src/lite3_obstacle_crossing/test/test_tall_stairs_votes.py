@@ -40,3 +40,19 @@ def test_curtain_wins_near_tie_with_terrain_cell():
     for k, v in enumerate(votes):
         tr.update([cand(0.10, 0.10)], [v], 0.1 * k)
     assert tr.tracks[0].type == 'curtain'
+
+
+def _typed(votes, step=0.14):
+    tr = Tracker()
+    for k, v in enumerate(votes):
+        tr.update([cand(step, 0.30)], [v], 0.1 * k)
+    return tr.tracks[0].type
+
+
+def test_stairs_win_near_tie_with_terrain_cell():
+    # 542 r383 B: the real stairs stayed terrain_cell next to the dog for 86 s
+    assert _typed(['terrain_cell'] * 12 + ['stairs'] * 10) == 'stairs'
+
+
+def test_few_stairs_votes_stay_terrain_cell():
+    assert _typed(['terrain_cell'] * 20 + ['stairs'] * 6) == 'terrain_cell'
