@@ -3539,9 +3539,21 @@ class MissionRunner(Node):
                 # remembered the real one at 41 s / 72 s and no pick went near it
                 hint_obs = [o for o in getattr(self, 'hints', {}).values() if o.id not in ids]
                 for o in live + hint_obs:
-                    if o.id not in ids and not o.crossed:
+                    hint = o.id not in ids
+                    if hint and not o.crossed:
+                        # a remembered glimpse already passed the stairs-like check (step 0.12+,
+                        # 0.18 m+ high): counts as tall. 549 r391 G a: the real stairs remembered
+                        # at 86 s in the unvisited west column were cut by the reach rule
                         o = SimpleNamespace(id=o.id, crossed=False, type='unknown',
-                                            entry_pose=o.entry_pose)
+                                            entry_pose=o.entry_pose,
+                                            max_height=max(0.2, getattr(o, 'max_height', 0.0)),
+                                            observations=getattr(o, 'observations', 1))
+                    # a low unknown seen once is no stairs lead: 549 r391 G unknown? 21 (step
+                    # 0.08, x1) and 20 (0.07, x1) sent both runs east, away from the stairs
+                    if not hint and o.type == 'unknown' and \
+                            getattr(o, 'max_height', 0.0) < 0.15 and \
+                            getattr(o, 'observations', 2) < 2:
+                        continue
                     # typed stairs only now: unknown/hint leads were mostly false and walked the
                     # dog away from 541's real stairs (r314-r315 I, J: "stairs lead" picks south)
                     # Untyped ones count too when they are further along than any cell
