@@ -3606,6 +3606,20 @@ class MissionRunner(Node):
                          (t[1] == 'inspect' and t[2][0].id in sus)],
                         key=lambda t: (t[1] != 'gateway',
                                        math.hypot(t[2][1] - robot[0], t[2][2] - robot[1])))
+            did = getattr(self, 'cw_curtain_defer_id', None)
+            if not ct and did is not None:
+                # the curtain left for later has no target any more (unconfirmed, and its look
+                # already done): straight from its track. 558 r450 B: curtain 6 (5 curtain
+                # votes) put off at 34 s, never a gateway or a look again, never crossed
+                o = next((o for o in (self.obstacles.obstacles if self.obstacles else [])
+                          if o.id == did), None)
+                if o is not None and not o.crossed and o.id not in state['crossed'] and \
+                        o.id not in state['blocked'] and state['cross_fail'].get(o.id, 0) < 2:
+                    ox, oy, oyaw = pose_xyyaw(o.entry_pose)
+                    ct = [(0.0, 'gateway', (o, ox - 0.85 * math.cos(oyaw),
+                                            oy - 0.85 * math.sin(oyaw)))]
+                    self.get_logger().info(f'walk: curtain {did} left for later: from its track',
+                                           throttle_duration_sec=20.0)
         if ct and self.get_parameter('curtain_policy').value == 'last':
             # caven 2026-11-15 (sets 18-20): the curtain is a shortcut past half the course,
             # its rooms and often the way out. With another way on, take that first; the
@@ -3617,6 +3631,7 @@ class MissionRunner(Node):
             # at most 45 s of the other way: r313 J and H spent 90-140 s in the start area's
             # dead ends (541, 545, 546) and crossed the curtain at 150-220 s
             t_def = self.__dict__.setdefault('cw_curtain_defer_t', time.monotonic())
+            self.__dict__.setdefault('cw_curtain_defer_id', ct[0][2][0].id)
             # where it stood when it first left the curtain: the side it can be reached from
             self.__dict__.setdefault('cw_curtain_seen_cell', cells.of(robot[0], robot[1]))
             if time.monotonic() - t_def > 45.0:
