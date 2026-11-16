@@ -30,3 +30,17 @@ def test_onto_cell_line():
     assert abs(x - 1.43) < 1e-9 and abs(y - 0.51) < 1e-9
     x, y = MissionRunner.onto_cell_line(cm, 0.3, 1.2, math.pi / 2)
     assert abs(x - 0.51) < 1e-9 and abs(y - 1.2) < 1e-9
+
+
+def test_square_to_grid_keeps_the_entry():
+    from geometry_msgs.msg import Pose
+    p = Pose()
+    p.position.x, p.position.y = 1.16, 0.34
+    yaw = math.radians(-27)
+    p.orientation.z, p.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+    o = SimpleNamespace(id=3, type='terrain_cell', depth=1.6, entry_pose=p)
+    sq = CrossingManager.square_to_grid(None, o)
+    assert (sq.entry_pose.position.x, sq.entry_pose.position.y) == (1.16, 0.34)
+    assert abs(sq.entry_pose.orientation.z) < 1e-9
+    assert abs(sq.depth - 1.6 * math.cos(yaw)) < 1e-9
+    assert o.depth == 1.6                        # the track itself untouched

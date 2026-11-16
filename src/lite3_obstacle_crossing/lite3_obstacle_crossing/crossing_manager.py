@@ -416,22 +416,24 @@ class CrossingManager(Node):
 
     def square_to_grid(self, o):
         """A terrain track 15-40 deg off the course grid crossed along the grid instead,
-        about its middle: the cells sit square on the grid (the map's axes are the start
+        about its entry: the cells sit square on the grid (the map's axes are the start
         heading's). 550's blocks east of the start read as yaw -22 to -37 from the corner,
         "its far side is outside the course", two 60 s timeouts and two 47-70 s crossings in
         r421-r425 (notes/sim_worker/start_step_550.md); tracks at yaw 2-10 went fine."""
         if o.type in ('stairs', 'curtain', 'unknown'):
             return o
-        x, y, yaw = pose_xyyaw(o.entry_pose)
+        yaw = pose_xyyaw(o.entry_pose)[2]
         ax = round(yaw / (math.pi / 2)) * (math.pi / 2)
         off = abs(math.atan2(math.sin(yaw - ax), math.cos(yaw - ax)))
         if off < math.radians(15) or off > math.radians(40):
             return o
-        h = 0.5 * max(float(o.depth), 0.0)
-        mx, my = x + h * math.cos(yaw), y + h * math.sin(yaw)
+        # turned about its entry, which stays put, and the depth what the track covers along
+        # the axis: turned about the middle, 550's 1.6-2.0 m merged block tracks put the entry,
+        # and the pre-stage 0.85 m before it, at or past the start cell's back wall (r428 I:
+        # every crossing "Nav2 could not reach the pre-stage pose" within 4 s, the dog in the
+        # start cell all run)
         o = copy.deepcopy(o)
-        o.entry_pose.position.x = mx - h * math.cos(ax)
-        o.entry_pose.position.y = my - h * math.sin(ax)
+        o.depth = float(o.depth) * math.cos(off)
         o.entry_pose.orientation.x = 0.0
         o.entry_pose.orientation.y = 0.0
         o.entry_pose.orientation.z = math.sin(ax / 2)

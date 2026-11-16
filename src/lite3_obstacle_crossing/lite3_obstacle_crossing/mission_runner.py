@@ -1428,10 +1428,13 @@ class MissionRunner(Node):
                 math.radians(15) <= off <= math.radians(40):
             # square to the grid about its middle, as the crossing manager does: 550's
             # blocks at yaw -22 to -37 gave "its far side is outside the course"
+            # (the entry kept along the axis, as the crossing manager does since r428)
             h = 0.5 * max(float(o.depth), 0.0)
             mx, my = x + h * math.cos(yaw), y + h * math.sin(yaw)
+            a = math.cos(ax) * (x - mx) + math.sin(ax) * (y - my)
             mx, my = self.onto_cell_line(mx, my, ax)
-            x, y, yaw = mx - h * math.cos(ax), my - h * math.sin(ax), ax
+            x, y, yaw = mx + a * math.cos(ax), my + a * math.sin(ax), ax
+            depth *= math.cos(off)
         c, s_ = math.cos(yaw), math.sin(yaw)
         past = None
         # not outside the course: the floor past the outer wall shows free over the 55 cm walls
