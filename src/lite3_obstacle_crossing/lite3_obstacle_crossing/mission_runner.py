@@ -3785,6 +3785,30 @@ class MissionRunner(Node):
                 self.log(f'walk: 45 s on cell {tgt} without getting in')
                 tries[tgt] = 2
             if tries.get(tgt, 0) >= 2:
+                # a tracked terrain cell leading into it: cross that once before calling the
+                # way blocked. 556 r441 a / r443 G a: (3,2) "not reached from (3,1) in 2 tries"
+                # by Nav2, the washboard at its edge the only way west to the stairs
+                bx_ = self.__dict__.setdefault('cw_block_cross', set())
+                if tgt not in bx_:
+                    def into(t):
+                        ex, ey, eyw = pose_xyyaw(t[2][0].entry_pose)
+                        if self.bounds is not None and not self.bounds.inside(
+                                ex + 0.9 * math.cos(eyw), ey + 0.9 * math.sin(eyw), 0.2):
+                            return False
+                        return cells.of(ex, ey) == tgt or \
+                            self.target_cell('gateway', t[2]) == tgt
+                    g = [t for t in targets if t[1] == 'gateway' and
+                         t[2][0].type not in ('curtain', 'stairs') and
+                         t[2][0].id not in getattr(self, 'curtain_suspects', set()) and
+                         into(t)]
+                    if g:
+                        bx_.add(tgt)
+                        g.sort(key=lambda t: math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]))
+                        self.log(f'walk: cell {tgt} not reached by Nav2 in 2 tries: crossing '
+                                 f'{g[0][2][0].type} {g[0][2][0].id} into it')
+                        tries[tgt] = 0
+                        self.cw_pick_t = self.cw_target_t = time.monotonic()
+                        return g[0]
                 # the way in from that side only: 541's stairs cell is walled to the south and
                 # open to the west (r312 H blocked it outright from the south)
                 fr = getattr(self, 'cw_from', cur)
