@@ -3802,6 +3802,11 @@ class MissionRunner(Node):
             if self.done_curtain() and not self.done_type('stairs'):
                 live = list(self.obstacles.obstacles if self.obstacles else [])
                 ids = {o.id for o in live}
+                # a seen room's cell is a dead end, its props no stairs: 556 r441 H b followed
+                # unknown? 40 / hint 43, kitchen props on its platform at (3.7,5.2-5.3), into
+                # the north-east corner while the stairs were in the west column
+                rooms = self.room_cells()
+                lead_ids = {}
                 # remembered stairs glimpses the detector dropped count like unknowns: r318 H
                 # remembered the real one at 41 s / 72 s and no pick went near it
                 hint_obs = [o for o in getattr(self, 'hints', {}).values() if o.id not in ids]
@@ -3865,10 +3870,18 @@ class MissionRunner(Node):
                         # stairs? at (1.1-1.5,3.3) from the east, and the walk went east every
                         # time (r365-r367 G, H, J)
                         if tall:
-                            lead_cells.update(n for n in cells.neighbours(lc)
-                                              if n not in cells.first)
+                            for n in cells.neighbours(lc):
+                                if n not in cells.first and n not in rooms:
+                                    lead_cells.add(n)
+                                    lead_ids.setdefault(n, []).append(o.id)
+                        continue
+                    if lc in rooms:
                         continue
                     lead_cells.add(lc)
+                    lead_ids.setdefault(lc, []).append(o.id)
+                if lead_ids:
+                    self.get_logger().info(f'walk: stairs leads {dict(sorted(lead_ids.items()))}',
+                                           throttle_duration_sec=20.0)
             far = self.done_curtain() and not self.done_type('stairs')
             live_obs = [o for o in (self.obstacles.obstacles if self.obstacles else [])
                         if not o.crossed]
