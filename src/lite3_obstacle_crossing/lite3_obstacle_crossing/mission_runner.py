@@ -714,7 +714,9 @@ class MissionRunner(Node):
 
             def walk_rise():
                 zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-                if zt is not None and self.floor_z is not None:
+                # a level body only: leaning 25 deg on the stairs edge read +0.12 m and called
+                # the untyped stairs done (548 r379 F)
+                if zt is not None and self.floor_z is not None and zt[1] < math.radians(15):
                     dz = zt[0] - self.floor_z
                     if rise[0] is None or dz > rise[0]:
                         rise[0] = dz
