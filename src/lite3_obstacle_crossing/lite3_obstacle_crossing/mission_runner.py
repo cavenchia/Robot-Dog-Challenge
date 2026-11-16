@@ -2223,7 +2223,10 @@ class MissionRunner(Node):
         # with (0,2) not yet blocked the straight walk east had it out by 31-35 s
         pocket, best = [], None
         if options and self.pin_wide_limit(robot) < 45.0:
-            nav_failed = getattr(self, 'cw_nav_failed', set())
+            # or one this walk's own Nav2 goal failed on: 550 r428 G b, the 31 s walk at (0,2)
+            # went through Nav2 (3 recoveries) and at 113 s the timer went north to the room
+            nav_failed = getattr(self, 'cw_nav_failed', set()) | \
+                getattr(self, 'new_cell_failed', set())
             pocket = [n for n in cells.neighbours(c) if n in nav_failed and
                       self.cell_open_to(c, n) and
                       not near_any(cell_centre(cells, n)[0], curt, 0.6 * cells.cell)]
