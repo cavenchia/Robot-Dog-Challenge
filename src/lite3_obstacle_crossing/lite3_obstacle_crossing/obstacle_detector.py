@@ -355,6 +355,8 @@ class ObstacleDetector(Node):
             o.depth = float(t.depth)
             o.max_height = float(t.max_height)
             o.observations = t.observations
+            nv = sum(t.type_votes.values()) if t.type_votes else 0
+            o.type_share = float(t.type_votes.get(t.type, 0)) / nv if nv else 0.0
             o.confirmed = self.tracker.confirmed(t)
             o.crossed = t.crossed
             age = time.monotonic() - t.last_seen

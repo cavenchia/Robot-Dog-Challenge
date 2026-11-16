@@ -2936,8 +2936,11 @@ class MissionRunner(Node):
             return not self.done_curtain() or self.past_curtain(o)
         # seen 5+ times: 546 r464 D went "whatever the time" at 224 s for track 33, typed
         # stairs on 1 vote of 4 (later terrain_triangles, 17 votes), 55 s on a false stairs
+        # and typed stairs on a fair share of its votes: 556 r486 B crossed track 48, triangles
+        # typed stairs on 5 of 79 votes (62 unknown), "whatever the time" from 238 s to the end
         return any(o.type == 'stairs' and o.confirmed and not o.crossed and
                    int(getattr(o, 'observations', 5)) >= 5 and
+                   not 0.0 < float(getattr(o, 'type_share', 0.0)) < 0.2 and
                    o.id not in state['blocked'] and o.id not in gave and
                    o.id not in state['crossed'] and self.track_in_course(o) and far_enough(o)
                    for o in self.obstacles.obstacles)
