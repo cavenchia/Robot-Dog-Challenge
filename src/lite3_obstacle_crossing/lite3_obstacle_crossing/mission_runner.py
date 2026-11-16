@@ -641,6 +641,8 @@ class MissionRunner(Node):
                 time.sleep(0.1)
 
     def on_loc_jump(self, m):
+        # any jump, crossing or not: the cell walk's tries don't count for 10 s after one
+        self.loc_jump_t = time.monotonic()
         if getattr(self, 'crossing', False) or \
                 time.monotonic() - getattr(self, 'cross_end_t', -1e9) < 8.0:
             # SLAM is paused over a crossing and re-matches when it resumes: that catch-up is
@@ -4005,7 +4007,14 @@ class MissionRunner(Node):
             # (no plan, a look first) blocked cells in under a second (r311 J: three in 0.6 s)
             now = time.monotonic()
             quick = self.__dict__.setdefault('cw_quick', {})
-            if now - getattr(self, 'cw_pick_t', 0.0) >= 4.0 or quick.get(tgt, 0) >= 3:
+            if now - getattr(self, 'loc_jump_t', -1e9) < 10.0:
+                # a SLAM jump in the last 10 s: the map moved under the cell grid and the try
+                # read it wrong. 556 r481/r483 (notes/sim_worker/curtain_jumps_556.md): 13 jumps
+                # at +-6 deg in cell (4,1) after the curtain, 3 of r483 a's 5 blocked picks in
+                # the rotated windows
+                self.log(f'walk: a SLAM jump {now - self.loc_jump_t:.0f} s ago: this try at '
+                         f'cell {tgt} does not count')
+            elif now - getattr(self, 'cw_pick_t', 0.0) >= 4.0 or quick.get(tgt, 0) >= 3:
                 tries[tgt] = tries.get(tgt, 0) + 1
                 quick[tgt] = 0
             else:
@@ -4519,6 +4528,8 @@ class MissionRunner(Node):
         # edge, never looked north at (3,3) (the checker, the only way on) and went back east
         if math.hypot(robot[0] - cx, robot[1] - cy) > 0.6:
             return False
+        if time.monotonic() - getattr(self, 'loc_jump_t', -1e9) < 10.0:
+            return False                # (the map just jumped: a wall read now may be shifted)
         looks = self.__dict__.setdefault('plan_edge_looks', set())
         todo = [n for n in cells.neighbours(cur)
                 if n not in cells.first and (cur, n) not in looks and
