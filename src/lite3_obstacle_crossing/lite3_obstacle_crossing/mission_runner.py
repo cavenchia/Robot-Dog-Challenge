@@ -4326,11 +4326,18 @@ class MissionRunner(Node):
         p0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
         self.walk_straight(walk, gait, ignore=None)
         p1 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or p0
-        if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < min(0.35, 0.6 * walk):
+        moved = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+        if moved < min(0.35, 0.6 * walk):
             self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
             self.log(f'walk: plan step at cell {tgt} stalled: a wall the map does not show; '
                      'backing off, Nav2 from here')
             self.back_off(0.15)
+        elif moved < walk - 0.3:
+            # cut short part way (547 r462 I b: (1,2)->(1,1) ran twice, 1.18 m each, and never
+            # got in): no more straight steps at it, Nav2 next
+            self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
+            self.log(f'walk: plan step at cell {tgt} cut short at {moved:.2f} of {walk:.2f} m: '
+                     'Nav2 from here')
         self.cw_pick_t = time.monotonic()
         return 'acted'
 
