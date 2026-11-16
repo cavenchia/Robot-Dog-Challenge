@@ -3332,8 +3332,18 @@ class MissionRunner(Node):
         for o in (self.obstacles.obstacles if self.obstacles else []):
             if o.crossed or not (o.type.startswith('terrain') or o.type == 'course_step'):
                 continue
-            ox, oy = pose_xyyaw(o.entry_pose)[:2]
-            if math.hypot(ox - mx, oy - my) < 0.7:
+            ox, oy, oyaw = pose_xyyaw(o.entry_pose)
+            if math.hypot(ox - mx, oy - my) >= 0.7:
+                continue
+            # and it runs across this edge: 559's tilted terrain and gravel 0.5 m short of the
+            # sealed y=2.04 wall opened it, and (1,2)/(0,2) were tried through that wall from
+            # the south for 45-90 s (r412-r414, notes/sim_worker/stairs_pocket_559.md)
+            cy, sy = math.cos(oyaw), math.sin(oyaw)
+            if abs(cy * ux + sy * uy) < 0.7:
+                continue
+            along = cy * (mx - ox) + sy * (my - oy)
+            if -0.25 <= along <= max(float(o.depth), 0.0) + 0.25 and \
+                    abs(-sy * (mx - ox) + cy * (my - oy)) < 0.6:
                 return True
         return False
 
@@ -3668,6 +3678,21 @@ class MissionRunner(Node):
             cf = getattr(self, 'curtain_far', None) or getattr(self, 'curtain_xy', None)
 
             open_to = self.cell_open_to
+            crow = None
+            cxy = getattr(self, 'curtain_xy', None)
+            if cf is not None and cxy is not None:
+                # the cloth's cell: 0.15 m past the entry towards the far side (the entry
+                # sits at the cloth's near face, mid-cell on the challenge course)
+                dx, dy = cf[0] - cxy[0], cf[1] - cxy[1]
+                dd = math.hypot(dx, dy)
+                k = min(0.15, dd) / dd if dd > 1e-6 else 0.0
+                cc = cells.of(cxy[0] + k * dx, cxy[1] + k * dy)
+                if cc is not None:
+                    crow = cells.ahead(cc)
+            elif cf is not None:
+                cc = cells.of(*cf[:2])
+                if cc is not None:
+                    crow = cells.ahead(cc)
 
             def frontier_cells():
                 """Unvisited cells next to a visited one (or the dog's), open on the map from
@@ -3678,13 +3703,13 @@ class MissionRunner(Node):
                         if n in cells.first or n in seen or (c, n) in blocked or \
                                 not open_to(c, n):
                             continue
-                        if far and cf is not None:
+                        if far and crow is not None and cells.ahead(n) < crow:
                             # not back behind the curtain while the stairs are to find: r311
-                            # G walked 71 s at a start-side cell through the curtain again
-                            (nx, ny), _ = cell_centre(cells, n)
-                            a_, ac = cells.along(nx, ny), cells.along(*cf[:2])
-                            if a_ is not None and ac is not None and a_ < ac - 0.3:
-                                continue
+                            # G walked 71 s at a start-side cell through the curtain again.
+                            # By rows from the cloth's cell, not metres from its far point:
+                            # 559's stairs pocket (1,2)/(0,2) sits beside the curtain cell
+                            # and a deep or skewed track's far point dropped it (r411-r415)
+                            continue
                         seen[n] = c
                 return seen
 
