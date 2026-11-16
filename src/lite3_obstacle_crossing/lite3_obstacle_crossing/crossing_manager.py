@@ -1699,6 +1699,14 @@ class CrossingManager(Node):
                                            'taking it as crossed')
                     done = total
                     break
+                if t is not None and t.push_through and \
+                        went_in >= p['cross_standoff'] + 0.05:
+                    # the nose 0.2 m+ past the cloth face (a wall stops it ~0.15 m in): it gave
+                    # way, the stall is something else. Back out and try again, not "not a
+                    # curtain": 545/546 stalled 0.5-0.8 m into their real curtains and dropped
+                    # them (r356, r360, r367 D; the scorer had two of them crossed)
+                    self.back_out(went_in, gh)
+                    raise Retryable(f'{e} ({went_in:.2f} m in, past the cloth face)', 0.0)
                 if t is not None and t.push_through:
                     # it should have given way (a curtain) and didn't: a wall, a prop, or a
                     # curtain weighted down. Back out and never try this one again.
