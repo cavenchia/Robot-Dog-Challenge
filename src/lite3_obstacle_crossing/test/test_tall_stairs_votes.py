@@ -78,3 +78,12 @@ def test_curtain_wins_on_recent_looks():
     for k, v in enumerate(votes):
         tr.update([cand(0.10, 0.10)], [v], 0.1 * k)
     assert tr.tracks[0].type == 'terrain_cell'
+
+
+def test_curtain_voted_track_not_inherited_crossed():
+    from lite3_obstacle_crossing.obstacle_types import distinct_as
+    from types import SimpleNamespace
+    assert distinct_as(SimpleNamespace(type='terrain_cell',
+                                       type_votes={'terrain_cell': 35, 'curtain': 10})) == 'curtain'
+    assert distinct_as(SimpleNamespace(type='terrain_cell', type_votes={'terrain_cell': 35})) is None
+    assert distinct_as(SimpleNamespace(type='stairs', type_votes={})) == 'stairs'

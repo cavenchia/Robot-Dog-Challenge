@@ -196,6 +196,16 @@ def load_config(path):
 RECENT = 30
 
 
+def distinct_as(t):
+    """The type a track is its own cell as (never the far side of a cell crossed beside it):
+    the curtain or the stairs, or the curtain for any track with 6+ curtain votes. 558's
+    curtain track {terrain_cell 35, curtain 10} was marked crossed when terrain_cell 20 beside
+    it was crossed, and never tried (r425 B, r433 B, notes/sim_worker/curtain_typing_558.md)."""
+    if t.type in DISTINCT_TYPES:
+        return t.type
+    return 'curtain' if t.type_votes.get('curtain', 0) >= 6 else None
+
+
 @dataclass
 class Track:
     id: int
@@ -344,8 +354,8 @@ class Tracker:
                 # looks and the cloth after, {cell 49, curtain 20} and {cell 50, curtain 13}, no
                 # curtain try in r415/r425/r431 (notes/sim_worker/curtain_typing_558.md)
                 best.type = 'curtain'
-            if best.inherited and best.crossed and best.type in DISTINCT_TYPES and \
-                    not self.in_crossed_region(best.x, best.y, types=(best.type,)):
+            if best.inherited and best.crossed and distinct_as(best) is not None and \
+                    not self.in_crossed_region(best.x, best.y, types=(distinct_as(best),)):
                 # a curtain or the stairs is its own cell, not the far side of the terrain cell
                 # walked over beside it: the fixed course's curtain was born "crossed" 0.4 m off
                 # a walked-over cell and never tried (4x6b rounds 65-66)
@@ -376,9 +386,9 @@ class Tracker:
                 self.crossed_regions.append((t.x + hd * math.cos(t.yaw), t.y + hd * math.sin(t.yaw),
                                              t.yaw, hd, t.face_width / 2, t.type))
         for t in self.tracks:
+            own = distinct_as(t)
             if not t.crossed and self.in_crossed_region(t.x, t.y) and \
-                    (t.type not in DISTINCT_TYPES or
-                     self.in_crossed_region(t.x, t.y, types=(t.type,))):
+                    (own is None or self.in_crossed_region(t.x, t.y, types=(own,))):
                 t.crossed = t.inherited = True
 
 
