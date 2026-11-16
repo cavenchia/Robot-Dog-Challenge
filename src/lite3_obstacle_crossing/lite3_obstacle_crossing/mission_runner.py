@@ -4786,6 +4786,15 @@ class MissionRunner(Node):
                     # the stairs sit past the curtain: 541 r295 F crossed a false "stairs"
                     # (a 0.15 m terrain step at (3.5,1.1), start side) for its last 36 s
                     st = [t for t in st if self.past_curtain(t[2][0])]
+                elif self.done_curtain() and st:
+                    # only start-side stairs typed, but a stairs? past the curtain to look at:
+                    # that first. 558 r460 H b went for stairs 29 back by the start at 219 s
+                    # with the real stairs? 48 seen 0.6 m away (559's real stairs are on the
+                    # start side, so a start-side one still goes when nothing is past it)
+                    near = [t for t in targets if t[1] == 'inspect' and
+                            t[2][0].type == 'stairs' and self.past_curtain(t[2][0])]
+                    if near:
+                        st = near
                 if not st:
                     # stairs not confirmed yet: go and look at them, not at a frontier. 540 said
                     # "crossing the stairs first" three times and walked to frontiers, each cut
