@@ -4769,7 +4769,22 @@ class MissionRunner(Node):
                 # from (5,3) into (5,2), and r502 J b read that riser walled with the lead on
                 # (5,2) at 235 s, then planned 59 s back west
                 strong = n in getattr(self, 'cw_strong_leads', ())
-                at_door = any(
+
+                def mid_on_edge(o):
+                    # a track whose middle sits on the edge itself: 547's gravel at (1.02,3.57)
+                    # straddles (3,2)/(3,3), the winning route, and its bumps read the open
+                    # edge walled (r503 F b, r502 I b went the other way). Typed terrain, or a
+                    # low unknown (under 0.25 m: not the board of a real wall)
+                    ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+                    h_ = 0.5 * max(float(getattr(o, 'depth', 0.0) or 0.0), 0.0)
+                    if math.hypot(ex + h_ * math.cos(eyaw) - mx,
+                                  ey + h_ * math.sin(eyaw) - my) >= 0.35:
+                        return False
+                    return o.type.startswith('terrain') or o.type == 'course_step' or (
+                        o.type == 'unknown' and
+                        float(getattr(o, 'max_height', 1.0)) < 0.25)
+                at_door = any(not getattr(o, 'crossed', False) and mid_on_edge(o)
+                              for o in live_obs) or any(
                     not getattr(o, 'crossed', False) and
                     (o.type.startswith('terrain') or o.type in ('course_step', 'stairs') or
                      (strong and getattr(o, 'observations', 1) >= 5 and
