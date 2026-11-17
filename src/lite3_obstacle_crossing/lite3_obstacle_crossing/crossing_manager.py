@@ -1668,6 +1668,8 @@ class CrossingManager(Node):
                           f'curtain: {NOT_PASSABLE}')
         self.get_logger().info(f'CURTAIN_CHECK: curtain {o.id} '
                                + ('confirmed' if v else 'not checked: crossing on LiDAR'))
+        if v:
+            self.__dict__.setdefault('curtain_said_yes', set()).add(o.id)
 
     def run_terrain(self, o, plan, gh, start=None):
         """Hand the crossing to TERRAIN (terrain.py, docs/TERRAIN_FUNCTION.md). A bug in it
@@ -1795,6 +1797,17 @@ class CrossingManager(Node):
                     # them (r356, r360, r367 D; the scorer had two of them crossed)
                     self.back_out(went_in, gh)
                     raise Retryable(f'{e} ({went_in:.2f} m in, past the cloth face)', 0.0)
+                if t is not None and t.push_through and \
+                        o.id in getattr(self, 'curtain_said_yes', set()) and \
+                        o.id not in self.__dict__.setdefault('curtain_stall_retry', set()):
+                    # the camera said curtain: a stall at the face is the line-up (the cloth's
+                    # frame, off its middle), not a wall. Back out and line up again, once.
+                    # 550 r522/r525 A and 552 r522 A stalled 0.12-0.18 m in on confirmed
+                    # curtains, gave them up and never crossed
+                    self.curtain_stall_retry.add(o.id)
+                    self.back_out(went_in, gh)
+                    raise Retryable(f'{e} ({went_in:.2f} m in, a curtain by the camera: lining '
+                                    'up again)', 0.0)
                 if t is not None and t.push_through:
                     # it should have given way (a curtain) and didn't: a wall, a prop, or a
                     # curtain weighted down. Back out and never try this one again.
