@@ -4971,7 +4971,7 @@ class MissionRunner(Node):
         # unknown track standing over 0.6 m tall (terrain cells are under 0.2 m). 540 r494 E's
         # curtain track 1 read {terrain_cell 27, unknown 29, curtain 6} at the first plan line
         # (7.8 s), which went east to (0,1) for 50 s; "curtain first" came at 60 s
-        cur_sus = set()
+        cur_sus, cur_firm = set(), set()
         if not self.done_curtain():
             sus_ids = getattr(self, 'curtain_suspects', set())
             dropped = getattr(self, 'gave_up', set()) | getattr(self, 'not_cells', set())
@@ -4984,6 +4984,8 @@ class MissionRunner(Node):
                     c_ = cells.of(ox_, oy_)
                     if c_ is not None:
                         cur_sus.add(c_)
+                        if o.type == 'curtain' and int(getattr(o, 'observations', 0)) >= 5:
+                            cur_firm.add(c_)
 
         def value(n):
             if force is not None:
@@ -4991,6 +4993,12 @@ class MissionRunner(Node):
                 return 500.0 if n == force else 0.0
             if n in cells.first or n in rooms:
                 return 0.0
+            if cur_firm and self.get_parameter('curtain_policy').value == 'first' and \
+                    any(abs(n[0] - c_[0]) + abs(n[1] - c_[1]) <= 1 for c_ in cur_firm):
+                # a curtain tracked 5+ times with "curtain first" on: a hard priority (caven
+                # 2026-11-14). 541 r528 D planned (0,1) 10 s / 97 and (3,1) 34 s / 109 round
+                # curtain 4 (60 next to it), went up the east column and never crossed it
+                return 150.0
             if cur_sus and any(abs(n[0] - c_[0]) + abs(n[1] - c_[1]) <= 1 for c_ in cur_sus):
                 return 60.0
             if far and crow is not None and cells.ahead(n) < crow:
