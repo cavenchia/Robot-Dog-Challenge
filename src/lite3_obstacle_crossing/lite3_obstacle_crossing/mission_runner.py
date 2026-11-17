@@ -4074,7 +4074,11 @@ class MissionRunner(Node):
             # (no plan, a look first) blocked cells in under a second (r311 J: three in 0.6 s)
             now = time.monotonic()
             quick = self.__dict__.setdefault('cw_quick', {})
-            if now - getattr(self, 'loc_jump_t', -1e9) < 10.0:
+            jf = self.__dict__.setdefault('cw_jump_free', {})
+            if now - getattr(self, 'loc_jump_t', -1e9) < 10.0 and jf.get(tgt, 0) < 3:
+                # (3 a cell: 558 r492 I a logged it 20 times in 5 s, re-picking while the
+                # hold-off ran)
+                jf[tgt] = jf.get(tgt, 0) + 1
                 # a SLAM jump in the last 10 s: the map moved under the cell grid and the try
                 # read it wrong. 556 r481/r483 (notes/sim_worker/curtain_jumps_556.md): 13 jumps
                 # at +-6 deg in cell (4,1) after the curtain, 3 of r483 a's 5 blocked picks in
