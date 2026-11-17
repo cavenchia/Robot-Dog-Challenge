@@ -4017,7 +4017,11 @@ class MissionRunner(Node):
                          f'cell {tgt} does not count')
             elif getattr(self, 'cw_from', None) not in (None, cur) and \
                     self.cw_from in cells.first and \
-                    abs(cur[0] - tgt[0]) + abs(cur[1] - tgt[1]) > 1:
+                    abs(cur[0] - tgt[0]) + abs(cur[1] - tgt[1]) > 1 and \
+                    self.__dict__.setdefault('cw_away_free', {}).get(tgt, 0) < 3:
+                # (3 such passes a cell: 552 r490 A logged it 42 times in 24 s, standing still,
+                # nothing on the way to the branch cell moving it)
+                self.cw_away_free[tgt] = self.cw_away_free.get(tgt, 0) + 1
                 # not in its branch cell yet, nor next to it: tries count from there. 556
                 # (notes/sim_worker/washboard_west_556.md): (3,2) picked from (3,1) while the
                 # dog stood in (4,0)/(4,1)/(5,1) 0.7-1.6 m away; both tries went before it got to
