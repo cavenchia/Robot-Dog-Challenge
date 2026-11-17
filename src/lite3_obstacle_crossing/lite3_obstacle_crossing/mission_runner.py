@@ -4821,9 +4821,17 @@ class MissionRunner(Node):
                     # edge walled (r503 F b, r502 I b went the other way). Typed terrain, or a
                     # low unknown (under 0.25 m: not the board of a real wall)
                     ex, ey, eyaw = pose_xyyaw(o.entry_pose)
-                    h_ = 0.5 * max(float(getattr(o, 'depth', 0.0) or 0.0), 0.0)
-                    if math.hypot(ex + h_ * math.cos(eyaw) - mx,
-                                  ey + h_ * math.sin(eyaw) - my) >= 0.35:
+                    dep_ = max(float(getattr(o, 'depth', 0.0) or 0.0), 0.0)
+                    h_ = 0.5 * dep_
+                    ce, se = math.cos(eyaw), math.sin(eyaw)
+                    along_ = ce * (mx - ex) + se * (my - ey)
+                    side_ = abs(-se * (mx - ex) + ce * (my - ey))
+                    across_ = abs(ce * (bx - ax) / d + se * (by - ay) / d) > 0.8
+                    # or one running across the edge whose length spans it: 547 r509 J b's
+                    # gravel tracked at (1.77,3.37) yaw -167, 2.08 m deep, its entry 0.78 m off
+                    # the (3,2)/(3,3) edge's middle, and the edge read walled after the look
+                    if not (across_ and -0.1 <= along_ <= dep_ + 0.1 and side_ < 0.35) and \
+                            math.hypot(ex + h_ * ce - mx, ey + h_ * se - my) >= 0.35:
                         return False
                     return o.type.startswith('terrain') or o.type == 'course_step' or (
                         o.type == 'unknown' and
