@@ -6739,6 +6739,9 @@ class MissionRunner(Node):
         COMPLETE at (3.74,6.06), scored as not out)."""
         self.exit_choice = None
         self.final_xy = None
+        # the room cap is for exploring: 550 r519 A's exit leg into its room cell (5,2), on the
+        # exit row, was stopped by "the 40 s room cap" and the exit failed
+        self.room_cell = None
         if not self.leave_arena(spec):
             return False
         # Nav2 "arrives" still moving: stand first (round 49, "gait switch while moving" here)
