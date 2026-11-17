@@ -2864,6 +2864,17 @@ class MissionRunner(Node):
         left = self.time_left()
         if left is None or not self.exits or getattr(self, 'reexplore_exits', None) is not None:
             return None
+        # not a walk into a far-row cell (the exit row): 550 r488 A walked (4,3) -> (5,3), the
+        # final cell, with 110 s left; five cuts in 5 s counted as tries and marked it blocked
+        # (notes/sim_worker/exit_550.md)
+        cm = getattr(self, 'cells', None)
+        tgt = getattr(self, 'cw_target', None)
+        if cm is not None and tgt is not None and \
+                time.monotonic() - getattr(self, 'cw_target_t', -1e9) < 40.0:
+            top = max((cm.ahead((i, j)) for i in range(cm.ni) for j in range(cm.nj)),
+                      default=0)
+            if cm.ahead(tgt) >= top:
+                return None
         # the reserve the explore loop last planned: no planner call from inside a goal wait
         if 'reserve' in state and left < state['reserve'] + 30.0:
             if not self.done_type('stairs') and not self.stairs_to_do(state) and \
@@ -4571,7 +4582,9 @@ class MissionRunner(Node):
             return False
         top = max((cells.ahead((i, j)) for i in range(cells.ni) for j in range(cells.nj)),
                   default=0)
-        if cells.ahead(cur) < top:
+        # or the row before it: the stairs on 550 land in (4,3), 1 m below the final cell in a
+        # walled pocket, and the gap is seen only from there (notes/sim_worker/exit_550.md)
+        if cells.ahead(cur) < top - 1:
             return False
         looked = self.__dict__.setdefault('plan_far_looks', set())
         if cur in looked:
