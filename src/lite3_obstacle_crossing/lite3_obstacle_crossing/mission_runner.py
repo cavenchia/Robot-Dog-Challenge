@@ -4998,12 +4998,20 @@ class MissionRunner(Node):
                     continue        # given up on (a "no" from the curtain check)
                 if o.type == 'curtain' or getattr(o, 'id', None) in sus_ids or \
                         (o.type in ('terrain_cell', 'unknown') and getattr(o, 'max_height', 0.0) > 0.6):
-                    ox_, oy_, _ = pose_xyyaw(o.entry_pose)
+                    ox_, oy_, oyaw_ = pose_xyyaw(o.entry_pose)
                     c_ = cells.of(ox_, oy_)
                     if c_ is not None:
                         cur_sus.add(c_)
                         if o.type == 'curtain' and int(getattr(o, 'observations', 0)) >= 5:
-                            cur_firm.add(c_)
+                            # its own cell and the line-up cell before it on its axis only,
+                            # not the cells beside it: 552 r524 J b planned (3,1) and (2,1)
+                            # (150 each, beside curtain cell (3,0)) round the curtain and
+                            # never lined up on it
+                            ca_, sa_ = math.cos(oyaw_), math.sin(oyaw_)
+                            for c2_ in (cells.of(ox_ + 0.5 * ca_, oy_ + 0.5 * sa_),
+                                        cells.of(ox_ - 0.5 * ca_, oy_ - 0.5 * sa_)):
+                                if c2_ is not None:
+                                    cur_firm.add(c2_)
 
         def value(n):
             if force is not None:
@@ -5012,7 +5020,7 @@ class MissionRunner(Node):
             if n in cells.first or n in rooms:
                 return 0.0
             if cur_firm and self.get_parameter('curtain_policy').value == 'first' and \
-                    any(abs(n[0] - c_[0]) + abs(n[1] - c_[1]) <= 1 for c_ in cur_firm):
+                    n in cur_firm:
                 # a curtain tracked 5+ times with "curtain first" on: a hard priority (caven
                 # 2026-11-14). 541 r528 D planned (0,1) 10 s / 97 and (3,1) 34 s / 109 round
                 # curtain 4 (60 next to it), went up the east column and never crossed it
