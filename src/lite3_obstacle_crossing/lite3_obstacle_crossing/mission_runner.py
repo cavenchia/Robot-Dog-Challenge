@@ -697,6 +697,18 @@ class MissionRunner(Node):
             time.sleep(0.05)
         return fut.result()
 
+    def note_z(self, z):
+        """Pose z spread over the run: a pose whose z moves at all (gait bob, 5 mm+) is live.
+        558 r492 G crossed false stairs 17 at +0.00 m as its first crossing (z not yet "live"
+        from a 1.5 cm rise), counted the stairs done and found "0 way(s) out"; a dead z reads
+        the same value every time."""
+        lo = getattr(self, 'z_seen_lo', None)
+        hi = getattr(self, 'z_seen_hi', None)
+        self.z_seen_lo = z if lo is None else min(lo, z)
+        self.z_seen_hi = z if hi is None else max(hi, z)
+        if self.z_seen_hi - self.z_seen_lo >= 0.005:
+            self.z_live = True
+
     def run_action(self, client, goal, name, timeout, stop_if=None):
         """Send a goal and wait for the result. Cancels it on timeout or manual override.
         Returns the result wrapper or None."""
@@ -708,6 +720,8 @@ class MissionRunner(Node):
 
             def track_rise():
                 zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                if zt is not None:
+                    self.note_z(zt[0])
                 if zt is not None and self.floor_z is not None:
                     dz = zt[0] - self.floor_z
                     if self.cross_rise is None or dz > self.cross_rise:
@@ -728,6 +742,8 @@ class MissionRunner(Node):
 
             def walk_rise():
                 zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                if zt is not None:
+                    self.note_z(zt[0])
                 # a level body only: leaning 25 deg on the stairs edge read +0.12 m and called
                 # the untyped stairs done (548 r379 F)
                 if zt is not None and self.floor_z is not None and zt[1] < math.radians(15):
