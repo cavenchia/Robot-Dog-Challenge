@@ -5053,14 +5053,23 @@ class MissionRunner(Node):
         ahead_c = cells.of(robot[0] + 1.02 * math.cos(yaw), robot[1] + 1.02 * math.sin(yaw))
         h = heading_of(cur, ahead_c) if ahead_c is not None else None
         keep = getattr(self, 'plan_goal', None)
-        best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only, keep=keep)
+        # an exact tie goes to the cell nearer the start's column: 547 r508 H b and r510 H b
+        # took (3,1)/(4,1) over (3,3)/(4,3) on the lower index alone, and the stairs were west.
+        # (7 of the 10 failed-seed courses have their exit within a column of the start's)
+        st = cells.of(self.start_pose[0], self.start_pose[1]) \
+            if getattr(self, 'start_pose', None) is not None else None
+
+        def tie(n):
+            return abs(n[1] - st[1]) if st is not None else 0
+        best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only, keep=keep,
+                          tie=tie)
         if best is None and force is not None:
             # no route to the curtain's line-up cell: the usual goals, and not forced again
             self.log(f'plan: no route to the curtain line-up cell {force}')
             self.__dict__.setdefault('plan_force_none', set()).add(force)
             self.plan_force_goal = force = None
             best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only,
-                              keep=keep)
+                              keep=keep, tie=tie)
         if best is None and far and crow is not None:
             # every cell left reads 0 (typed terrain in it, nothing unseen past it): any
             # unvisited cell past the curtain row still beats the explore ranking. 547 r504 I b
@@ -5071,7 +5080,7 @@ class MissionRunner(Node):
                     return 0.0
                 return 5.0 + 2.0 * max(cells.ahead(n), 0)
             best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value_any, through_only,
-                              keep=keep)
+                              keep=keep, tie=tie)
         if best is None:
             # (546 r507/r508 D: no goal from (1,2) just past the curtain, and the explore
             # gateway took over unlogged)
