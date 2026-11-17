@@ -3991,7 +3991,8 @@ class MissionRunner(Node):
                 pf = self.__dict__.setdefault('plan_force_t', {})
                 if self.get_parameter('explore_mode').value == 'plan' and \
                         abs(lc[0] - cur0[0]) + abs(lc[1] - cur0[1]) > 1 and \
-                        lc not in getattr(self, 'plan_force_none', ()) and \
+                        time.monotonic() - getattr(self, 'plan_force_none', {}).get(
+                            lc, -1e9) > 30.0 and \
                         time.monotonic() - pf.setdefault(o.id, time.monotonic()) < 100.0:
                     if getattr(self, 'plan_force_goal', None) != lc:
                         self.log(f'walk: curtain {o.id}: line-up cell {lc} 2+ cells away: '
@@ -5080,7 +5081,10 @@ class MissionRunner(Node):
         if best is None and force is not None:
             # no route to the curtain's line-up cell: the usual goals, and not forced again
             self.log(f'plan: no route to the curtain line-up cell {force}')
-            self.__dict__.setdefault('plan_force_none', set()).add(force)
+            # (tried again 30 s on: 559's way into its line-up cell (1,1) is over the stones
+            # or the platform, untracked at 12-14 s when "no route" came, and the force was
+            # never tried again, r514-r515 H b)
+            self.__dict__.setdefault('plan_force_none', {})[force] = time.monotonic()
             self.plan_force_goal = force = None
             best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only,
                               keep=keep, tie=tie)
