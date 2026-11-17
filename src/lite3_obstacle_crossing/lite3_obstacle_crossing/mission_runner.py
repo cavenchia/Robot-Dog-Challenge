@@ -4898,7 +4898,13 @@ class MissionRunner(Node):
                     return 50.0 + extra
                 return 35.0 + extra
             if kind.get(n) is not None:
-                return None          # into an obstacle cell from its side: no way
+                # into an obstacle cell from its side: no way, unless it is terrain the dog
+                # stood in already. 559 r511 J b crossed terrain (3,1)->(4,1) on to (4,2), read
+                # (4,2)'s other edges walled, and had "no goal worth its time from (4,2) ...
+                # (4,1) None/terrain": no way back over the cell it had just walked
+                if n in cells.first and kind[n] not in ('stairs', 'curtain', 'tall'):
+                    return 35.0 + extra
+                return None
             if not open_to(c, n):
                 return None
             if force is not None:
@@ -5079,7 +5085,10 @@ class MissionRunner(Node):
         goal, path, t, score = best
         self.plan_goal = goal
         self.plan_path_cells = set(path)
-        step = next_step(path, lambda a, b: b not in cells.first or (a, b) in gate or b == goal)
+        # (a visited terrain cell entered from its side is a step of its own too, not part of
+        # a Nav2 walk through known floor)
+        step = next_step(path, lambda a, b: b not in cells.first or (a, b) in gate or
+                         b == goal or kind.get(b) is not None)
         if step is None:
             return []
         a, b = step
