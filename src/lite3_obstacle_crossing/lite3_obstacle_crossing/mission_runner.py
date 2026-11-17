@@ -5449,14 +5449,20 @@ class MissionRunner(Node):
                         o = b
                 routed0 = state.setdefault('routed_to_lineup', set())
                 left0 = self.time_left()
+                cm0 = getattr(self, 'cells', None)
                 if o.type == 'curtain' and o.id not in routed0 and robot is not None and \
                         math.hypot(data[1] - robot[0], data[2] - robot[1]) > 0.5 and \
+                        not (cm0 is not None and
+                             cm0.of(robot[0], robot[1]) == cm0.of(data[1], data[2])) and \
                         (left0 is None or left0 > 70.0) and \
                         self.plan_path(data[1], data[2]) is None:
                     # no Nav2 plan to its line-up spot: the SLAM route there first, not after
                     # three 8 s Nav2 tries at the pre-stage and their back-offs. 556 and 558
                     # (set 35, r479-r484 B): the line-up spot on a terrain cell, the pre-stage
                     # failed 3-6 times (25-50 s), then the SLAM route got there
+                    # (not from the line-up spot's own cell: 556 r485 I b stood in (1,1), the
+                    # route's first leg went 1.4 m west over triangles 21 and cost 130 s; the
+                    # crossing's direct drive from there confirmed in 44 s)
                     routed0.add(o.id)
                     self.log(f'explore: {o.type} {o.id}: no Nav2 plan to its line-up spot '
                              f'({data[1]:.1f},{data[2]:.1f}): the SLAM route there first')
