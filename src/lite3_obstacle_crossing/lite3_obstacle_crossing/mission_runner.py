@@ -80,7 +80,7 @@ from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import lite3_commands as cmds
 from . import location_report
-from .cell_planner import heading_of, next_step, plan_route
+from .cell_planner import heading_of, next_step, plan_route, times_from
 from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dead_end_opening, crosses_through_gap, find_frontiers, gap_share,
                       gap_centre, gap_stretch, grid_route, seen_exit_gap, outward_sides,
                       fit_standoff, free_standoff,
@@ -5016,6 +5016,18 @@ class MissionRunner(Node):
             self.plan_logged = (goal, tuple(path))
             self.log(f'plan: goal {goal} in {t:.0f} s by {" ".join(str(c) for c in path)}; '
                      f'next {a} -> {b}')
+            try:
+                # the runners-up, time / value: why this goal and not the next (547 set 37:
+                # (3,0) over a lead at (3,3), (4,2) through terrain over (3,3))
+                reach = times_from(cells.ni, cells.nj, cur, h, edge_cost, through_only)
+                alts = sorted((tn - value(n), n, tn, value(n)) for n, (tn, _) in reach.items()
+                              if n != cur and n != goal and value(n) > 0)[:3]
+                if alts:
+                    self.log('plan: next best ' + ', '.join(
+                        f'{n} {tn:.0f} s / {v:.0f}' for _, n, tn, v in alts) +
+                        f' (goal {t:.0f} s / {value(goal):.0f})')
+            except Exception:
+                pass
         return [(score, b, a)]
 
     def do_explore(self, spec):
