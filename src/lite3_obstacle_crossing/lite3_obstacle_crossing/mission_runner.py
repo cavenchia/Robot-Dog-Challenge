@@ -492,6 +492,16 @@ class MissionRunner(Node):
                 # (1,0) (6 s out over the platform) and took 150 s over two terrain cells to
                 # get back; the curtain came at 264 s. The scans wait for the way back
                 continue
+            if cm is not None and self.done_curtain() and not self.done_type('stairs') and \
+                    self.get_parameter('explore_mode').value == 'plan':
+                sc = cm.of(sp[0], sp[1])
+                if sc != cm.of(robot[0], robot[1]) and \
+                        sc not in getattr(self, 'plan_path_cells', set()):
+                    # past the curtain with the stairs to find: no scan out of this cell off
+                    # the planned route. 546 r495/r496 D went east for Room-3 straight after
+                    # the curtain, planned from there and failed; r491/r494 skipped it, planned
+                    # (2,3) from (2,2) and passed
+                    continue
             if room_cap is not None and getattr(self, 'cells', None) is not None and \
                     self.__dict__.setdefault('room_scan_s', {}).get(
                         self.cells.of(sp[0], sp[1]), 0.0) >= room_cap:
@@ -4826,6 +4836,7 @@ class MissionRunner(Node):
             return []
         goal, path, t, score = best
         self.plan_goal = goal
+        self.plan_path_cells = set(path)
         step = next_step(path, lambda a, b: b not in cells.first or (a, b) in gate or b == goal)
         if step is None:
             return []
