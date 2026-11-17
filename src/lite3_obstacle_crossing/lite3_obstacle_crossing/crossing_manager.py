@@ -956,6 +956,14 @@ class CrossingManager(Node):
                 blind = True
                 self.square_blind = True
                 fresh = True
+            if o is not None and robot is not None and abs(eyaw) > math.radians(120.0):
+                # the line-up faces nearly behind the dog (the track flipped to its other
+                # side after the pre-stage walk): a turn on the spot in a tight cell. 559 r518
+                # C collided at -142 deg in the start pocket, r515 at -177 deg. Stage again:
+                # Nav2 turns with the costmap in view
+                self.send_vel()
+                raise Retryable(f'square-up {math.degrees(eyaw):+.0f} deg off: the line-up '
+                                'faces behind the dog, staging again')
             if o is not None and robot is not None and not fresh and \
                     abs(eyaw) > math.radians(25.0):
                 # facing away (a straight drive to the spot ends facing along the drive, Nav2
