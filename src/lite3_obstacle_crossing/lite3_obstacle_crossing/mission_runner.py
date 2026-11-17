@@ -7205,6 +7205,19 @@ class MissionRunner(Node):
                     if self.final_mode():
                         self.final_xy = self.final_target(gx, gy, *self.bounds.outward(gx, gy))
                         gx, gy = self.final_xy
+                    rt = grid_route(grid, robot[:2], (gx, gy))
+                    if rt:
+                        pts = [tuple(robot[:2])] + [tuple(p_) for p_ in rt]
+                        rlen = sum(math.hypot(b_[0] - a_[0], b_[1] - a_[1])
+                                   for a_, b_ in zip(pts, pts[1:]))
+                        direct = math.hypot(gx - robot[0], gy - robot[1])
+                        if rlen > 2.5 * direct + 1.0:
+                            # a route round the cells behind: 547 r504 J b, stuck 0.6 m short
+                            # of its gap with 43 s left, routed back over terrain_cell 23
+                            # towards (2.6,3.0) and timed up 2 m from the exit
+                            self.log(f'exit: the SLAM route to ({gx:.1f},{gy:.1f}) is '
+                                     f'{rlen:.1f} m for {direct:.1f} m straight: not taking it')
+                            continue
                     self.set_state('EXIT')
                     self.route_walk(gx, gy, 'exit', max_legs=20, stop_if=self.past_line)
                     if self.out_of_bounds():
