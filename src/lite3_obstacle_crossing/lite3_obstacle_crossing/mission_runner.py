@@ -4965,6 +4965,12 @@ class MissionRunner(Node):
             best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only,
                               keep=keep)
         if best is None:
+            # (546 r507/r508 D: no goal from (1,2) just past the curtain, and the explore
+            # gateway took over unlogged)
+            if getattr(self, 'plan_none_logged', None) != cur:
+                self.plan_none_logged = cur
+                self.log(f'plan: no goal worth its time from {cur}: the explore ranking '
+                         f'takes over')
             self.plan_goal = None
             return []
         goal, path, t, score = best
