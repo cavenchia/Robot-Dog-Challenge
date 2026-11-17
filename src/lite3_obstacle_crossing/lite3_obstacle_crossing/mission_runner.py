@@ -4979,6 +4979,17 @@ class MissionRunner(Node):
             self.plan_force_goal = force = None
             best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only,
                               keep=keep)
+        if best is None and far and crow is not None:
+            # every cell left reads 0 (typed terrain in it, nothing unseen past it): any
+            # unvisited cell past the curtain row still beats the explore ranking. 547 r504 I b
+            # had "no goal worth its time from (3,1)" with (3,2)->(3,3)->(4,3) open; explore
+            # spent 51 s on terrain 32, and the plan took that very route at 252 s
+            def value_any(n):
+                if n in cells.first or n in rooms or cells.ahead(n) <= crow:
+                    return 0.0
+                return 5.0 + 2.0 * max(cells.ahead(n), 0)
+            best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value_any, through_only,
+                              keep=keep)
         if best is None:
             # (546 r507/r508 D: no goal from (1,2) just past the curtain, and the explore
             # gateway took over unlogged)
