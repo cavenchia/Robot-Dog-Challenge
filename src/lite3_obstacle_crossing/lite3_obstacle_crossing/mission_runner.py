@@ -5019,8 +5019,15 @@ class MissionRunner(Node):
             # gateway took over unlogged)
             if getattr(self, 'plan_none_logged', None) != cur:
                 self.plan_none_logged = cur
+                try:
+                    reach = times_from(cells.ni, cells.nj, cur, h, edge_cost, through_only)
+                    nb = ', '.join(f'{n} {edge_cost(cur, n)}/{kind.get(n)}'
+                                   for n in cells.neighbours(cur))
+                    why = f' (reach {sorted(reach)}; next to it {nb})'
+                except Exception as e:
+                    why = f' ({e})'
                 self.log(f'plan: no goal worth its time from {cur}: the explore ranking '
-                         f'takes over')
+                         f'takes over{why}')
             self.plan_goal = None
             return []
         goal, path, t, score = best
