@@ -3063,7 +3063,9 @@ class MissionRunner(Node):
         walk out (notes/sim_worker/start_corner_552_550.md proposal A; r422 G a, 8 collisions)"""
         if o.type in ('curtain', 'stairs') or not getattr(self, 'items', None):
             return False
-        if o.type == 'unknown' and getattr(o, 'max_height', 0.0) >= 0.2 and \
+        # (any type: 549's stairs typed terrain_cell 9 at (1.5,4.4) / triangles were written
+        # off as props in r511 E and r512 E, the stairs never crossed)
+        if getattr(o, 'max_height', 0.0) >= 0.2 and \
                 self.done_curtain() and not self.done_type('stairs'):
             # a tall unknown past the curtain with the stairs still to find: maybe the stairs'
             # end seen into the room next door. 549's stairs end at x 1.02 beside the workshop
