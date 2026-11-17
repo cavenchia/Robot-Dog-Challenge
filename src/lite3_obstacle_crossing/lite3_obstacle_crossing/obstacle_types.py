@@ -347,8 +347,10 @@ class Tracker:
                 # terrain_cell during its look, was never picked again and never crossed
                 best.type = 'curtain'
             if best.type in ('terrain_cell', 'course_step') and \
-                    named.get('curtain', 0) >= 10 and \
+                    named.get('curtain', 0) >= 8 and \
                     best.recent.count('curtain') >= 0.6 * max(best.recent.count(best.type), 1):
+                # (8, not 10: 558 r495 F b's curtain track froze at {cell 26, curtain 9} by
+                # 29 s, its last looks the cloth, and stayed terrain_cell to 283 s)
                 # or near a tie over the last RECENT looks: 558's curtain stands on a
                 # platform, its track saw the platform edge (terrain_cell) for the first 30-50
                 # looks and the cloth after, {cell 49, curtain 20} and {cell 50, curtain 13}, no
