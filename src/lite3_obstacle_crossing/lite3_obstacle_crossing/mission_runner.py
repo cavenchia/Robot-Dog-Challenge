@@ -718,7 +718,7 @@ class MissionRunner(Node):
         return fut.result()
 
     def note_z(self, z):
-        """Pose z spread over the run: a pose whose z moves at all (gait bob, 5 mm+) is live.
+        """Pose z spread over the run: a pose whose z moves at all (gait bob, 2 mm+) is live.
         558 r492 G crossed false stairs 17 at +0.00 m as its first crossing (z not yet "live"
         from a 1.5 cm rise), counted the stairs done and found "0 way(s) out"; a dead z reads
         the same value every time."""
@@ -726,7 +726,7 @@ class MissionRunner(Node):
         hi = getattr(self, 'z_seen_hi', None)
         self.z_seen_lo = z if lo is None else min(lo, z)
         self.z_seen_hi = z if hi is None else max(hi, z)
-        if self.z_seen_hi - self.z_seen_lo >= 0.005:
+        if self.z_seen_hi - self.z_seen_lo >= 0.002:
             self.z_live = True
 
     def run_action(self, client, goal, name, timeout, stop_if=None):
