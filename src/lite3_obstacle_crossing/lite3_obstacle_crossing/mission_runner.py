@@ -4920,11 +4920,13 @@ class MissionRunner(Node):
         if self.done_curtain() and self.done_type('stairs'):
             self.plan_far_wall_look(robot, cur)
             left = self.time_left()
-            gap = self.exit_gap_seen() if left is not None and left < 100.0 else None
-            if left is not None and (left < 60.0 or (left < 100.0 and not gap)):
-                # (no exit gap seen: the far row from 100 s left. 550 r506 A, both done at
-                # 225 s with 72 s left, planned (3,3) south for a frontier into a wall and
-                # ended 81 cm short of the final cell)
+            gap = self.exit_gap_seen() if left is not None else None
+            if left is not None and (left < 60.0 or not gap):
+                # (no exit gap seen: the far row first, whatever the time. 550 r506 A, both
+                # done at 225 s with 72 s left, planned (3,3) south for a frontier into a wall
+                # and ended 81 cm short; 549 r504 E planned a 126 s trip back to (3,1) from
+                # the far row at 170 s, the gap seen only at 208 s. Once the far row is all
+                # visited (todo empty) the usual goals come back)
                 # both done and under a minute: no more goals, the exit step takes over. 550
                 # r493 A stood in the final cell at 243-251 s, then planned (3,2) for a
                 # frontier and walked out of it; back with 6 s to spare
@@ -4933,19 +4935,23 @@ class MissionRunner(Node):
                 todo = {(i, j) for i in range(cells.ni) for j in range(cells.nj)
                         if cells.ahead((i, j)) == top and (i, j) not in cells.first and
                         (i, j) not in blocked}
-                if gap or not todo:
+                if (gap or not todo) and left < 60.0:
                     self.log(f'plan: curtain and stairs done, {left:.0f} s left: no more goals')
                     self.plan_goal = None
                     return []
-                # no exit gap seen yet: the unvisited far-row cells only (the exit is in the
-                # far wall). 550 r497 A said "no more goals" in (5,3) at 255 s and the
-                # frontier ranking walked it back south to (4,3); it ended 32 cm short
-                self.log(f'plan: curtain and stairs done, {left:.0f} s left, no exit gap '
-                         f'seen: the far-row cells {sorted(todo)} only')
+                if not gap and todo:
+                    # no exit gap seen yet: the unvisited far-row cells only (the exit is in
+                    # the far wall). 550 r497 A said "no more goals" in (5,3) at 255 s and the
+                    # frontier ranking walked it back south to (4,3); it ended 32 cm short
+                    key = tuple(sorted(todo))
+                    if getattr(self, 'plan_far_logged', None) != key:
+                        self.plan_far_logged = key
+                        self.log(f'plan: curtain and stairs done, {left:.0f} s left, no exit '
+                                 f'gap seen: the far-row cells {sorted(todo)} only')
 
-                def value_far(n, todo=todo):
-                    return 100.0 if n in todo else 0.0
-                value = value_far
+                    def value_far(n, todo=todo):
+                        return 100.0 if n in todo else 0.0
+                    value = value_far
         yaw = robot[2] if len(robot) > 2 else 0.0
         ahead_c = cells.of(robot[0] + 1.02 * math.cos(yaw), robot[1] + 1.02 * math.sin(yaw))
         h = heading_of(cur, ahead_c) if ahead_c is not None else None
