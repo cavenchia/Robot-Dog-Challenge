@@ -346,6 +346,16 @@ class MissionRunner(Node):
         if p is None:
             return
         cells = getattr(self, 'cells', None)
+        if cells is not None and not getattr(self, 'crossing', False):
+            # a plain walk through the curtain's cloth counts too: 540 r492 E walked through
+            # it "into cell (3,3)" at 285 s and never logged it crossed
+            c_now = cells.of(p[0], p[1])
+            last = getattr(self, 'cell_change_pose', None)
+            if c_now is not None and (last is None or cells.of(last[0], last[1]) != c_now):
+                if last is not None and not self.done_curtain() and \
+                        self.walked_through_curtain(last, p, firm=True):
+                    self.__dict__.setdefault('crossed_types', set()).add('curtain')
+                self.cell_change_pose = p
         if cells is not None and cells.visit(p[0], p[1]):
             # every cell walked through counts, crossings included: from the explore loop only
             # 545 stayed "in" its start cell for 140 s while it crossed two (r185)
@@ -5912,17 +5922,22 @@ class MissionRunner(Node):
                 return True
         return False
 
-    def walked_through_curtain(self):
+    def walked_through_curtain(self, a=None, b=None, firm=False):
         """Did the last crossing take the dog through a curtain track's line? 540's curtain
         stands right behind terrain cell 2: crossing the cell crossed the curtain, and the dog
-        went back south for it twice (r206, r208)."""
-        a = getattr(self, 'cross_from', None)
-        b = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-        self.cross_from = None
+        went back south for it twice (r206, r208). With a and b: that walk instead, through
+        a confirmed, tall curtain only (firm)."""
+        if a is None:
+            a = getattr(self, 'cross_from', None)
+            b = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            self.cross_from = None
         if a is None or b is None or self.obstacles is None:
             return False
         for c in self.obstacles.obstacles:
             if c.type != 'curtain' or c.crossed:
+                continue
+            if firm and not (getattr(c, 'confirmed', False) and
+                             getattr(c, 'max_height', 0.0) > 0.5):
                 continue
             x, y, yaw = pose_xyyaw(c.entry_pose)
             ux, uy = math.cos(yaw), math.sin(yaw)
