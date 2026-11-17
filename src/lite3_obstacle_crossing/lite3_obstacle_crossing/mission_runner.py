@@ -4937,7 +4937,13 @@ class MissionRunner(Node):
             while todo and len(seen) < 13:
                 c = todo.pop(0)
                 for m in cells.neighbours(c):
-                    if m in seen or m in cells.first or m in rooms or not open_to(c, m):
+                    if m in seen or m in cells.first or m in rooms:
+                        continue
+                    # into or out of a typed obstacle cell counts open: its raised edge reads
+                    # as a wall line. 547 r509 H b typed terrain 29 into (4,3) from (3,3), and
+                    # (4,3) fell from 32 s / 113 to 60 s / 46, (5,3) past it from 123 to 25:
+                    # the plan went 50 s east to (3,0), the stairs at (5,2) never seen
+                    if not open_to(c, m) and kind.get(m) is None and kind.get(c) is None:
                         continue
                     seen.add(m)
                     todo.append(m)
