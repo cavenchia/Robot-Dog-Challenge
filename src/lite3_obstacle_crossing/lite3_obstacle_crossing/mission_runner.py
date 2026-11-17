@@ -4296,6 +4296,10 @@ class MissionRunner(Node):
                 # sits at the cloth's near face, mid-cell on the challenge course)
                 dx, dy = cf[0] - cxy[0], cf[1] - cxy[1]
                 dd = math.hypot(dx, dy)
+                cyw = getattr(self, 'curtain_yaw', None)
+                if cyw is not None and dd < 0.3:
+                    # the cloth's depth is a few cm (or 0): its crossing direction instead
+                    dx, dy, dd = math.cos(cyw), math.sin(cyw), 1.0
                 k = min(0.15, dd) / dd if dd > 1e-6 else 0.0
                 cc = cells.of(cxy[0] + k * dx, cxy[1] + k * dy)
                 if cc is not None:
@@ -4312,6 +4316,10 @@ class MissionRunner(Node):
                 if cc is not None:
                     crow = cells.ahead(cc)
             self.plan_crow = crow
+            if far and (crow, getattr(self, 'crow_along', None)) != getattr(self, 'crow_logged', 0):
+                self.crow_logged = (crow, getattr(self, 'crow_along', None))
+                self.log(f'walk: past the curtain: its row {crow}, crossed along the rows '
+                         f'{getattr(self, "crow_along", None)} (curtain at {cxy}, far {cf})')
 
             def frontier_cells():
                 """Unvisited cells next to a visited one (or the dog's), open on the map from
@@ -5718,6 +5726,7 @@ class MissionRunner(Node):
                         # curtain cell on the start side, for stairs next (the entry pose sits
                         # on the start side, so it read as past it)
                         cyaw = pose_xyyaw(o.entry_pose)[2]
+                        self.curtain_yaw = cyaw
                         cd = min(max(float(o.depth), 0.0), 1.3)
                         self.curtain_far = (self.curtain_xy[0] + cd * math.cos(cyaw),
                                             self.curtain_xy[1] + cd * math.sin(cyaw))
@@ -6046,6 +6055,11 @@ class MissionRunner(Node):
                 if lat < max(0.5, c.face_width / 2 + 0.2):
                     self.log(f'walked through curtain {c.id}\'s line on that crossing: '
                              'the curtain is done')
+                    if getattr(self, 'curtain_xy', None) is None:
+                        # where it was, for the planner's "behind the curtain" rows
+                        self.curtain_xy = (x, y)
+                        self.curtain_yaw = yaw
+                        self.curtain_far = (x + 0.3 * ux, y + 0.3 * uy)
                     return True
         return False
 
