@@ -4304,6 +4304,7 @@ class MissionRunner(Node):
                 cc = cells.of(*cf[:2])
                 if cc is not None:
                     crow = cells.ahead(cc)
+            self.plan_crow = crow
 
             def frontier_cells():
                 """Unvisited cells next to a visited one (or the dog's), open on the map from
@@ -5235,6 +5236,23 @@ class MissionRunner(Node):
                     continue
                 if walk is not None:
                     targets = [walk]
+                elif self.get_parameter('explore_mode').value == 'plan' and \
+                        self.done_curtain() and not self.done_type('stairs') and \
+                        getattr(self, 'plan_crow', None) is not None:
+                    # the planner had nothing: the old picks, but none back behind the
+                    # curtain. 558 r496 I b took "gateway into cell (2,1), backtrack" from
+                    # (3,0) at 210 s and ended on the start side
+                    cr, along = self.plan_crow, getattr(self, 'crow_along', False)
+
+                    def behind(t):
+                        c_ = self.target_cell(t[1], t[2])
+                        if c_ is None:
+                            return False
+                        a_ = self.cells.ahead(c_)
+                        return a_ < cr or (along and a_ == cr)
+                    keep_t = [t for t in targets if not behind(t)]
+                    if keep_t:
+                        targets = keep_t
             if walk is not None:
                 pass
             elif stairs_now:
