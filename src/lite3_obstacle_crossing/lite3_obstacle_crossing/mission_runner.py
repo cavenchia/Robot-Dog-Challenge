@@ -4616,6 +4616,8 @@ class MissionRunner(Node):
 
         edge_looks = getattr(self, 'plan_edge_looks', set())
         wall_seen = {}
+        seen_open = {}
+        force = getattr(self, 'plan_force_goal', None)
 
         def walled_after_look(c, n):
             """An edge looked at (plan_edge_look) with a wall line on the map along it. 541
@@ -4655,6 +4657,13 @@ class MissionRunner(Node):
                 return None          # into an obstacle cell from its side: no way
             if not open_to(c, n):
                 return None
+            if force is not None:
+                # to the curtain's line-up cell: an edge not seen open costs 15 s more. 556
+                # r483 F b planned (0,2) (0,1) (1,1) through the unseen (0,1)/(1,1) wall
+                if (c, n) not in seen_open:
+                    seen_open[(c, n)] = self.edge_seen_open(c, n)
+                if not seen_open[(c, n)]:
+                    extra += 15.0
             if n in rooms and n in cells.first:
                 extra += 30.0        # a seen room is a dead end, not a way through
             return (5.0 if n in cells.first else 10.0) + extra
@@ -4684,7 +4693,6 @@ class MissionRunner(Node):
                     todo.append(m)
             return sum(1 for m in seen if m != n and kind.get(m) is None)
 
-        force = getattr(self, 'plan_force_goal', None)
 
         def value(n):
             if force is not None:
