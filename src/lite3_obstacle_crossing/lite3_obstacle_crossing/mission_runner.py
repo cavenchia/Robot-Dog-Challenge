@@ -4684,9 +4684,18 @@ class MissionRunner(Node):
         if math.hypot(robot[0] - cx, robot[1] - cy) > 0.6:
             return False
         looked.add(cur)
+        t0 = time.monotonic()
         self.log(f'plan: in the far row at {cur}: facing the far wall 1.5 s for the exit gap')
         self.face(robot[0] + math.cos(sp[2]), robot[1] + math.sin(sp[2]), min_deg=10.0,
                   dwell=1.5)
+        # a SLAM jump just before or during the look smears the gap off the map: 541 r506 D
+        # faced the far wall in (5,0), the exit's own cell, as a 0.51 m jump came, never saw
+        # the gap and walked west to time up. Look once more from this cell.
+        redo = self.__dict__.setdefault('plan_far_redo', set())
+        if getattr(self, 'loc_jump_t', -1e9) >= t0 - 3.0 and cur not in redo:
+            redo.add(cur)
+            looked.discard(cur)
+            self.log(f'plan: a SLAM jump during the far-wall look at {cur}: looking again')
         return True
 
     def plan_options(self, robot, cur, blocked, far, crow, lead_cells, live_obs, open_to):
