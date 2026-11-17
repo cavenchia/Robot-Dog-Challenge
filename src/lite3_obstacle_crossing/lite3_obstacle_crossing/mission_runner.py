@@ -4734,6 +4734,12 @@ class MissionRunner(Node):
                               ('stairs', 'curtain'))) and walled_after_look(c, n):
                 return None
             extra = 20.0 if n in nav_failed else 0.0
+            if far and crow is not None and (cells.ahead(n) < crow or (
+                    cells.ahead(n) == crow and getattr(self, 'crow_along', False))):
+                # a route back behind the curtain costs 40 s a cell: 541 r499 D planned (2,1)
+                # "in 132 s by (2,2) (1,2) (0,2) (0,1) (1,1) (2,1)", back through the curtain
+                # to the start side, with the stairs never seen
+                extra += 40.0
             if o is not None:
                 k = kind_of.get(o.id) or self.obstacle_kind(o)
                 if k == 'tall':
