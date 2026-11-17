@@ -944,6 +944,9 @@ class MissionRunner(Node):
             along, lateral = c * dx + s * dy, -s * dx + c * dy
             if 0.0 < along < ahead and abs(lateral) < 0.5:
                 ignore.add(o.id)
+                # (kept for the cell walk: a track that stopped a walk into a cell is a way in
+                # to cross, whatever cell its own pose points at)
+                self.__dict__.setdefault('guard_stops', {})[o.id] = time.monotonic()
                 return f'{o.type} {o.id} {along:.2f} m ahead'
         return None
 
@@ -4199,6 +4202,30 @@ class MissionRunner(Node):
                          t[2][0].type not in ('curtain', 'stairs') and
                          t[2][0].id not in getattr(self, 'curtain_suspects', set()) and
                          into(t)]
+                    if not g:
+                        # a track that stopped a walk into it (last 2 min), lying along the
+                        # way in: 552 r528 I b, "navigate_to_pose stopped: terrain_cell 6 /
+                        # course_step 9 0.74 m ahead" on (0,3) -> (0,2), neither pointing at
+                        # (0,2) by its pose; blocked after 90 s, (0,2) at 227 s (the cells run
+                        # crossed course_step 8 at 68 s)
+                        gs = getattr(self, 'guard_stops', {})
+                        fr_ = getattr(self, 'cw_from', None) or cur
+                        if fr_ is not None:
+                            (fx_, fy_), _ = cell_centre(cells, fr_)
+                            (tx_, ty_), _ = cell_centre(cells, tgt)
+                            way = math.atan2(ty_ - fy_, tx_ - fx_)
+
+                            def along_way(t):
+                                ex, ey, eyw = pose_xyyaw(t[2][0].entry_pose)
+                                if math.cos(eyw - way) < 0.7:
+                                    return False
+                                return cells.of(ex, ey) in (fr_, tgt) and (
+                                    self.bounds is None or self.bounds.inside(
+                                        ex + 0.5 * math.cos(way), ey + 0.5 * math.sin(way), 0.2))
+                            g = [t for t in targets if t[1] == 'gateway' and
+                                 t[2][0].type not in ('curtain', 'stairs') and
+                                 t[2][0].id not in getattr(self, 'curtain_suspects', set()) and
+                                 now - gs.get(t[2][0].id, -1e9) < 120.0 and along_way(t)]
                     if g:
                         bx_.add(tgt)
                         g.sort(key=lambda t: math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]))
