@@ -4295,7 +4295,10 @@ class MissionRunner(Node):
                     crow = cells.ahead(cc)
                     # crossed along the rows (into a row further on): the cloth's own row is
                     # the start side too (558's curtain sits mid-cell in row 2)
-                    fc = cells.of(*cf[:2])
+                    # (a cell on past the cloth, not curtain_far itself: that can sit in the
+                    # cloth's own cell, and 558 r495 G b still planned (2,0) at 175 s)
+                    fc = cells.of(cxy[0] + 1.02 * dx / max(dd, 1e-6),
+                                  cxy[1] + 1.02 * dy / max(dd, 1e-6)) if dd > 1e-6 else None
                     self.crow_along = fc is not None and cells.ahead(fc) > crow
             elif cf is not None:
                 cc = cells.of(*cf[:2])
@@ -4830,9 +4833,24 @@ class MissionRunner(Node):
                 # both done and under a minute: no more goals, the exit step takes over. 550
                 # r493 A stood in the final cell at 243-251 s, then planned (3,2) for a
                 # frontier and walked out of it; back with 6 s to spare
-                self.log(f'plan: curtain and stairs done, {left:.0f} s left: no more goals')
-                self.plan_goal = None
-                return []
+                top = max((cells.ahead((i, j)) for i in range(cells.ni)
+                           for j in range(cells.nj)), default=0)
+                todo = {(i, j) for i in range(cells.ni) for j in range(cells.nj)
+                        if cells.ahead((i, j)) == top and (i, j) not in cells.first and
+                        (i, j) not in blocked}
+                if self.exit_gap_seen() or not todo:
+                    self.log(f'plan: curtain and stairs done, {left:.0f} s left: no more goals')
+                    self.plan_goal = None
+                    return []
+                # no exit gap seen yet: the unvisited far-row cells only (the exit is in the
+                # far wall). 550 r497 A said "no more goals" in (5,3) at 255 s and the
+                # frontier ranking walked it back south to (4,3); it ended 32 cm short
+                self.log(f'plan: curtain and stairs done, {left:.0f} s left, no exit gap '
+                         f'seen: the far-row cells {sorted(todo)} only')
+
+                def value_far(n, todo=todo):
+                    return 100.0 if n in todo else 0.0
+                value = value_far
         yaw = robot[2] if len(robot) > 2 else 0.0
         ahead_c = cells.of(robot[0] + 1.02 * math.cos(yaw), robot[1] + 1.02 * math.sin(yaw))
         h = heading_of(cur, ahead_c) if ahead_c is not None else None
