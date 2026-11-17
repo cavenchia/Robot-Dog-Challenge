@@ -4417,7 +4417,13 @@ class MissionRunner(Node):
             why = 'next'
             if opts and opts[0][2] != cur:
                 why = f'back to the branch at {opts[0][2]}'
-            if not opts and blocked and not getattr(self, 'cw_unblocked', False):
+            # (not with curtain and stairs done and the plan out of goals: the exit step's.
+            # 547 r505 I b, "no more goals" at 243 s with 57 s left, retried blocked (4,2)
+            # for 19 s and left with 38 s for a 38 s walk out)
+            both_done = self.get_parameter('explore_mode').value == 'plan' and \
+                self.done_curtain() and self.done_type('stairs')
+            if not opts and blocked and not getattr(self, 'cw_unblocked', False) and \
+                    not both_done:
                 # every way tried: the blocked cells once more (the map and the tracks have
                 # moved on since), before the old ranking takes over
                 self.cw_unblocked = True
