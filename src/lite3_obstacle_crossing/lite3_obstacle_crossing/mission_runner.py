@@ -4786,12 +4786,29 @@ class MissionRunner(Node):
             return sum(1 for m in seen if m != n and kind.get(m) is None)
 
 
+        # a curtain not crossed yet: tracks typed curtain, curtain suspects, or a "cell" or
+        # unknown track standing over 0.6 m tall (terrain cells are under 0.2 m). 540 r494 E's
+        # curtain track 1 read {terrain_cell 27, unknown 29, curtain 6} at the first plan line
+        # (7.8 s), which went east to (0,1) for 50 s; "curtain first" came at 60 s
+        cur_sus = set()
+        if not self.done_curtain():
+            sus_ids = getattr(self, 'curtain_suspects', set())
+            for o in live_obs:
+                if o.type == 'curtain' or getattr(o, 'id', None) in sus_ids or \
+                        (o.type in ('terrain_cell', 'unknown') and getattr(o, 'max_height', 0.0) > 0.6):
+                    ox_, oy_, _ = pose_xyyaw(o.entry_pose)
+                    c_ = cells.of(ox_, oy_)
+                    if c_ is not None:
+                        cur_sus.add(c_)
+
         def value(n):
             if force is not None:
                 # the curtain's line-up cell (cell_walk_pick): that cell only
                 return 500.0 if n == force else 0.0
             if n in cells.first or n in rooms:
                 return 0.0
+            if cur_sus and any(abs(n[0] - c_[0]) + abs(n[1] - c_[1]) <= 1 for c_ in cur_sus):
+                return 60.0
             if far and crow is not None and cells.ahead(n) < crow:
                 return 0.0           # not back behind the curtain while the stairs are to find
             if far and crow is not None and cells.ahead(n) == crow and \
