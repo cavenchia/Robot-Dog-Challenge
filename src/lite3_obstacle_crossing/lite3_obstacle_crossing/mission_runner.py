@@ -4742,10 +4742,11 @@ class MissionRunner(Node):
                 # line. 541 r502 D read (2,3) -> (3,3) walled across terrain_checker at
                 # (0.51,3.06) and gave up the west column (r494/r496/r498 crossed it).
                 # Typed terrain only: an unknown lead by 558's real (3,2)->(4,2) wall
-                # reopened it and r499 I b spent 177-300 s on it
+                # reopened it and r499 I b spent 177-300 s on it. Typed stairs too: their
+                # riser read (4,1) -> (5,1) walled into 558's stairs cell (r498 F b)
                 at_door = any(
                     not getattr(o, 'crossed', False) and
-                    (o.type.startswith('terrain') or o.type == 'course_step') and
+                    (o.type.startswith('terrain') or o.type in ('course_step', 'stairs')) and
                     math.hypot(pose_xyyaw(o.entry_pose)[0] - mx,
                                pose_xyyaw(o.entry_pose)[1] - my) < 0.6
                     for o in live_obs)
