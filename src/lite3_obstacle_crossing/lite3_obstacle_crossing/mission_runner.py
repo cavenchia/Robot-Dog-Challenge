@@ -4912,7 +4912,11 @@ class MissionRunner(Node):
         if self.done_curtain() and self.done_type('stairs'):
             self.plan_far_wall_look(robot, cur)
             left = self.time_left()
-            if left is not None and left < 60.0:
+            gap = self.exit_gap_seen() if left is not None and left < 100.0 else None
+            if left is not None and (left < 60.0 or (left < 100.0 and not gap)):
+                # (no exit gap seen: the far row from 100 s left. 550 r506 A, both done at
+                # 225 s with 72 s left, planned (3,3) south for a frontier into a wall and
+                # ended 81 cm short of the final cell)
                 # both done and under a minute: no more goals, the exit step takes over. 550
                 # r493 A stood in the final cell at 243-251 s, then planned (3,2) for a
                 # frontier and walked out of it; back with 6 s to spare
@@ -4921,7 +4925,7 @@ class MissionRunner(Node):
                 todo = {(i, j) for i in range(cells.ni) for j in range(cells.nj)
                         if cells.ahead((i, j)) == top and (i, j) not in cells.first and
                         (i, j) not in blocked}
-                if self.exit_gap_seen() or not todo:
+                if gap or not todo:
                     self.log(f'plan: curtain and stairs done, {left:.0f} s left: no more goals')
                     self.plan_goal = None
                     return []
