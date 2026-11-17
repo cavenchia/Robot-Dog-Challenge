@@ -4014,6 +4014,16 @@ class MissionRunner(Node):
                 # the rotated windows
                 self.log(f'walk: a SLAM jump {now - self.loc_jump_t:.0f} s ago: this try at '
                          f'cell {tgt} does not count')
+            elif getattr(self, 'cw_from', None) not in (None, cur) and \
+                    self.cw_from in cells.first and \
+                    abs(cur[0] - tgt[0]) + abs(cur[1] - tgt[1]) > 1:
+                # not in its branch cell yet, nor next to it: tries count from there. 556
+                # (notes/sim_worker/washboard_west_556.md): (3,2) picked from (3,1) while the
+                # dog stood in (4,0)/(4,1)/(5,1) 0.7-1.6 m away; both tries went before it got to
+                # the washboard edge, the only way west to the stairs (5 of 18 tries got in,
+                # all from (3,1) or the washboard's own edge)
+                self.log(f'walk: not at the branch cell {self.cw_from} for cell {tgt} yet: '
+                         'this is not a try')
             elif now - getattr(self, 'cw_pick_t', 0.0) >= 4.0 or quick.get(tgt, 0) >= 3:
                 tries[tgt] = tries.get(tgt, 0) + 1
                 quick[tgt] = 0
