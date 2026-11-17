@@ -1538,7 +1538,9 @@ class MissionRunner(Node):
         ax = round(yaw / (math.pi / 2)) * (math.pi / 2)
         off = abs(math.atan2(math.sin(yaw - ax), math.cos(yaw - ax)))
         if o.type not in ('stairs', 'curtain', 'unknown') and \
-                math.radians(15) <= off <= math.radians(40):
+                math.radians(5) <= off <= math.radians(40):
+            # (from 5 deg: 547 r504 G b's terrain_cell 27 at yaw 99, 1.96 m deep, read "far
+            # side outside the course" and the right route north stayed refused to the end)
             # square to the grid about its middle, as the crossing manager does: 550's
             # blocks at yaw -22 to -37 gave "its far side is outside the course"
             # (the entry kept along the axis, as the crossing manager does since r428)
