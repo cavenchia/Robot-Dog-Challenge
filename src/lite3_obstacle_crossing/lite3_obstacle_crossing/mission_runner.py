@@ -5677,6 +5677,7 @@ class MissionRunner(Node):
                         # real curtain up 0.55 m short of it and never crossed it. One more
                         # ask from another spot later, like an unreached line-up spot
                         pre[o.id] = True
+                        self.__dict__.setdefault('check_no', set()).add(o.id)
                     at = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                     if at is not None:
                         state.setdefault('fail_at', {})[o.id] = at[:2]
@@ -6033,8 +6034,12 @@ class MissionRunner(Node):
             if o.id in tried or not pre.get(o.id) or o.id not in state['blocked'] or \
                     o.type not in ('curtain', 'stairs') or o.crossed or self.done_type(o.type):
                 continue
+            # (65 s after a curtain check's "no": the crossing manager keeps that answer for
+            # 60 s, and an earlier retry was turned down at once on it. 558 r492 H b gave its
+            # real curtain up on one wrong "no" at 91 s and never crossed it)
+            wait = 65.0 if o.id in getattr(self, 'check_no', set()) else 30.0
             if getattr(self, 'gave_up_total', {}).get(o.id, 0) > 1 or \
-                    time.monotonic() - getattr(self, 'gave_up_t', {}).get(o.id, 0.0) < 30.0:
+                    time.monotonic() - getattr(self, 'gave_up_t', {}).get(o.id, 0.0) < wait:
                 continue
             if not self.track_in_course(o, -0.15):
                 # on or past the outer wall: 548 r267 J checked "curtain 8" at (4.1,1.7), past
