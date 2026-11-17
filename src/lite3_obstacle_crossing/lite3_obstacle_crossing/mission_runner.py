@@ -4751,8 +4751,11 @@ class MissionRunner(Node):
                 # "in 132 s by (2,2) (1,2) (0,2) (0,1) (1,1) (2,1)", back through the curtain
                 # to the start side, with the stairs never seen. No way at all since 558
                 # r499 G b planned "(3,0) in 118 s by (1,1) (1,0) (2,0) (3,0)" from (3,1)
-                # with the 40 s on and sat on it to the end
-                return None
+                # with the 40 s on and sat on it to the end. (Toward a stairs lead back
+                # there, 40 s a cell still: 559's stairs are start-side of its curtain)
+                if not any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in lead_cells):
+                    return None
+                extra += 40.0
             if o is not None:
                 k = kind_of.get(o.id) or self.obstacle_kind(o)
                 if k == 'tall':
