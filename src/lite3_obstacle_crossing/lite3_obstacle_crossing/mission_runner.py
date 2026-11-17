@@ -4269,6 +4269,10 @@ class MissionRunner(Node):
                 cc = cells.of(cxy[0] + k * dx, cxy[1] + k * dy)
                 if cc is not None:
                     crow = cells.ahead(cc)
+                    # crossed along the rows (into a row further on): the cloth's own row is
+                    # the start side too (558's curtain sits mid-cell in row 2)
+                    fc = cells.of(*cf[:2])
+                    self.crow_along = fc is not None and cells.ahead(fc) > crow
             elif cf is not None:
                 cc = cells.of(*cf[:2])
                 if cc is not None:
@@ -4763,6 +4767,13 @@ class MissionRunner(Node):
                 return 0.0
             if far and crow is not None and cells.ahead(n) < crow:
                 return 0.0           # not back behind the curtain while the stairs are to find
+            if far and crow is not None and cells.ahead(n) == crow and \
+                    getattr(self, 'crow_along', False) and \
+                    not any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in lead_cells):
+                # nor the cloth's own row: 558 r493 G b crossed into row 3 at 89 s, then
+                # planned (2,1) and (2,0) beside the curtain cell, 116 s on them, with the
+                # stairs in row 5
+                return 0.0
             # a cell whose content is known (a typed obstacle) is only a way through
             v = 0.0 if kind.get(n) is not None else 25.0
             v += 6.0 * region(n)
