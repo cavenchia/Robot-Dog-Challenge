@@ -4170,8 +4170,17 @@ class MissionRunner(Node):
             self.cw_pick_t = now
             # or 45 s on one cell however many tries: r316 G spent 81 s on (1,0) in one long
             # walk that never returned
-            if now - getattr(self, 'cw_target_t', now) > 45.0:
-                self.log(f'walk: 45 s on cell {tgt} without getting in')
+            # 25 s with a tracked low cell (terrain, course step) leading into it: cross that
+            # sooner. 552 r522/r523 I: (0,2) from (0,3) took two 45 s Nav2 spells before
+            # course_step 15/18 into it was crossed, 60-180 s each run
+            cap = 45.0
+            if tgt not in self.__dict__.get('cw_block_cross', set()) and any(
+                    t[1] == 'gateway' and t[2][0].type not in ('curtain', 'stairs', 'unknown') and
+                    t[2][0].id not in getattr(self, 'curtain_suspects', set()) and
+                    self.target_cell('gateway', t[2]) == tgt for t in targets):
+                cap = 25.0
+            if now - getattr(self, 'cw_target_t', now) > cap:
+                self.log(f'walk: {cap:.0f} s on cell {tgt} without getting in')
                 tries[tgt] = 2
             if tries.get(tgt, 0) >= 2:
                 # a tracked terrain cell leading into it: cross that once before calling the
