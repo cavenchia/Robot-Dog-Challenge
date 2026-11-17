@@ -483,6 +483,15 @@ class MissionRunner(Node):
                     sp = (bx, by, math.atan2(-uy, -ux))
             if sp is None:
                 continue
+            cm = getattr(self, 'cells', None)
+            lu = getattr(self, 'curtain_lineup_cell', None)
+            if cm is not None and lu is not None and not self.done_curtain() and \
+                    cm.of(robot[0], robot[1]) == lu and cm.of(sp[0], sp[1]) != lu:
+                # in the curtain's line-up cell with the curtain to cross: not out of it for a
+                # scan. 556 r489 I b reached (1,1) at 48 s, left it for QR-1/Survivor-2 in
+                # (1,0) (6 s out over the platform) and took 150 s over two terrain cells to
+                # get back; the curtain came at 264 s. The scans wait for the way back
+                continue
             if room_cap is not None and getattr(self, 'cells', None) is not None and \
                     self.__dict__.setdefault('room_scan_s', {}).get(
                         self.cells.of(sp[0], sp[1]), 0.0) >= room_cap:
@@ -3808,6 +3817,7 @@ class MissionRunner(Node):
                 ex, ey = sx, sy
             lx, ly = ex - 0.85 * math.cos(eyaw), ey - 0.85 * math.sin(eyaw)
             lc, cur0 = cells.of(lx, ly), cells.of(robot[0], robot[1])
+            self.curtain_lineup_cell = lc
             lt = self.__dict__.setdefault('cw_lineup_tries', {})
             # off the curtain's column (more than 0.3 m sideways of its axis line, behind it):
             # the floor cell behind it on the axis first, once, where the crossing's in-line
@@ -4754,6 +4764,14 @@ class MissionRunner(Node):
             self.plan_edge_look(robot, cur, open_to)
         if self.done_curtain() and self.done_type('stairs'):
             self.plan_far_wall_look(robot, cur)
+            left = self.time_left()
+            if left is not None and left < 60.0:
+                # both done and under a minute: no more goals, the exit step takes over. 550
+                # r493 A stood in the final cell at 243-251 s, then planned (3,2) for a
+                # frontier and walked out of it; back with 6 s to spare
+                self.log(f'plan: curtain and stairs done, {left:.0f} s left: no more goals')
+                self.plan_goal = None
+                return []
         yaw = robot[2] if len(robot) > 2 else 0.0
         ahead_c = cells.of(robot[0] + 1.02 * math.cos(yaw), robot[1] + 1.02 * math.sin(yaw))
         h = heading_of(cur, ahead_c) if ahead_c is not None else None
