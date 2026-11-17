@@ -1928,9 +1928,16 @@ class MissionRunner(Node):
                 return True
             o = self.track_ahead(robot, reach=0.9)
             if o is not None and o.id not in failed_cross:
+                was_c = self.done_curtain()
                 if not self.cross_track(o):
                     failed_cross.add(o.id)
                     route_failed.add(o.id)
+                elif not was_c and self.done_curtain():
+                    # the route crossed the curtain itself: the line-up walk is over. 550 r502
+                    # A crossed curtain 12 on its line-up route at 143 s, walked on to the
+                    # line-up spot now behind it and tried to cross back, 30 s lost
+                    self.log(f'{label}: crossed the curtain on the way: stopping this route')
+                    return False
                 continue
             route = grid_route(self.grid_without(failed_cross, robot), robot[:2], (gx, gy))
             if not route and failed_cross:
