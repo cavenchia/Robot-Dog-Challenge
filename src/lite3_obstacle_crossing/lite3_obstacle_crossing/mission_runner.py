@@ -4826,13 +4826,17 @@ class MissionRunner(Node):
                 return 0.0
             # a cell whose content is known (a typed obstacle) is only a way through
             v = 0.0 if kind.get(n) is not None else 25.0
-            v += 6.0 * region(n)
+            r_ = region(n)
+            v += 6.0 * r_
             if v <= 0.0:
                 return 0.0
             a = max(cells.ahead(n), 0)
             if far and not stairs_seen:
-                # the stairs sit near the end: the far rows, and any stairs lead
-                v += 10.0 * a
+                # the stairs sit near the end: the far rows, and any stairs lead. Not for a
+                # cell with nothing past it on the map (a dead end): from (2,2) on 541/546
+                # (sets 35-36, D) the first move to (2,3) passed 8 of 10, to the dead end
+                # (3,2) one row on 0 of 10
+                v += 10.0 * a if r_ > 0 else 0.0
             else:
                 v += 2.0 * a
             if far and any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in lead_cells):
