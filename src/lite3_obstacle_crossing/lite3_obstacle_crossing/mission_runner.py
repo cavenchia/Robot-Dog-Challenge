@@ -4162,6 +4162,20 @@ class MissionRunner(Node):
                 # the way in from that side only: 541's stairs cell is walled to the south and
                 # open to the west (r312 H blocked it outright from the south)
                 fr = getattr(self, 'cw_from', cur)
+                nf_ = self.__dict__.setdefault('cw_nav_failed', set())
+                if self.get_parameter('explore_mode').value == 'plan' and tgt not in nf_ and \
+                        tgt not in getattr(self, 'cw_wall_hit', set()) and \
+                        tgt not in getattr(self, 'cw_nav_retry', set()):
+                    # the look and one straight walk before calling it blocked: 547 r507 I b
+                    # blocked (3,3) from (3,2) after 2 Nav2 tries at 153 s, went 92 s west
+                    # and back, then "walking 1.04 m straight at it" got in at once
+                    self.__dict__.setdefault('cw_nav_retry', set()).add(tgt)
+                    nf_.add(tgt)
+                    tries[tgt] = 0
+                    self.log(f'walk: cell {tgt} not reached by Nav2 from {fr} in 2 tries: '
+                             'a look and a straight walk before calling it blocked')
+                    self.cw_pick_t = self.cw_target_t = time.monotonic()
+                    return 'acted'
                 self.log(f'walk: cell {tgt} not reached from {fr} in 2 tries: blocked that way')
                 # Nav2 had a plan and made no progress: next time treat it as no plan (a look,
                 # then one straight walk). 548 r330 E: (0,2) by Nav2 "no progress" for 225 s
