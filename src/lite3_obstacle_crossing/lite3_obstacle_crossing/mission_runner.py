@@ -3435,6 +3435,12 @@ class MissionRunner(Node):
                 if t is not None:
                     out.append(t)
                 continue
+            if o.type.startswith('terrain') and self.done_curtain() and \
+                    not self.done_type('stairs') and not self.past_curtain(o):
+                # not a terrain cell back across the curtain while the stairs are to find (the
+                # frontier cells there are dropped too): 558 r522 B tried terrain_cell 10 on the
+                # start side after its curtain, failed the pre-stage and stuck twice
+                continue
             t = self.config.type_by_name(o.type)
             if t is not None and t.cross and cross_ok:
                 # a curtain is pushed through from close in (crossing_manager.fitted_standoff)
