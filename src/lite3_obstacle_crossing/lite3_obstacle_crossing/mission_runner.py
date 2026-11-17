@@ -4229,9 +4229,13 @@ class MissionRunner(Node):
                     if getattr(o, 'observations', 1) >= 5 and (
                             o.type == 'stairs' or getattr(o, 'max_height', 0.0) >= 0.13):
                         strong_leads.add(lc)
+                    elif getattr(self, 'look_fail', {}).get(o.id):
+                        # a look that never happened (spot out of reach): still a firm lead
+                        strong_leads.add(lc)
                 if lead_ids:
                     self.get_logger().info(f'walk: stairs leads {dict(sorted(lead_ids.items()))}',
                                            throttle_duration_sec=20.0)
+            self.cw_strong_leads = strong_leads
             far = self.done_curtain() and not self.done_type('stairs')
             live_obs = [o for o in (self.obstacles.obstacles if self.obstacles else [])
                         if not o.crossed]
@@ -4758,6 +4762,12 @@ class MissionRunner(Node):
                 # (a small pull: most "stairs leads" in sets 31-32 were false and sent the
                 # walk east on 541, 546, 556 and 558 while the stairs were elsewhere)
                 v += 10.0
+                if any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1
+                       for lc in getattr(self, 'cw_strong_leads', ())):
+                    # a firm lead (seen 5+ times and stairs-typed or 0.13 m+ high, or a look
+                    # that never happened): 30 s more. 556 r489 F b saw the real stairs at
+                    # 159 s and in 141 s never planned a goal near them
+                    v += 30.0
             return v
 
         if far and not stairs_seen:
