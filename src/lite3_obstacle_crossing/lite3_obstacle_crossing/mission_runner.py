@@ -4882,7 +4882,8 @@ class MissionRunner(Node):
                 return None
             extra = 20.0 if n in nav_failed else 0.0
             if far and crow is not None and (cells.ahead(n) < crow or (
-                    cells.ahead(n) == crow and getattr(self, 'crow_along', False))):
+                    cells.ahead(n) == crow and getattr(self, 'crow_along', False) and
+                    not crow_open[0])):
                 # no route back behind the curtain: 541 r499 D planned (2,1)
                 # "in 132 s by (2,2) (1,2) (0,2) (0,1) (1,1) (2,1)", back through the curtain
                 # to the start side, with the stairs never seen. No way at all since 558
@@ -4926,6 +4927,8 @@ class MissionRunner(Node):
 
         def through_only(c):
             return kind.get(c) is not None
+
+        crow_open = [False]     # the curtain's own row, once nothing past it is left
 
         # stairs that settle the search: confirmed, seen 5+ times, past the curtain. Any stairs
         # track dropped the far pull and the leads: 547 r469 F b saw stairs? at 222 s, never
@@ -5087,6 +5090,23 @@ class MissionRunner(Node):
                 return 5.0 + 2.0 * max(cells.ahead(n), 0)
             best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value_any, through_only,
                               keep=keep, tie=tie)
+            if best is None and getattr(self, 'crow_along', False):
+                # nothing past the curtain row left either: its own row, beside the cloth. 559's
+                # stairs are entered from (2,3), in the curtain's row 2: r514 J b had "no goal
+                # worth its time from (3,1)" with (2,1) None/curtain and never went west
+                crow_open[0] = True
+
+                def value_row(n):
+                    if n in cells.first or n in rooms or cells.ahead(n) != crow:
+                        return 0.0
+                    return 5.0
+                best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value_row,
+                                  through_only, keep=keep, tie=tie)
+                if best is not None:
+                    self.log(f'plan: nothing left past the curtain row: its own row, '
+                             f'{best[0]}')
+                else:
+                    crow_open[0] = False
         if best is None:
             # (546 r507/r508 D: no goal from (1,2) just past the curtain, and the explore
             # gateway took over unlogged)
