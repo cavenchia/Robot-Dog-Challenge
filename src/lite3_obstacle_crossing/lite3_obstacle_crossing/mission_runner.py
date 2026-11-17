@@ -7826,6 +7826,11 @@ class MissionRunner(Node):
                                  half_width=0.22)
             if free < d:
                 continue
+            if d > 3.0 or (self.final_mode() and not self.bounds.inside(tx, ty)):
+                # a final cell outside the course or across it is a map gone wrong: 540 r521 E
+                # walked "6.85 m straight out towards (-0.6,6.6)" after a 0.52 m jump, west
+                # through the side wall, and time ran out
+                continue
             self.log(f'exit: no Nav2 way out; walking {d:.2f} m straight out towards '
                      f'({tx:.1f},{ty:.1f}) in {gait}')
             self.set_state('EXIT:WALK')
