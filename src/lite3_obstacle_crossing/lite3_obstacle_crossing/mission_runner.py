@@ -4722,8 +4722,18 @@ class MissionRunner(Node):
                 (ax, ay), _ = cell_centre(cells, c)
                 (bx, by), _ = cell_centre(cells, n)
                 d = math.hypot(bx - ax, by - ay) or 1.0
-                wall_seen[(c, n)] = self.wall_line_on_edge(
-                    (ax + bx) / 2, (ay + by) / 2, (bx - ax) / d, (by - ay) / d)
+                mx, my = (ax + bx) / 2, (ay + by) / 2
+                # not with a terrain track at the doorway: its raised edge reads as a wall
+                # line. 541 r502 D read (2,3) -> (3,3) walled across terrain_checker at
+                # (0.51,3.06) and gave up the west column (r494/r496/r498 crossed it)
+                at_door = any(
+                    not getattr(o, 'crossed', False) and
+                    (o.type.startswith('terrain') or o.type in ('course_step', 'unknown')) and
+                    math.hypot(pose_xyyaw(o.entry_pose)[0] - mx,
+                               pose_xyyaw(o.entry_pose)[1] - my) < 0.6
+                    for o in live_obs)
+                wall_seen[(c, n)] = not at_door and self.wall_line_on_edge(
+                    mx, my, (bx - ax) / d, (by - ay) / d)
             return wall_seen[(c, n)]
 
         def edge_cost(c, n):
