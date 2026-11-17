@@ -662,6 +662,7 @@ class MissionRunner(Node):
             j = None
         if j is not None:
             self.loc_still_t = time.monotonic()
+            self.big_jump_seen = True     # pose z may be off from here (the stairs rise check)
             # the map jumped under the dog (a bad scan match): stand still so SLAM matches
             # from a still robot before it moves on (caven 2026-11-12, another team's run)
             settle = self.get_parameter('loc_settle').value
@@ -1811,9 +1812,17 @@ class MissionRunner(Node):
             # "crossed" as the stairs without climbing: not the stairs. 541 r292 G crossed
             # triangles typed stairs 15 (body +0.00 m), headed for the exit with 134 s left
             # and the real stairs never found; real crossings rise 0.15 m
-            self.log(f'{o.type} {o.id}: crossed as the stairs but the body rose only '
-                     f'{rise:+.2f} m: the stairs are not done')
-            self.crossed_types.discard('stairs')
+            if o.type == 'stairs' and getattr(self, 'big_jump_seen', False) and \
+                    msg and 'crossed' in msg:
+                # after a real localisation jump the pose z can't be trusted: 559 r529 C
+                # crossed its typed stairs 5 (the scorer counted them) 107 s after a 0.53 m
+                # jump, read +0.02 m, undid them and explored the last 33 s instead of the exit
+                self.log(f'{o.type} {o.id}: body rose only {rise:+.2f} m, but the map jumped '
+                         'earlier (pose z not trusted): the stairs stay done')
+            else:
+                self.log(f'{o.type} {o.id}: crossed as the stairs but the body rose only '
+                         f'{rise:+.2f} m: the stairs are not done')
+                self.crossed_types.discard('stairs')
         if 'stairs' in self.crossed_types and not hasattr(self, 'stairs_t'):
             self.stairs_t = time.monotonic()
 
