@@ -3395,6 +3395,11 @@ class MissionRunner(Node):
                 # it, no more looks. 542 r286 B had its real stairs 36 confirmed (98 votes) at
                 # 200 s, then three unreachable looks until 279 s and ran out mid-cross
                 direct = True
+            if hint and o.type != 'stairs' and self.done_curtain() and \
+                    not self.done_type('stairs') and not self.past_curtain(o):
+                # an unknown? glimpse back across the curtain: 556 r523 B walked from (2,0)
+                # back to (1,0) at 256 s to look at unknown? 4 at (3.3,1.4), then stuck twice
+                continue
             if not direct and (not o.confirmed or hint) and (o.type == 'stairs' or hint) and \
                     not self.done_type('stairs') and \
                     (self.__dict__.setdefault('hint_looks', {}) if hint else
