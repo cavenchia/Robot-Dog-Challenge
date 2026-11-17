@@ -5745,8 +5745,13 @@ class MissionRunner(Node):
                     sx, sy = data[1], data[2]
                     rb = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                     left_pre = self.time_left()
-                    if rb is not None and math.hypot(sx - rb[0], sy - rb[1]) > 1.5 and \
-                            (left_pre is None or left_pre > 100.0) and \
+                    # (the stairs nearer and later too: 559's line-up spot sits on the 0.1 m
+                    # platform in (2,3), Nav2 never plans onto it, and the stairs were seen
+                    # and given up on "pre-stage unreachable" in 7 runs since r484, C)
+                    st_ = o.type == 'stairs'
+                    if rb is not None and \
+                            math.hypot(sx - rb[0], sy - rb[1]) > (0.8 if st_ else 1.5) and \
+                            (left_pre is None or left_pre > (45.0 if st_ else 100.0)) and \
                             self.plan_path(sx, sy) is None:
                         routed.add(o.id)
                         self.log(f'explore: {o.type} {o.id}: no plan to its line-up spot '
