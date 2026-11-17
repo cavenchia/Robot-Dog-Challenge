@@ -6610,8 +6610,9 @@ class MissionRunner(Node):
         for i in range(cells.ni):
             for j in range(cells.nj):
                 (cx, cy), _ = cell_centre(cells, (i, j))
-                if self.exit_wall_dir((cx, cy, 0.0)) is not None:
-                    row.append((math.hypot(cx - robot[0], cy - robot[1]), cx, cy))
+                od = self.exit_wall_dir((cx, cy, 0.0))
+                if od is not None:
+                    row.append((math.hypot(cx - robot[0], cy - robot[1]), cx, cy, od))
         self.log(f'exit: no way out found: walking the {len(row)} cells along the exit wall')
         # any cell's open wall counts, not only the last exit try's target: 548 r367 E walked
         # the row for 90 s and was in the final cell, not stopped, at 300 s
@@ -6624,7 +6625,20 @@ class MissionRunner(Node):
                 return 'time up'
             return 'in the final cell' if here is not None and \
                 self.final_cell_at(here) is not None else None
-        for _, cx, cy in sorted(row):
+        half = 0.5 * cells.cell
+
+        def walled(c):
+            # the cell's outer board on the map already: the gap is not there
+            _, cx_, cy_, (ox_, oy_) = c
+            return self.wall_line_on_edge(cx_ + half * ox_, cy_ + half * oy_, ox_, oy_)
+        todo = list(row)
+        while todo:
+            # re-ranked every cell: those whose outer wall the map shows go last, nearest
+            # first otherwise. 541 r504 D walked 3 boarded cells from the west end (81 s) and
+            # saw the gap at the east end at 314 s
+            here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            todo.sort(key=lambda c: (walled(c), math.hypot(c[1] - here[0], c[2] - here[1])))
+            _, cx, cy, _ = todo.pop(0)
             left = self.time_left()
             if left is not None and left < 6.0:
                 self.last_stop_check()
