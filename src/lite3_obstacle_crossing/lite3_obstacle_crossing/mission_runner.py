@@ -4808,7 +4808,11 @@ class MissionRunner(Node):
                     not getattr(o, 'crossed', False) and
                     (o.type.startswith('terrain') or o.type in ('course_step', 'stairs') or
                      (strong and getattr(o, 'observations', 1) >= 5 and
-                      float(getattr(o, 'max_height', 0.0)) >= 0.13)) and
+                      float(getattr(o, 'max_height', 0.0)) >= 0.13 and
+                      # facing across the edge into n, as a flight up from c would (547
+                      # r509 G b: a false lead in the (4,2) room reopened (3,2)->(4,2))
+                      abs(math.cos(pose_xyyaw(o.entry_pose)[2]) * (bx - ax) / d +
+                          math.sin(pose_xyyaw(o.entry_pose)[2]) * (by - ay) / d) > 0.8)) and
                     math.hypot(pose_xyyaw(o.entry_pose)[0] - mx,
                                pose_xyyaw(o.entry_pose)[1] - my) < 0.6
                     for o in live_obs)
