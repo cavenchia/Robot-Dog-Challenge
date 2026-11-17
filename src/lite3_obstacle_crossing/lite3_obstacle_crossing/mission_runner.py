@@ -2958,6 +2958,7 @@ class MissionRunner(Node):
                    not 0.0 < float(getattr(o, 'type_share', 0.0)) < 0.2 and
                    o.id not in state['blocked'] and o.id not in gave and
                    o.id not in state['crossed'] and self.track_in_course(o) and far_enough(o)
+                   and not self.platform_edge(o)
                    for o in self.obstacles.obstacles)
 
     def track_in_course(self, o, margin=0.3):
@@ -3940,7 +3941,7 @@ class MissionRunner(Node):
                         self.cw_target = bc
         if self.done_curtain() and not self.done_type('stairs') and lineup_cell is None:
             st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs' and
-                  self.past_curtain(t[2][0])]
+                  self.past_curtain(t[2][0]) and not self.platform_edge(t[2][0])]
             # the better-seen stairs first (up to 30 clouds, then in the usual order): 542 r362
             # (laptop) went for a 12-cloud false stairs and crossed it, with the real one
             # (39) tracked, and had no time left for it
@@ -5113,7 +5114,7 @@ class MissionRunner(Node):
                     # past the curtain only: 546 r242 D took a stairs track at the start
                     # (terrain_washboard) for stairs next, 50 s on two unreachable pre-stages
                     st = [t for t in targets if t[1] == 'gateway' and t[2][0].type == 'stairs'
-                          and self.past_curtain(t[2][0])]
+                          and self.past_curtain(t[2][0]) and not self.platform_edge(t[2][0])]
                     if not st:
                         # no stairs track, but a step track as tall as the stairs past the
                         # curtain: tried once as the stairs. 541's real stairs read as
@@ -5843,6 +5844,15 @@ class MissionRunner(Node):
             if -0.05 <= a <= max(t.depth, 1.0) and abs(b) <= max(t.face_width, 0.8) / 2 + 0.1:
                 return t
         return None
+
+    def platform_edge(self, o):
+        """A stairs-typed track as wide as a whole cell (face 0.98 m+), 0.42 m+ deep and low
+        (under 0.2 m): the edge of a 0.10 m floor platform, not a flight between handrails.
+        r487 D 546 stairs 50 (w 1.02, d 0.49, step 0.13) was crossed "stairs next" and stuck
+        at 0.55 m, "needs a person"; real flights read w 0.75-0.87, d 0.32-0.35."""
+        mh = float(getattr(o, 'max_height', 0.0))
+        return float(getattr(o, 'face_width', 0.0)) >= 0.98 and \
+            float(getattr(o, 'depth', 0.0)) >= 0.42 and 0.0 < mh < 0.2
 
     def stairs_shaped(self, o):
         """Could this untyped / "stairs?" track be the stairs by its shape? Not wider than
