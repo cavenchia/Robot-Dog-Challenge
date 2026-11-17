@@ -4163,8 +4163,13 @@ class MissionRunner(Node):
                     # r348 F a: stairs? 7 at (2.0,4.0), no look spot, still pulled the walk
                     # to (3,1)/(2,1) while the stairs are at y 5.6
                     lk = getattr(self, 'cw_stairs_looks', set())
+                    # (unless every look spot was out of reach: the look never happened. 556
+                    # r489 H b saw the real stairs? 31 at (0.2,4.1) from the curtain exit, the
+                    # look spot west of the washboard was out of reach, the lead went with it
+                    # and the plan went north-east, never to (3,2))
                     if o.id in lk and not (o.type == 'stairs' and
-                                           getattr(o, 'confirmed', False)):
+                                           getattr(o, 'confirmed', False)) and \
+                            not getattr(self, 'look_fail', {}).get(o.id):
                         continue
                     if not self.past_curtain(o):
                         continue
