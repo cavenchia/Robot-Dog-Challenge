@@ -4898,7 +4898,9 @@ class MissionRunner(Node):
                 # there, 40 s a cell still: 559's stairs are start-side of its curtain)
                 if not any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in lead_cells):
                     return None
-                extra += 40.0
+                # 10 s only in the curtain's own row: 559 r517 H b had its stairs lead on (3,3),
+                # walled from (3,2), and planned (4,2) away from it over (2,3), the stairs' foot
+                extra += 10.0 if cells.ahead(n) == crow else 40.0
             if o is not None:
                 k = kind_of.get(o.id) or self.obstacle_kind(o)
                 if k == 'tall':
