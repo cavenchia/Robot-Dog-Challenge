@@ -3728,6 +3728,16 @@ class MissionRunner(Node):
             # the south for 45-90 s (r412-r414, notes/sim_worker/stairs_pocket_559.md)
             cy, sy = math.cos(oyaw), math.sin(oyaw)
             if abs(cy * ux + sy * uy) < 0.7:
+                b_ = getattr(self, 'bounds', None)
+                if b_ is not None and b_.inside(ox, oy, 0.2) and \
+                        not b_.inside(ox + 0.5 * cy, oy + 0.5 * sy, 0.0) and \
+                        math.hypot(ox - mx, oy - my) < 0.6 and \
+                        not self.wall_line_on_edge(mx, my, ux, uy):
+                    # its yaw points out through the outer wall, so it was seen side-on and
+                    # its real axis is unknown: 541's checker on the (2,3)/(3,3) doorway by
+                    # the west wall, tracked at (0.37,2.58) yaw 178, shut the only way north
+                    # (r514 D, likely r495/r500/r502/r512 too); every pass crossed it there
+                    return True
                 continue
             along = cy * (mx - ox) + sy * (my - oy)
             if -0.25 <= along <= max(float(o.depth), 0.0) + 0.25 and \
