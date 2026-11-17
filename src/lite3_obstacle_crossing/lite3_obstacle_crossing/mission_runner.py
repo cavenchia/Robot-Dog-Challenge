@@ -276,6 +276,12 @@ class MissionRunner(Node):
         self.cmd_pub = self.create_publisher(Twist, gp('cmd_vel_topic'),
                                              velocity_qos(gp('cmd_vel_best_effort')))
         self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
+        # the last gait sent by anyone (ours, the crossing manager's): a walk in the gait the
+        # dog is already in sends nothing. 546 r515 D failed on "gait switch to rug_h_step
+        # while moving", 8 switches all rug_h_step -> rug_h_step from straight walks
+        self.last_gait_code = None
+        self.create_subscription(MotionSimpleCMD, '/simple_cmd', self.on_simple_seen,
+                                 simple_cmd_qos())
         self.state_pub = self.create_publisher(String, MISSION_STATE_TOPIC, latched_qos())
         # the course grid for the crossing manager (curtain entries onto their cell's middle)
         self.grid_pub = self.create_publisher(String, '/mission/grid', latched_qos())
@@ -2016,11 +2022,16 @@ class MissionRunner(Node):
                     return False
         return False
 
+    def on_simple_seen(self, msg):
+        if int(msg.cmd_code) in set(int(v) for v in self.config.gaits.values()):
+            self.last_gait_code = int(msg.cmd_code)
+
     def walk_straight(self, dist, gait, ignore=None):
         """Drive dist m straight ahead on TF in `gait`, holding the heading. Stops on no
         progress for 6 s, or at a typed obstacle the detector finds just ahead (explore then
         crosses it the proper way)."""
-        if gait in self.config.gaits:
+        if gait in self.config.gaits and \
+                self.config.gaits[gait] != getattr(self, 'last_gait_code', None):
             # standing still first: 547 r281 and r290 E failed only on "gait switch to
             # rug_h_step while moving", the exit walk's switch right after a face() turn
             self.stop()
