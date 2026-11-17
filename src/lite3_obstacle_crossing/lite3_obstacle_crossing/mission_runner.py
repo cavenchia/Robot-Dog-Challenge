@@ -4765,9 +4765,15 @@ class MissionRunner(Node):
                 # Typed terrain only: an unknown lead by 558's real (3,2)->(4,2) wall
                 # reopened it and r499 I b spent 177-300 s on it. Typed stairs too: their
                 # riser read (4,1) -> (5,1) walled into 558's stairs cell (r498 F b)
+                # A firm stairs lead into n too (5+ sightings, 0.13 m+): 547's stairs face +x
+                # from (5,3) into (5,2), and r502 J b read that riser walled with the lead on
+                # (5,2) at 235 s, then planned 59 s back west
+                strong = n in getattr(self, 'cw_strong_leads', ())
                 at_door = any(
                     not getattr(o, 'crossed', False) and
-                    (o.type.startswith('terrain') or o.type in ('course_step', 'stairs')) and
+                    (o.type.startswith('terrain') or o.type in ('course_step', 'stairs') or
+                     (strong and getattr(o, 'observations', 1) >= 5 and
+                      float(getattr(o, 'max_height', 0.0)) >= 0.13)) and
                     math.hypot(pose_xyyaw(o.entry_pose)[0] - mx,
                                pose_xyyaw(o.entry_pose)[1] - my) < 0.6
                     for o in live_obs)
