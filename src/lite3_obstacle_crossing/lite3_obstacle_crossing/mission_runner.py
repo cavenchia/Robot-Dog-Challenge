@@ -1937,6 +1937,16 @@ class MissionRunner(Node):
                     # A crossed curtain 12 on its line-up route at 143 s, walked on to the
                     # line-up spot now behind it and tried to cross back, 30 s lost
                     self.log(f'{label}: crossed the curtain on the way: stopping this route')
+                    if getattr(self, 'curtain_xy', None) is None and \
+                            getattr(o, 'entry_pose', None) is not None:
+                        # where it is, for the plan's curtain row: 558 r498 H b crossed on its
+                        # line-up route and logged "its row None", so nothing kept it from
+                        # planning back behind the cloth
+                        cx, cy, cyaw = pose_xyyaw(o.entry_pose)
+                        cd = min(max(float(getattr(o, 'depth', 0.0) or 0.0), 0.0), 1.3)
+                        self.curtain_xy = (cx, cy)
+                        self.curtain_yaw = cyaw
+                        self.curtain_far = (cx + cd * math.cos(cyaw), cy + cd * math.sin(cyaw))
                     return False
                 continue
             route = grid_route(self.grid_without(failed_cross, robot), robot[:2], (gx, gy))
