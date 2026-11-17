@@ -86,6 +86,7 @@ def test_iyaad_stairs_goes_up_pauses_and_comes_down(monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(st.time, 'sleep', lambda s: clock.__setitem__(0, clock[0] + s))
     monkeypatch.setattr(st.time, 'time', lambda: clock[0])
+    monkeypatch.setattr(st, 'TOP_PAUSE', 1.5)
     cm = ClimbingManager()
     STAIRS(StairsRun(cm, None, SimpleNamespace(entry_step_height=0.15, depth=0.6), []))
     states = [c[1] for c in cm.calls if c[0] == 'state']

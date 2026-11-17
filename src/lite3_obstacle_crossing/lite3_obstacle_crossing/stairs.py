@@ -45,11 +45,16 @@ class StairsRun:
         return float(self.obstacle.depth)
 
     # --- moves -------------------------------------------------------------------------
-    def gait(self, name):
+    def gait(self, name, gap=None):
         """Switch gait by name from config/obstacles.yaml (e.g. 'rug_h_step', 'flat_slow').
-        Stands still before and after, as the real dog needs."""
+        Stands still before and after, as the real dog needs. With `gap` (s) and a manager that
+        has quick_switch_gait, only a short zero-velocity gap is used (the dog takes the new gait
+        when the command drops to zero for a moment and starts again)."""
         if name != self.cm.current_gait:
-            self.cm.switch_gait(name, self.gh)
+            if gap is not None and hasattr(self.cm, 'quick_switch_gait'):
+                self.cm.quick_switch_gait(name, self.gh, gap)
+            else:
+                self.cm.switch_gait(name, self.gh)
 
     def walk(self, distance, speed, timeout=None, check_tilt=True, state='CROSS'):
         """Walk `distance` m straight ahead at `speed` m/s on odometry. Raises Retry on a
@@ -96,11 +101,14 @@ def default_stairs(run):
 
 
 # ===================== Iyaad's STAIRS: knobs to tune on the dog =====================
-USE_MINE = True          # False = go back to the old one-pass default
+USE_MINE = True
+GAIT_UP = 'rug_h_step'      # gait for the climb
+GAIT_DOWN = 'rug_h_step'    # gait for the top tread and the way down (switched with a short gap)
+SWITCH_GAP_S = 0.25         # zero-velocity gap used for that switch          # False = go back to the old one-pass default
 UP_SPEED = 0.08          # m/s climbing
 TOP_SPEED = 0.05         # m/s creeping across the top tread
 DOWN_SPEED = 0.05        # m/s going down (slower than up)
-TOP_PAUSE = 1.5          # s standing still on top before going down
+TOP_PAUSE = 0.0          # s standing still on top before going down
 CLIMB_DEG = 6.0          # |pitch| above this = "on the slope"
 LEVEL_DEG = 3.0          # |pitch| below this = "level again"
 ROLL_LIMIT_DEG = 12.0    # sideways lean: stop and let it settle (pitch is NOT limited)
@@ -167,7 +175,7 @@ def _phase(run, name, speed, max_m, done, start, trk):
 
 
 def iyaad_stairs(run):
-    run.gait('rug_h_step')
+    run.gait(GAIT_UP)
     p = run.odom_pose()
     start = (p[0], p[1]) if p else None
     trk = {'est': 0.0}
@@ -177,9 +185,13 @@ def iyaad_stairs(run):
     # ...then keep climbing until the body is level again = on the top tread
     _phase(run, 'STAIRS:UP', UP_SPEED, MAX_UP_M, lambda pd, rd: abs(pd) < LEVEL_DEG, start, trk)
 
-    # 2. TOP: stop, settle, then creep until the nose tips down (front legs over the edge)
+    # 2. TOP: switch gait with a short gap (no pause) if asked, then creep until the nose tips down (front legs over the edge)
     run.state('STAIRS:TOP_PAUSE')
-    run.stop(TOP_PAUSE)
+    if GAIT_DOWN != GAIT_UP:
+        run.stop(SWITCH_GAP_S / 2)
+        run.gait(GAIT_DOWN, gap=SWITCH_GAP_S)
+    if TOP_PAUSE > 0:
+        run.stop(TOP_PAUSE)
     _phase(run, 'STAIRS:TOP', TOP_SPEED, MAX_UP_M + MAX_TOP_M,
            lambda pd, rd: pd < -CLIMB_DEG, start, trk)
 

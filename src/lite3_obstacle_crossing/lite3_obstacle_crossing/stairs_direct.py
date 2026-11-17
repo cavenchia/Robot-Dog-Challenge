@@ -106,6 +106,15 @@ class DirectManager(Node):
         self.send_auto()        # a gait change may drop auto mode: ask for it again
         self.hold(self.p['gait_switch_wait'] / 2, gh)
 
+    def quick_switch_gait(self, name, gh, gap):
+        """Gait change with only a short zero-velocity gap, then straight on."""
+        self.set_state(f'SWITCH_GAIT:{name} (gap {gap:.2f}s)', gh)
+        self.hold(gap / 2, gh)
+        self.get_logger().info(f'/simple_cmd {name}')
+        self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, cmds.GAITS[name]))
+        self.current_gait = name
+        self.hold(gap / 2, gh)
+
     def send_auto(self):
         if cmds.wait_for_subscriber(self.simple_pub, 3.0, self.get_logger(), self):
             self.get_logger().info('/simple_cmd auto mode (lite3_auto)')
@@ -117,6 +126,15 @@ def main(argv=None):
     topic = '/nav_cmd_vel'
     if '--cmd-vel' in args:
         topic = args[args.index('--cmd-vel') + 1]
+    from . import stairs as S
+    for flag, attr, conv in (('--up-speed', 'UP_SPEED', float), ('--top-speed', 'TOP_SPEED', float),
+                             ('--down-speed', 'DOWN_SPEED', float), ('--gait-up', 'GAIT_UP', str),
+                             ('--gait-down', 'GAIT_DOWN', str), ('--gap', 'SWITCH_GAP_S', float),
+                             ('--top-pause', 'TOP_PAUSE', float)):
+        if flag in args:
+            setattr(S, attr, conv(args[args.index(flag) + 1]))
+    print('STAIRS settings:', {k: getattr(S, k) for k in (
+        'UP_SPEED', 'TOP_SPEED', 'DOWN_SPEED', 'GAIT_UP', 'GAIT_DOWN', 'SWITCH_GAP_S', 'TOP_PAUSE')})
     rclpy.init()
     cm = DirectManager(topic)
     cm.get_logger().info(f'driving {topic} (the lab twist_mux navigation input -> /cmd_vel -> dog)')
