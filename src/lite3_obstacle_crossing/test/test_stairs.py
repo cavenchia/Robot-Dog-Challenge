@@ -32,6 +32,7 @@ class FakeManager:
 
 def test_default_stairs_runs_the_plan(monkeypatch):
     import lite3_obstacle_crossing.stairs as st
+    monkeypatch.setattr(st, 'USE_AI', False)
     monkeypatch.setattr(st, 'USE_MINE', False)
     cm = FakeManager()
     obs = SimpleNamespace(entry_step_height=0.15, depth=0.6)
@@ -83,6 +84,7 @@ class ClimbingManager(FakeManager):
 
 def test_iyaad_stairs_goes_up_pauses_and_comes_down(monkeypatch):
     import lite3_obstacle_crossing.stairs as st
+    monkeypatch.setattr(st, 'USE_AI', False)
     clock = [0.0]
     monkeypatch.setattr(st.time, 'sleep', lambda s: clock.__setitem__(0, clock[0] + s))
     monkeypatch.setattr(st.time, 'time', lambda: clock[0])
@@ -99,6 +101,7 @@ def test_iyaad_stairs_goes_up_pauses_and_comes_down(monkeypatch):
 def test_iyaad_stairs_retries_when_it_rolls_early(monkeypatch):
     import pytest
     import lite3_obstacle_crossing.stairs as st
+    monkeypatch.setattr(st, 'USE_AI', False)
     clock = [0.0]
     monkeypatch.setattr(st.time, 'sleep', lambda s: clock.__setitem__(0, clock[0] + s))
     monkeypatch.setattr(st.time, 'time', lambda: clock[0])
@@ -110,3 +113,35 @@ def test_iyaad_stairs_retries_when_it_rolls_early(monkeypatch):
     cm.hold = lambda s, gh: None
     with pytest.raises(Retry):
         STAIRS(StairsRun(cm, None, SimpleNamespace(entry_step_height=0.15, depth=0.6), []))
+
+
+def test_ai_stairs_enters_climbs_and_always_leaves_ai(monkeypatch):
+    import lite3_obstacle_crossing.stairs as st
+    clock = [0.0]
+    monkeypatch.setattr(st.time, 'sleep', lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(st.time, 'time', lambda: clock[0])
+    monkeypatch.setattr(st, 'AI_SPEED', 0.5)
+    cm = ClimbingManager()
+    cm.send_code = lambda code, label: cm.calls.append(('code', code))
+    STAIRS(StairsRun(cm, None, SimpleNamespace(entry_step_height=0.15, depth=0.6), []))
+    codes = [c[1] for c in cm.calls if c[0] == 'code']
+    assert codes == [0x21010528, 0x2101052A, 0x2101052B, 0x21010C03]   # enter, Basic, exit, auto
+    assert not any(c[0] == 'gait' for c in cm.calls)                    # no gait switching
+    assert cm.current_gait is None
+    assert 0x21010529 not in codes                                      # never Jump
+
+
+def test_ai_stairs_leaves_ai_even_if_it_fails(monkeypatch):
+    import pytest
+    import lite3_obstacle_crossing.stairs as st
+    class Retryable(Exception):
+        pass
+    monkeypatch.setattr(st.StairsRun, 'retry', lambda self, why, went=0.0: (_ for _ in ()).throw(Retryable(why)))
+    clock = [0.0]
+    monkeypatch.setattr(st.time, 'sleep', lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(st.time, 'time', lambda: clock[0])
+    cm = ClimbingManager(roll_deg=30.0)
+    cm.send_code = lambda code, label: cm.calls.append(('code', code))
+    with pytest.raises(Retryable):
+        STAIRS(StairsRun(cm, None, SimpleNamespace(entry_step_height=0.15, depth=0.6), []))
+    assert 0x2101052B in [c[1] for c in cm.calls if c[0] == 'code']

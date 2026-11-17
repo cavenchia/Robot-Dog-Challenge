@@ -106,6 +106,12 @@ class DirectManager(Node):
         self.send_auto()        # a gait change may drop auto mode: ask for it again
         self.hold(self.p['gait_switch_wait'] / 2, gh)
 
+    def send_code(self, code, label):
+        if not cmds.wait_for_subscriber(self.simple_pub, 3.0, self.get_logger(), self):
+            raise Aborted('/simple_cmd has no subscriber, command not sent')
+        self.get_logger().info(f'/simple_cmd {label} ({hex(code)})')
+        self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, code))
+
     def quick_switch_gait(self, name, gh, gap):
         """Gait change with only a short zero-velocity gap, then straight on."""
         self.set_state(f'SWITCH_GAIT:{name} (gap {gap:.2f}s)', gh)
@@ -130,11 +136,14 @@ def main(argv=None):
     for flag, attr, conv in (('--up-speed', 'UP_SPEED', float), ('--top-speed', 'TOP_SPEED', float),
                              ('--down-speed', 'DOWN_SPEED', float), ('--gait-up', 'GAIT_UP', str),
                              ('--gait-down', 'GAIT_DOWN', str), ('--gap', 'SWITCH_GAP_S', float),
-                             ('--top-pause', 'TOP_PAUSE', float)):
+                             ('--top-pause', 'TOP_PAUSE', float), ('--ai-speed', 'AI_SPEED', float),
+                             ('--ai-exit-m', 'AI_EXIT_M', float)):
         if flag in args:
             setattr(S, attr, conv(args[args.index(flag) + 1]))
+    if '--no-ai' in args:
+        S.USE_AI = False
     print('STAIRS settings:', {k: getattr(S, k) for k in (
-        'UP_SPEED', 'TOP_SPEED', 'DOWN_SPEED', 'GAIT_UP', 'GAIT_DOWN', 'SWITCH_GAP_S', 'TOP_PAUSE')})
+        'USE_AI', 'AI_SPEED', 'UP_SPEED', 'TOP_SPEED', 'DOWN_SPEED', 'GAIT_UP', 'GAIT_DOWN', 'SWITCH_GAP_S', 'TOP_PAUSE')})
     rclpy.init()
     cm = DirectManager(topic)
     cm.get_logger().info(f'driving {topic} (the lab twist_mux navigation input -> /cmd_vel -> dog)')

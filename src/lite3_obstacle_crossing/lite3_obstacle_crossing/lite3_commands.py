@@ -9,6 +9,13 @@ MANUAL_MODE = 0x21010C02    # remote drives (lite3_manual)
 STAND_SIT = 0x21010202      # toggle
 SOFT_ESTOP = 0x21020C0E
 
+# AI state (official Motion Host interface V1.1.0). Only these three are defined on purpose:
+# the AI sub-modes Jump (0x21010529), Stand (0x2101052C) and Fast (0x2101052E) are NOT to be
+# used (stunts are banned and can damage the robot). Gait codes below are invalid in AI state.
+AI_ENTER = 0x21010528
+AI_EXIT = 0x2101052B
+AI_BASIC = 0x2101052A
+
 GAITS = {
     'flat_slow': 0x21010300,
     'flat_medium': 0x21010307,

@@ -101,6 +101,12 @@ def default_stairs(run):
 
 
 # ===================== Iyaad's STAIRS: knobs to tune on the dog =====================
+USE_AI = True               # True: STAIRS = enter the AI gait, walk over, leave it (no gait switching)
+AI_SPEED = 0.15             # m/s forward command in AI Basic (teleop in AI is FAST: keep this low)
+AI_EXIT_M = 0.5             # extra metres after level at the bottom before leaving AI
+AI_ENTER_WAIT_S = 2.0       # after Enter AI, before Basic
+AI_BASIC_WAIT_S = 1.5       # after Basic, before moving
+AI_LEAVE_WAIT_S = 2.0       # after Exit AI, before the flat gait / auto mode
 USE_MINE = True
 GAIT_UP = 'rug_h_step'      # gait for the climb
 GAIT_DOWN = 'rug_h_step'    # gait for the top tread and the way down (switched with a short gap)
@@ -131,7 +137,7 @@ def _along(run, start):
     return 0.0 if p is None or start is None else math.hypot(p[0] - start[0], p[1] - start[1])
 
 
-def _phase(run, name, speed, max_m, done, start, trk):
+def _phase(run, name, speed, max_m, done, start, trk, coast=False):
     """Walk forward at `speed` until done(pitch_deg, roll_deg) is true. Gives up past max_m."""
     run.state(name)
     t0 = time.time()
@@ -162,11 +168,13 @@ def _phase(run, name, speed, max_m, done, start, trk):
                     run.retry(f'{name}: rolling {roll_deg:.0f} deg at the start', went)
             continue
         if done(pitch_deg, roll_deg):
-            run.stop()
+            if not coast:
+                run.stop()
             return went
         if went > max_m or time.time() - t0 > max_m / max(speed, 0.02) * 3 + 10:
             # never saw the pitch change: don't abort, just move on to the next phase
-            run.stop()
+            if not coast:
+                run.stop()
             run.log.warn(f'{name}: no pitch change after {went:.2f} m, moving on')
             return went
         run.velocity(speed, 0.0, 0.0)
@@ -207,9 +215,61 @@ def iyaad_stairs(run):
     run.stop()
 
 
+def _send(run, code, label):
+    run.log.info(f'{label} ({hex(code)})')
+    run.cm.send_code(code, label)
+
+
+def ai_stairs(run):
+    """STAIRS in the AI gait: Enter AI, pick Basic, send a slow forward command until the dog has
+    gone up, over and down (read from the IMU pitch), then Exit AI and go back to flat_slow + auto.
+    No gait switching while on the stairs. The AI gait does the footwork; we only steer straight,
+    watch roll and always leave AI, even on an error or Ctrl-C."""
+    from . import lite3_commands as cmds
+    run.state('STAIRS:AI_ENTER')
+    run.stop(0.5)
+    try:
+        _send(run, cmds.AI_ENTER, 'enter AI')
+        run.stop(AI_ENTER_WAIT_S)
+        _send(run, cmds.AI_BASIC, 'AI Basic')
+        run.stop(AI_BASIC_WAIT_S)
+        p = run.odom_pose()
+        start = (p[0], p[1]) if p else None
+        trk = {'est': 0.0}
+        _phase(run, 'STAIRS:AI_UP_START', AI_SPEED, 0.8, lambda pd, rd: pd > CLIMB_DEG, start, trk, True)
+        _phase(run, 'STAIRS:AI_UP', AI_SPEED, MAX_UP_M, lambda pd, rd: abs(pd) < LEVEL_DEG, start, trk, True)
+        _phase(run, 'STAIRS:AI_TOP', AI_SPEED, MAX_UP_M + MAX_TOP_M, lambda pd, rd: pd < -CLIMB_DEG,
+               start, trk, True)
+        _phase(run, 'STAIRS:AI_DOWN', AI_SPEED, MAX_UP_M + MAX_TOP_M + MAX_DOWN_M,
+               lambda pd, rd: abs(pd) < LEVEL_DEG, start, trk, True)
+        run.state('STAIRS:AI_EXIT_WALK')
+        t_end = time.time() + AI_EXIT_M / max(AI_SPEED, 0.02)
+        while time.time() < t_end:
+            run.velocity(AI_SPEED, 0.0, 0.0)
+            time.sleep(1.0 / RATE)
+    finally:
+        for _ in range(5):                  # stop first, whatever happened
+            try:
+                run.velocity(0.0, 0.0, 0.0)
+            except Exception:
+                break
+            time.sleep(0.05)
+        run.state('STAIRS:AI_LEAVE')
+        try:
+            _send(run, cmds.AI_EXIT, 'exit AI')
+            run.stop(AI_LEAVE_WAIT_S)
+            run.cm.current_gait = None      # unknown after AI: the next gait switch must really be sent
+            _send(run, cmds.AUTO_MODE, 'auto mode')
+            run.stop(0.5)
+        except Exception as e:
+            run.log.error(f'could not leave AI cleanly: {e}. Use the remote / lite3_manual')
+
+
 def STAIRS(run):
     """Cross the stairs. Called squared up in front of them; return once over, or
     run.retry(...) / run.abort(...)."""
+    if USE_AI:
+        return ai_stairs(run)
     if not USE_MINE:
         return default_stairs(run)
     iyaad_stairs(run)
