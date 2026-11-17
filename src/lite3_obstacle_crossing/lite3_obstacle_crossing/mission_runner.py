@@ -4799,7 +4799,10 @@ class MissionRunner(Node):
         cur_sus = set()
         if not self.done_curtain():
             sus_ids = getattr(self, 'curtain_suspects', set())
+            dropped = getattr(self, 'gave_up', set()) | getattr(self, 'not_cells', set())
             for o in live_obs:
+                if getattr(o, 'id', None) in dropped:
+                    continue        # given up on (a "no" from the curtain check)
                 if o.type == 'curtain' or getattr(o, 'id', None) in sus_ids or \
                         (o.type in ('terrain_cell', 'unknown') and getattr(o, 'max_height', 0.0) > 0.6):
                     ox_, oy_, _ = pose_xyyaw(o.entry_pose)
