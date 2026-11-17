@@ -4312,6 +4312,21 @@ class MissionRunner(Node):
             far = self.done_curtain() and not self.done_type('stairs')
             live_obs = [o for o in (self.obstacles.obstacles if self.obstacles else [])
                         if not o.crossed]
+            if far and getattr(self, 'curtain_xy', None) is None:
+                # done with no pose kept (crossed inside another crossing: 547 r507 F b went
+                # through the cloth on terrain 7's crossing and logged "its row None"): the
+                # curtain track's own pose, a crossed one first
+                ct = sorted((o for o in (self.obstacles.obstacles if self.obstacles else [])
+                             if o.type == 'curtain' and
+                             getattr(o, 'entry_pose', None) is not None),
+                            key=lambda o: (not o.crossed,
+                                           -int(getattr(o, 'observations', 0))))
+                if ct:
+                    cx_, cy_, cyw_ = pose_xyyaw(ct[0].entry_pose)
+                    cd_ = min(max(float(getattr(ct[0], 'depth', 0.0) or 0.0), 0.0), 1.3)
+                    self.curtain_xy = (cx_, cy_)
+                    self.curtain_yaw = cyw_
+                    self.curtain_far = (cx_ + cd_ * math.cos(cyw_), cy_ + cd_ * math.sin(cyw_))
             cf = getattr(self, 'curtain_far', None) or getattr(self, 'curtain_xy', None)
 
             open_to = self.cell_open_to
