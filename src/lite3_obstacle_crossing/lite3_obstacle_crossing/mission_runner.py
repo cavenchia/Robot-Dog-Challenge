@@ -3994,6 +3994,15 @@ class MissionRunner(Node):
                 math.hypot(t[2][1] - x, t[2][2] - y) > 0.8 for x, y in lxy)],
                 key=lambda t: (-cells.ahead(cells.of(t[2][1], t[2][2])),
                                t[2][0].type != 'stairs'))
+            if sl and len(robot) > 2 and self.raised():
+                # standing on a cell (raised or leaning): not a look behind. Turns there go in
+                # 30 deg steps; 556 r488 H b turned -162 and -153 deg on the washboard for
+                # looks at the false stairs? 5 behind it, 80 s
+                def ahead_of(t):
+                    b = math.atan2(t[2][2] - robot[1], t[2][1] - robot[0])
+                    return abs(math.atan2(math.sin(b - robot[2]),
+                                          math.cos(b - robot[2]))) < math.radians(90.0)
+                sl = [t for t in sl if ahead_of(t)]
             if sl and len(looked) < 5:
                 lxy.append((sl[0][2][1], sl[0][2][2]))
                 # at most 5 such looks a run: 541 r341 I took 9, ~175 s, all false
