@@ -53,6 +53,7 @@ import os
 import re
 import threading
 import time
+import traceback
 from types import SimpleNamespace
 import numpy as np
 
@@ -62,7 +63,7 @@ from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import Twist
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import String, UInt32
 import tf2_ros
@@ -264,6 +265,10 @@ class MissionRunner(Node):
         self.wait_for_start = bool(mission.get('wait_for_start', False))
         self.operator_timeout = gp('operator_timeout')
         self.release_command_wait = gp('release_command_wait')
+        # a step that raises an unexpected exception (a bug) runs again this many times
+        # before it counts as failed (then on_fail decides)
+        self.declare_parameter('crash_retries', 3)
+        self.crash_retries = int(gp('crash_retries'))
         if self.on_fail not in ON_FAIL:
             raise ValueError(f'on_fail must be one of {ON_FAIL}')
         cb = ReentrantCallbackGroup()
@@ -854,7 +859,15 @@ class MissionRunner(Node):
                     stopped.append(why)
                 return bool(why)
         res = handle.get_result_async()
-        r = self.wait_future(res, timeout, on_pause=cancel, stop_if=guard)
+        try:
+            r = self.wait_future(res, timeout, on_pause=cancel, stop_if=guard)
+        except Exception:
+            # a bug in a stop_if check (anything but Paused / LastStop, which cancel through
+            # on_pause): never leave a Nav2 goal walking on with no one watching it. A
+            # crossing is left to the crossing manager, which finishes or backs out itself
+            if nav:
+                cancel()
+            raise
         if r is None and not stopped and name == 'cross_obstacle' and \
                 self.manager_state.startswith(('CROSS', 'SETTLE', 'SWITCH')):
             # never cut a crossing with the feet on the cell: the dog stopped half on it, still
@@ -3104,7 +3117,7 @@ class MissionRunner(Node):
                     return True
                 t += g.res * 0.5
             return False
-        for it in self.items.values():
+        for it in list(self.items.values()):  # on_items adds to it
             if not str(it.get('type', '')).startswith('room_'):
                 continue
             if any(math.hypot(px - it['x'], py - it['y']) < 0.6 and
@@ -4282,7 +4295,7 @@ class MissionRunner(Node):
                 lead_ids = {}
                 # remembered stairs glimpses the detector dropped count like unknowns: r318 H
                 # remembered the real one at 41 s / 72 s and no pick went near it
-                hint_obs = [o for o in getattr(self, 'hints', {}).values() if o.id not in ids]
+                hint_obs = [o for o in list(getattr(self, 'hints', {}).values()) if o.id not in ids]
                 # a remembered hint now under a confirmed non-stairs track is that track: 556
                 # r405/r406/r408 hints 36, 40, 34 were typed terrain_cell later, stayed leads
                 known = [pose_xyyaw(t.entry_pose)[:2] for t in live
@@ -4339,7 +4352,7 @@ class MissionRunner(Node):
                     lc = cells.of(*pose_xyyaw(o.entry_pose)[:2])
                     if lc is None:
                         continue
-                    reach = max((cells.ahead(c) for c in cells.first), default=0)
+                    reach = max((cells.ahead(c) for c in list(cells.first)), default=0)
                     # a tall one (0.2 m+) up to a row back counts: 546's stairs sit sideways
                     # beside the curtain's far cell, seen as unknown (0.4,2.9) right after
                     # the curtain in 3 of 4 runs (r365-r366 G, H), and every lead went east
@@ -4446,7 +4459,7 @@ class MissionRunner(Node):
                 """Unvisited cells next to a visited one (or the dog's), open on the map from
                 it, not blocked from it: (n, from cell). The dog's own neighbours first."""
                 seen = {}
-                for c in [cur] + sorted(cells.last, key=lambda c: -cells.last[c]):
+                for c in [cur] + sorted(list(cells.last), key=lambda c: -cells.last[c]):
                     for n in cells.neighbours(c):
                         if n in cells.first or n in seen or (c, n) in blocked or \
                                 not open_to(c, n):
@@ -8016,6 +8029,7 @@ class MissionRunner(Node):
         label = f'step {i + 1} ({kind})'
         retries, on_fail = self.step_options(kind, arg)
         failures = 0
+        crashes = 0
         while rclpy.ok():
             try:
                 if self.override.engaged:
@@ -8041,6 +8055,27 @@ class MissionRunner(Node):
             except NeedsOperator as e:
                 # never retry or skip on our own from part-way up an obstacle
                 self.get_logger().error(f'{label}: {e}')
+                cmd = self.wait_for_operator(label)
+            except Exception as e:      # noqa: BLE001 - a bug in the step, not a failure
+                # Without this a bug anywhere in a step (KeyError, NameError, None from a TF
+                # lookup ...) ended the worker thread: the node lived on, published nothing
+                # and the dog stood still (or walked on to its last Nav2 goal) until time-up.
+                # It happened in sims r22, r217, r334, r354, r427. Run the step again from
+                # where the dog is, a few times, then treat it as a failed step
+                crashes += 1
+                self.stop()
+                self.get_logger().error(f'{label} crashed ({crashes}): {e!r}\n'
+                                        + traceback.format_exc())
+                self.set_state(f'ERROR:{label}')
+                if crashes <= self.crash_retries:
+                    self.sleep(1.0)
+                    continue
+                crashes = 0
+                if on_fail == 'skip':
+                    self.skipped.append(i + 1)
+                    return True
+                if on_fail == 'stop':
+                    return False
                 cmd = self.wait_for_operator(label)
             if cmd == 'skip':
                 self.log(f'{label} skipped by the operator')
@@ -8116,6 +8151,17 @@ class MissionRunner(Node):
         return False
 
     def run(self):
+        try:
+            self._run()
+        except Exception as e:          # noqa: BLE001
+            # outside any step (the exit / explore-again logic): end cleanly rather than leave
+            # a live node with a dead mission thread
+            self.stop()
+            self.get_logger().error(f'mission crashed: {e!r}\n' + traceback.format_exc())
+            self.set_state('FAILED')
+            self.done = True
+
+    def _run(self):
         time.sleep(self.start_delay)
         if not self.wait_for_nav2() or (self.wait_for_start and not self.wait_for_go()):
             self.set_state('FAILED')
@@ -8247,9 +8293,17 @@ def main():
     worker = threading.Thread(target=node.run, daemon=True)
     worker.start()
     try:
-        while rclpy.ok() and not node.done:
-            ex.spin_once(timeout_sec=0.1)
-    except KeyboardInterrupt:
+        while rclpy.ok() and not node.done and worker.is_alive():
+            try:
+                ex.spin_once(timeout_sec=0.1)
+            except (KeyboardInterrupt, ExternalShutdownException):
+                raise
+            except Exception as e:      # noqa: BLE001
+                # a bug in a callback (record_view, on_items ...): the multi-threaded executor
+                # re-raises it here, which ended the whole node mid-run. Log it, keep spinning
+                node.get_logger().error(f'callback raised {e!r}\n' + traceback.format_exc(),
+                                        throttle_duration_sec=2.0)
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.stop()
