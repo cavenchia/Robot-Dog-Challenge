@@ -82,39 +82,6 @@ class ClimbingManager(FakeManager):
         return (self.x, 0.0, 0.0)
 
 
-def test_iyaad_stairs_goes_up_pauses_and_comes_down(monkeypatch):
-    import lite3_obstacle_crossing.stairs as st
-    monkeypatch.setattr(st, 'USE_AI', False)
-    clock = [0.0]
-    monkeypatch.setattr(st.time, 'sleep', lambda s: clock.__setitem__(0, clock[0] + s))
-    monkeypatch.setattr(st.time, 'time', lambda: clock[0])
-    monkeypatch.setattr(st, 'TOP_PAUSE', 1.5)
-    cm = ClimbingManager()
-    STAIRS(StairsRun(cm, None, SimpleNamespace(entry_step_height=0.15, depth=0.6), []))
-    states = [c[1] for c in cm.calls if c[0] == 'state']
-    assert states == ['STAIRS:UP_START', 'STAIRS:UP', 'STAIRS:TOP_PAUSE', 'STAIRS:TOP',
-                      'STAIRS:DOWN', 'STAIRS:EXIT']
-    assert ('hold', st.TOP_PAUSE) in cm.calls
-    assert ('vel', st.DOWN_SPEED) in cm.calls
-
-
-def test_iyaad_stairs_retries_when_it_rolls_early(monkeypatch):
-    import pytest
-    import lite3_obstacle_crossing.stairs as st
-    monkeypatch.setattr(st, 'USE_AI', False)
-    clock = [0.0]
-    monkeypatch.setattr(st.time, 'sleep', lambda s: clock.__setitem__(0, clock[0] + s))
-    monkeypatch.setattr(st.time, 'time', lambda: clock[0])
-
-    class Retry(Exception):
-        pass
-    monkeypatch.setattr(st.StairsRun, 'retry', lambda self, why, went=0.0: (_ for _ in ()).throw(Retry(why)))
-    cm = ClimbingManager(roll_deg=25)
-    cm.hold = lambda s, gh: None
-    with pytest.raises(Retry):
-        STAIRS(StairsRun(cm, None, SimpleNamespace(entry_step_height=0.15, depth=0.6), []))
-
-
 def test_ai_stairs_enters_climbs_and_always_leaves_ai(monkeypatch):
     import lite3_obstacle_crossing.stairs as st
     clock = [0.0]
@@ -125,7 +92,7 @@ def test_ai_stairs_enters_climbs_and_always_leaves_ai(monkeypatch):
     cm.send_code = lambda code, label: cm.calls.append(('code', code))
     STAIRS(StairsRun(cm, None, SimpleNamespace(entry_step_height=0.15, depth=0.6), []))
     codes = [c[1] for c in cm.calls if c[0] == 'code']
-    assert codes == [0x21010528, 0x2101052A, 0x2101052B, 0x21010C03]   # enter, Basic, exit, auto
+    assert codes == [0x21010528, 0x2101052B, 0x21010C03]   # enter, exit, auto (no Basic: staff said Enter/Exit only)
     assert not any(c[0] == 'gait' for c in cm.calls)                    # no gait switching
     assert cm.current_gait is None
     assert 0x21010529 not in codes                                      # never Jump

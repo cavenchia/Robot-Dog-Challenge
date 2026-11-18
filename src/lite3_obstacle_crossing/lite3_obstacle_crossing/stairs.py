@@ -101,30 +101,21 @@ def default_stairs(run):
 
 
 # ===================== Iyaad's STAIRS: knobs to tune on the dog =====================
-USE_AI = True               # True: STAIRS = enter the AI gait, walk over, leave it (no gait switching)
-AI_SPEED = 0.15             # m/s forward command in AI Basic (teleop in AI is FAST: keep this low)
+USE_AI = True               # True: enter AI gait, walk over, exit AI. False: old one-pass default
+USE_MINE = True             # kept for the tests; only matters with USE_AI = False
+AI_SPEED = 0.15             # m/s forward in AI (AI is FAST: keep this low)
 AI_EXIT_M = 0.5             # extra metres after level at the bottom before leaving AI
-AI_ENTER_WAIT_S = 2.0       # after Enter AI, before Basic
-AI_BASIC_WAIT_S = 1.5       # after Basic, before moving
-AI_LEAVE_WAIT_S = 2.0       # after Exit AI, before the flat gait / auto mode
-USE_MINE = True
-GAIT_UP = 'rug_h_step'      # gait for the climb
-GAIT_DOWN = 'rug_h_step'    # gait for the top tread and the way down (switched with a short gap)
-SWITCH_GAP_S = 0.25         # zero-velocity gap used for that switch          # False = go back to the old one-pass default
-UP_SPEED = 0.08          # m/s climbing
-TOP_SPEED = 0.05         # m/s creeping across the top tread
-DOWN_SPEED = 0.05        # m/s going down (slower than up)
-TOP_PAUSE = 0.0          # s standing still on top before going down
-CLIMB_DEG = 6.0          # |pitch| above this = "on the slope"
-LEVEL_DEG = 3.0          # |pitch| below this = "level again"
-ROLL_LIMIT_DEG = 12.0    # sideways lean: stop and let it settle (pitch is NOT limited)
-ROLL_SETTLE_S = 3.0      # how long to wait for the roll to settle before moving on
-PITCH_UP_SIGN = 1        # +1 if nose-up pitch reads positive on this dog; flip to -1 if not
-MAX_UP_M = 1.2           # safety caps on each phase (metres along the stairs)
+AI_ENTER_WAIT_S = 2.0       # after Enter AI, before moving
+AI_LEAVE_WAIT_S = 2.0       # after Exit AI, before auto mode
+CLIMB_DEG = 6.0             # |pitch| above this = "on the slope"
+LEVEL_DEG = 3.0             # |pitch| below this = "level again"
+ROLL_LIMIT_DEG = 12.0       # sideways lean: stop and let it settle
+ROLL_SETTLE_S = 3.0
+PITCH_UP_SIGN = 1           # +1: nose-up pitch reads positive (checked)
+MAX_UP_M = 1.2              # safety caps on each phase (metres along the stairs)
 MAX_TOP_M = 0.5
 MAX_DOWN_M = 1.2
-EXIT_M = 0.45            # extra walk after level at the bottom so the back legs are off
-RATE = 20.0              # Hz for the control loop
+RATE = 20.0                 # Hz for the control loop
 
 
 def _deg(rad):
@@ -182,46 +173,13 @@ def _phase(run, name, speed, max_m, done, start, trk, coast=False):
         time.sleep(1.0 / RATE)
 
 
-def iyaad_stairs(run):
-    run.gait(GAIT_UP)
-    p = run.odom_pose()
-    start = (p[0], p[1]) if p else None
-    trk = {'est': 0.0}
-
-    # 1. UP: walk until the nose is clearly up (on the steps)...
-    _phase(run, 'STAIRS:UP_START', UP_SPEED, 0.8, lambda pd, rd: pd > CLIMB_DEG, start, trk)
-    # ...then keep climbing until the body is level again = on the top tread
-    _phase(run, 'STAIRS:UP', UP_SPEED, MAX_UP_M, lambda pd, rd: abs(pd) < LEVEL_DEG, start, trk)
-
-    # 2. TOP: switch gait with a short gap (no pause) if asked, then creep until the nose tips down (front legs over the edge)
-    run.state('STAIRS:TOP_PAUSE')
-    if GAIT_DOWN != GAIT_UP:
-        run.stop(SWITCH_GAP_S / 2)
-        run.gait(GAIT_DOWN, gap=SWITCH_GAP_S)
-    if TOP_PAUSE > 0:
-        run.stop(TOP_PAUSE)
-    _phase(run, 'STAIRS:TOP', TOP_SPEED, MAX_UP_M + MAX_TOP_M,
-           lambda pd, rd: pd < -CLIMB_DEG, start, trk)
-
-    # 3. DOWN: slow until level at the bottom, then walk on so the back legs clear
-    _phase(run, 'STAIRS:DOWN', DOWN_SPEED, MAX_UP_M + MAX_TOP_M + MAX_DOWN_M,
-           lambda pd, rd: abs(pd) < LEVEL_DEG, start, trk)
-    run.state('STAIRS:EXIT')
-    # timed walk (no odometry, no 35 deg pitch cut-off)
-    t_end = time.time() + EXIT_M / DOWN_SPEED
-    while time.time() < t_end:
-        run.velocity(DOWN_SPEED, 0.0, 0.0)
-        time.sleep(1.0 / RATE)
-    run.stop()
-
-
 def _send(run, code, label):
     run.log.info(f'{label} ({hex(code)})')
     run.cm.send_code(code, label)
 
 
 def ai_stairs(run):
-    """STAIRS in the AI gait: Enter AI, pick Basic, send a slow forward command until the dog has
+    """STAIRS in the AI gait: Enter AI (only Enter/Exit, per course staff), send a slow forward command until the dog has
     gone up, over and down (read from the IMU pitch), then Exit AI and go back to flat_slow + auto.
     No gait switching while on the stairs. The AI gait does the footwork; we only steer straight,
     watch roll and always leave AI, even on an error or Ctrl-C."""
@@ -231,8 +189,6 @@ def ai_stairs(run):
     try:
         _send(run, cmds.AI_ENTER, 'enter AI')
         run.stop(AI_ENTER_WAIT_S)
-        _send(run, cmds.AI_BASIC, 'AI Basic')
-        run.stop(AI_BASIC_WAIT_S)
         p = run.odom_pose()
         start = (p[0], p[1]) if p else None
         trk = {'est': 0.0}
@@ -270,9 +226,7 @@ def STAIRS(run):
     run.retry(...) / run.abort(...)."""
     if USE_AI:
         return ai_stairs(run)
-    if not USE_MINE:
-        return default_stairs(run)
-    iyaad_stairs(run)
+    return default_stairs(run)
 
 
 __all__ = ['STAIRS', 'StairsRun', 'default_stairs']

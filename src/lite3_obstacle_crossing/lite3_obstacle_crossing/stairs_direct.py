@@ -133,17 +133,13 @@ def main(argv=None):
     if '--cmd-vel' in args:
         topic = args[args.index('--cmd-vel') + 1]
     from . import stairs as S
-    for flag, attr, conv in (('--up-speed', 'UP_SPEED', float), ('--top-speed', 'TOP_SPEED', float),
-                             ('--down-speed', 'DOWN_SPEED', float), ('--gait-up', 'GAIT_UP', str),
-                             ('--gait-down', 'GAIT_DOWN', str), ('--gap', 'SWITCH_GAP_S', float),
-                             ('--top-pause', 'TOP_PAUSE', float), ('--ai-speed', 'AI_SPEED', float),
-                             ('--ai-exit-m', 'AI_EXIT_M', float)):
+    for flag, attr, conv in (('--ai-speed', 'AI_SPEED', float), ('--ai-exit-m', 'AI_EXIT_M', float)):
         if flag in args:
             setattr(S, attr, conv(args[args.index(flag) + 1]))
     if '--no-ai' in args:
         S.USE_AI = False
     print('STAIRS settings:', {k: getattr(S, k) for k in (
-        'USE_AI', 'AI_SPEED', 'UP_SPEED', 'TOP_SPEED', 'DOWN_SPEED', 'GAIT_UP', 'GAIT_DOWN', 'SWITCH_GAP_S', 'TOP_PAUSE')})
+        'USE_AI', 'AI_SPEED', 'AI_EXIT_M')})
     rclpy.init()
     cm = DirectManager(topic)
     cm.get_logger().info(f'driving {topic} (the lab twist_mux navigation input -> /cmd_vel -> dog)')
