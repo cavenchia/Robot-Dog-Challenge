@@ -49,12 +49,13 @@ from std_msgs.msg import Bool
 from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 from nav2_msgs.action import NavigateToPose
+from transfer_interfaces.msg import MotionSimpleCMD
 
 from . import lite3_commands as cmds
 from .names import DETECTED_AS
 from .obstacle_types import load_config
 from .override import OVERRIDE_TOPIC, latched_qos
-from .ros_utils import lookup_xyyaw
+from .ros_utils import lookup_xyyaw, simple_cmd_qos
 
 STAGES = ('preflight', 'detect', 'gait', 'cross', 'all')
 # The lab's real cells (2026-11-03 sample layout) and the gait the team deck gives each.
@@ -108,6 +109,9 @@ class TerrainTest(Node):
         P('gait_speed', 0.1)
         P('detect_timeout', 30.0)
         P('min_entry_width', MIN_ENTRY_WIDTH)
+        # gait_check drives on this topic: the lab twist_mux's navigation input (priority 10,
+        # the joystick's 100 always wins). /cmd_vel is twist_mux's OUTPUT: never publish there.
+        P('cmd_vel_topic', '/nav_cmd_vel')
         P('cross_timeout', 400.0)
         P('confirm_cross', False)               # must be true to move onto the terrain
         P('config_file', '')                    # obstacles.yaml ('' = the installed one)
@@ -170,7 +174,7 @@ class TerrainTest(Node):
         self.spin_for(2.0)                    # let discovery and TF fill in
         ok = True
         names = {n for n, _ in self.get_topic_names_and_types()}
-        for topic in (self.gp('depth_topic'), self.gp('lidar_topic'), '/obstacles', '/simple_cmd',
+        for topic in (self.gp('depth_topic'), self.gp('lidar_topic'), '/obstacles',
                       '/cmd_vel', '/imu/data'):
             found = topic in names
             ok &= self.report(found, f'topic {topic}' + ('' if found else ' (not found)'))
@@ -182,9 +186,13 @@ class TerrainTest(Node):
                           'action /cross_obstacle (is crossing_manager running?)')
         ok &= self.report(self.nav.wait_for_server(timeout_sec=3.0),
                           f'action /{self.gp("nav2_action")} (is Nav2 running?)')
-        drivers = [i for i in self.get_subscriptions_info_by_topic('/simple_cmd')
-                   if i.node_name not in cmds.OUR_NODES]
-        ok &= self.report(bool(drivers), 'robot driver subscribes to /simple_cmd')
+        # /simple_cmd may only exist once someone publishes on it (the domain bridge), so a missing
+        # topic name proves nothing. Create a publisher, send NOTHING, and see if a subscriber shows.
+        probe = self.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
+        ok &= self.report(cmds.wait_for_subscriber(probe, 8.0, self.get_logger(), node=self),
+                          'something subscribes to /simple_cmd (the robot driver, via the '
+                          'domain bridge); a probe publisher was created, no message sent')
+        self.destroy_publisher(probe)
         self.spin_for(0.5)
         ok &= self.report(not self.override_engaged, 'manual override is NOT engaged')
         return ok
@@ -259,7 +267,8 @@ class TerrainTest(Node):
                                'space, hand on the remote.')
         cmd = ['ros2', 'run', 'lite3_obstacle_crossing', 'gait_check', '--ros-args',
                '-p', f'gait:={gait}', '-p', f'distance:={self.gp("gait_distance")}',
-               '-p', f'speed:={self.gp("gait_speed")}']
+               '-p', f'speed:={self.gp("gait_speed")}',
+               '-p', f'cmd_vel_topic:={self.gp("cmd_vel_topic")}']
         try:
             run = subprocess.run(cmd, timeout=90)
         except subprocess.TimeoutExpired:
