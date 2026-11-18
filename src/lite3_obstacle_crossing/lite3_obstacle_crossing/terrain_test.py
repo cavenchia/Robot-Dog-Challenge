@@ -61,7 +61,9 @@ STAGES = ('preflight', 'detect', 'gait', 'cross', 'all')
 REAL_CELLS = ('terrain_blocks', 'terrain_triangles', 'terrain_troughs')
 CELL_GAIT = {'terrain_blocks': 'rug_h_step', 'terrain_triangles': 'rug_general',
              'terrain_troughs': 'rug_general'}
-MIN_ENTRY_WIDTH = 0.5          # m: the dog is 0.37 m wide
+# m: the detector's min_entry_width. robot_params.yaml sets 0.45 (the code default is 0.50); the dog
+# is 0.37 m wide. Override with -p min_entry_width:=...
+MIN_ENTRY_WIDTH = 0.45
 
 
 def wanted_types(expect):
@@ -105,6 +107,7 @@ class TerrainTest(Node):
         P('gait_distance', 0.3)
         P('gait_speed', 0.1)
         P('detect_timeout', 30.0)
+        P('min_entry_width', MIN_ENTRY_WIDTH)
         P('cross_timeout', 400.0)
         P('confirm_cross', False)               # must be true to move onto the terrain
         P('config_file', '')                    # obstacles.yaml ('' = the installed one)
@@ -230,9 +233,10 @@ class TerrainTest(Node):
         if likely and gait and CELL_GAIT[likely] != gait:
             self.get_logger().warn(f'note: the deck gives {likely} the gait {CELL_GAIT[likely]}, '
                                    f'this type is crossed in {gait}')
-        ok &= self.report(found.entry_width >= MIN_ENTRY_WIDTH,
-                          f'entry width {found.entry_width:.2f} m >= {MIN_ENTRY_WIDTH} '
-                          '(dog is 0.37 m wide)')
+        min_w = self.gp('min_entry_width')
+        ok &= self.report(found.entry_width >= min_w,
+                          f'entry width {found.entry_width:.2f} m >= {min_w} '
+                          "(the detector's min_entry_width; dog is 0.37 m wide)")
         if found.type == 'terrain_triangles':
             t = self.config.type_by_name('terrain_triangles')
             lo, hi = t.entry_step_height
