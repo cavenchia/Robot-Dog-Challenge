@@ -196,6 +196,11 @@ Run these on the **VC**, not the laptop (a laptop subscriber is one more copy ov
 - Switch modes with the VC aliases `lite3_auto` / `lite3_manual`. A bare
   `ros2 topic pub --once /simple_cmd ...` exits before it connects and the dog never gets it
   (add `-w 1` if you use it).
+- Mode switches can arrive **late**: on 2026-11-20 a `lite3_manual` took effect 15-60 s after it
+  was published (the lab bridge seems slow to forward a new, short-lived publisher). Never use it
+  as a stop; the remote's manual switch is the stop. Wait for the dog to change mode before the
+  next step. Nav2's velocity commands (a long-lived publisher) reached the dog within a fraction of
+  a second.
 - Record bags in a **VC** terminal. A bag recorded on the laptop caught only two topics. Open question for the lab/TA: how the domain bridge on the NUC is
   configured (QoS, buffers) and whether other groups see IMU loss.
 
