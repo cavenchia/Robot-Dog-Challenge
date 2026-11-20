@@ -133,6 +133,61 @@ show `/map`, `/scan`, TF and `/livox/points`. Drive two slow laps of the arena.
 launch in one terminal, and `tools/deploy.sh --launch dry` (crossing only) on top. That uses the
 lab's Nav2 and SLAM again, with its tilting map.
 
+## Network budget and the cloud relay (since 2026-11-20)
+
+The Livox and Gemini drivers run on the NUC, behind the lab's domain bridge. Everything we run is
+on the VC, and every VC process that subscribes to a NUC topic pulls its own copy over the one
+1 Gbit link:
+
+| Topic | Size | Rate | Per copy |
+|---|---|---|---|
+| `/camera/depth/points` | 3.8 MB | ~15 Hz | 55 MB/s (440 Mbit/s) |
+| `/livox/points` | 0.44 MB | 10 Hz | 4.5 MB/s |
+| `/livox/imu` | tiny | 200 Hz | tiny, but lost first when buffers overflow |
+
+So `robot.launch.py` now starts **`cloud_relay`** (`relay:=true`, default): it alone subscribes to
+the NUC clouds and republishes them on the VC as `/lite3_nav/relay/livox` (as received) and
+`/lite3_nav/relay/camera` (every 4th row and column, within 3 m, 5 Hz: ~1/50 of the traffic). The
+scan slice, costmaps, body_crop, terrain_gate, collision monitor and obstacle detector all read the
+relay topics. Check: `ros2 topic info /livox/points` and `/camera/depth/points` should show
+**1 subscriber** each (FAST-LIO reads `/livox/lidar`, a separate topic).
+
+Launch arguments: `camera:=false` (default since 2026-11-20: no depth cloud at all until the relay
+is proven on the dog), `camera_stride`, `camera_max_range`, `camera_rate`, `relay:=false` (old
+behaviour), `dds_profile:=true` (Fast DDS with 4 MB socket buffers and 8 MB shared memory for every
+process this launch starts, `config/fastdds_large_buffers.xml`; untested on the dog, so opt in and
+watch the checks below).
+
+## Pre-drive checks (2 min, every session)
+
+Run these on the **VC**, not the laptop (a laptop subscriber is one more copy over the link).
+
+1. Dog standing still on flat floor, remote in manual. Launch.
+2. `timeout 6 ros2 topic hz /livox/imu`: ~200 Hz. (With nothing running it is 200 Hz; on
+   2026-11-20 it fell to 55 Hz with our SLAM and 8 Hz with the full stack.)
+3. `timeout 6 ros2 topic delay /livox/imu`: under ~0.05 s and not growing.
+4. Odom stays put while the dog stands, for at least 2 minutes:
+   `for i in $(seq 5); do date +%T; timeout 4 ros2 run tf2_ros tf2_echo odom base_link 2>/dev/null | grep -m1 Translation; sleep 30; done`
+   Within a few cm. A drift of metres means FAST-LIO is losing IMU data: stop and fix that first.
+5. `grep Udp: /proc/net/snmp` twice, 10 s apart: `RcvbufErrors` should not climb.
+6. `ros2 topic info /camera/depth/points` and `/livox/points`: 1 subscriber each (the relay).
+
+## Debugging FAST-LIO drift: what we know
+
+- The lab stack alone (`ros2 launch lite3_launcher lite3.launch.py navigation:=False`) kept odom
+  within 1 cm for 5 min (2026-11-20). Use it as the baseline: if that drifts too, the problem is the
+  NUC/drivers, not us.
+- Signs of IMU starvation, in the order they showed up: LiDAR and IMU arrive ~1 s late
+  (`topic delay`), then the IMU rate falls, FAST-LIO prints `No Effective Points!`, `loc_guard`
+  logs LOCALISATION JUMPs, the global costmap resizes every second, `/map` messages grow to tens
+  of MB. Everything after the first two is a consequence, not a cause.
+- A full power-cycle of the dog clears a backed-up IMU for a while; it is not a fix.
+- CPU and memory are not the limit: 10 cores, ~13 % used and 0.6 of 6 GB with our stack.
+- Even the lab stack alone showed `/livox/imu` at 10-15 Hz on the VC CLI while FAST-LIO stayed
+  stable, so judge FAST-LIO by the odom check, and the IMU rate by comparing to the
+  nothing-running baseline. Open question for the lab/TA: how the domain bridge on the NUC is
+  configured (QoS, buffers) and whether other groups see IMU loss.
+
 ## What not to do (real dog, 2026-11-20)
 
 Learned the hard way in a 3-hour session where FAST-LIO kept drifting and Nav2 never drove.

@@ -29,6 +29,13 @@ def generate_launch_description():
     common = {'config_file': obstacles}
     sim = {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}
 
+    def detector_node(context):
+        clouds = [t.strip() for t in
+                  LaunchConfiguration('cloud_topics').perform(context).split(',') if t.strip()]
+        over = {'cloud_topics': clouds} if clouds else {}
+        return [Node(package='lite3_obstacle_crossing', executable='obstacle_detector',
+                     output='screen', parameters=[params, common, sim, over])]
+
     def driving_nodes(context):
         topic = LaunchConfiguration('cmd_vel_topic').perform(context).strip()
         cmd = {'cmd_vel_topic': topic} if topic else {}    # '' keeps robot_params.yaml's
@@ -49,7 +56,9 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('cmd_vel_topic', default_value='',
                               description="topic that drives the dog ('' = robot_params.yaml)"),
-        Node(package='lite3_obstacle_crossing', executable='obstacle_detector', output='screen',
-             parameters=[params, common, sim]),
+        DeclareLaunchArgument('cloud_topics', default_value='',
+                              description="comma list overriding the detector's cloud_topics "
+                                          "('' = robot_params.yaml)"),
+        OpaqueFunction(function=detector_node),
         OpaqueFunction(function=driving_nodes),
     ])

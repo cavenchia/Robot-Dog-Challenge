@@ -32,7 +32,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription, LogInfo,
-                            OpaqueFunction, TimerAction)
+                            OpaqueFunction, SetEnvironmentVariable, TimerAction)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
@@ -42,6 +42,12 @@ from lite3_navigation.lab_filter import Rules, lab_include, parse_args, resolve_
 def setup(context):
     lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
     actions = []
+    if lc('dds_profile').lower() == 'true':
+        # before anything starts, so the lab nodes (FAST-LIO) get the big buffers too
+        xml = os.path.join(get_package_share_directory('lite3_navigation'), 'config',
+                           'fastdds_large_buffers.xml')
+        actions += [SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE', xml),
+                    LogInfo(msg=f'Fast DDS profile {xml} (4 MB socket buffers, 8 MB shm)')]
 
     lab = lc('lab_launch').strip()
     if lab and lab.lower() != 'none':
@@ -58,11 +64,16 @@ def setup(context):
         PythonLaunchDescriptionSource(os.path.join(nav_share, 'launch', 'navigation.launch.py')),
         launch_arguments={k: lc(k) for k in (
             'start_slam', 'start_nav2', 'lidar_topic', 'odom_floor_z', 'base_height',
-            'cmd_vel_out', 'terrain_gate', 'collision_monitor', 'body_crop', 'camera', 'log_level')}.items())]
+            'cmd_vel_out', 'terrain_gate', 'collision_monitor', 'body_crop', 'camera', 'relay',
+            'camera_stride', 'camera_max_range', 'camera_rate', 'log_level')}.items())]
     if lc('crossing').lower() == 'true':
         cross_share = get_package_share_directory('lite3_obstacle_crossing')
         args = {'dry_run': lc('dry_run'), 'mission': lc('mission'),
                 'cmd_vel_topic': lc('cmd_vel_out')}
+        if lc('relay').lower() == 'true':
+            # the detector reads the relayed clouds too (one copy of each over the NUC link)
+            clouds = (['/lite3_nav/relay/camera'] if lc('camera').lower() == 'true' else []) +                 ['/lite3_nav/relay/livox']
+            args['cloud_topics'] = ','.join(clouds)
         ours.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(cross_share, 'launch', 'obstacle_crossing.launch.py')),
@@ -103,8 +114,18 @@ def generate_launch_description():
                               description='false: field fallback if it stops the dog for no reason'),
         DeclareLaunchArgument('body_crop', default_value='true',
                               description="collision monitor LiDAR without the dog's own body"),
-        DeclareLaunchArgument('camera', default_value='true',
-                              description='false: costmaps and collision monitor use the LiDAR only'),
+        DeclareLaunchArgument('camera', default_value='false',
+                              description='true: costmaps, collision monitor and detector also use '
+                                          'the depth camera (440 Mbit/s from the NUC per copy)'),
+        DeclareLaunchArgument('relay', default_value='true',
+                              description='pull each NUC cloud once (cloud_relay) and share it on the VC'),
+        DeclareLaunchArgument('camera_stride', default_value='4'),
+        DeclareLaunchArgument('camera_max_range', default_value='3.0'),
+        DeclareLaunchArgument('camera_rate', default_value='5.0'),
+        DeclareLaunchArgument('dds_profile', default_value='false',
+                              description='true: Fast DDS with 4 MB socket buffers and 8 MB shared '
+                                          'memory for everything this launch starts '
+                                          '(config/fastdds_large_buffers.xml)'),
         DeclareLaunchArgument('crossing', default_value='false',
                               description='also start the detector and crossing manager'),
         DeclareLaunchArgument('dry_run', default_value='true',

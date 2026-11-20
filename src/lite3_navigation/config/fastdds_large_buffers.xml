@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Fast DDS profile for the VC (real dog, 2026-11-20). robot.launch.py sets
+  FASTRTPS_DEFAULT_PROFILES_FILE to this file for every process it starts (dds_profile:=true).
+
+  Why: the VC dropped 148,540 UDP packets for full receive buffers in one session
+  (RcvbufErrors in /proc/net/snmp). The default socket buffer is net.core.rmem_default
+  (212992 B); a 440 kB LiDAR cloud or a 3.8 MB depth cloud overflows it, and the small
+  /livox/imu packets that arrive with them are thrown away, so FAST-LIO drifts.
+  net.core.rmem_max on the VC is 4194304, so 4 MB is the most a socket can get without root.
+
+  Shared memory: a 8 MB segment per process, so clouds shared between our own nodes on the VC
+  (cloud_relay -> costmaps, scan slice, body_crop) go through shared memory instead of UDP
+  loopback. Default is 512 kB, smaller than one LiDAR cloud.
+-->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+    <transport_descriptors>
+        <transport_descriptor>
+            <transport_id>udp_large_buffers</transport_id>
+            <type>UDPv4</type>
+            <sendBufferSize>4194304</sendBufferSize>
+            <receiveBufferSize>4194304</receiveBufferSize>
+        </transport_descriptor>
+        <transport_descriptor>
+            <transport_id>shm_8mb</transport_id>
+            <type>SHM</type>
+            <segment_size>8388608</segment_size>
+        </transport_descriptor>
+    </transport_descriptors>
+    <participant profile_name="lite3_vc_participant" is_default_profile="true">
+        <rtps>
+            <userTransports>
+                <transport_id>shm_8mb</transport_id>
+                <transport_id>udp_large_buffers</transport_id>
+            </userTransports>
+            <useBuiltinTransports>false</useBuiltinTransports>
+        </rtps>
+    </participant>
+</profiles>

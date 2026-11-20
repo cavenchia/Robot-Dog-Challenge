@@ -47,6 +47,7 @@ from lite3_navigation.params import rewrite, scan_slice
 CM_LIDAR = '/lite3_nav/cm/livox'
 
 GATED = '/lite3_nav/gated/'
+RELAY = '/lite3_nav/relay/'
 RAW_CMD = '/lite3_nav/cmd_vel_raw'
 SMOOTH_CMD = '/lite3_nav/cmd_vel_smoothed'
 NAV2_NODES = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server',
@@ -64,14 +65,23 @@ def setup(context):
     slam_params = lc('slam_params_file') or os.path.join(share, 'config', 'slam_toolbox.yaml')
     log = lc('log_level')
     gate = lc('terrain_gate').lower() == 'true'
-    cam = lc('camera_topic')
-    gated = {lc('lidar_topic'): GATED + 'livox', cam: GATED + 'camera'} if gate else None
+    lidar_src, cam = lc('lidar_topic'), lc('camera_topic')
+    use_cam = lc('camera').lower() == 'true'
+    # cloud_relay (2026-11-20): every VC process subscribing to a NUC topic pulls its own copy
+    # over the NUC link; with relay:=true only the relay does, and our nodes read its output.
+    relay = lc('relay').lower() == 'true'
+    lidar_feed = RELAY + 'livox' if relay else lidar_src
+    cam_feed = RELAY + 'camera' if relay else cam
+    gated = {lidar_feed: GATED + 'livox', cam_feed: GATED + 'camera'} if gate else None
+    # nav2_params.yaml names the NUC topics; point them at what our nodes really read
+    topic_map = ({lidar_src: GATED + 'livox', cam: GATED + 'camera'} if gate else
+                 {lidar_src: lidar_feed, cam: cam_feed} if relay else None)
     use_cm = lc('collision_monitor').lower() == 'true'
     crop = use_cm and lc('body_crop').lower() == 'true'
-    lidar_in = gated[lc('lidar_topic')] if gated else lc('lidar_topic')
-    rewrite(params_in, params, floor_z, base_h, sim, lc('cmd_vel_out'), gated,
+    lidar_in = gated[lidar_feed] if gated else lidar_feed
+    rewrite(params_in, params, floor_z, base_h, sim, lc('cmd_vel_out'), topic_map,
             {lidar_in: CM_LIDAR} if crop else None)
-    if lc('camera').lower() != 'true':
+    if not use_cam:
         # 2026-11-20: no depth-camera subscribers (costmaps, collision monitor). Test whether the
         # depth cloud copies from the NUC starve FAST-LIO's IMU on the shared link.
         with open(params) as f:
@@ -90,13 +100,27 @@ def setup(context):
     remap_cmd = [('cmd_vel', RAW_CMD)]
 
     actions = []
+    if relay and (lc('start_slam').lower() == 'true' or lc('start_nav2').lower() == 'true'):
+        ins, outs = [lidar_src], [lidar_feed]
+        strides, ranges, rates = [1], [0.0], [0.0]          # LiDAR: pass-through, one copy
+        if use_cam:
+            ins.append(cam)
+            outs.append(cam_feed)
+            strides.append(int(lc('camera_stride')))
+            ranges.append(float(lc('camera_max_range')))
+            rates.append(float(lc('camera_rate')))
+        actions.append(Node(
+            package='lite3_navigation', executable='cloud_relay', name='cloud_relay',
+            output='screen', parameters=[{**common, 'inputs': ins, 'outputs': outs,
+                                          'strides': strides, 'max_ranges': ranges,
+                                          'max_rates': rates}]))
     if lc('start_slam').lower() == 'true':
         actions += [
             Node(package='lite3_navigation', executable='flat_base', name='flat_base',
                  output='screen', parameters=[common]),
             Node(package='pointcloud_to_laserscan', executable='pointcloud_to_laserscan_node',
                  name='lidar_to_scan', output='screen',
-                 remappings=[('cloud_in', lc('lidar_topic')), ('scan', '/scan')],
+                 remappings=[('cloud_in', lidar_feed), ('scan', '/scan')],
                  parameters=[{**common, 'target_frame': 'base_flat', 'transform_tolerance': 0.05,
                               'min_height': zmin, 'max_height': zmax,
                               'angle_min': -3.14159, 'angle_max': 3.14159,
@@ -187,8 +211,16 @@ def generate_launch_description():
                               description='false: no collision monitor, the smoother drives cmd_vel_out'),
         DeclareLaunchArgument('body_crop', default_value='true',
                               description="collision monitor LiDAR without the dog's own body"),
-        DeclareLaunchArgument('camera', default_value='true',
-                              description='false: costmaps and collision monitor use the LiDAR only'),
+        DeclareLaunchArgument('camera', default_value='false',
+                              description='true: costmaps and collision monitor also use the depth '
+                                          'camera (440 Mbit/s from the NUC per copy: see ROBOT_BRINGUP)'),
+        DeclareLaunchArgument('relay', default_value='true',
+                              description='pull each NUC cloud once (cloud_relay) and share it'),
+        DeclareLaunchArgument('camera_stride', default_value='4',
+                              description='relay keeps every n-th depth row and column'),
+        DeclareLaunchArgument('camera_max_range', default_value='3.0'),
+        DeclareLaunchArgument('camera_rate', default_value='5.0',
+                              description='Hz of the relayed depth cloud'),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])
