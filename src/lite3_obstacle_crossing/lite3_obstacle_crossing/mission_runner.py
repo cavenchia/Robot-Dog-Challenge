@@ -2159,6 +2159,14 @@ class MissionRunner(Node):
                                    skip=0.1, max_range=1.0, half_width=0.25)
                 for sgn in (1, -1)}
         sgn = max(room, key=room.get)
+        last = getattr(self, 'last_side_step', None)
+        if last is not None and math.hypot(robot[0] - last[0], robot[1] - last[1]) < 0.3 and \
+                last[2] == sgn and room[-sgn] - 0.17 - 0.05 >= 0.05:
+            # pinned in the same spot again after a step this way: the other way this time.
+            # 552 r565 G side-stepped right 5 times from the start pocket, "pinned here" 3-5
+            # times, and never left it
+            sgn = -sgn
+        self.last_side_step = (robot[0], robot[1], sgn)
         d = min(dist, room[sgn] - 0.17 - 0.05)
         if d < 0.05:
             return
