@@ -174,6 +174,18 @@ class CrossingManager(Node):
         P('backout_speed', 0.08)
         P('ensure_auto_mode', False)    # send lite3_auto before moving
         P('dry_run', False)             # log gait switches but don't send them
+        # CURTAIN_CHECK (curtain.py, docs/CURTAIN_FUNCTION.md): ask the camera whether a curtain
+        # really is one before pushing through. 'vlm' (the course gateway), 'sim' (scenario
+        # ground truth, for Gazebo) or 'off'
+        P('curtain_check', 'vlm')
+        P('curtain_image_topic', '/camera/color/image_raw')
+        # the Lab 6 gateway; the path is a guess until checked against the lab's client.py
+        P('vlm_url', 'http://192.168.10.141:8000/query')
+        P('vlm_group', 'group14')
+        P('vlm_timeout', 8.0)
+        P('curtain_truth', '')          # sim: the scenario yaml with the real curtains
+        P('curtain_check_error', 0.05)  # sim: how often the stand-in VLM answers wrong
+        P('curtain_check_time', 5.0)    # sim: seconds the stand-in VLM takes
         # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans
         # draw false walls and shift the map. '' disables. Skipped quietly without slam_toolbox.
         P('slam_pause_service', '/slam_toolbox/pause_new_measurements')
@@ -213,6 +225,15 @@ class CrossingManager(Node):
         self.nav = ActionClient(self, NavigateToPose, self.p['nav2_action'],
                                 callback_group=self.cb)
         self.obstacles = None
+        self.curtain_image = None
+        self.curtain_verdicts = {}      # (x, y) rounded to 0.5 m -> CURTAIN_CHECK's answer
+        if self.p['curtain_check'] == 'vlm' and self.p['curtain_image_topic']:
+            from sensor_msgs.msg import Image
+            self.create_subscription(
+                Image, self.p['curtain_image_topic'],
+                lambda m: setattr(self, 'curtain_image', (time.monotonic(), m)),
+                QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
+                callback_group=self.cb)
         self.tilt = (0.0, 0.0)
         self.busy = threading.Lock()
         self.state = 'IDLE'
@@ -1352,6 +1373,8 @@ class CrossingManager(Node):
         self.slam_pause(True)
         self.set_state('SQUARE_UP', gh)
         o = self.square_up(o.id, gh)
+        if o.type == 'curtain' and getattr(self, 'planned_type', '') == 'curtain':
+            self.curtain_check(o, gh)
         # The plan uses the depth seen from close up, which is the most accurate.
         self.planned_type = o.type      # what it was crossed as, for the result
         plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
@@ -1392,6 +1415,10 @@ class CrossingManager(Node):
         if o.type == 'stairs':
             from .stairs import STAIRS, StairsRun
             STAIRS(StairsRun(self, gh, o, plan))
+        elif o.type == 'curtain':
+            # CURTAIN (curtain.py); its default runs this same plan (docs/CURTAIN_FUNCTION.md)
+            from .curtain import CURTAIN, CurtainRun
+            CURTAIN(CurtainRun(self, gh, o, plan))
         elif o.type in TERRAIN_TYPES:
             # TERRAIN (terrain.py), squared up as usual; its default runs this same plan
             self.run_terrain(o, plan, gh)
@@ -1408,6 +1435,31 @@ class CrossingManager(Node):
         self.slam_pause(False)
         self.clear_local_costmap()
         return o
+
+    def curtain_check(self, o, gh):
+        """CURTAIN_CHECK once per curtain spot, standing still at the line-up spot. A "no"
+        gives this curtain up for good (Aborted); "yes" or "can't tell" crosses."""
+        from .curtain import CURTAIN_CHECK, CurtainView
+        x, y, _ = self.staging_pose(o, 0.0)
+        key = (round(x * 2) / 2, round(y * 2) / 2)
+        if key not in self.curtain_verdicts:
+            self.set_state('CURTAIN_CHECK', gh)
+            self.send_vel()
+            try:
+                v = CURTAIN_CHECK(CurtainView(self, o))
+            except Aborted:
+                raise
+            except Exception as e:      # a bug in the check: the LiDAR verdict stands
+                self.get_logger().error(f'CURTAIN_CHECK failed: {e!r}; crossing on LiDAR')
+                v = None
+            self.curtain_verdicts[key] = v
+        v = self.curtain_verdicts[key]
+        if v is False:
+            # NOT_PASSABLE: the mission drops it at once
+            raise Aborted(f'CURTAIN_CHECK: curtain {o.id} at ({x:.1f},{y:.1f}) is not a '
+                          f'curtain: {NOT_PASSABLE}')
+        self.get_logger().info(f'CURTAIN_CHECK: curtain {o.id} '
+                               + ('confirmed' if v else 'not checked: crossing on LiDAR'))
 
     def run_terrain(self, o, plan, gh, start=None):
         """Hand the crossing to TERRAIN (terrain.py, docs/TERRAIN_FUNCTION.md). A bug in it

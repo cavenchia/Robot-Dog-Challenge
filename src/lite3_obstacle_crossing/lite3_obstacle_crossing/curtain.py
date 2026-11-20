@@ -1,0 +1,159 @@
+"""CURTAIN: checking and crossing the curtain, owned by caven (2026-11-13).
+
+The LiDAR sees a curtain as a wall with a gap under it, and on the real dog (2026-11-13) a
+thing that was not a curtain was taken for one. So before pushing through, the dog asks the
+camera:
+
+  CURTAIN_CHECK(view)  called once per curtain, with the dog stopped and squared up at the
+                       line-up spot in front of it. True = cross it, False = it is not a curtain
+                       (the crossing is given up and the mission explores on), None = can't tell
+                       (the LiDAR verdict stands: cross).
+  CURTAIN(run)         the crossing itself, from the crossing start. Same contract as STAIRS
+                       (docs/STAIRS_FUNCTION.md).
+
+The default check asks the course VLM a yes/no question about the camera image (blocking,
+vlm_timeout s, ~3-8 s). In the sim there is no camera picture, so it answers from the
+scenario's ground truth with a set error rate (curtain_check_error) after curtain_check_time s.
+crossing_manager parameter curtain_check: 'vlm' (default), 'sim' or 'off'.
+See docs/CURTAIN_FUNCTION.md.
+"""
+
+import math
+import random
+import time
+
+from .stairs import StairsRun
+
+PROMPT = ('You are the camera of a legged robot in an indoor obstacle course. Directly ahead, '
+          'about one metre away, is there a hanging fabric curtain (cloth panels hanging from a '
+          'rod or bar that the robot could push through), as opposed to a solid wall, a board, '
+          'a door or open space? Answer with one word: yes or no.')
+
+
+class CurtainView:
+    """What CURTAIN_CHECK gets: the curtain track, the camera image and the VLM."""
+
+    def __init__(self, cm, obstacle):
+        self.cm = cm
+        self.obstacle = obstacle          # lite3_obstacle_msgs/Obstacle: the curtain track
+        self.log = cm.get_logger()
+
+    def mode(self):
+        """'vlm', 'sim' or 'off' (crossing_manager parameter curtain_check)."""
+        return str(self.cm.p.get('curtain_check', 'vlm'))
+
+    def entry(self):
+        """(x, y, yaw) of the curtain's line, yaw pointing through it (map)."""
+        return self.cm.staging_pose(self.obstacle, 0.0)
+
+    def robot_pose(self):
+        return self.cm.robot(self.cm.p['global_frame'])
+
+    def distance(self):
+        """How far the dog's body centre is from the curtain line (m), or None."""
+        r, (x, y, yaw) = self.robot_pose(), self.entry()
+        if r is None:
+            return None
+        return math.cos(yaw) * (x - r[0]) + math.sin(yaw) * (y - r[1])
+
+    def image(self, max_age=1.0):
+        """The latest camera image (sensor_msgs/Image), or None if none is newer than max_age."""
+        got = getattr(self.cm, 'curtain_image', None)
+        if got is None or time.monotonic() - got[0] > max_age:
+            return None
+        return got[1]
+
+    def ask_vlm(self, prompt=PROMPT, timeout=None):
+        """The VLM's answer text for the current image, or None (no image, no answer in time)."""
+        from . import vlm
+        img = self.image()
+        if img is None:
+            self.log.warn('CURTAIN_CHECK: no camera image')
+            return None
+        p = self.cm.p
+        return vlm.ask(p['vlm_url'], p['vlm_group'], prompt, image_msg=img,
+                       timeout=timeout or p['vlm_timeout'], log=self.log)
+
+    def truth(self, r=0.7):
+        """Sim only: is there a curtain in the scenario within r m of this track? None if the
+        scenario isn't known."""
+        path = self.cm.p.get('curtain_truth', '')
+        if not path:
+            return None
+        cache = getattr(self.cm, '_curtain_truth', None)
+        if cache is None or cache[0] != path:
+            import yaml
+            with open(path) as f:
+                sc = yaml.safe_load(f)
+            pts = [(float(o['x']), float(o['y'])) for o in sc.get('world', [])
+                   if o.get('type') == 'curtain']
+            cache = self.cm._curtain_truth = (path, pts)
+        x, y, _ = self.entry()
+        return any(math.hypot(cx - x, cy - y) < r for cx, cy in cache[1])
+
+    def hold(self, seconds):
+        """Stand still (the VLM's time in the sim)."""
+        self.cm.send_vel()
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.cm.send_vel()
+            time.sleep(0.05)
+
+
+class CurtainRun(StairsRun):
+    """What CURTAIN gets: the same moves as the stairs run (docs/STAIRS_FUNCTION.md)."""
+
+
+def vlm_check(view):
+    """Ask the VLM; True/False from a yes/no, None if it didn't answer clearly."""
+    from .vlm import yes_no
+    t0 = time.monotonic()
+    ans = view.ask_vlm()
+    v = yes_no(ans)
+    view.log.info(f'CURTAIN_CHECK: VLM said {ans!r} -> {v} in {time.monotonic() - t0:.1f} s')
+    return v
+
+
+def sim_check(view):
+    """The sim's stand-in for the VLM: the ground truth, wrong curtain_check_error of the time,
+    after curtain_check_time s standing still."""
+    p = view.cm.p
+    view.hold(float(p.get('curtain_check_time', 5.0)))
+    truth = view.truth()
+    if truth is None:
+        return None
+    x, y, _ = view.entry()
+    rng = random.Random(f'{x:.1f},{y:.1f}')      # the same answer for the same spot each run
+    wrong = rng.random() < float(p.get('curtain_check_error', 0.05))
+    v = truth != wrong
+    view.log.info(f'CURTAIN_CHECK (sim): truth {truth}, answer {v}'
+                  + (' (a wrong answer, as the VLM sometimes gives)' if wrong else ''))
+    return v
+
+
+def default_check(view):
+    m = view.mode()
+    if m == 'off':
+        return None
+    if m == 'sim':
+        return sim_check(view)
+    return vlm_check(view)
+
+
+def default_curtain(run):
+    """Today's crossing: the obstacles.yaml plan (flat gait, pushed through)."""
+    run.cm.run_plan(run.obstacle, run.plan, run.gh)
+
+
+def CURTAIN_CHECK(view):
+    """Is this really a curtain? True / False / None (can't tell: the LiDAR verdict stands)."""
+    return default_check(view)
+
+
+def CURTAIN(run):
+    """Cross the curtain from the crossing start; return once through, or run.retry/abort."""
+    default_curtain(run)
+
+
+__all__ = ['CURTAIN', 'CURTAIN_CHECK', 'CurtainRun', 'CurtainView', 'PROMPT', 'default_check',
+           'default_curtain', 'sim_check', 'vlm_check']
