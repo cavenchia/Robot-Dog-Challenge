@@ -214,6 +214,57 @@ Run these on the **VC**, not the laptop (a laptop subscriber is one more copy ov
 - Record bags in a **VC** terminal. A bag recorded on the laptop caught only two topics. Open question for the lab/TA: how the domain bridge on the NUC is
   configured (QoS, buffers) and whether other groups see IMU loss.
 
+## Lite mode and blind crossings (opt-in, since 2026-11-20)
+
+Two flags for a slower but steadier run. Both are off by default; the full stack is unchanged.
+
+```bash
+ros2 launch lite3_navigation robot.launch.py lite:=true blind_cross:=true crossing:=true mission:=...
+```
+
+**`lite:=true`: a stiffer, cheaper Nav2** (`config/nav2_lite.yaml` over `nav2_params.yaml`).
+- Regulated Pure Pursuit instead of MPPI: it turns on the spot towards the path, then walks it at
+  a fixed 0.30 m/s. It never reverses and never strafes. MPPI rolls 1000 trajectories of 56 steps
+  20 times a second and drifts a little around the path. RPP is a few lines of geometry per cycle,
+  and what it does is easy to predict.
+- The path is replanned every 3 s, not every second (`behavior_trees/navigate_lite.xml`), so the
+  dog commits to a path. A blocked path still stops it at once (RPP's collision check) and
+  replans.
+- Controller at 10 Hz. The local costmap is 3 x 3 m at 3 Hz and the global one updates at 1 Hz.
+  Both are published less often (RViz on the laptop pulls them over the network).
+- No `smoother_server` or `waypoint_follower`: nothing calls them.
+- Costs about 15-30 s a run: slower walking, plus a few seconds per turn on the spot.
+
+`scene_depth:=false` is a separate switch. It runs the scene spotter without the depth image
+(about 150 Mbit/s from the NUC). QR codes and hazard signs are still ranged from their size, but
+live survivor spotting needs depth and stops.
+
+**`blind_cross:=true`: crossings on leg odometry, then a FAST-LIO check**
+(`lite3_obstacle_crossing/blind_cross.py`). SLAM is already held from the square-up until the dog
+is back on the floor (scan_gate). With this flag the crossing manager also:
+1. measures the CROSS segments on `/leg_odom2` (its body-frame twist, integrated), not on
+   FAST-LIO's odom. Legs slip but never jump;
+2. after the crossing, stands still `blind_settle` s (2 s) on flat floor;
+3. compares how far FAST-LIO and the legs say the body moved since the hold began. If they
+   differ by more than 0.25 m or 10 deg, it logs `FAST-LIO JUMPED over the crossing` and publishes
+   `/localization/jump` (`source: fastlio_cross`). The mission then stands still for `loc_settle`
+   before it moves on.
+
+It does not put the map back: slam_toolbox has no "set pose" in mapping mode. A mismatch on
+the dog means restarting FAST-LIO before the next run.
+
+**First test on the dog (15 min, VC terminal):**
+1. `ros2 pkg prefix nav2_regulated_pure_pursuit_controller` must print a path. If not, don't
+   use `lite:=true` (the controller won't load).
+2. `ros2 topic echo --once /leg_odom2`: check that the twist is in the body frame
+   (`child_frame_id` is the body, `linear.x` is positive while walking forward). Walk the dog
+   1 m with the remote and compare the crossing manager's leg estimate with a tape measure:
+   `blind_cross` logs both after a crossing.
+3. Do the same 2 m Nav2 goal with and without `lite:=true`, and record a bag for each. Compare
+   the time, the path and the collision-monitor slow-downs.
+4. One terrain cell with `blind_cross:=true crossing:=true dry_run:=false`: the `blind_cross:`
+   log line gives FAST-LIO's and the legs' motion over the crossing.
+
 ## What not to do (real dog, 2026-11-20)
 
 Learned the hard way in a 3-hour session where FAST-LIO kept drifting and Nav2 never drove.

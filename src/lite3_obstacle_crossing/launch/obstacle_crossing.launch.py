@@ -50,7 +50,9 @@ def generate_launch_description():
                  parameters=[params, common, cmd, sim, vlm,
                              {'dry_run': ParameterValue(LaunchConfiguration('dry_run'), value_type=bool),
                               'stairs_ai': ParameterValue(LaunchConfiguration('stairs_ai'),
-                                                          value_type=bool)}]),
+                                                          value_type=bool),
+                              'blind_cross': ParameterValue(LaunchConfiguration('blind_cross'),
+                                                            value_type=bool)}]),
             Node(package='lite3_obstacle_crossing', executable='mission_runner', output='screen',
                  condition=IfCondition(PythonExpression(["'", mission, "' != ''"])),
                  parameters=[params, common, cmd, sim, sc, {'mission_file': mission}]),
@@ -64,6 +66,9 @@ def generate_launch_description():
         DeclareLaunchArgument('stairs_ai', default_value='false',
                               description='STAIRS in the AI gait (only once the TA has unlocked '
                                           'AI on the dog and ai_gait_test passed)'),
+        DeclareLaunchArgument('blind_cross', default_value='false',
+                              description='crossings on leg odometry + FAST-LIO check after '
+                                          '(lite3_obstacle_crossing/blind_cross.py)'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('cmd_vel_topic', default_value='',
                               description="topic that drives the dog ('' = robot_params.yaml)"),

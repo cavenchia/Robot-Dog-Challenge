@@ -200,6 +200,13 @@ class CrossingManager(Node):
         # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans
         # draw false walls and shift the map. '' disables. Skipped quietly without slam_toolbox.
         P('slam_pause_service', '/slam_toolbox/pause_new_measurements')
+        # blind_cross (blind_cross.py, 2026-11-20): CROSS segments measured on leg odometry, then
+        # a still stand and a FAST-LIO vs legs check; a mismatch goes out on /localization/jump
+        P('blind_cross', False)
+        P('leg_odom_topic', '/leg_odom2')
+        P('blind_settle', 2.0)          # s standing still after the crossing, before the check
+        P('blind_tol_dist', 0.25)       # m FAST-LIO and the legs may disagree over a crossing
+        P('blind_tol_deg', 10.0)
         # Optionally clear Nav2's local costmap after each crossing (ghosts the camera marks while
         # the body pitches). Off: in Gazebo a clear also wiped the detector's known_layer for
         # 10-20 s, and the stairs just crossed were missing from the local costmap.
@@ -283,6 +290,17 @@ class CrossingManager(Node):
                 self._clear_req = ClearEntireCostmap.Request
             except ImportError:
                 pass
+        self.legs = None
+        self.blind_start = None         # (odom pose, leg pose) when the SLAM hold began
+        if self.p['blind_cross']:
+            from nav_msgs.msg import Odometry
+            from .blind_cross import LegOdometry
+            self.legs = LegOdometry()
+            self.create_subscription(Odometry, self.p['leg_odom_topic'], self.on_leg_odom, 50,
+                                     callback_group=self.cb)
+            self.jump_pub = self.create_publisher(String, '/localization/jump', 10)
+            self.get_logger().info(f'blind_cross: crossings on {self.p["leg_odom_topic"]}, '
+                                   'FAST-LIO checked after each')
         self.gait_by_code = {c: n for n, c in self.config.gaits.items()}
         # track gait changes made by anyone (mission gait steps, the teleop)
         self.create_subscription(MotionSimpleCMD, '/simple_cmd', self.on_simple_cmd, 10,
@@ -307,6 +325,42 @@ class CrossingManager(Node):
     def on_imu(self, msg):
         q = msg.orientation
         self.tilt = quat_to_roll_pitch(q.x, q.y, q.z, q.w)
+
+    def on_leg_odom(self, msg):
+        t = msg.twist.twist
+        self.legs.update(time.monotonic(), t.linear.x, t.linear.y, t.angular.z)
+
+    def leg_pose(self):
+        """The legs' integrated pose, or None without a fresh /leg_odom2."""
+        if self.legs is None or self.legs.age(time.monotonic()) > 0.5:
+            return None
+        return self.legs.pose()
+
+    def blind_finish(self, gh):
+        """blind_cross: stand still, then compare FAST-LIO's and the legs' motion since the SLAM
+        hold began (blind_cross.py). Call on flat floor, before slam_pause(False)."""
+        start, self.blind_start = self.blind_start, None
+        if not self.p['blind_cross'] or start is None:
+            return
+        self.set_state('SETTLE', gh)
+        self.hold(self.p['blind_settle'], gh)
+        odom, legs = self.robot(self.p['odom_frame']), self.leg_pose()
+        if None in (start[0], start[1], odom, legs):
+            self.get_logger().warn('blind_cross: no FAST-LIO or leg pose, check skipped')
+            return
+        from .blind_cross import cross_check
+        r = cross_check(start[0], odom, start[1], legs, self.p['blind_tol_dist'],
+                        self.p['blind_tol_deg'])
+        line = (f'FAST-LIO {r["odom"]} vs legs {r["legs"]} (fwd m, left m, yaw deg): '
+                f'off by {r["diff_dist"]:.2f} m, {r["diff_deg"]:.0f} deg')
+        if r['ok']:
+            self.get_logger().info('blind_cross: ' + line)
+            return
+        self.get_logger().error('blind_cross: FAST-LIO JUMPED over the crossing: ' + line)
+        import json
+        self.jump_pub.publish(String(data=json.dumps({
+            'source': 'fastlio_cross', 't': time.time(), 'dist': r['diff_dist'],
+            'dyaw_deg': r['diff_deg'], 'odom': r['odom'], 'legs': r['legs']})))
 
     def on_goal(self, _):
         if self.override.engaged:
@@ -1115,7 +1169,10 @@ class CrossingManager(Node):
         period = 1.0 / p['cmd_rate']
         sign = -1.0 if reverse else 1.0
         self.last_along = 0.0
-        start_pose = self.robot(p['odom_frame'])
+        # blind_cross: on the obstacle, measure on the legs, which slip but never jump
+        legs = p['blind_cross'] and state.startswith('CROSS') and self.leg_pose() is not None
+        pose_now = self.leg_pose if legs else (lambda: self.robot(p['odom_frame']))
+        start_pose = pose_now()
         if start_pose is None:
             raise Aborted(f'no TF {p["odom_frame"]} -> {p["robot_frame"]}')
         x0, y0, yaw0 = start_pose
@@ -1130,12 +1187,12 @@ class CrossingManager(Node):
         max_tilt = math.radians(p['max_tilt_deg'])
         while True:
             self.check_cancel(gh)
-            r = self.robot(p['odom_frame'])
+            r = pose_now()
             now = time.monotonic()
             if r is None:
                 self.send_vel()
                 if now - t0 > timeout:
-                    raise Aborted(f'{state}: lost odometry TF')
+                    raise Aborted(f'{state}: lost odometry {"(legs)" if legs else "TF"}')
                 time.sleep(period)
                 continue
             dx, dy = r[0] - x0, r[1] - y0
@@ -1255,6 +1312,8 @@ class CrossingManager(Node):
         not hold map -> odom still through the curtain (30 of 42 jumps came while "paused")."""
         if pause != getattr(self, 'slam_held', False):
             self.slam_held = pause
+            if pause and self.p['blind_cross']:
+                self.blind_start = (self.robot(self.p['odom_frame']), self.leg_pose())
             self.hold_pub.publish(Bool(data=bool(pause)))
         if self.slam_client is None or pause == self.slam_paused:
             return
@@ -1700,6 +1759,7 @@ class CrossingManager(Node):
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         self.to_flat(gh)
+        self.blind_finish(gh)
         self.slam_pause(False)
         self.clear_local_costmap()
         return o
@@ -1798,6 +1858,7 @@ class CrossingManager(Node):
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         self.to_flat(gh)
+        self.blind_finish(gh)
         self.slam_pause(False)
         self.clear_local_costmap()
         return o

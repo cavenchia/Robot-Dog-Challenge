@@ -110,3 +110,75 @@ def test_slam_uses_our_frames():
     # base_flat keeps map -> odom level (see flat_frame.py)
     assert (p['map_frame'], p['odom_frame'], p['base_frame']) == ('map', 'odom', 'base_flat')
     assert p['mode'] == 'mapping'
+
+
+# ---------------------------------------------------------------- lite:=true (nav2_lite.yaml)
+LITE = os.path.join(os.path.dirname(__file__), '..', 'config', 'nav2_lite.yaml')
+LITE_BT = os.path.join(os.path.dirname(__file__), '..', 'behavior_trees', 'navigate_lite.xml')
+
+
+def lite_params(params):
+    from lite3_navigation.params import apply_overlay
+    with open(LITE) as f:
+        return apply_overlay(copy.deepcopy(params), yaml.safe_load(f))
+
+
+def test_overlay_replaces_mppi_with_rpp(params):
+    out = lite_params(params)
+    fp = out['controller_server']['ros__parameters']['FollowPath']
+    assert 'RegulatedPurePursuit' in fp['plugin']
+    assert '_replace' not in fp
+    # nothing of MPPI's survives (its critics would confuse anyone reading the dump)
+    assert 'critics' not in fp and 'batch_size' not in fp
+    # Humble RPP refuses rotate-to-heading together with reversing
+    assert fp['use_rotate_to_heading'] and not fp['allow_reversing']
+    # the rest of controller_server is merged, not replaced
+    cs = out['controller_server']['ros__parameters']
+    assert cs['controller_frequency'] == 10.0
+    assert cs['goal_checker_plugins'] == params['controller_server']['ros__parameters'][
+        'goal_checker_plugins']
+
+
+def test_overlay_keeps_costmap_layers_and_heights(params):
+    from lite3_navigation.params import shift_heights
+    out = lite_params(params)
+    for cm in ('local_costmap', 'global_costmap'):
+        assert out[cm][cm]['ros__parameters']['plugins'] == \
+            params[cm][cm]['ros__parameters']['plugins']
+    assert out['local_costmap']['local_costmap']['ros__parameters']['width'] == 3
+    # heights still shift the same way after the overlay
+    a = shift_heights(out, -0.35, 0.35)
+    b = shift_heights(params, -0.35, 0.35)
+    assert voxel(a, 'local_costmap')['lidar'] == voxel(b, 'local_costmap')['lidar']
+
+
+def test_overlay_speeds_agree(params):
+    out = lite_params(params)
+    fp = out['controller_server']['ros__parameters']['FollowPath']
+    vs = out['velocity_smoother']['ros__parameters']
+    assert vs['max_velocity'][0] >= fp['desired_linear_vel']
+    assert vs['max_velocity'][1] == 0.0 and vs['min_velocity'][1] == 0.0
+    assert vs['max_velocity'][2] >= fp['rotate_to_heading_angular_vel']
+    for k in ('max_velocity', 'min_velocity', 'max_accel', 'max_decel'):
+        assert len(vs[k]) == 3
+
+
+def test_overlay_does_not_touch_the_input(params):
+    before = copy.deepcopy(params)
+    lite_params(params)
+    assert params == before
+
+
+def test_rewrite_with_overlay(tmp_path):
+    from lite3_navigation.params import rewrite
+    out = rewrite(PARAMS, str(tmp_path / 'p.yaml'), -0.35, 0.35, overlay=LITE)
+    assert 'RegulatedPurePursuit' in \
+        out['controller_server']['ros__parameters']['FollowPath']['plugin']
+    with open(tmp_path / 'p.yaml') as f:
+        assert yaml.safe_load(f) == out
+
+
+def test_lite_bt_replans_slower():
+    import xml.etree.ElementTree as ET
+    rates = [float(e.get('hz')) for e in ET.parse(LITE_BT).iter('RateController')]
+    assert rates == [0.33]

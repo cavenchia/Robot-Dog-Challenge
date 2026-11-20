@@ -697,8 +697,10 @@ class MissionRunner(Node):
     def on_loc_jump(self, m):
         # any jump, crossing or not: the cell walk's tries don't count for 10 s after one
         self.loc_jump_t = time.monotonic()
-        if getattr(self, 'crossing', False) or \
-                time.monotonic() - getattr(self, 'cross_end_t', -1e9) < 8.0:
+        # blind_cross's FAST-LIO check comes right after a crossing on purpose: not ignored
+        fastlio = '"fastlio_cross"' in m.data
+        if not fastlio and (getattr(self, 'crossing', False) or
+                            time.monotonic() - getattr(self, 'cross_end_t', -1e9) < 8.0):
             # SLAM is paused over a crossing and re-matches when it resumes: that catch-up is
             # expected, not a delocalisation (several a run, 3 s after "SLAM resumed", round
             # 142)
