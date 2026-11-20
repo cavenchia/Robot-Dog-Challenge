@@ -132,3 +132,32 @@ show `/map`, `/scan`, TF and `/livox/points`. Drive two slow laps of the arena.
 **If it goes wrong:** stop with `tools/deploy.sh --stop`, then go back to the old way: the lab
 launch in one terminal, and `tools/deploy.sh --launch dry` (crossing only) on top. That uses the
 lab's Nav2 and SLAM again, with its tilting map.
+
+## What not to do (real dog, 2026-11-20)
+
+Learned the hard way in a 3-hour session where FAST-LIO kept drifting and Nav2 never drove.
+
+- **Don't let several nodes subscribe to `/camera/depth/points`.** One copy is 3.8 MB per frame at
+  ~15 Hz, about 55 MB/s (440 Mbit/s). The camera driver runs on the NUC, so every subscriber on
+  the VC gets its own copy over the 1 Gbit link. Our two costmaps plus the collision monitor made
+  ~1.3 Gbit/s: the link saturated, `/livox/imu` arrived seconds late at ~1 Hz, and FAST-LIO
+  drifted while the dog stood still (hundreds of metres, then km). The lab stack alone (no camera
+  subscribers) stayed within 1 cm for 5 min. Until the depth cloud is fetched once and shared
+  downsampled, launch with `camera:=false`.
+- **Don't record big clouds casually.** `/camera/depth/points` in a bag is another 440 Mbit/s copy;
+  `/livox/points` is 4.5 MB/s. `/map` grew to 24-500 MB per message once odom drifted.
+- **Don't start FAST-LIO with the dog sitting or moving.** Stand it still on flat floor first.
+- **Don't drive before checking the inputs.** `ros2 topic delay /livox/imu` should be ~0.01 s
+  (not seconds), and `timeout 4 ros2 run tf2_ros tf2_echo odom base_link` should stay within a few
+  cm over a minute while the dog stands still.
+- **Don't read a steady ~1 s LiDAR delay as a clock offset.** It was link lag; it vanished when
+  nothing heavy was subscribed. (The VC can't set its clock anyway: it is a container.)
+- **Don't trust a FAST-LIO that has run through rough handling** (e.g. a trough crossing): restart it.
+- **Don't blame the laptop, switch or cables first.** The D-Link DGS-105GL in the NUC's path linked at
+  1 Gbit on every port and was not the cause.
+- **Don't expect git on the VC.** Code is copied by `tools/deploy.sh`; over the wired link use
+  `LITE3_HOST=user@192.168.1.84 tools/deploy.sh`. Deploying overwrites whatever was there.
+- **If Nav2 says "Aborting bringup"** (planner `get_state` timeout), just relaunch.
+- **`base_height` is ~0.35 m**, not 0.30: launch with `base_height:=0.35 odom_floor_z:=-0.35`.
+- CLI gotchas on the VC: `tf2_echo` never exits (wrap in `timeout`); `timeout ... ros2 topic delay | tail`
+  prints nothing (output buffering).
