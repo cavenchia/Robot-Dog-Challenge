@@ -2837,6 +2837,12 @@ class MissionRunner(Node):
                 cx, cy = x - d0 * math.cos(a), y - d0 * math.sin(a)
                 if any(math.hypot(cx - ax, cy - ay) < 0.4 for ax, ay in avoid):
                     continue
+                if getattr(self, 'bounds', None) is not None and \
+                        not self.bounds.inside(cx, cy, -0.3):
+                    # never look from outside the arena: 549 r550 E looked at unknown 30 from
+                    # (0.9,7.3), 1.2 m past the exit wall, walked out through the final cell's
+                    # gap and started a crossing outside (scorer FAIL)
+                    continue
                 if self.known_free(cx, cy) and self.goal_clear(cx, cy) and \
                         self.in_sight(cx, cy, x, y):
                     return cx, cy, a
