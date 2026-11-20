@@ -1,0 +1,1727 @@
+"""crossing_manager: the CrossObstacle action server.
+
+For one obstacle from /obstacles it runs:
+
+  NAV_TO_PRESTAGE  Nav2 drives to a pose nav_standoff in front of the entry, facing it.
+  SQUARE_UP        Holonomic P control on the live (still updating) obstacle track until the
+                   dog is centred on the entry, facing straight in, at nav_standoff.
+                   This is done from ~1 m because the depth camera can't see the step edge
+                   when the nose is right at it.
+  APPROACH         Drive straight forward on odometry to cross_standoff (nose close to the edge).
+  SETTLE           Zero velocity for settle_time.
+  SWITCH_GAIT      Send the crossing gait on /simple_cmd, wait gait_switch_wait.
+  CROSS            Drive each segment straight on odometry, holding heading, slowly.
+                   Aborts on tilt over max_tilt_deg or timeout.
+  SETTLE, SWITCH_BACK to the flat gait. Publishes the id on /obstacle_crossed.
+  LOOK             Stand still for look_time in the new cell, SLAM running again: the map
+                   catches up, the legs settle, the detector and scene understanding get a
+                   steady view before the mission moves on. Then DONE.
+
+Every state publishes /cmd_vel continuously (zero when holding) so the dog never sees a gap.
+
+Failure recovery (one crossing goal makes up to cross_attempts attempts):
+  * Nav2 fails or times out: retried nav_retries times, backing the pre-stage pose off.
+  * Square-up times out (obstacle lost): the whole attempt is retried.
+  * APPROACH or CROSS stalls (no progress for stall_time) or times out: if the dog has gone
+    no more than backout_max_dist onto the obstacle, it BACKS OUT straight along its own line
+    in the same gait, switches to the flat gait and tries again from Nav2. Further on than
+    that, or on too much tilt, it stops, stays in its gait and waits for a person (backing
+    down a whole flight of stairs on its own is riskier than standing still).
+  * /manual_override True: stops publishing /cmd_vel at once, cancels Nav2 and aborts the
+    goal with "manual override". The mission runner decides what happens next.
+"""
+
+import math
+import threading
+import time
+
+import rclpy
+from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.time import Time
+from geometry_msgs.msg import Twist
+from nav_msgs.msg import OccupancyGrid
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from sensor_msgs.msg import Imu
+from std_msgs.msg import String, UInt32
+import tf2_ros
+
+from nav2_msgs.action import NavigateToPose
+from transfer_interfaces.msg import MotionSimpleCMD
+from lite3_obstacle_msgs.action import CrossObstacle
+from lite3_obstacle_msgs.msg import ObstacleArray
+
+from . import lite3_commands as cmds
+
+LEDGE_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
+from .override import OverrideListener
+from .geometry import quat_to_roll_pitch, wrap_angle
+from .explore import Grid, fit_standoff, free_distance, free_standoff
+from .obstacle_types import Segment, cap_plan, load_config
+from .ros_utils import (lookup_xyyaw, make_pose_stamped, pose_xyyaw, to_robot_frame,
+                        velocity_qos, simple_cmd_qos)
+
+
+NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
+
+
+class Aborted(Exception):
+    """Stop the crossing. Needs a person (or the mission) to decide what next."""
+
+
+class Retryable(Aborted):
+    """Failed before or early in the crossing: safe to back out `backout` m and try again."""
+
+    def __init__(self, msg, backout=0.0):
+        super().__init__(msg)
+        self.backout = backout
+
+
+class Overridden(Aborted):
+    """A person took control (/manual_override)."""
+
+    def __init__(self, msg='manual override'):
+        super().__init__(msg)
+
+
+def clamp(v, lim):
+    return max(-lim, min(lim, v))
+
+
+class CrossingManager(Node):
+
+    def __init__(self):
+        super().__init__('crossing_manager')
+        P = self.declare_parameter
+        P('config_file', '')
+        P('global_frame', 'map')
+        P('odom_frame', 'odom')
+        P('robot_frame', 'base_link')
+        P('cmd_vel_topic', '/cmd_vel')
+        P('cmd_vel_best_effort', False)
+        P('imu_topic', '/imu/data')
+        P('nav2_action', 'navigate_to_pose')
+        P('use_nav2', True)
+        P('nav_retries', 2)
+        # move the pre-stage pose this much further back per retry. Negative: nearer. In a 1.2 m
+        # corner cell the pose is tight against the wall behind, and backing off made it worse
+        # (grid course seed 2, 2026-11-10); 0.85 / 0.70 / 0.55 m all stay beyond cross_standoff
+        P('nav_retry_backoff', -0.15)
+        P('nav_timeout', 25.0)        # s; a stuck goal costs the 5-minute clock (35 s left no time
+        # for the straight drive inside the mission's 60 s per crossing: 4x6 rounds 30-39)
+        P('nav_standoff', 0.85)         # base_link to face when squaring up (m); 1.1 put the
+        # tail in the wall of a 1.2 m corner cell before the obstacle (grid course, 2026-11-10)
+        P('cross_standoff', 0.45)       # base_link to face when the crossing starts (m)
+        # Stop a crossing short of a wall the SLAM map shows straight ahead: the nose stays this
+        # far from it. A terrain cell often has a wall or a corner right behind it (the lab sample
+        # layout); the planned crossing (depth + half the dog + exit_margin) drove into it.
+        # Negative turns it off. Never for push-through obstacles (a curtain is in the scan).
+        P('wall_clearance', 0.15)
+        P('map_topic', '/map')
+        P('square_tol_lateral', 0.03)
+        P('square_tol_dist', 0.05)
+        P('square_tol_yaw_deg', 2.5)
+        P('square_hold_time', 1.0)      # must stay inside tolerance this long
+        # ...and the obstacle track must hold still meanwhile: a young track seen at an angle
+        # still moves as it averages new views, and squaring up on it left the dog 10 deg off
+        P('square_settle_dist', 0.02)
+        P('square_settle_yaw_deg', 1.0)
+        P('square_timeout', 25.0)
+        # give up sooner when the track is never seen from the pre-stage pose at all: a false
+        # track (a wall foot read as a stair) cost 3 x 25 s per try in the grid course sims
+        P('square_lost_timeout', 8.0)
+        # Terrain cells back to back: a track deeper than this is several cells in a row, crossed
+        # in one go, never stopping or turning in between, in multi_cell_gait (the highest-step
+        # gait, safe on any of them). After a crossing, a track found straight ahead within
+        # reach of the front feet is crossed on in the same way (chain_max times at most).
+        P('multi_cell_depth', 1.4)
+        P('multi_cell_gait', 'rug_h_step')
+        P('multi_cell_speed', 0.08)
+        P('chain_max', 3)
+        # gait to walk in between crossings ('' = flat_gait from obstacles.yaml). rug_general
+        # (12 cm) on courses that are mostly terrain: Nav2 can drive onto a low cell the
+        # detector hasn't typed yet, and the flat gait falls off a 4 cm edge.
+        P('walk_gait', '')
+        P('cross_budget', 360.0)
+        P('direct_max', 2.5)           # drive to the pre-stage pose ourselves if Nav2 can't, this close        # stop retrying one goal after this (s); mission gives 400
+        P('track_fresh_time', 1.5)      # track must have been seen this recently to servo on it
+        P('retarget_dist', 1.0)         # switch to a fresh track this close if ours goes stale
+        P('square_kx', 0.8)
+        P('square_ky', 0.8)
+        P('square_kyaw', 1.2)
+        P('square_max_vx', 0.15)
+        P('square_max_vy', 0.10)
+        P('square_max_wz', 0.35)
+        P('approach_speed', 0.10)
+        P('settle_time', 1.0)
+        P('look_time', 3.0)             # stand still after every crossing (state LOOK)
+        P('gait_switch_wait', 1.5)
+        P('cmd_rate', 20.0)
+        P('heading_kp', 1.0)            # heading hold during straight drives
+        P('lateral_kp', 0.5)            # line hold during straight drives (0 disables)
+        P('max_correction_wz', 0.25)
+        P('max_correction_vy', 0.05)
+        P('max_tilt_deg', 35.0)
+        P('cross_timeout_factor', 3.0)  # segment timeout = distance / speed * factor + extra
+        P('cross_timeout_extra', 10.0)
+        P('cross_attempts', 3)          # whole attempts per goal (Nav2 .. cross)
+        P('stall_time', 8.0)            # no progress for this long while driving = stalled
+        P('stall_progress', 0.02)       # (m) what counts as progress
+        P('backout_max_dist', 0.35)     # back out automatically only if no further on than this
+        P('backout_margin', 0.05)       # back out this much further than we went in
+        P('backout_speed', 0.08)
+        P('ensure_auto_mode', False)    # send lite3_auto before moving
+        P('dry_run', False)             # log gait switches but don't send them
+        # CURTAIN_CHECK (curtain.py, docs/CURTAIN_FUNCTION.md): ask the camera whether a curtain
+        # really is one before pushing through. 'vlm' (the course gateway), 'sim' (scenario
+        # ground truth, for Gazebo) or 'off'
+        P('curtain_check', 'vlm')
+        P('curtain_image_topic', '/camera/color/image_raw')
+        # the Lab 6 gateway; the path is a guess until checked against the lab's client.py
+        P('vlm_url', 'http://192.168.10.141:8000/query')
+        P('vlm_group', 'group14')
+        P('vlm_timeout', 8.0)
+        P('curtain_truth', '')          # sim: the scenario yaml with the real curtains
+        P('curtain_check_error', 0.05)  # sim: how often the stand-in VLM answers wrong
+        P('curtain_check_time', 5.0)    # sim: seconds the stand-in VLM takes
+        # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans
+        # draw false walls and shift the map. '' disables. Skipped quietly without slam_toolbox.
+        P('slam_pause_service', '/slam_toolbox/pause_new_measurements')
+        # Optionally clear Nav2's local costmap after each crossing (ghosts the camera marks while
+        # the body pitches). Off: in Gazebo a clear also wiped the detector's known_layer for
+        # 10-20 s, and the stairs just crossed were missing from the local costmap.
+        # Nav2 costmaps cleared after each crossing (comma separated, '' = none): tilted clouds
+        # while on a cell draw ghost obstacles that boxed the dog in (Gazebo, tight grid round 3)
+        P('clear_costmap_service', '/local_costmap/clear_entirely_local_costmap,'
+                                   '/global_costmap/clear_entirely_global_costmap')
+
+        gp = lambda n: self.get_parameter(n).value  # noqa: E731
+        self.p = {n: gp(n) for n in self._parameters}
+        cfg = self.p['config_file']
+        if not cfg:
+            raise RuntimeError('config_file parameter (obstacles.yaml) is required')
+        self.config = load_config(cfg)
+
+        self.cb = ReentrantCallbackGroup()
+        self.tf_buffer = tf2_ros.Buffer()
+        self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
+        self.cmd_pub = self.create_publisher(Twist, self.p['cmd_vel_topic'],
+                                             velocity_qos(self.p['cmd_vel_best_effort']))
+        self.simple_pub = self.create_publisher(MotionSimpleCMD, '/simple_cmd', simple_cmd_qos())
+        self.crossed_pub = self.create_publisher(UInt32, '/obstacle_crossed', 10)
+        self.state_pub = self.create_publisher(String, '~/state', 10)
+        self.create_subscription(ObstacleArray, '/obstacles', self.on_obstacles, 10,
+                                 callback_group=self.cb)
+        self.create_subscription(Imu, self.p['imu_topic'], self.on_imu, 50,
+                                 callback_group=self.cb)
+        self.map = None
+        self.t_goal = time.monotonic()
+        self.create_subscription(
+            OccupancyGrid, self.p['map_topic'], lambda m: setattr(self, 'map', m),
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       reliability=ReliabilityPolicy.RELIABLE), callback_group=self.cb)
+        self.nav = ActionClient(self, NavigateToPose, self.p['nav2_action'],
+                                callback_group=self.cb)
+        self.obstacles = None
+        self.curtain_image = None
+        self.curtain_verdicts = {}      # (x, y) rounded to 0.5 m -> CURTAIN_CHECK's answer
+        if self.p['curtain_check'] == 'vlm' and self.p['curtain_image_topic']:
+            from sensor_msgs.msg import Image
+            self.create_subscription(
+                Image, self.p['curtain_image_topic'],
+                lambda m: setattr(self, 'curtain_image', (time.monotonic(), m)),
+                QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
+                callback_group=self.cb)
+        self.tilt = (0.0, 0.0)
+        self.busy = threading.Lock()
+        self.state = 'IDLE'
+        self.current_gait = None
+        self.last_along = 0.0
+        self.override = OverrideListener(self, self.cb, on_change=self.on_override)
+        self.slam_paused = False
+        self.slam_client = None
+        if self.p['slam_pause_service']:
+            try:
+                from slam_toolbox.srv import Pause
+                self.slam_client = self.create_client(Pause, self.p['slam_pause_service'],
+                                                      callback_group=self.cb)
+                self._pause_req = Pause.Request
+            except ImportError:
+                self.get_logger().info('slam_toolbox not installed: SLAM is not paused while crossing')
+        self.clear_clients = []
+        names = [n.strip() for n in self.p['clear_costmap_service'].split(',') if n.strip()]
+        if names:
+            try:
+                from nav2_msgs.srv import ClearEntireCostmap
+                self.clear_clients = [self.create_client(ClearEntireCostmap, n,
+                                                         callback_group=self.cb) for n in names]
+                self._clear_req = ClearEntireCostmap.Request
+            except ImportError:
+                pass
+        self.gait_by_code = {c: n for n, c in self.config.gaits.items()}
+        # track gait changes made by anyone (mission gait steps, the teleop)
+        self.create_subscription(MotionSimpleCMD, '/simple_cmd', self.on_simple_cmd, 10,
+                                 callback_group=self.cb)
+        self.server = ActionServer(
+            self, CrossObstacle, 'cross_obstacle', self.execute,
+            goal_callback=self.on_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
+            callback_group=self.cb)
+        self.get_logger().info('ready: action /cross_obstacle')
+
+    # ---------------------------------------------------------------- inputs
+    def on_obstacles(self, msg):
+        self.obstacles = msg
+
+    def on_imu(self, msg):
+        q = msg.orientation
+        self.tilt = quat_to_roll_pitch(q.x, q.y, q.z, q.w)
+
+    def on_goal(self, _):
+        if self.override.engaged:
+            self.get_logger().warn('goal rejected: manual override engaged')
+            return GoalResponse.REJECT
+        return GoalResponse.REJECT if self.busy.locked() else GoalResponse.ACCEPT
+
+    def on_override(self, engaged):
+        if engaged:
+            self.state_pub.publish(String(data='MANUAL_OVERRIDE'))
+
+    def on_simple_cmd(self, msg):
+        name = self.gait_by_code.get(msg.cmd_code)
+        if name is not None and name != self.current_gait:
+            if self.current_gait is not None:
+                self.get_logger().info(f'gait is now {name}')
+            self.current_gait = name
+
+    # ---------------------------------------------------------------- helpers
+    def set_state(self, s, gh=None, progress=0.0):
+        if s != self.state:
+            self.get_logger().info(f'state {self.state} -> {s}')
+        self.state = s
+        self.state_pub.publish(String(data=s))
+        if gh is not None:
+            fb = CrossObstacle.Feedback()
+            fb.state = s
+            fb.progress = float(progress)
+            gh.publish_feedback(fb)
+
+    def send_vel(self, vx=0.0, vy=0.0, wz=0.0):
+        if self.override.engaged:
+            return          # the operator drives; never fight the teleop
+        t = Twist()
+        t.linear.x, t.linear.y, t.angular.z = float(vx), float(vy), float(wz)
+        self.cmd_pub.publish(t)
+
+    def send_code(self, code, label):
+        self.get_logger().info(f'/simple_cmd {label} ({hex(code)})'
+                               + (' [dry run, not sent]' if self.p['dry_run'] else ''))
+        if not self.p['dry_run']:
+            if not cmds.wait_for_subscriber(self.simple_pub, 3.0, self.get_logger(), self):
+                raise Aborted('/simple_cmd has no subscriber, gait not sent')
+            self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, code))
+
+    def switch_gait(self, name, gh):
+        self.set_state(f'SWITCH_GAIT:{name}', gh)
+        self.hold(self.p['settle_time'], gh)
+        self.send_code(self.config.gaits[name], name)
+        self.current_gait = name
+        self.hold(self.p['gait_switch_wait'], gh)
+
+    def check_cancel(self, gh):
+        if self.override.engaged:
+            raise Overridden()
+        if gh.is_cancel_requested:
+            raise Aborted('cancelled')
+        if not rclpy.ok():
+            raise Aborted('shutdown')
+
+    def hold(self, seconds, gh):
+        """Publish zero velocity for `seconds`."""
+        period = 1.0 / self.p['cmd_rate']
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.check_cancel(gh)
+            self.send_vel()
+            time.sleep(period)
+
+    def robot(self, frame):
+        return lookup_xyyaw(self.tf_buffer, frame, self.p['robot_frame'])
+
+    def find_track(self, obstacle_id, type_name):
+        if self.obstacles is None:
+            return None
+        robot = self.robot(self.p['global_frame'])
+        best, best_d = None, None
+        for o in self.obstacles.obstacles:
+            if obstacle_id:
+                if o.id == obstacle_id:
+                    return o
+                continue
+            if not o.confirmed or o.crossed:
+                continue
+            if type_name:
+                if o.type != type_name:
+                    continue
+            else:
+                t = self.config.type_by_name(o.type)
+                if t is None or not t.cross:
+                    continue   # "unknown" is only crossed when asked for by name
+            if robot is None:
+                return o
+            d = math.hypot(o.entry_pose.position.x - robot[0], o.entry_pose.position.y - robot[1])
+            if best is None or d < best_d:
+                best, best_d = o, d
+        return best
+
+    def track_by_id(self, obstacle_id):
+        if self.obstacles is None:
+            return None
+        for o in self.obstacles.obstacles:
+            if o.id == obstacle_id:
+                return o
+        return None
+
+    def is_fresh(self, o):
+        age = (self.get_clock().now() - Time.from_msg(o.last_seen)).nanoseconds * 1e-9
+        return age < self.p['track_fresh_time']
+
+    def fresh_neighbour(self, o):
+        best, best_d = None, None
+        ox, oy, oyaw = pose_xyyaw(o.entry_pose)
+        for t in (self.obstacles.obstacles if self.obstacles else []):
+            if t.id == o.id or t.crossed or not self.is_fresh(t):
+                continue
+            if t.type not in (o.type, 'unknown'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            d = math.hypot(tx - ox, ty - oy)
+            if d < self.p['retarget_dist'] and abs(wrap_angle(tyaw - oyaw)) < math.radians(50):
+                if best is None or d < best_d:
+                    best, best_d = t, d
+        return best
+
+    def track_on_line(self, o, x, y, heading, d, margin=0.05):
+        """Another confirmed track (not o, but crossed ones too) under the line from (x, y), d m
+        along heading, or under its end padded by half the dog's length, else None."""
+        if self.obstacles is None:
+            return None
+        c, s = math.cos(heading), math.sin(heading)
+        n = max(1, int((d + self.config.robot_length / 2) / 0.1))
+        pts = [(x + c * k * 0.1, y + s * k * 0.1) for k in range(n + 1)]
+        for t in self.obstacles.obstacles:
+            # cells with ledges or gaps only: low terrain cells under the line are fine and
+            # refusing them kept round 50 seed 502 from a curtain it crossed in rounds 47, 49
+            if t.id == o.id or not t.confirmed or t.type not in LEDGE_TYPES:
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            ct, st = math.cos(tyaw), math.sin(tyaw)
+            ty_ = self.config.type_by_name(t.type)
+            depth = ty_.extent(t.depth) if ty_ is not None else t.depth
+            for px, py in pts:
+                a = ct * (px - tx) + st * (py - ty)
+                b = -st * (px - tx) + ct * (py - ty)
+                if -margin < a < depth + margin and abs(b) < t.face_width / 2 + margin:
+                    return t
+        return None
+
+    def staging_pose(self, o, standoff):
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        return x - standoff * math.cos(yaw), y - standoff * math.sin(yaw), yaw
+
+    def turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
+        """Turn on the spot to a map heading, the short way."""
+        period = 1.0 / self.p['cmd_rate']
+        end = time.monotonic() + 20.0
+        while time.monotonic() < end:
+            self.check_cancel(gh)
+            r = self.robot(self.p['global_frame'])
+            if r is None:
+                time.sleep(period)
+                continue
+            err = wrap_angle(yaw - r[2])
+            if abs(err) < tol:
+                break
+            self.send_vel(0.0, 0.0, math.copysign(max(0.15, min(speed, 1.2 * abs(err))), err))
+            time.sleep(period)
+        self.send_vel()
+
+    def fitted_standoff(self, o):
+        """nav_standoff, or less when the wall behind the line-up spot is nearer than the dog's
+        length (1.0 m cells entered round a corner)."""
+        want = self.p['nav_standoff']
+        t = self.config.type_by_name(o.type)
+        if t is not None and t.push_through:
+            # the cloth hangs mid-cell: 0.85 m out is the cell before, often terrain, and the
+            # line-up there timed out every round on some seeds (4x5 rounds 22-25, seed 303).
+            # It is pushed through from wherever the dog stands, so line up close
+            want = min(want, self.p['cross_standoff'] + 0.10)
+        if self.map is None:
+            return want
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        g = Grid.from_msg(self.map)
+        least = self.p['cross_standoff'] + 0.10
+        fit = fit_standoff(g, x, y, yaw, want, least, self.config.robot_length)
+        # a curtain hangs mid-cell: 0.5 m of flat floor in front of it, so line up on that
+        # rather than on the cell behind (round 57: "line-up spot not free floor")
+        free = free_standoff(g, x, y, yaw, fit or want,
+                             0.25 if t is not None and t.push_through else least)
+        if free is not None and free < (fit or want) - 0.01:
+            # the spot that far out is in the next cell (terrain, a wall): line up nearer in
+            self.get_logger().info(f'line-up spot {fit or want:.2f} m out is not seen floor: '
+                                   f'lining up {free:.2f} m out')
+            return free
+        if fit is None:
+            return want
+        if fit < want - 0.01:
+            self.get_logger().info(f'wall {fit + self.config.robot_length / 2 + 0.05:.2f} m '
+                                   f'behind the line-up spot: lining up {fit:.2f} m out')
+        return fit
+
+    def unseen_on_line(self, x, y, heading, d):
+        """How many 10 cm steps along the line from (x, y) are unknown on the SLAM map."""
+        g = Grid.from_msg(self.map)
+        unseen = 0
+        for k in range(1, int(d / 0.1) + 1):
+            i, j = g.cell(x + k * 0.1 * math.cos(heading), y + k * 0.1 * math.sin(heading))
+            if not (0 <= i < g.data.shape[0] and 0 <= j < g.data.shape[1]) or g.data[i, j] < 0:
+                unseen += 1
+        return unseen
+
+    def direct_approach(self, o, gh, standoff=None):
+        """Nav2 can't get to the pre-stage pose (inflation in a tight cell): drive there
+        ourselves when it is close and the straight line is clear of walls on the SLAM map.
+        Square-up turns the dog onto the obstacle afterwards. The cell was dropped and the rest of
+        the course left behind it (Gazebo batch F, seeds 6000 and 6003)."""
+        robot = self.robot(self.p['global_frame'])
+        if robot is None or self.map is None:
+            return False
+        if self.direct_failed_here(o.id, robot):
+            return False
+        sx, sy, _ = self.staging_pose(o, standoff or self.p['nav_standoff'])
+        d = math.hypot(sx - robot[0], sy - robot[1])
+        if d > self.p['direct_max']:
+            return False
+        if d < 0.05:
+            return True
+        heading = math.atan2(sy - robot[1], sx - robot[0])
+        free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], heading, skip=0.3,
+                             max_range=d + 0.6, half_width=0.2)
+        half = self.config.robot_length / 2
+        st = standoff or self.p['nav_standoff']
+        self.standoff = st
+        _, _, oyaw = self.staging_pose(o, 0.0)
+        if free < d + half and abs(math.cos(heading - oyaw)) > 0.9 and \
+                math.cos(heading - oyaw) < 0:
+            # the spot is straight back from the face and the wall behind is nearer: line up
+            # as far back as fits (3x6 seed 104: a spot 0.41 m back with 0.40 m free, in the
+            # start cell; Nav2 and the direct drive both gave up and so did the run)
+            short = d + half + 0.05 - free
+            if st - short >= self.p['cross_standoff']:
+                self.standoff = st - short
+                sx, sy, _ = self.staging_pose(o, self.standoff)
+                d = math.hypot(sx - robot[0], sy - robot[1])
+                self.get_logger().info(f'wall behind: lining up {self.standoff:.2f} m out')
+                if d < 0.15:
+                    return True     # square-up covers the last few cm
+                free = d + half + 0.05
+        # 10 cm of the nose may overlap what the SLAM map marks: its cells are inflated by the
+        # map's resolution and the stairs' first riser read 1.0 m ahead of a spot 0.8 m away
+        # (4x6 round 32 seed 403, refused until the clock ran out)
+        if free < d + half - 0.10:
+            self.get_logger().info(f'no direct way to the pre-stage pose either (wall {free:.2f} m '
+                                   f'ahead, {d:.2f} m to go)')
+            return False
+        # only over floor SLAM has seen: a straight drive to a spot on unseen floor went off a
+        # 50 cm edge (4x6 round 42 seed 406, the first 4x6 fall)
+        unseen = self.unseen_on_line(robot[0], robot[1], heading, d)
+        if unseen > 1:
+            self.get_logger().info(f'no direct way to the pre-stage pose: {unseen * 0.1:.1f} m of '
+                                   'the line is unseen floor')
+            return False
+        # not over another cell: a straight drive sideways across the triangles to the
+        # curtain's line-up spot dropped a foot off its 20 cm ledge (4x6b rounds 46 and 49,
+        # seed 506, the same spot both times)
+        on = self.track_on_line(o, robot[0], robot[1], heading, d)
+        if on is not None:
+            self.get_logger().info(f'no direct way to the pre-stage pose: the line runs over '
+                                   f'{on.type} {on.id}')
+            return False
+        # behind the dog: back up to it rather than turn round in a 1 m cell (3x6 seed 101: two
+        # wall hits turning about 0.3 m in front of the curtain)
+        back = math.cos(heading - robot[2]) < 0
+        # a curtain's cell and the cell before the stairs are flat floor by the rules, and the
+        # line is seen and off the other cells (checked above): backing to the line-up spot is
+        # safe further. Refusing it left the curtain on three 25 s Nav2 tries, twice, every
+        # round on seed 502 (4x6b r59-r63), and the stairs the same way (r64 seed 503, 0.71 m)
+        t = self.config.type_by_name(o.type)
+        back_max = 0.75 if o.type == 'stairs' or (t is not None and t.push_through) else 0.35
+        if back and d > back_max:
+            # on flat floor with room to turn all round: turn, walk to it facing forward, and
+            # let square-up turn back onto the obstacle. Refusing left terrain cells on "too far
+            # to back up blind" 2-3 times a run (4x6b round 89 seeds 507 and 508)
+            g = Grid.from_msg(self.map)
+            room = min(free_distance(g, robot[0], robot[1], robot[2] + k * math.pi / 6,
+                                     skip=0.0, max_range=1.0, half_width=0.05)
+                       for k in range(12))
+            under = self.on_terrain()     # within a body length of o's own face counts
+            if (under is None or under.id == o.id) and room >= half + 0.15 and \
+                    self.unseen_on_line(robot[0], robot[1], heading, d) == 0:
+                self.get_logger().info(f'pre-stage pose {d:.2f} m behind, {room:.2f} m of room '
+                                       'all round on flat floor: turning to walk to it')
+                back = False
+        if back and d > back_max:
+            # backing blind (no camera behind) put the dog on a tilted cell, and the turn
+            # round to face the obstacle there was a fall (4x5 local seed 302: 0.69 m back)
+            self.get_logger().info(f'pre-stage pose {d:.2f} m behind: too far to back up blind')
+            return False
+        # arriving side-on: square-up turns the dog there. Not where it has no room to turn:
+        # it ended sideways against the wall by the stairs, hit it on the turn and stayed
+        # stuck (4x6b round 90 seeds 501, 502 and 503; round 84 seed 506)
+        if back and free < d + half + 0.05:
+            # backing blind: none of the 10 cm overlap allowed going forward. A 0.15 m back-up
+            # into the wall behind wedged the dog for the rest of the run, 5 hits (4x6c round
+            # 101, the fixed course)
+            self.get_logger().info(f'no blind back-up to the pre-stage pose: wall {free:.2f} m '
+                                   f'behind, {d:.2f} m to go')
+            return False
+        arrive = heading + math.pi if back else heading
+        if abs(wrap_angle(arrive - oyaw)) > math.radians(45.0):
+            g = Grid.from_msg(self.map)
+            room = min(free_distance(g, sx, sy, k * math.pi / 6, skip=0.0, max_range=1.0,
+                                     half_width=0.05) for k in range(12))
+            if room < half + 0.05:
+                self.get_logger().info(f'no direct drive to the pre-stage pose: it would arrive '
+                                       f'{math.degrees(abs(wrap_angle(arrive - oyaw))):.0f} deg '
+                                       f'off with {room:.2f} m of room to turn')
+                return False
+        self.get_logger().warn(f'{"backing" if back else "driving"} the {d:.2f} m to the '
+                               'pre-stage pose straight')
+        self.set_state('DIRECT', gh)
+        self.turn_to(heading + math.pi if back else heading, gh)
+        try:
+            self.drive_straight(d, self.p['approach_speed'], gh, 'DIRECT',
+                                d / self.p['approach_speed'] * 3 + 5, not back, reverse=back)
+        except Retryable:
+            self.direct_failed(o.id, robot)
+            return False
+        return True
+
+    def direct_failed(self, oid, robot):
+        self.__dict__.setdefault('direct_bad', {}).setdefault(oid, []).append(robot[:2])
+
+    def direct_failed_here(self, oid, robot, r=0.4):
+        """A straight drive or turn towards this obstacle already stalled from here: the SLAM
+        map called the line clear and a wall was in it. 517's curtain: the same walk into the
+        same wall twice per try, 4 collisions (4x6b_boards round 149)."""
+        bad = getattr(self, 'direct_bad', {}).get(oid, [])
+        if any(math.hypot(robot[0] - x, robot[1] - y) < r for x, y in bad):
+            self.get_logger().info(f'no straight drive to {oid}: it stalled from here before')
+            return True
+        return False
+
+    # ---------------------------------------------------------------- phases
+    def navigate(self, target, gh):
+        if not self.p['use_nav2']:
+            return True
+        if not self.nav.wait_for_server(timeout_sec=5.0):
+            raise Aborted(f'Nav2 action {self.p["nav2_action"]} not available')
+        goal = NavigateToPose.Goal()
+        goal.pose = make_pose_stamped(self.p['global_frame'], self.get_clock().now().to_msg(),
+                                      *target)
+        recov = [0]
+
+        def feedback(msg):
+            recov[0] = getattr(msg.feedback, 'number_of_recoveries', 0)
+
+        fut = self.nav.send_goal_async(goal, feedback_callback=feedback)
+        start = time.monotonic()
+        while not fut.done():
+            self.check_cancel(gh)
+            if time.monotonic() - start > 10.0:
+                self.get_logger().warn('Nav2 did not answer the goal')
+                return False
+            time.sleep(0.05)
+        handle = fut.result()
+        if not handle.accepted:
+            self.get_logger().warn('Nav2 rejected the goal')
+            return False
+        res_fut = handle.get_result_async()
+        start = time.monotonic()
+        near_since = None
+        prog, prog_t = None, time.monotonic()
+        while not res_fut.done():
+            try:
+                self.check_cancel(gh)
+            except Aborted:
+                handle.cancel_goal_async()
+                raise
+            # close enough for square-up: Nav2 sat 25 s within 5-20 cm of the spot, twice in
+            # one run (4x6c round 99 seed 510), and the time ran out on the stairs
+            r = self.robot(self.p['global_frame'])
+            if r is not None:
+                # no progress: 7 of one run's line-ups started with a full 25 s Nav2 timeout
+                # with the dog standing still in front of a wall (4x6c round 105 seed 510)
+                if prog is None or math.hypot(r[0] - prog[0], r[1] - prog[1]) > 0.05 or \
+                        abs(wrap_angle(r[2] - prog[2])) > math.radians(5.0):
+                    prog, prog_t = r, time.monotonic()
+                elif time.monotonic() - prog_t > 8.0:
+                    self.get_logger().warn('Nav2: no progress for 8 s, cancelling')
+                    handle.cancel_goal_async()
+                    self.hold(0.5, gh)
+                    return False
+            if r is not None and math.hypot(target[0] - r[0], target[1] - r[1]) < 0.15 and \
+                    abs(wrap_angle(target[2] - r[2])) < math.radians(30.0):
+                near_since = near_since or time.monotonic()
+                if time.monotonic() - near_since > 3.0:
+                    self.get_logger().info('Nav2 is within 15 cm of the spot: square-up '
+                                           'takes it from here')
+                    handle.cancel_goal_async()
+                    self.hold(0.3, gh)
+                    return True
+            else:
+                near_since = None
+            if recov[0] >= 3:
+                # no plan: Nav2 sat 25 s in recoveries, twice per crossing (4x6b round 51)
+                self.get_logger().warn(f'Nav2: {recov[0]} recoveries, no way there; cancelling')
+                handle.cancel_goal_async()
+                self.hold(0.5, gh)
+                return False
+            if time.monotonic() - start > self.p['nav_timeout']:
+                self.get_logger().warn(f'Nav2 timed out after {self.p["nav_timeout"]:.0f} s, '
+                                       'cancelling')
+                handle.cancel_goal_async()
+                self.hold(0.5, gh)
+                return False
+            time.sleep(0.05)
+        from action_msgs.msg import GoalStatus
+        return res_fut.result().status == GoalStatus.STATUS_SUCCEEDED
+
+    def track_settled(self, ref, target):
+        """True if the staging pose has stayed within the settle limits of where it was when the
+        hold started (the track is no longer moving under the dog)."""
+        if ref is None:
+            return False
+        return (math.hypot(target[0] - ref[0], target[1] - ref[1]) < self.p['square_settle_dist']
+                and abs(wrap_angle(target[2] - ref[2])) < math.radians(self.p['square_settle_yaw_deg']))
+
+    def square_up(self, obstacle_id, gh):
+        p = self.p
+        period = 1.0 / p['cmd_rate']
+        start = time.monotonic()
+        inside_since, hold_target = None, None
+        seen = blind = False
+        self.square_blind = False
+        tol_yaw = math.radians(p['square_tol_yaw_deg'])
+        still_pose, still_since, moving = None, time.monotonic(), False
+        while True:
+            self.check_cancel(gh)
+            # turning and not moving at all: the tail or nose is against a wall. Waiting out the
+            # timeout held the same pose for 17 s, every try (4x6b round 84 seed 506: the
+            # stairs 0/4, a collision on each turn at their foot)
+            now_pose = self.robot(p['odom_frame'])
+            if now_pose is not None:
+                if still_pose is None or math.hypot(now_pose[0] - still_pose[0],
+                                                    now_pose[1] - still_pose[1]) > 0.01 or \
+                        abs(wrap_angle(now_pose[2] - still_pose[2])) > math.radians(1.0):
+                    still_pose, still_since = now_pose, time.monotonic()
+                elif moving and time.monotonic() - still_since > 5.0:
+                    self.send_vel()
+                    raise Retryable('square-up blocked: not moving for 5 s')
+            if time.monotonic() - start > p['square_timeout']:
+                # close enough on a wide cell: a dog that can't side-step the last 15 cm (a
+                # wall beside it in the start cell, a flickering blocks track) crosses from
+                # there. 4x6 seed 406 timed out here every round and never left the start.
+                # Not on the stairs, whose narrow top needs the line
+                o = self.track_by_id(obstacle_id)
+                robot = self.robot(p['global_frame'])
+                if o is not None and robot is not None and o.type != 'stairs':
+                    ex, ey, eyaw = to_robot_frame(robot, self.staging_pose(o, self.standoff))
+                    # 6 deg, not 12: +10 deg over a 1.24 m crossing drifted 0.2 m into the
+                    # side wall, 5 collisions (4x6b round 68 seed 507)
+                    if abs(ex) < 0.15 and abs(ey) < 0.2 and abs(eyaw) < math.radians(6.0):
+                        self.send_vel()
+                        self.get_logger().warn(
+                            f'square-up timed out {ey:+.2f} m to the side, '
+                            f'{math.degrees(eyaw):+.0f} deg off: crossing from here')
+                        return o
+                raise Retryable('square-up timed out')
+            if not seen and not blind and time.monotonic() - start > p['square_lost_timeout']:
+                o = self.track_by_id(obstacle_id)
+                if o is None or not o.confirmed:
+                    raise Retryable('square-up: obstacle not in view from the pre-stage pose')
+                # Confirmed earlier but not seen from here (grid course seed 3: a 1.1 m
+                # triangles cell 0.6 m in front of the camera gave no detection at all). Line
+                # up on where it was seen; SLAM is paused, so the map pose holds still.
+                self.get_logger().warn(f'obstacle {o.id} not in view from the pre-stage pose: '
+                                       'squaring up on where it was last seen')
+                blind = True
+                self.square_blind = True
+            o = self.track_by_id(obstacle_id)
+            robot = self.robot(p['global_frame'])
+            fresh = o is not None and (blind or self.is_fresh(o))
+            if o is not None and not fresh:
+                # Seen from closer, the entry can move enough to start a new track. Switch to a
+                # fresh track of the same obstacle if there is one.
+                alt = self.fresh_neighbour(o)
+                if alt is not None and robot is not None:
+                    # not onto a track whose line-up spot is far off: squaring up on one 0.6 m
+                    # forward and 0.75 m sideways walked the dog off a cell edge (3x6 round 19
+                    # seed 109, a fall)
+                    ax, ay, _ = to_robot_frame(robot, self.staging_pose(alt, self.standoff))
+                    if abs(ax) > 0.35 or abs(ay) > 0.3:
+                        alt = None
+                if alt is not None:
+                    self.get_logger().info(f'obstacle {o.id} re-detected as {alt.id}, switching')
+                    obstacle_id, o, fresh = alt.id, alt, True
+            if o is not None and robot is not None:
+                ex, ey, eyaw = to_robot_frame(robot, self.staging_pose(o, self.standoff))
+                self.get_logger().info(
+                    f'square-up error x {ex:+.3f} y {ey:+.3f} m yaw {math.degrees(eyaw):+.1f} deg'
+                    f'{"" if fresh else " (obstacle not in view, waiting)"}',
+                    throttle_duration_sec=1.0)
+            seen = seen or fresh
+            if o is not None and robot is not None and not fresh and \
+                    abs(eyaw) > math.radians(25.0):
+                # facing away (a straight drive to the spot ends facing along the drive, Nav2
+                # gives up short of the goal heading): the camera can't see it from here. Turn
+                # onto where it was seen first; waiting still cost 8-40 s per crossing (3x6
+                # round 14 seed 107: stairs at -89 deg, then a cell at -55 deg, both timed out)
+                inside_since = None
+                if not moving:
+                    moving, still_since = True, time.monotonic()
+                self.send_vel(0.0, 0.0, clamp(p['square_kyaw'] * eyaw, p['square_max_wz']))
+                time.sleep(period)
+                continue
+            if o is None or robot is None or not fresh:
+                self.send_vel()       # wait still until the obstacle is seen again
+                inside_since = None
+                moving = False
+                time.sleep(period)
+                continue
+            target = self.staging_pose(o, self.standoff)
+            ex, ey, eyaw = to_robot_frame(robot, target)
+            if ex < -0.05 and self.map is not None:
+                # the line-up spot is behind the dog and the wall behind is nearer: line up as
+                # far back as fits. Backing on into it hit the wall behind the start cell 6
+                # times in 2 minutes (4x6c round 97 seed 516)
+                half = self.config.robot_length / 2
+                behind = free_distance(Grid.from_msg(self.map), robot[0], robot[1],
+                                       robot[2] + math.pi, skip=0.0, max_range=half + 0.6,
+                                       half_width=0.15)
+                room = max(0.0, behind - half - 0.08)
+                if -ex > room + 0.03:
+                    st = max(p['cross_standoff'], self.standoff - (-ex - room))
+                    if st < self.standoff - 0.01:
+                        self.get_logger().info(f'square-up: wall {behind - half:.2f} m behind '
+                                               f'the tail, lining up {st:.2f} m out')
+                        self.standoff = st
+                        target = self.staging_pose(o, self.standoff)
+                        ex, ey, eyaw = to_robot_frame(robot, target)
+                    if ex < -room:
+                        ex = 0.0    # no room to go back further: square up where it is
+            if abs(ey) > 0.35:
+                # a re-detected entry far to the side: side-stepping 0.5 m blind hit the wall
+                # beside the dog (4x6b round 69 seed 504). Line up again instead.
+                self.send_vel()
+                raise Retryable(f'square-up {ey:+.2f} m to the side: too far to side-step')
+            # after half the time, twice the tolerance: a track that jitters by +-3 cm and
+            # +-3 deg as it averages new views kept the stairs from ever settling inside 3 cm /
+            # 2.5 deg, and two square-ups ate the crossing's minute (4x6b round 66 seed 503)
+            k = 2.0 if time.monotonic() - start > p['square_timeout'] / 2 else 1.0
+            if abs(ex) < k * p['square_tol_dist'] and abs(ey) < k * p['square_tol_lateral'] \
+                    and abs(eyaw) < k * tol_yaw:
+                if inside_since is None or (k == 1.0 and
+                                            not self.track_settled(hold_target, target)):
+                    inside_since, hold_target = time.monotonic(), target
+                self.send_vel()
+                moving = False
+                if time.monotonic() - inside_since > p['square_hold_time']:
+                    return o
+            else:
+                inside_since = None
+                # only a real turn or step counts: a 1 cm creep near the tolerance is slow
+                big = abs(eyaw) > math.radians(10.0) or abs(ex) > 0.1 or abs(ey) > 0.1
+                if big and not moving:
+                    moving, still_since = True, time.monotonic()
+                elif not big:
+                    moving = False
+                self.send_vel(clamp(p['square_kx'] * ex, p['square_max_vx']),
+                              clamp(p['square_ky'] * ey, p['square_max_vy']),
+                              clamp(p['square_kyaw'] * eyaw, p['square_max_wz']))
+            time.sleep(period)
+
+    def drive_straight(self, distance, speed, gh, state, timeout, check_tilt, reverse=False):
+        """Drive `distance` forward (or backward) along the current heading on odometry.
+
+        self.last_along is how far it got. Stalls and timeouts raise Retryable with
+        backout = that distance; too much tilt raises Aborted."""
+        p = self.p
+        period = 1.0 / p['cmd_rate']
+        sign = -1.0 if reverse else 1.0
+        self.last_along = 0.0
+        start_pose = self.robot(p['odom_frame'])
+        if start_pose is None:
+            raise Aborted(f'no TF {p["odom_frame"]} -> {p["robot_frame"]}')
+        x0, y0, yaw0 = start_pose
+        c, s = math.cos(yaw0), math.sin(yaw0)
+        t0 = time.monotonic()
+        best, best_t = 0.0, t0
+        last_nose = t0
+        # not on the stairs: their top and posts read as a wall at the nose on the SLAM map
+        # (round 56, the fixed course stopped 0.40 m up them and waited for a person)
+        nose_check = not reverse and state.startswith('CROSS') and \
+            getattr(self, 'cross_type', '') not in ('stairs', 'curtain')
+        max_tilt = math.radians(p['max_tilt_deg'])
+        while True:
+            self.check_cancel(gh)
+            r = self.robot(p['odom_frame'])
+            now = time.monotonic()
+            if r is None:
+                self.send_vel()
+                if now - t0 > timeout:
+                    raise Aborted(f'{state}: lost odometry TF')
+                time.sleep(period)
+                continue
+            dx, dy = r[0] - x0, r[1] - y0
+            along = sign * (c * dx + s * dy)
+            lateral = -s * dx + c * dy
+            self.last_along = max(0.0, along)
+            if along >= distance:
+                self.send_vel()
+                return
+            if along > best + p['stall_progress']:
+                best, best_t = along, now
+            if check_tilt and max(abs(self.tilt[0]), abs(self.tilt[1])) > max_tilt:
+                self.send_vel()
+                raise Aborted(f'{state}: tilt {math.degrees(max(map(abs, self.tilt))):.0f} deg '
+                              f'over limit, needs a person')
+            if now - t0 > timeout:
+                self.send_vel()
+                raise Retryable(f'{state}: timed out after {along:.2f} of {distance:.2f} m',
+                                self.last_along)
+            if now - best_t > p['stall_time']:
+                self.send_vel()
+                raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
+                                f'(no progress for {p["stall_time"]:.0f} s)', self.last_along)
+            if nose_check and along > 0.3 and now - last_nose > 0.1:
+                # stop short of a wall across the end of the cell instead of walking into it
+                # (4x6b round 55: every collision in batch B was a 2.2 m blind crossing of a
+                # terrain cell in a turn, nose into its far wall)
+                last_nose = now
+                g = self.robot(p['global_frame'])
+                if g is not None and self.map is not None:
+                    half = self.config.robot_length / 2
+                    free = free_distance(Grid.from_msg(self.map), *g, skip=0.2,
+                                         max_range=half + 0.4, half_width=0.15)
+                    if free < half + 0.12 and not self.curtain_at(g, free):
+                        self.send_vel()
+                        raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
+                                        f'(a wall {free - half:.2f} m off the nose)',
+                                        self.last_along)
+            wz = clamp(p['heading_kp'] * wrap_angle(yaw0 - r[2]), p['max_correction_wz'])
+            vy = clamp(-p['lateral_kp'] * lateral, p['max_correction_vy'])
+            # slow down over the last 10 cm so the dog stops close to the target
+            v = speed if distance - along > 0.10 else max(0.04, speed * (distance - along) / 0.10)
+            self.send_vel(sign * v, vy, wz)
+            self.set_state(state, gh, along / max(distance, 1e-3))
+            time.sleep(period)
+
+    def back_out(self, distance, gh):
+        """Reverse straight out the way we came, in the current gait, then go to flat gait."""
+        d = distance + self.p['backout_margin']
+        self.get_logger().warn(f'backing out {d:.2f} m in {self.current_gait}')
+        self.set_state('BACK_OUT', gh)
+        self.hold(self.p['settle_time'], gh)
+        try:
+            self.drive_straight(d, self.p['backout_speed'], gh, 'BACK_OUT',
+                                d / self.p['backout_speed'] * 3 + 5, True, reverse=True)
+        except Overridden:
+            raise
+        except Aborted as e:
+            raise Aborted(f'back-out failed ({e}), needs a person')
+        self.set_state('SETTLE', gh)
+        self.hold(self.p['settle_time'], gh)
+        self.to_flat(gh)
+
+    def on_terrain(self):
+        """The track the dog is standing on, if any: its body inside a track's footprint (from a
+        body length before the entry to a body length past the far side)."""
+        if self.obstacles is None:
+            return None
+        r = self.robot(self.p['global_frame'])
+        if r is None:
+            return None
+        half = self.config.robot_length / 2
+        for t in self.obstacles.obstacles:
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            along = c * (r[0] - tx) + s_ * (r[1] - ty)
+            lat = -s_ * (r[0] - tx) + c * (r[1] - ty)
+            if -half + 0.05 < along < max(t.depth, 0.3) + half - 0.05 and \
+                    abs(lat) < max(t.face_width, t.entry_width) / 2 + 0.15:
+                return t
+        return None
+
+    @property
+    def walk_gait(self):
+        return self.p['walk_gait'] or self.config.flat_gait
+
+    def to_flat(self, gh):
+        """Back to the walking gait, but not onto the flat gait while on terrain: its 4 cm step
+        limit is how the dog fell after backing out onto a cell (Gazebo, tight grid round 1)."""
+        walk = self.walk_gait
+        if self.current_gait == walk:
+            return
+        if walk == self.config.flat_gait and self.current_gait is not None:
+            t = self.on_terrain()
+            if t is not None:
+                self.get_logger().warn(f'still on {t.type} {t.id}: staying in '
+                                       f'{self.current_gait}')
+                return
+        self.switch_gait(walk, gh)
+
+    # ---------------------------------------------------------------- action
+    def clear_local_costmap(self):
+        """Clear the Nav2 costmaps. Best effort, waits at most 1 s for each."""
+        for client in self.clear_clients:
+            if not client.service_is_ready():
+                continue
+            fut = client.call_async(self._clear_req())
+            end = time.monotonic() + 1.0
+            while not fut.done() and time.monotonic() < end:
+                time.sleep(0.02)
+            self.get_logger().info(f'{client.srv_name}: ' + ('cleared' if fut.done() else
+                                                              'did not answer'))
+
+    def slam_pause(self, pause):
+        """Pause or resume SLAM. The service toggles, so only call it when the state changes."""
+        if self.slam_client is None or pause == self.slam_paused:
+            return
+        if not self.slam_client.service_is_ready():
+            if pause:
+                self.get_logger().info(f'{self.p["slam_pause_service"]} not available: '
+                                       'not pausing SLAM', throttle_duration_sec=60.0)
+            return
+        fut = self.slam_client.call_async(self._pause_req())
+        end = time.monotonic() + 2.0
+        while not fut.done() and time.monotonic() < end:
+            time.sleep(0.02)
+        if fut.done():
+            self.slam_paused = pause
+            self.get_logger().info('SLAM ' + ('paused' if pause else 'resumed'))
+        else:
+            self.get_logger().warn('SLAM pause service did not answer')
+
+    def cap_at_wall(self, o, plan):
+        """Shorten the plan so the nose stops wall_clearance short of a wall straight ahead on
+        the SLAM map, but never so short that base_link doesn't reach the far side."""
+        p = self.p
+        t = self.config.type_by_name(o.type)
+        if p['wall_clearance'] < 0 or self.map is None or (t is not None and t.push_through):
+            return plan
+        robot = self.robot(p['global_frame'])
+        if robot is None:
+            return plan
+        # Only look beyond the obstacle: the scan slice sees the obstacle's own high parts (the
+        # triangles' ramps and ledge), and stopping on them left the dog on a 19 deg ramp in
+        # Gazebo when it switched back to the flat gait.
+        far = p['cross_standoff'] + (t.extent(o.depth) if t is not None else o.depth)
+        # not when it was planned as the curtain: its track flipped to terrain_cell mid-cross,
+        # the cloth read as a wall behind the edge, and the real curtain was given up for good
+        # (4x6b_boards round 153 seed 514)
+        if o.type not in LEDGE_TYPES and o.depth < 0.15 and \
+                getattr(self, 'planned_type', '') != 'curtain':
+            # an edge with a wall right behind it is the wall's foot, not a step onto a cell:
+            # 4x6b round 75 seed 504 drove into the outer wall 3 times over a "terrain_cell"
+            # 0.05 m deep, 6 cm in front of it
+            ex, ey, _ = pose_xyyaw(o.entry_pose)
+            along = math.cos(robot[2]) * (ex - robot[0]) + math.sin(robot[2]) * (ey - robot[1])
+            behind = free_distance(Grid.from_msg(self.map), *robot, skip=max(0.2, along + 0.08),
+                                   max_range=along + 0.6)
+            if behind < along + 0.35:
+                raise Aborted(f'{o.type} {o.id} {NOT_PASSABLE} (a wall {behind - along:.2f} m '
+                              'behind its edge: a wall foot, not a step)')
+        skip = far + 0.05
+        if o.type not in LEDGE_TYPES:
+            # a low flat cell has no high parts of its own: skip only what was measured. The
+            # 1.1 m cell extent of a 6 cm deep edge skipped the wall across the turn cell's far
+            # side 1.4 m ahead, 5 collisions (4x6b round 72 seed 501)
+            skip = min(skip, p['cross_standoff'] + max(o.depth, 0.3) + 0.05)
+        free = free_distance(Grid.from_msg(self.map), *robot, skip=skip)
+        allowed = free - self.config.robot_length / 2 - p['wall_clearance']
+        total = sum(seg.distance for seg in plan)
+        if allowed >= total:
+            return plan
+        # only for a track the detector couldn't type: a typed cell's depth often runs on into
+        # the next cell, and the 'wall' was the curtain cloth one cell on (round 8 seed 1
+        # refused its first cell twice and never moved)
+        if o.type == 'unknown' and free - self.config.robot_length / 2 < far - 0.25 and \
+                not self.curtain_at(robot, free):
+            # the wall is right at its far edge (the last cell of a row against the outer
+            # wall): the nose hits it with the dog still on the cell, and there is no floor
+            # past it to turn on (challenge round 5, seed 3: pinned there for 200 s)
+            raise Aborted(f'{o.type} {o.id} {NOT_PASSABLE} (wall {free:.2f} m ahead, no room '
+                          'past its far edge)')
+        half = self.config.robot_length / 2
+        turn_stop = min(free, far + 0.05) - half - 0.15
+        if free < far + 0.2 and turn_stop > p['cross_standoff'] + 0.35 and \
+                not self.curtain_at(robot, free):
+            # a wall right across its far edge: a terrain cell in a 90 deg turn (caven
+            # 2026-11-11; 4x5 round 20 seed 309 crossed two cells into the wall). Stop in the
+            # middle of the last cell, nose ~0.15 m off the wall, and turn there
+            self.get_logger().info(f'wall {free:.2f} m ahead at the far edge of the {o.type}: '
+                                   f'a cell in a turn, crossing {turn_stop:.2f} m to its middle')
+            return cap_plan(plan, turn_stop)
+        if allowed < far and o.type == 'stairs':
+            # always all the way off the stairs: the "wall" behind them is their own top step
+            # or rail in the scan slice (the course's stairs, 0.95 m: it stopped 0.65 m in, on
+            # the stairs, and never found a plan out from there; the cell after the stairs is
+            # always flat floor, caven 2026-11-11)
+            self.get_logger().warn(f'wall {free:.2f} m ahead behind the stairs: crossing the '
+                                   f'{far:.2f} m off them anyway')
+            allowed = far
+        elif allowed < far:
+            # off it, but never nose into the wall: "wall 0.50 m ahead ... crossing 0.45 m"
+            # put the nose 0.28 m into it, every round at the same course_step (4x6b seed 502,
+            # rounds 58, 62, 68, 71)
+            stop = free - self.config.robot_length / 2 - 0.05
+            allowed = max(0.0, min(far, stop))
+            self.get_logger().warn(f'wall {free:.2f} m ahead, too close behind the {o.type}: '
+                                   f'crossing {allowed:.2f} m (off it at {far:.2f} m)')
+        if allowed >= total:
+            return plan
+        self.get_logger().info(f'wall {free:.2f} m ahead on the map: crossing {allowed:.2f} m '
+                               f'instead of {total:.2f} m')
+        return cap_plan(plan, allowed)
+
+    def wall_at_nose(self):
+        """Is the SLAM map (or the touch) blocked within 0.15 m of the nose?"""
+        robot = self.robot(self.p['global_frame'])
+        if robot is None or self.map is None:
+            return False
+        half = self.config.robot_length / 2
+        free = free_distance(Grid.from_msg(self.map), *robot, skip=0.2, max_range=half + 0.4,
+                             half_width=0.15)
+        return free < half + 0.15
+
+    def curtain_at(self, robot, dist, tol=0.4):
+        """Is the 'wall' dist m straight ahead a curtain track (its cloth is a wall to the
+        scan; round 6 seed 1 refused the first cell for the curtain one cell on)?"""
+        if self.obstacles is None:
+            return False
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        for t in self.obstacles.obstacles:
+            if t.type != 'curtain':
+                continue
+            tx, ty, _ = pose_xyyaw(t.entry_pose)
+            along = c * (tx - robot[0]) + s_ * (ty - robot[1])
+            lat = -s_ * (tx - robot[0]) + c * (ty - robot[1])
+            if abs(along - dist) < tol + t.depth and abs(lat) < 0.5:
+                return True
+        return False
+
+    def multi_cell(self, o, plan):
+        """A track deeper than multi_cell_depth is cells back to back that the detector saw as
+        one: cross it all in multi_cell_gait, whatever the first cell needed."""
+        t = self.config.type_by_name(o.type)
+        gait = self.p['multi_cell_gait']
+        tight = self.p['walk_gait'] == gait
+        if t is not None and t.push_through:
+            if not tight or all(seg.gait == gait for seg in plan):
+                return plan
+            # the challenge course: the curtain hangs mid-cell, so the front feet reach the
+            # next cell (often terrain, 4-10 cm up) before the tail clears the cloth. Three of
+            # 20 fresh seeds fell there in flat_slow (round 4 check): cross it in the walk gait
+            total = sum(seg.distance for seg in plan)
+            self.get_logger().info(f'{o.type} {o.id}: walking terrain on both sides, crossing '
+                                   f'{total:.2f} m in {gait}')
+            return [Segment(gait, total, min(seg.speed for seg in plan))]
+        # walking in that gait anyway (a course that is mostly terrain): cross in it too. The
+        # crossing runs ~0.6 m past the cell, onto whatever is next; in General gait that was
+        # 15 cm blocks behind hurdles (Gazebo batch E, seed 5000: fell).
+        if o.type == 'stairs' or (o.depth < self.p['multi_cell_depth'] and not tight):
+            return plan
+        if all(seg.gait == gait for seg in plan):
+            return plan
+        total = sum(seg.distance for seg in plan)
+        self.get_logger().info(f'obstacle {o.id} is {o.depth:.2f} m deep: cells back to back, '
+                               f'crossing all {total:.2f} m in {gait}')
+        return [Segment(gait, total, min(self.p['multi_cell_speed'],
+                                         min(seg.speed for seg in plan)))]
+
+    def next_on_line(self, o, start, done, skip):
+        """An uncrossed track whose entry is on the crossing line, between the obstacle just
+        crossed and just past the front feet: the next cell back to back."""
+        if start is None or self.obstacles is None:
+            return None, 0.0
+        c, s_ = math.cos(start[2]), math.sin(start[2])
+        nose = done + self.config.robot_length / 2 + 0.10
+        for t in self.obstacles.obstacles:
+            if t.id == o.id or t.crossed or t.id in skip:
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            along = c * (tx - start[0]) + s_ * (ty - start[1])
+            lat = -s_ * (tx - start[0]) + c * (ty - start[1])
+            if self.p['cross_standoff'] + 0.3 < along <= nose and abs(lat) < 0.45 and \
+                    abs(wrap_angle(tyaw - start[2])) < math.radians(30):
+                return t, along
+        return None, 0.0
+
+    def chain_on(self, o, start, done, gh):
+        skip = set()
+        for _ in range(int(self.p['chain_max'])):
+            t, along = self.next_on_line(o, start, done, skip)
+            if t is None:
+                return
+            skip.add(t.id)
+            ty = self.config.type_by_name(t.type)
+            depth = ty.extent(t.depth) if ty is not None else max(t.depth, 1.1)
+            more = along + depth + self.config.robot_length / 2 + \
+                (ty.exit_margin if ty is not None else 0.3) - done
+            plan = self.config.plan(t.type, t.depth, t.entry_step_height, 0.0)
+            gait = plan[0].gait if plan else self.p['multi_cell_gait']
+            if gait == self.config.flat_gait or not plan or \
+                    self.p['walk_gait'] == self.p['multi_cell_gait']:
+                gait = self.p['multi_cell_gait']
+            if more <= 0.05:
+                continue
+            robot = self.robot(self.p['global_frame'])
+            if self.map is not None and robot is not None and self.p['wall_clearance'] >= 0:
+                free = free_distance(Grid.from_msg(self.map), *robot, skip=0.3)
+                room = free - self.config.robot_length / 2 - self.p['wall_clearance']
+                if room < more:
+                    self.get_logger().info(f'wall {free:.2f} m ahead: chain {room:.2f} m '
+                                           f'instead of {more:.2f} m')
+                    more = room
+                if more <= 0.10:
+                    return
+            self.get_logger().info(f'{t.type} {t.id} starts right after (at {along:.2f} m): '
+                                   f'carrying on {more:.2f} m in {gait}')
+            if gait != self.current_gait:
+                self.switch_gait(gait, gh)
+            speed = min(seg.speed for seg in plan) if plan else self.p['multi_cell_speed']
+            try:
+                self.drive_straight(more, speed, gh, 'CROSS:chain',
+                                    more / max(speed, 0.02) * self.p['cross_timeout_factor']
+                                    + self.p['cross_timeout_extra'], True)
+            except Retryable as e:
+                # the obstacle we came for is crossed; don't back out over the cells behind
+                self.get_logger().warn(f'chain stopped: {e}; staying put')
+                return
+            self.crossed_pub.publish(UInt32(data=t.id))
+            done += more
+
+    def attempt(self, o, gh, attempt):
+        """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
+        p = self.p
+        self.cross_type = o.type
+        self.planned_type = o.type
+        self.planned_gaits = {'rug_h_step'}
+        # 0. A terrain cell whose TERRAIN_START (terrain.py) picks its own start pose (near the
+        # inner wall, pre-angled for a corner): walk there and let TERRAIN cross from there, no
+        # square-up. The default returns None and everything below runs as before.
+        from .terrain import TERRAIN_TYPES
+        if o.type in TERRAIN_TYPES:
+            done = self.terrain_own_start(o, gh)
+            if done is not None:
+                return done
+        # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
+        self.set_state('NAV_TO_PRESTAGE', gh)
+        first = self.fitted_standoff(o)
+        self.standoff = first
+        ok = False
+        # already in line in front of it (the next cell of a run, just stepped off the last
+        # one): no Nav2. Its goal behind the dog sits on the cell just crossed, which the
+        # costmap blocks: 60 s timeouts and a back-off per cell (challenge course 0, 2026-11-10)
+        robot = self.robot(p['global_frame'])
+        ex, ey, eyaw = self.staging_pose(o, 0.0)
+        if robot is not None:
+            c, s_ = math.cos(eyaw), math.sin(eyaw)
+            along = c * (ex - robot[0]) + s_ * (ey - robot[1])
+            lat = -s_ * (ex - robot[0]) + c * (ey - robot[1])
+            off = abs(math.atan2(math.sin(eyaw - robot[2]), math.cos(eyaw - robot[2])))
+            t = self.config.type_by_name(o.type)
+            # Nearer than the crossing standoff is fine too: square-up backs off the few cm.
+            # Nav2 to the 0.85 m spot from 0.3 m in front of the face, in the start cell with its
+            # back wall 0.33 m behind, ate the whole run (3x6 seed 104). A curtain is pushed
+            # through from wherever the dog stands.
+            push = t is not None and t.push_through
+            # a curtain from closer in or a little off its axis too: its 0.9 m gap takes the
+            # dog 0.3 m off centre, and its line-up spot is often on the terrain cell behind
+            # ("pre-stage pose 0.52 m behind: too far to back up blind", then two Nav2 tries
+            # and a 60 s timeout, 4x6b round 52 seed 501)
+            # Only when it already faces the cloth: turned on the spot from 90 deg off, it
+            # stopped 45 deg short and square-up waited out the minute (round 53, the fixed course)
+            wide = push and off < math.radians(30)
+            lo, lat_max = (0.0, 0.35) if wide else (0.15, 0.25)
+            cramped = False
+            if off >= math.radians(30) and self.map is not None:
+                # room to turn round: the spot turn 0.4 m off the bottom wall hit it (4x6c
+                # round 108, the fixed course curtain)
+                g = Grid.from_msg(self.map)
+                cramped = min(free_distance(g, robot[0], robot[1], k * math.pi / 6, skip=0.0,
+                                            max_range=1.0, half_width=0.05)
+                              for k in range(12)) < self.config.robot_length / 2 + 0.05
+            if lo <= along <= first + 0.6 and abs(lat) < lat_max and not cramped:
+                if off >= math.radians(30):
+                    # in line but side-on: the next cell is round a 90 deg corner from a 1 m
+                    # cell (4x5 round 20 seed 309: start cell, Nav2 and the direct drive both
+                    # failed and the run never left it). Turn on the spot to face it.
+                    self.get_logger().info(f'{along:.2f} m in front of it but {math.degrees(off):.0f}'
+                                           ' deg off: turning on the spot to face it')
+                    self.turn_to(eyaw, gh)
+                self.get_logger().info(f'already in line {along:.2f} m in front of it: no Nav2')
+                self.standoff = max(along, 0.2 if push else p['cross_standoff'])
+                ok = True
+            elif first + 0.6 < along <= p['direct_max'] + first and abs(lat) < 0.25 \
+                    and self.map is not None:
+                # further back but on its axis, with a low terrain cell (gravel) between: the
+                # costmap blocks that cell, so Nav2 can't plan to the spot just past it and two
+                # 35 s tries ate the mission's minute (4x6 round 30 seed 405, curtain two cells
+                # from the start). SLAM has the line clear: face it and walk up.
+                free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], eyaw,
+                                     skip=0.3, max_range=along + 0.3, half_width=0.2)
+                go = along - first
+                if free >= go + self.config.robot_length / 2 and \
+                        self.unseen_on_line(robot[0], robot[1], eyaw, go) <= 1 and \
+                        not self.direct_failed_here(o.id, robot):
+                    self.get_logger().warn(f'on its axis {along:.2f} m out, SLAM clear: '
+                                           f'walking the {go:.2f} m to the line-up spot')
+                    self.set_state('DIRECT', gh)
+                    if off >= math.radians(5):
+                        self.turn_to(eyaw, gh)
+                    now = self.robot(p['global_frame'])
+                    if now is None or abs(wrap_angle(eyaw - now[2])) > math.radians(15):
+                        # the turn didn't happen (wall at the tail in the start cell): driving
+                        # on would walk into the side wall (4x6 round 40 seed 405, 0 deg turned
+                        # all run, "stalled at 0.00 m")
+                        self.get_logger().warn('could not turn onto its axis: leaving it to Nav2')
+                        self.direct_failed(o.id, robot)
+                        go = None
+                    try:
+                        if go is None:
+                            raise Retryable('no turn')
+                        self.drive_straight(go, p['approach_speed'], gh, 'DIRECT',
+                                            go / p['approach_speed'] * 3 + 5, False)
+                        ok = True
+                    except Retryable as e:
+                        self.get_logger().warn(f'walk to the line-up spot stopped: {e}')
+                        if go is not None:
+                            self.direct_failed(o.id, robot)
+                        o = self.track_by_id(o.id) or o
+        if not ok and robot is not None:
+            # under a metre to go: drive it ourselves first. Three Nav2 tries took 41 s for
+            # 0.47 m in front of a curtain and the mission's 60 s ran out squaring up (5x6 seed
+            # 230): Nav2 refuses goals in a tight cell's inflation.
+            sx, sy, _ = self.staging_pose(o, first)
+            if math.hypot(sx - robot[0], sy - robot[1]) < 0.8 and \
+                    self.direct_approach(o, gh, first):
+                ok = True
+        tried_direct = False
+        must = o.type in ('stairs', 'curtain')
+        for i in range(0 if ok else p['nav_retries'] + 1):
+            if i and time.monotonic() - self.t_goal > p['cross_budget']:
+                break
+            if i and not must:
+                # a terrain cell: one Nav2 try and the straight drive, then back to the mission
+                # to explore elsewhere. The second 25 s try failed the same way and the
+                # mission's 60 s ran out with "no result" (4x6b round 80: 504 four times, 507,
+                # 508)
+                break
+            standoff = max(first + i * p['nav_retry_backoff'], p['cross_standoff'] + 0.05)
+            t_nav = time.monotonic()
+            ok = self.navigate(self.staging_pose(o, standoff), gh)
+            if ok:
+                self.standoff = standoff      # square up and approach from where Nav2 got to
+                break
+            if time.monotonic() - t_nav < 6.0:
+                # refused within seconds: the dog's own footprint sits in lethal cost (a ghost
+                # of the cell it just stepped off). Nine such tries in a row on the stairs, 1-4
+                # s each, every one "3 recoveries" (4x6b round 85 seed 501)
+                self.clear_local_costmap()
+            self.get_logger().warn(f'Nav2 failed (try {i + 1}/{p["nav_retries"] + 1}), '
+                                   'backing off')
+            o = self.track_by_id(o.id) or o
+            if i == 0 and not tried_direct:
+                # the straight drive before the second Nav2 try: the mission's 60 s ran out
+                # during try 2 and the direct drive after the loop never ran (4x6 round 31
+                # seed 403, a terrain cell next to the start)
+                tried_direct = True
+                if self.direct_approach(o, gh, first):
+                    ok = True
+                    break
+                if must and time.monotonic() - t_nav > 15.0:
+                    # a full Nav2 timeout and no straight drive: hand back to the mission,
+                    # which walks its SLAM-map route to the spot and tries again. The second
+                    # 25 s try failed the same way and ran the mission's minute out (4x6c
+                    # round 98: the curtains on 512 and 518, both crossed after the route)
+                    break
+        if not ok and not tried_direct and self.direct_approach(o, gh, first):
+            ok = True               # self.standoff: where direct_approach lined up
+        if not ok:
+            raise Retryable('Nav2 could not reach the pre-stage pose')
+        self.to_flat(gh)        # left in a rough gait on a cell earlier; now on the floor?
+
+        # 2. Square up on the live track. SLAM is paused from here until the dog is back on the
+        # floor: a map -> odom correction in the middle of the square-up moved the robot against
+        # the (averaged) obstacle track and left it up to 13 cm off the approach spot in Gazebo,
+        # and tilted scans on the obstacle would draw false walls.
+        # (curtains too: with SLAM on through the cloth the map jumped 1 m / 20 deg mid-crossing,
+        # round 145; the narrower SLAM search window keeps the catch-up after it small)
+        self.slam_pause(True)
+        self.set_state('SQUARE_UP', gh)
+        o = self.square_up(o.id, gh)
+        if o.type == 'curtain' and getattr(self, 'planned_type', '') == 'curtain':
+            self.curtain_check(o, gh)
+        # The plan uses the depth seen from close up, which is the most accurate.
+        self.planned_type = o.type      # what it was crossed as, for the result
+        plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
+        if not plan:
+            raise Retryable(f'no crossing plan for type {o.type} seen close up '
+                            f'(step {o.entry_step_height:.2f} m)')
+
+        plan = self.multi_cell(o, plan)
+        self.planned_gaits = {getattr(seg, 'gait', '') for seg in plan}
+        if attempt >= 2 and o.type != 'curtain':
+            plan = self.vary_retry(o, plan, attempt, gh)
+
+        # 3. Straight in to the crossing start.
+        approach = self.standoff - p['cross_standoff']
+        if approach > 0.01 and getattr(self, 'square_blind', False) and self.map is not None:
+            # lined up on where a track was last seen: check the walk in on the map first. A
+            # merged cell squared up blind 0.65 m out walked into the wall 1.3 s into the
+            # approach, twice, 60 s and 2 collisions (4x6c round 116 seed 510)
+            g = self.robot(p['global_frame'])
+            if g is not None:
+                half = self.config.robot_length / 2
+                free = free_distance(Grid.from_msg(self.map), *g, skip=0.2,
+                                     max_range=half + approach + 0.3, half_width=0.15)
+                if free < half + approach + 0.05 and not self.curtain_at(g, free):
+                    raise Retryable(f'{o.type} {o.id} not in view and a wall '
+                                    f'{free - half:.2f} m ahead: not walking in blind')
+        if approach > 0.01:
+            self.drive_straight(approach, p['approach_speed'], gh, 'APPROACH',
+                                approach / p['approach_speed'] * 3 + 5, False)
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+        plan = self.cap_at_wall(o, plan)
+
+        # 4. Cross, one segment per gait. The stairs go through STAIRS (stairs.py), which a
+        # teammate can replace; its default runs this same plan (docs/STAIRS_FUNCTION.md)
+        start = self.robot(p['global_frame'])
+        total = sum(seg.distance for seg in plan)
+        if o.type == 'stairs':
+            from .stairs import STAIRS, StairsRun
+            STAIRS(StairsRun(self, gh, o, plan))
+        elif o.type == 'curtain':
+            # CURTAIN (curtain.py); its default runs this same plan (docs/CURTAIN_FUNCTION.md)
+            from .curtain import CURTAIN, CurtainRun
+            CURTAIN(CurtainRun(self, gh, o, plan))
+        elif o.type in TERRAIN_TYPES:
+            # TERRAIN (terrain.py), squared up as usual; its default runs this same plan
+            self.run_terrain(o, plan, gh)
+        else:
+            self.run_plan(o, plan, gh)
+
+        # 4b. Another cell straight on (back to back): keep going, don't stop on it in flat gait
+        self.chain_on(o, start, total, gh)
+
+        # 5. Back to flat ground gait.
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+        self.to_flat(gh)
+        self.slam_pause(False)
+        self.clear_local_costmap()
+        return o
+
+    def curtain_check(self, o, gh):
+        """CURTAIN_CHECK once per curtain spot, standing still at the line-up spot. A "no"
+        gives this curtain up for good (Aborted); "yes" or "can't tell" crosses."""
+        from .curtain import CURTAIN_CHECK, CurtainView
+        x, y, _ = self.staging_pose(o, 0.0)
+        key = (round(x * 2) / 2, round(y * 2) / 2)
+        if key not in self.curtain_verdicts:
+            self.set_state('CURTAIN_CHECK', gh)
+            self.send_vel()
+            try:
+                v = CURTAIN_CHECK(CurtainView(self, o))
+            except Aborted:
+                raise
+            except Exception as e:      # a bug in the check: the LiDAR verdict stands
+                self.get_logger().error(f'CURTAIN_CHECK failed: {e!r}; crossing on LiDAR')
+                v = None
+            self.curtain_verdicts[key] = v
+        v = self.curtain_verdicts[key]
+        if v is False:
+            # NOT_PASSABLE: the mission drops it at once
+            raise Aborted(f'CURTAIN_CHECK: curtain {o.id} at ({x:.1f},{y:.1f}) is not a '
+                          f'curtain: {NOT_PASSABLE}')
+        self.get_logger().info(f'CURTAIN_CHECK: curtain {o.id} '
+                               + ('confirmed' if v else 'not checked: crossing on LiDAR'))
+
+    def run_terrain(self, o, plan, gh, start=None):
+        """Hand the crossing to TERRAIN (terrain.py, docs/TERRAIN_FUNCTION.md). A bug in it
+        (anything but Retryable/Aborted) gives up on this cell rather than killing the node."""
+        from .terrain import TERRAIN, TerrainCell, TerrainRun
+        try:
+            side = TerrainCell(self, o).exit_side()
+        except Exception:               # the map read is only a hint
+            side = None
+        try:
+            TERRAIN(TerrainRun(self, gh, o, plan, start=start, exit_side=side))
+        except Aborted:
+            raise
+        except Exception as e:
+            self.send_vel()
+            raise Aborted(f'TERRAIN failed on {o.type} {o.id}: {e!r}')
+
+    def terrain_own_start(self, o, gh):
+        """TERRAIN_START's own start pose: walk there with Nav2 and cross with TERRAIN. None
+        (and nothing done) when it wants the usual square-up, or Nav2 can't get there."""
+        from .terrain import TERRAIN_START, TerrainCell
+        p = self.p
+        try:
+            pose = TERRAIN_START(TerrainCell(self, o))
+        except Exception as e:
+            self.get_logger().error(f'TERRAIN_START failed on {o.type} {o.id}: {e!r}; '
+                                    'squaring up as usual')
+            return None
+        if pose is None:
+            return None
+        x, y, yaw = (float(v) for v in pose)
+        self.get_logger().info(f'TERRAIN_START: own start ({x:.2f}, {y:.2f}, '
+                               f'{math.degrees(yaw):.0f} deg) for {o.type} {o.id}')
+        self.set_state('NAV_TO_TERRAIN_START', gh)
+        if not self.navigate((x, y, yaw), gh):
+            self.get_logger().warn('Nav2 could not reach the TERRAIN_START pose: squaring up '
+                                   'as usual')
+            return None
+        self.turn_to(yaw, gh)
+        self.to_flat(gh)
+        self.slam_pause(True)
+        o = self.track_by_id(o.id) or o
+        plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
+        if not plan:
+            raise Retryable(f'no crossing plan for type {o.type} (step '
+                            f'{o.entry_step_height:.2f} m)')
+        plan = self.multi_cell(o, plan)
+        self.planned_type = o.type
+        self.planned_gaits = {getattr(seg, 'gait', '') for seg in plan}
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+        plan = self.cap_at_wall(o, plan)    # the far wall of a corner cell, along the start yaw
+        self.run_terrain(o, plan, gh, start=(x, y, yaw))
+        self.set_state('SETTLE', gh)
+        self.hold(p['settle_time'], gh)
+        self.to_flat(gh)
+        self.slam_pause(False)
+        self.clear_local_costmap()
+        return o
+
+    def run_plan(self, o, plan, gh):
+        """Drive the crossing plan, one segment per gait, from the crossing start (squared up,
+        cross_standoff in front of the entry edge). Raises Retryable (backed off and tried
+        again) or Aborted (given up on); returns when the body is over the far side."""
+        p = self.p
+        total = sum(seg.distance for seg in plan)
+        done = 0.0
+        for i, seg in enumerate(plan):
+            if seg.gait != self.current_gait:
+                self.switch_gait(seg.gait, gh)
+            timeout = seg.distance / max(seg.speed, 0.02) * p['cross_timeout_factor'] \
+                + p['cross_timeout_extra']
+            try:
+                self.drive_straight(seg.distance, seg.speed, gh, f'CROSS:{i + 1}/{len(plan)}',
+                                    timeout, True)
+            except Retryable as e:
+                went_in = done + self.last_along
+                if i == len(plan) - 1 and went_in >= total - 0.35:
+                    # stalled with the last 35 cm or less to go (a wall or the next cell's edge just
+                    # past the end): the body is over it. Done, not a call for a person
+                    # (challenge course 1 waited out the clock 12 cm short of the end)
+                    self.get_logger().warn(f'{e}: {total - went_in:.2f} m short of the end, '
+                                           'taking it as crossed')
+                    done = total
+                    break
+                t = self.config.type_by_name(o.type)
+                # 0.3 m in when the nose check stopped it (round 56 seed 501: 0.40 m in, "needs
+                # a person"); 0.5 m after a plain stall
+                least_in = 0.3 if 'off the nose' in str(e) else 0.5
+                if i == len(plan) - 1 and went_in >= least_in and not (t is not None and
+                                                                 t.push_through) \
+                        and self.wall_at_nose():
+                    # stalled with the nose at a wall the map didn't show when planning: a cell
+                    # in a 90 deg turn (4x5 seed 302, rounds 21-28: "too far to back out, needs
+                    # a person" on the first crossing every round). The dog is on the cell;
+                    # the explorer turns there
+                    self.get_logger().warn(f'{e}: a wall at the nose {went_in:.2f} m in: a cell '
+                                           'in a turn, taking it as crossed')
+                    done = total
+                    break
+                if t is not None and t.push_through:
+                    # it should have given way (a curtain) and didn't: a wall, a prop, or a
+                    # curtain weighted down. Back out and never try this one again.
+                    self.back_out(went_in, gh)
+                    raise Aborted(f'{o.type} {o.id} {NOT_PASSABLE} ({e})')
+                if went_in > p['backout_max_dist']:
+                    raise Aborted(f'{e}; {went_in:.2f} m onto the obstacle, too far to back '
+                                  'out on its own, needs a person')
+                raise Retryable(str(e), went_in)
+            done += seg.distance
+            self.set_state('CROSS', gh, done / total)
+
+    def vary_retry(self, o, plan, attempt, gh):
+        """A retry that changes something (caven 2026-11-11), not the same attempt again: the
+        highest-step gait at 3/4 speed, and a 10 cm side shift (left on the 2nd attempt, right on
+        the 3rd) when the cell is wide enough for the body to stay clear of its side walls."""
+        gait = 'rug_h_step'
+        out = [Segment(gait, seg.distance, seg.speed * 0.75, seg.auto) for seg in plan]
+        shift = 0.10 if attempt % 2 == 0 else -0.10
+        room = o.face_width / 2 - 0.20 - 0.08          # body 40 cm wide, 8 cm to spare
+        msg = f'retry {attempt}: {gait} at 3/4 speed'
+        if room >= abs(shift):
+            msg += f', {abs(shift) * 100:.0f} cm to the {"left" if shift > 0 else "right"}'
+            speed = 0.08
+            end = time.monotonic() + abs(shift) / speed
+            period = 1.0 / self.p['cmd_rate']
+            while time.monotonic() < end:
+                self.check_cancel(gh)
+                self.send_vel(vy=speed if shift > 0 else -speed)
+                time.sleep(period)
+            self.hold(0.3, gh)
+        self.get_logger().info(msg)
+        return out
+
+    def execute(self, gh):
+        result = CrossObstacle.Result()
+        if not self.busy.acquire(blocking=False):
+            gh.abort()
+            result.message = 'busy'
+            return result
+        try:
+            req = gh.request
+            o = None
+            for _ in range(20):          # give /obstacles a moment after start-up
+                o = self.find_track(req.obstacle_id, req.obstacle_type)
+                if o is not None:
+                    break
+                time.sleep(0.1)
+            if o is None:
+                raise Aborted('no matching confirmed obstacle')
+            result.obstacle_id = o.id
+            plan = self.config.plan(o.type, o.depth, o.entry_step_height,
+                                    self.p['cross_standoff'])
+            if not plan:
+                raise Aborted(f'no crossing plan for type {o.type} '
+                              f'(step {o.entry_step_height:.2f} m)')
+            self.get_logger().info(
+                f'crossing obstacle {o.id} ({o.type}), step {o.entry_step_height:.3f} m, '
+                f'depth {o.depth:.2f} m, plan '
+                + ', '.join(f'{s.gait} {s.distance:.2f} m @ {s.speed:.2f}' for s in plan))
+
+            if self.p['ensure_auto_mode']:
+                self.send_code(cmds.AUTO_MODE, 'auto mode')
+                self.hold(1.0, gh)
+            if self.current_gait != self.walk_gait and (
+                    self.current_gait is not None or self.p['walk_gait']):
+                # e.g. left in a crossing gait by an earlier abort, a cell, or the operator
+                self.get_logger().info(f'starting in {self.current_gait}')
+                self.to_flat(gh)
+            self.t_goal = time.monotonic()
+
+            attempts = max(1, self.p['cross_attempts'])
+            first_id = o.id
+            for n in range(1, attempts + 1):
+                try:
+                    o = self.attempt(o, gh, n)
+                    break
+                except Retryable as e:
+                    late = time.monotonic() - self.t_goal > self.p['cross_budget']
+                    # a terrain cell whose line-up spot Nav2 can't reach: the next attempt from
+                    # the same place fails the same way. Hand it back to the mission, which
+                    # explores elsewhere first (4x6b round 79: 60-90 s on one cell on 503, 507
+                    # and 508). The stairs and the curtain are must-dos and keep their tries.
+                    # The stairs and curtain after their second attempt: giving them up after
+                    # one (4x6c r101-r103) left curtains on 513 and 514 for minutes
+                    unreachable = ('pre-stage pose' in str(e) or 'walking in blind' in str(e)) \
+                        and (o.type not in ('stairs', 'curtain') or n >= 2)
+                    # (the blind wall check gave the same answer 3 times, 52 s, on a course
+                    # step: 4x6c round 117 seed 510)
+                    if n == attempts or late or unreachable:
+                        if e.backout > 0.01:
+                            self.back_out(e.backout, gh)
+                        raise Aborted(f'gave up after {n} attempts'
+                                      + (' (out of time)' if late else '') + f', last: {e}')
+                    self.get_logger().warn(f'attempt {n}/{attempts} failed: {e}; recovering '
+                                           'and retrying')
+                    if e.backout > 0.01:
+                        self.back_out(e.backout, gh)
+                    else:
+                        self.to_flat(gh)
+                    self.slam_pause(False)   # back on flat ground
+                    self.set_state(f'RETRY:{n + 1}/{attempts}', gh)
+                    self.hold(self.p['settle_time'], gh)
+                    # the obstacle may have been re-detected under a new id
+                    o = self.track_by_id(o.id) or self.find_track(0, o.type) or o
+
+            for oid in {first_id, o.id}:
+                self.crossed_pub.publish(UInt32(data=oid))
+            if self.p['look_time'] > 0:
+                self.set_state('LOOK', gh, 1.0)
+                self.hold(self.p['look_time'], gh)
+            self.set_state('DONE', gh, 1.0)
+            result.success = True
+            # the type it was crossed as: a rubble cell crossed in General relabelled itself
+            # stairs on the way over, and the mission took the stairs as done (4x6c round 123
+            # seed 512)
+            # The final type still counts when the gait could climb it: the stairs picked as
+            # triangles and relabelled after (4x6c round 110 seed 510) went over in H-Step
+            done_as = o.type if 'rug_h_step' in getattr(self, 'planned_gaits', {'rug_h_step'}) \
+                else getattr(self, 'planned_type', o.type)
+            if getattr(self, 'planned_type', '') == 'stairs' and o.type != 'stairs':
+                # planned as the stairs, relabelled triangles on the way over (the top step
+                # averaged under 11.5 cm): still the stairs (4x6c round 127 seed 510, no exit)
+                done_as = 'stairs'
+            result.message = f'crossed obstacle {o.id} ({done_as})'
+            gh.succeed()
+        except Aborted as e:
+            self.send_vel()
+            result.success = False
+            result.message = str(e)
+            if isinstance(e, Overridden):
+                self.get_logger().warn(f'crossing stopped: manual override '
+                                       f'(gait is {self.current_gait})')
+            else:
+                self.get_logger().error(f'crossing aborted: {e} '
+                                        f'(gait left as {self.current_gait})')
+            self.set_state('ABORTED')
+            if gh.is_cancel_requested:
+                gh.canceled()
+            else:
+                gh.abort()
+        finally:
+            self.send_vel()
+            self.slam_pause(False)
+            self.set_state('MANUAL_OVERRIDE' if self.override.engaged else 'IDLE')
+            self.busy.release()
+        return result
+
+
+def main():
+    rclpy.init()
+    node = CrossingManager()
+    ex = MultiThreadedExecutor(num_threads=4)
+    ex.add_node(node)
+    try:
+        ex.spin()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            node.send_vel()
+        except Exception:
+            pass   # context already shut down by Ctrl-C
+        node.destroy_node()
+        rclpy.try_shutdown()

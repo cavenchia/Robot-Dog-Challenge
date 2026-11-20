@@ -1,0 +1,158 @@
+# Obstacle types, gaits and crossing plans. Read by obstacle_detector and crossing_manager.
+# All heights/lengths in metres, speeds in m/s. Ranges are [min, max].
+#
+# Numbers come from caven's measurements (notes/obstacles.md, 2026-10-29). Re-measure the real
+# obstacles and adjust: especially face_width, depth and the stair top width.
+
+# /simple_cmd codes. Community-documented, untested on the course robots: test each one first.
+gaits:
+  flat_slow: '0x21010300'
+  flat_medium: '0x21010307'
+  rug_general: '0x21010401'
+  rug_grip: '0x21010402'
+  rug_h_step: '0x21010407'
+
+flat_gait: flat_slow        # gait switched back to after every crossing
+robot_length: 0.61
+
+# depth ranges use the depth the camera sees from in front (often shorter than the real one).
+# Type names follow docs/NAMING.md: a type tuned for one cell carries that cell's name
+# (terrain_blocks, terrain_triangles, stairs, curtain); terrain_cell is the general low cell
+# crossed in General (terrain_troughs and the booklet's slats / pipe / diagonal cells land
+# there); course_step is the edge of the course base. The detector reports these types, which
+# say how to cross, not always which cell it is: the real triangles cell reads as terrain_blocks
+# from the front (2026-11-05 bags).
+#
+# Classification is first match in this order. A type matches when every listed range holds
+# for the detected entry: entry_step_height (first edge), face_width, depth (along the crossing
+# direction), max_height. Unlisted ranges always match.
+obstacle_types:
+  course_step:
+    # The edge of the course base (~10 cm above the lab floor), or any single low step onto a
+    # level floor: a flat cell seen from the lab floor. Replayed bags (2026-11-05): step 8-10 cm,
+    # level top (top_spread 3-4 cm), even edge. It is not a cell to cross: as terrain_cell the
+    # crossing drove 1.75 m on and ended inside the next cell (troughs) without looking. Step
+    # up in General, stop with the whole dog on the base, look again.
+    # Not seen yet on the real course: a cell with low slats. Synthetic ones are kept out by
+    # inner_rise (their slats stand 4 cm above the front edge); check with a bag if one turns up.
+    entry_step_height: [0.05, 0.12]
+    inner_height: [0.0, 0.16]
+    # the top is level with the edge: course base 0-0.02 (100 views); slats or diagonal slats on a
+    # raised floor 0.04, a pipe 0.10 (synthetic cells)
+    inner_rise: [-0.03, 0.03]
+    top_spread: [0.0, 0.045]      # troughs 0.09-0.11, block field 0.05, stairs 0.25
+    edge_roughness: [0.0, 0.015]  # block field 0.025-0.06
+    edge_steps: [0, 1]
+    face_width: [0.5, 10.0]
+    # A cell's front rim (a 3-6 cm wide plank top in front of the troughs) looks like a level
+    # step from close by; the course base always showed 0.10 m or more of top
+    depth: [0.08, 20.0]
+    max_depth: 0.0                # base_link ends robot_length/2 + exit_margin past the edge
+    # From 2-2.7 m the trough cell looked like this too (no gaps visible): trusted from close
+    # by only, where troughs show holes 0.27 and top_spread 0.09 (course base: 0-0.05, 0.03)
+    holes: [0.0, 0.1]
+    classify_range: 1.6
+    exit_margin: 0.25
+    segments:
+      - {gait: rug_general, distance: auto, speed: 0.12}
+  terrain_blocks:
+    # Was called block_field until 2026-11-06.
+    # One cell of ~13 cm square OSB blocks at mixed heights: about 14 cm above the cell floor on
+    # average, neighbours differing by 2.5-10 cm (caven, 2026-11-03). H-Step (rated for 15 cm
+    # steps); RUG General is only rated for 12. Listed before stairs: the uneven front edge
+    # (edge_roughness, p90 - p10 of the edge heights across the entry) is what tells it apart.
+    # Test it on the real field in practice week: the tallest blocks may be near H-Step's limit.
+    # Sample layout bags (2026-11-05), blocks seen from 0.5-0.7 m: step 10-12 cm, inner 0.10-0.16,
+    # roughness 0.03-0.05, only 0-6 edge steps, top_spread 0.05-0.06, holes 0.29-0.38 (the gaps
+    # between the blocks), face 0.7-1.5 m. The triangles cell's front edge reads the same way when
+    # its ramps show (roughness 0.04-0.08), so it gets H-Step too.
+    entry_step_height: [0.09, 0.22]   # the tallest block of the front row across the entry
+    edge_roughness: [0.025, 1.0]      # course edge <= 0.013, trough cell <= 0.021
+    # gaps between the blocks: a solid box with a ramp half and a ledge half has none (Gazebo
+    # took that box for a block field before), nor does the course edge (0-0.05)
+    holes: [0.15, 1.0]
+    top_spread: [0.0, 0.12]           # real blocks 0.05-0.06, synthetic 0.09-0.10, stairs 0.13-0.25
+    # a whole cell, 7-8 blocks wide and deep. The lower edge of a wall seen in part (Gazebo:
+    # 0.57 m wide, 0.06 deep) is uneven too and must not count.
+    face_width: [0.65, 2.4]
+    depth: [0.4, 3.0]
+    inner_height: [0.09, 0.20]        # stairs 0.25-0.35
+    min_depth: 1.1                # one cell
+    exit_margin: 0.35
+    segments:
+      - {gait: rug_h_step, distance: auto, speed: 0.08}
+  stairs:
+    # Aluminium platform: 15 cm then 10 cm step, narrow top, symmetric down the far side.
+    entry_step_height: [0.13, 0.18]
+    face_width: [0.45, 1.2]
+    # from far away only the first tread is visible. At least 10 cm: the foot of a wall seen
+    # close and side-on read as 15 cm "stairs" 5-6 cm deep (grid course seed 2, 2026-11-10)
+    depth: [0.10, 1.1]
+    max_height: [0.13, 1.3]       # up to the handrail uprights
+    # the top tread, 25 cm above the cell floor (posts and walls left out). Rubble, troughs and
+    # gravel cells read as stairs 22 times in 4x6b rounds 48-50 with 0.11-0.17 or 0.38-0.39
+    # (a wall behind); the real stairs read 0.25 (round 50 fixed course)
+    inner_height: [0.19, 0.33]
+    # The camera can't see the far side from the front, so the measured depth is a lower bound.
+    # Set min_depth to the real tread-to-tread length: the crossing drives at least
+    # cross_standoff + min_depth + robot_length/2 + exit_margin so the back legs are clear before the gait switch.
+    min_depth: 0.50
+    exit_margin: 0.35
+    segments:
+      # one straight pass up and over in H-Step (<= 15 cm)
+      - {gait: rug_h_step, distance: auto, speed: 0.10}
+  terrain_triangles:
+    # The ramp ("triangles") cell, modelled as the OSB box from 2026-10-29: ramps on one half, a
+    # 20 cm ledge on the other (Gazebo's terrain_triangles model). The detector picks the lowest
+    # entry along the face, which should be the ramp (~10 cm) rather than the 20 cm ledge.
+    # Was called terrain_box until 2026-11-06.
+    entry_step_height: [0.05, 0.13]
+    # the real cell is 1.04-1.12 m wide (2026-11-03); 1.2 was the old 1.6 m box and left a 1.1 m
+    # triangles cell `unknown` for good (grid course seeds 2 and 3, 2026-11-10)
+    face_width: [0.9, 3.0]
+    depth: [0.4, 3.0]             # a 1.1 m cell shows only ~0.6 m from in front (Gazebo)
+    max_height: [0.3, 1.5]        # the tall side walls
+    inner_height: [0.19, 0.40]    # ramps and the 20 cm ledge, without the side walls
+    min_depth: 1.1                # cells 1.04-1.12 m inside floor, wall to wall (2026-11-03)
+    exit_margin: 0.35
+    segments:
+      - {gait: rug_general, distance: auto, speed: 0.12}
+  terrain_cell:
+    # General low terrain cell: terrain_troughs, and the booklet "uneven terrain" cells
+    # (terrain_slats, terrain_pipe, terrain_diagonal): OSB floor with transverse slats, a pipe
+    # lying across, or diagonal slats over a mat. Lower inside than the ramp box. Several cells in a row are one
+    # obstacle (the depth covers them all). Sizes are guesses from the booklet photo: MEASURE
+    # the cell floor height, slat and pipe heights and the cell length in practice week.
+    entry_step_height: [0.03, 0.12]
+    face_width: [0.6, 2.4]
+    depth: [0.3, 6.0]
+    # slats ~10 cm, the pipe ~17 cm above the arena floor. Trough cell (2026-11-03): rim and slats
+    # ~10 cm above the cell floor, 10 cm deep troughs ~17 cm wide: the feet step down into them
+    # and back up 10 cm, inside RUG General's 12 cm.
+    inner_height: [0.0, 0.19]
+    # one cell: 1.04-1.12 m inside floor, wall to wall (2026-11-03). At 1.6 the crossing drove on into the
+    # wall or turn after a single cell.
+    min_depth: 1.1
+    exit_margin: 0.35
+    segments:
+      - {gait: rug_general, distance: auto, speed: 0.12}
+  curtain:
+    # Cloth panels on a rod in a doorway, hanging to about the dog's back, clear floor below.
+    # Found by shape only so far (a thin hanging panel between two posts or walls with the
+    # floor visible under it); the camera classifier will be a second vote. Pushed through
+    # slowly in the flat gait; if the dog stalls it is not a curtain: it backs out and the
+    # explorer never tries that one again. The dog's own obstacle stop must be OFF for this.
+    clearance: [0.15, 0.90]       # bottom edge above the floor (the sim cloth hangs to 20 cm since 2026-11-12)
+    face_width: [0.4, 2.2]       # the LiDAR alone sees 0.44-0.52 m of a 0.92 m cloth
+    depth: [0.0, 0.20]
+    min_depth: 0.05
+    exit_margin: 0.35
+    push_through: true
+    segments:
+      - {gait: flat_slow, distance: auto, speed: 0.15}
+
+# Anything that doesn't match a type above: pick a gait from the first edge height.
+# Remove these lines to never cross unknown obstacles.
+unknown_obstacles_by_step:
+  - [0.11, rug_general]
+  - [0.15, rug_h_step]
