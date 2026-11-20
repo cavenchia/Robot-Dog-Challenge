@@ -1,7 +1,7 @@
 <!--
   lite:=true (2026-11-20): navigate_no_spin.xml with the path replanned every 3 s instead of every
   second, so the dog commits to a path instead of switching between near-equal ones. A blocked
-  path still stops the controller (collision detection), which fails FollowPath and replans at once.
+  path is left to the collision monitor (RPP collision detection is off, see nav2_lite.yaml).
 
   Nav2 navigate_to_pose without the Spin recovery and without clearing the global costmap.
 

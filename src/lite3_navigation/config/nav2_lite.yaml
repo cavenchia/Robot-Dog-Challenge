@@ -32,7 +32,12 @@ controller_server:
       transform_tolerance: 1.5
       min_approach_linear_velocity: 0.05
       approach_velocity_scaling_dist: 0.5
-      use_collision_detection: true
+      # off (Gazebo L1, r531-r532): Humble RPP also refuses when the footprint ALREADY touches a
+      # lethal cell, so with the back legs near a wall (line-up spots 0.85 m from an entry, the
+      # start corner) it stopped every command: 5-61 "detected collision ahead" a run, curtain
+      # pre-stage unreachable, 540 never left its start cell twice. The collision monitor still
+      # checks every command (as with MPPI in full mode, which has no hard stop either).
+      use_collision_detection: false
       max_allowed_time_to_collision_up_to_carrot: 1.0
       use_regulated_linear_velocity_scaling: true
       use_cost_regulated_linear_velocity_scaling: false
