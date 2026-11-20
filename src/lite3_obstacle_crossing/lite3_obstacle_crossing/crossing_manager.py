@@ -193,6 +193,8 @@ class CrossingManager(Node):
         # 1 cell before and out at most 1 cell after). Off until the TA has unlocked AI on unit 07
         # and ai_gait_test has passed. STAIRS (stairs.py) uses it only on a stairs track that
         # passes its label checks; anything else crosses in REG/RUG gaits as before.
+        # The node default stays False so the sims (which can't do AI, and don't load
+        # robot_params.yaml) keep crossing stairs in H-Step; the real-dog launch turns it on.
         P('stairs_ai', False)
         P('stairs_ai_speed', 0.12)      # m/s in AI (AI is fast; stairs.py caps it at 0.20)
         P('ai_enter_wait', 2.0)         # s standing still after Enter AI
@@ -258,6 +260,9 @@ class CrossingManager(Node):
         self.in_ai = False              # True from Enter AI until Exit AI has been sent
         self.ai_lock = threading.Lock()
         self.shutting_down = False
+        self.ai_leaving = False         # True while exit_ai runs
+        self.ai_guard = None            # set by STAIRS: where AI began and how far it may go
+        self.create_timer(0.2, self.check_ai_guard, callback_group=self.cb)
         self.last_along = 0.0
         self.override = OverrideListener(self, self.cb, on_change=self.on_override)
         self.slam_paused = False
@@ -379,9 +384,38 @@ class CrossingManager(Node):
         self.hold(0.5, gh)
         with self.ai_lock:
             self.in_ai = True           # before sending: an error after this still exits
+            self.ai_leaving = False
             self.send_code(cmds.AI_ENTER, 'enter AI')
         self.current_gait = None        # gait codes don't apply in AI
         self.hold(self.p['ai_enter_wait'], gh)
+
+    def set_ai_guard(self, max_m, max_s):
+        """STAIRS says how far (m from the current odom pose) and how long AI may last."""
+        p = self.robot(self.p['odom_frame'])
+        self.ai_guard = {'xy': None if p is None else (p[0], p[1]), 'max_m': float(max_m),
+                         'max_s': float(max_s), 't0': time.monotonic()}
+
+    def check_ai_guard(self):
+        """Independent of STAIRS' own loop (5 Hz): AI entered by this node is forced off when
+        no crossing is running any more, or the dog has gone further / longer than the guard
+        allows (more than 1 cell past the stairs: AI points there don't count and it's unsafe).
+        AI sent by someone else (ai_gait_test, an operator) is left alone."""
+        g = self.ai_guard
+        if not self.in_ai or g is None or self.ai_leaving:
+            return
+        why = None
+        if not self.busy.locked():
+            why = 'no crossing running'
+        elif time.monotonic() - g['t0'] > g['max_s'] + 3.0:
+            why = f'in AI longer than {g["max_s"]:.0f} s'
+        elif g['xy'] is not None:
+            p = self.robot(self.p['odom_frame'])
+            if p is not None and math.hypot(p[0] - g['xy'][0], p[1] - g['xy'][1]) \
+                    > g['max_m'] + 0.15:
+                why = f'more than {g["max_m"]:.2f} m from where AI began (> 1 cell past the stairs)'
+        if why:
+            self.get_logger().error(f'AI guard: {why}: forcing AI off')
+            self.exit_ai(f'guard: {why}')
 
     def exit_ai(self, reason=''):
         """Leave AI: stop, Exit AI, wait, auto mode. Safe to call any time and more than once
@@ -390,6 +424,7 @@ class CrossingManager(Node):
         with self.ai_lock:
             if not self.in_ai:
                 return True
+            self.ai_leaving = True      # STAIRS stops sending speed at once
             log = self.get_logger()
             log.warn('leaving AI gait' + (f' ({reason})' if reason else ''))
             period = 1.0 / self.p['cmd_rate']
@@ -420,9 +455,11 @@ class CrossingManager(Node):
                 still(self.p['ai_exit_wait'] if code == cmds.AI_EXIT else 0.5)
             if ok:
                 self.in_ai = False
+                self.ai_guard = None
             else:
                 log.error('Exit AI NOT sent: switch the dog back by hand (remote / lite3_manual)')
             self.current_gait = None    # unknown after AI: the next gait switch is really sent
+            self.ai_leaving = not ok    # failed: keep STAIRS stopped
             return ok
 
     def hold(self, seconds, gh):
