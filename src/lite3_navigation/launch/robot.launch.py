@@ -169,8 +169,8 @@ def generate_launch_description():
                               description='override the VLM query URL'),
         DeclareLaunchArgument('report_url', default_value='',
                               description='override the task report URL'),
-        DeclareLaunchArgument('stairs_ai', default_value='false',
-                              description='STAIRS in the AI gait (TA unlock + ai_gait_test first)'),
+        DeclareLaunchArgument('stairs_ai', default_value='true',
+                              description='STAIRS in the AI gait (default); false = REG/RUG'),
         DeclareLaunchArgument('lite', default_value='false',
                               description='true: slower, stiffer, cheaper Nav2 (RPP, 0.30 m/s, '
                                           'replan every 3 s) and the scene spotter without depth '

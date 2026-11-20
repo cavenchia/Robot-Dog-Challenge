@@ -118,7 +118,20 @@ points scored in AI anywhere else don't count. Only **Enter AI** (`0x21010528`) 
 (`0x2101052B`) may be sent, by command. The AI sub-modes (jump, other stunts) are banned and can
 wreck the robot: never use them, on the remote either. AI must be unlocked per robot by the TA.
 
-`stairs.py` has it (based on Iyaad's `iyaad/stairs` version), **off by default**:
+`stairs.py` has it (based on Iyaad's `iyaad/stairs` version). **On by default on the real dog**
+(caven 2026-11-20: `robot.launch.py` / `obstacle_crossing.launch.py` `stairs_ai` default true;
+`stairs_ai:=false` crosses the stairs in REG/RUG). The node's own default stays false, so the
+sims, which can't simulate AI, still cross the stairs in H-Step.
+
+1-cell rule, enforced twice:
+- STAIRS enters AI only within 0.9 m of the first step (it is called at 0.45 m) and walks at
+  most `min(2.3, distance to the first step + 2 x 1.02 - 0.1)` m in AI, so AI is off inside the
+  cell after the stairs.
+- The crossing manager's AI guard (5 Hz timer, separate from STAIRS) forces Exit AI if no
+  crossing is running any more, the dog has gone 0.15 m past that limit, or AI lasts over 63 s.
+  STAIRS stops sending speed the moment AI is being left.
+
+Details:
 
 - Turn it on with `robot.launch.py ... stairs_ai:=true` (or `stairs_ai: true` in
   `robot_params.yaml` when launching `obstacle_crossing.launch.py` without the argument).
