@@ -675,6 +675,9 @@ class CrossingManager(Node):
                         self.send_vel(vx, vy, 0.0)
                         time.sleep(period)
                     self.send_vel()
+                    # time to try the turn again after each step: the 20 s ran out after the
+                    # back and forward steps and the sideways ones never came (558 r572 B)
+                    end = max(end, time.monotonic() + 6.0)
                 mark_t, mark_yaw = time.monotonic(), None
                 continue
             self.send_vel(0.0, 0.0, math.copysign(max(0.15, min(speed, 1.2 * abs(err))), err))
