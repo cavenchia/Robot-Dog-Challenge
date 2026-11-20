@@ -157,3 +157,55 @@ Replayed with it (same bags):
   apart in these views. 11-12 cm is at General's 12 cm rating, so H-Step is the safer of the two;
   check on the robot that H-Step walks the ramps well.
 - Unchanged: course edge course_step, trough cell terrain_cell / terrain_box (General), stairs.
+
+## Curtain takes (2026-11-20, real dog, today's course)
+
+Four takes of the real curtain (beige cloth, two panels with a centre split, on an aluminium
+frame, hem ~0.2 m above the floor). Walls around it are now a mix of grey corrugated PP board,
+open aluminium frames with dark panels, and OSB boxes. Folders keep their recorded names; the
+names below follow `<MMDD>_<thing>_<what>_<take>`. Same topic list as before. Recorded 15:43-15:50
+local (SGT). Extracts (.npz) are in WSL
+`~/curtain_replay/`, labelled camera frames for the VLM test in `bags\_replay\curtain_vlm\`.
+
+| Name | Folder (db3) | Length, size, msgs | What the dog does |
+|---|---|---|---|
+| 1120_curtain_approach_1 | curtain1 (curtainil1_0.db3) | 94.3 s, 2.3 GB, 33,510 | Stands 15 s 2.5 m off at an angle, walks in along the PP board/QR panel, stands ~1 m in front of the curtain (40-64 s), turns, pushes through (~76-84 s), ends facing the trough cell. |
+| 1120_curtain_approach_2 | curtain2 (curtain2_0.db3) | 19.7 s, 476 MB, 6,411 | Starts 1.65 m in front, walks straight through (~9-12 s), ends at the trough cell. |
+| 1120_curtain_approach_3 | curtain3 (curtain3_0.db3) | 41.6 s, 1.0 GB, 12,039 | Starts squarely at the line-up spot (1.05 m), stands 7.5 s, pushes through, then crosses the trough cell (pitch up to 15 deg at the end). |
+| 1120_curtain_approach_4 | curtain4 (curtain4_0.db3) | 23.4 s, 576 MB, 6,592 | Starts at an angle beside the hazard poster panel, pushes through (~10-15 s), ends facing the stairs. **Odometry broken from the start** (see below). |
+
+### Detector replay (obstacle_detector offline, code of 2026-11-18)
+
+`tools/bag_replay/bag_replay.py`, default `--frame level`.
+
+- **approach_1: works.** Curtain from the first frame at 2.5 m, confirmed at 0.8 s, 77 of 77 votes
+  curtain, never another type. Entry (2.67, -0.16), width 1.04 m, `clear` 0.21-0.22 m.
+  The dog then crossed at x = 2.58-2.69, so the track sits on the real opening (within ~10 cm). Lost
+  only when the dog stood side-on to it (34-38 s, 66-72 s). Measured top falls with distance
+  (0.88 m from 2.5 m, 0.62 m from 1 m: the camera stops seeing the bar).
+- **approach_2: works.** Curtain at 1.5-1.7 m, 14 of 14 votes, confirmed at 0.6 s, entry (1.64, -0.13),
+  width 1.06 m. No more views once the dog turned in (camera at the floor/cloth).
+- **approach_3: works.** At the line-up spot (1.0-1.1 m) every cloud is a curtain: 35 of 35 votes,
+  confirmed at 1.2 s, width 0.95 m, `clear` 0.21 m. The steady case CURTAIN_CHECK relies on.
+- **approach_4: the odometry, not the detector.** odom starts at roll -10 deg, z -0.27 m although the
+  IMU says the dog stood level (0.5 deg), and from 6 s on it runs away (100 m in 16 s). FAST-LIO was
+  not restarted after take 3, which ended with the dog pitched 15 deg on the trough cell. Levelled
+  by the IMU, the curtain gets 1 vote and is typed terrain_triangles/blocks; with `--frame odom` the
+  first 6 s give a curtain (6 of 7 votes) at (1.70, -0.09). **Restart FAST-LIO on flat floor before
+  each take** (`tools/robot_check.py` would flag it).
+- No false curtain on the new PP board, aluminium frame or OSB walls in any take.
+
+### VLM yes/no (CURTAIN_CHECK)
+
+Not run yet: the gateway (192.168.10.141) only answers on RI_network. Frames to test, in
+`bags\_replay\curtain_vlm\` (name ends in the expected answer): line-up 1.05 m (approach_3),
+front 1.0 m and angled 2.5 m (approach_1), front 1.65 m (approach_2), angled (approach_4), and as
+"no" an OSB wall and the stairs; one PP board close-up with the curtain beside it. On RI_network:
+
+```bash
+cd ~/lite3_ws/src/lite3_obstacle_crossing && for f in "/mnt/c/Users/caven/Documents/Robot dog challenge/bags/_replay/curtain_vlm/"*.jpg; do
+  python3 -c "import sys; from lite3_obstacle_crossing import vlm, curtain; print(sys.argv[1].split('/')[-1], vlm.ask('http://192.168.10.141:8000/query', 'group14', curtain.PROMPT, jpeg=open(sys.argv[1],'rb').read()))" "$f"; done
+```
+
+By eye the curtain is plain in every line-up frame (cloth folds, centre split, floor visible under
+the hem), so a yes is expected; the risk is the "no" side (the PP board and dark panels).
