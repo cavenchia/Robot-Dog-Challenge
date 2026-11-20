@@ -42,6 +42,8 @@ class FakeManager:
         self.config = SimpleNamespace(type_by_name=lambda n: SimpleNamespace(
             entry_step_height=(0.13, 0.18), inner_height=(0.19, 0.33)))
         self.live = None
+        self.guard = None
+        self.guard_off_at = None
 
     def get_logger(self):
         return SimpleNamespace(info=lambda *a: None, warn=lambda *a: None,
@@ -67,6 +69,9 @@ class FakeManager:
         self.in_ai = False
         return True
 
+    def set_ai_guard(self, max_m, max_s):
+        self.guard = max_m
+
     def check_cancel(self, gh):
         if self.cancel_at is not None and self.x >= self.cancel_at:
             raise Abort('cancelled')
@@ -77,6 +82,8 @@ class FakeManager:
         if self.in_ai is False and vx > 0 and 'enter_ai' in self.calls:
             self.calls.append('moved outside AI')
         self.tilt = (0.0, math.radians(self.pitch(self.x)))
+        if self.guard_off_at is not None and self.x >= self.guard_off_at and self.in_ai:
+            self.exit_ai('guard')      # the manager's guard timer, between two commands
 
     def hold(self, s, gh):
         self.send_vel()
@@ -102,8 +109,10 @@ def no_sleep(monkeypatch):
 
 
 def stairs_track(**kw):
+    entry = SimpleNamespace(position=SimpleNamespace(x=0.45, y=0.0, z=0.0),
+                            orientation=SimpleNamespace(x=0.0, y=0.0, z=0.0, w=1.0))
     d = dict(id=7, type='stairs', entry_step_height=0.15, depth=0.6, max_height=0.6,
-             confirmed=True)
+             confirmed=True, entry_pose=entry)
     d.update(kw)
     return SimpleNamespace(**d)
 
@@ -174,3 +183,29 @@ def test_speed_is_capped():
     cm = FakeManager()
     cm.p['stairs_ai_speed'] = 1.0
     assert S._ai_speed(Run(cm, None, stairs_track(), [])) == S.AI_MAX_SPEED
+
+
+def test_too_far_from_the_stairs_never_enters_ai():
+    cm = FakeManager()
+    cm.x = -0.6          # 1.05 m from the first step: more than the 1-cell rule allows
+    STAIRS(Run(cm, None, stairs_track(), []))
+    assert cm.calls == ['run_plan']
+
+
+def test_ai_limit_ends_inside_the_cell_after():
+    cm = FakeManager()
+    run = Run(cm, None, stairs_track(), [])
+    assert S.entry_distance(run) == 0.45
+    STAIRS(run)
+    # first step at 0.45 m: stairs cell + the cell after end 0.45 + 2.04 m from the start
+    assert cm.guard <= 0.45 + 2 * S.CELL_M
+    assert cm.ai_exit_x <= 0.45 + 2 * S.CELL_M - 0.05
+
+
+def test_guard_switching_ai_off_stops_the_walk():
+    cm = FakeManager()
+    cm.guard_off_at = 0.7         # guard (or an operator) leaves AI on the stairs
+    with pytest.raises(Abort):    # under 1 m in: gives up on these stairs
+        STAIRS(Run(cm, None, stairs_track(), []))
+    assert 'moved outside AI' not in cm.calls
+    assert not cm.in_ai

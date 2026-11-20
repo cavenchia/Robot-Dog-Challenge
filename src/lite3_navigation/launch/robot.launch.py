@@ -163,8 +163,8 @@ def generate_launch_description():
                               description='override the VLM query URL'),
         DeclareLaunchArgument('report_url', default_value='',
                               description='override the task report URL'),
-        DeclareLaunchArgument('stairs_ai', default_value='false',
-                              description='STAIRS in the AI gait (TA unlock + ai_gait_test first)'),
+        DeclareLaunchArgument('stairs_ai', default_value='true',
+                              description='STAIRS in the AI gait (default); false = REG/RUG'),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])
