@@ -181,8 +181,8 @@ class CrossingManager(Node):
         P('curtain_check', 'vlm')
         P('curtain_image_topic', '/camera/color/image_raw')
         # the Lab 6 gateway; the path is a guess until checked against the lab's client.py
-        P('vlm_url', 'http://192.168.10.141:8000/query')
-        P('vlm_group', 'group14')
+        P('vlm_url', 'http://192.168.10.141:8000/analyze')
+        P('vlm_group', 'group14_a141')
         P('vlm_timeout', 8.0)
         P('curtain_truth', '')          # sim: the scenario yaml with the real curtains
         P('curtain_check_error', 0.05)  # sim: how often the stand-in VLM answers wrong

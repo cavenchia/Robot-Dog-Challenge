@@ -195,17 +195,30 @@ local (SGT). Extracts (.npz) are in WSL
   each take** (`tools/robot_check.py` would flag it).
 - No false curtain on the new PP board, aluminium frame or OSB walls in any take.
 
-### VLM yes/no (CURTAIN_CHECK)
+### VLM yes/no (CURTAIN_CHECK), run 2026-11-20 on RI_network
 
-Not run yet: the gateway (192.168.10.141) only answers on RI_network. Frames to test, in
-`bags\_replay\curtain_vlm\` (name ends in the expected answer): line-up 1.05 m (approach_3),
-front 1.0 m and angled 2.5 m (approach_1), front 1.65 m (approach_2), angled (approach_4), and as
-"no" an OSB wall and the stairs; one PP board close-up with the curtain beside it. On RI_network:
+`curtain.PROMPT` on 8 saved frames (`bags\_replay\curtain_vlm\`, name ends in the expected answer),
+POST `/analyze` as `group14_a141`:
 
-```bash
-cd ~/lite3_ws/src/lite3_obstacle_crossing && for f in "/mnt/c/Users/caven/Documents/Robot dog challenge/bags/_replay/curtain_vlm/"*.jpg; do
-  python3 -c "import sys; from lite3_obstacle_crossing import vlm, curtain; print(sys.argv[1].split('/')[-1], vlm.ask('http://192.168.10.141:8000/query', 'group14', curtain.PROMPT, jpeg=open(sys.argv[1],'rb').read()))" "$f"; done
-```
+| Frame | Expected | VLM | Time |
+|---|---|---|---|
+| approach_3, line-up spot 1.05 m, square on | yes | **yes** | 2.1 s |
+| approach_1, in front at 1.0 m | yes | **yes** | 1.5 s |
+| approach_2, in front at 1.65 m | yes | **yes** | 1.6 s |
+| approach_4, at an angle beside the hazard panel | yes | **yes** | 1.5 s |
+| approach_1, at an angle from 2.5 m (curtain small, top right) | yes | no | 2.1 s |
+| approach_1, PP board close-up, curtain beside it | either | yes | 2.0 s |
+| approach_3, OSB wall | no | **no** | 1.2 s |
+| approach_4, stairs | no | **no** | 2.6 s |
 
-By eye the curtain is plain in every line-up frame (cloth folds, centre split, floor visible under
-the hem), so a yes is expected; the risk is the "no" side (the PP board and dark panels).
+- Every line-up-type view (1.0-1.65 m, roughly facing it) says yes, and both non-curtain views say
+  no. The 2.5 m "no" is fine: the prompt asks about "directly ahead, about one metre away", and
+  CURTAIN_CHECK only asks from the line-up spot.
+- The PP board view said yes because the curtain is in the right half of the frame. The real check
+  is squared up on the curtain track, so this shouldn't come up; a false curtain track in front of
+  a PP board with the real curtain beside it could pass, though.
+- Gateway answers in 1.2-2.6 s. **Fixes (branch claude/vlm-analyze-endpoint):** the client posted to
+  `/query`, which is a 404, and as `group14`, which gets 422 invalid_group, so on the dog every check
+  would have returned None (cross on the LiDAR verdict). Now `/analyze` and `group14_a141`.
+- The group was busy (HTTP 429 group_busy) for up to 32 s while this ran: another client was
+  using group14 at the same time. The client now retries a 429 until `vlm_timeout` (8 s).

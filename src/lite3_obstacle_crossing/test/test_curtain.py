@@ -104,7 +104,7 @@ def test_vlm_client_round_trip():
 
     srv = HTTPServer(('127.0.0.1', 0), H)
     threading.Thread(target=srv.handle_request, daemon=True).start()
-    url = f'http://127.0.0.1:{srv.server_port}/query'
+    url = f'http://127.0.0.1:{srv.server_port}/analyze'
     assert vlm.ask(url, 'group14', 'curtain?', jpeg=b'\xff\xd8fake\xff\xd9') == 'yes'
     assert b'name="group_id"' in got['body'] and b'group14' in got['body']
     assert b'curtain?' in got['body'] and b'\xff\xd8fake' in got['body']
