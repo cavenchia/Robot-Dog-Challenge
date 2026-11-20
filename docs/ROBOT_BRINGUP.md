@@ -190,6 +190,10 @@ Run these on the **VC**, not the laptop (a laptop subscriber is one more copy ov
   stack ran with `/livox/imu` at ~197 Hz, `/livox/lidar` at 10 Hz, odom steady within 1-3 cm for
   5+ min, and two 1 m Nav2 goals SUCCEEDED (bags drive_1349, drive_1400): peak 0.36-0.39 m/s,
   heading within 1 deg, collision monitor passed every command unchanged (PR #16 self-filter works).
+- Obstacle test (bag drive_1413): a bag dropped ~0.6 m ahead of the walking dog. The planner
+  swerved, the collision monitor scaled every command to 60 % (`slowdown_ratio`) for ~3.5 s while
+  the bag was in its slow-down zone, the dog replanned for ~10 s in the cramped space, walked round
+  and the goal SUCCEEDED. No hard stop was needed.
 - The NUC side can still drop out on its own (LiDAR silent, `/simple_cmd` unknown, switch LED for
   the NUC dark), seen twice that day after ~20 min. A power-cycle brings it back. Check
   `ros2 topic info /simple_cmd` (1 subscriber) before a drive, and note the time of any dropout.
