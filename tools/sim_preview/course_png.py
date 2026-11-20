@@ -138,6 +138,23 @@ def draw(ax, sc, title):
     return forced, lng, sht
 
 
+def unit_cells(sc):
+    """The course scaled to 1 m cells (booklet v5 courses are 1.02 m): the drawing and the
+    route checks index cells by int(x)."""
+    c = sc.get('arena_info', {}).get('cell', 1.0)
+    if abs(c - 1.0) < 1e-6:
+        return sc
+    for o in sc.get('world', []) + sc.get('objectives', []) + sc.get('rooms', []):
+        for k in ('x', 'y', 'x1', 'y1', 'x2', 'y2'):
+            if k in o:
+                o[k] = o[k] / c
+    ex = sc['arena_info'].get('exit')
+    if ex:
+        sc['arena_info']['exit'] = [ex[0] / c, ex[1] / c]
+    sc['arena_info']['cell'] = 1.0
+    return sc
+
+
 def main():
     out, files = sys.argv[1], sys.argv[2:]
     n = len(files)
@@ -147,7 +164,7 @@ def main():
     for ax in axs.flat[n:]:
         ax.axis('off')
     for ax, f in zip(axs.flat, files):
-        sc = yaml.safe_load(open(f))
+        sc = unit_cells(yaml.safe_load(open(f)))
         r = draw(ax, sc, os.path.splitext(os.path.basename(f))[0])
         print(f, 'stairs forced' if r[0] else 'STAIRS AVOIDABLE', len(r[1] or []), len(r[2]))
     extra = []

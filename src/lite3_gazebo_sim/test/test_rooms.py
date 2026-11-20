@@ -23,7 +23,7 @@ def _walled(sc, c, d):
 
 def test_rooms_only_in_dead_ends():
     for seed in range(600, 640):
-        sc = shortcut_course(seed, rooms=(4, 6))
+        sc = shortcut_course(seed, cell=1.0, rooms=(4, 6), booklet=4)
         assert 4 <= len(sc['rooms']) <= 6
         assert len({r['type'] for r in sc['rooms']}) == min(len(sc['rooms']), len(ROOMS))
         for r in sc['rooms']:
@@ -69,7 +69,7 @@ def test_rooms_only_in_dead_ends():
 
 
 def test_no_rooms_by_default():
-    sc = shortcut_course(500)
+    sc = shortcut_course(500, cell=1.0, booklet=4)
     assert 'rooms' not in sc
 
 
@@ -80,7 +80,7 @@ def test_board_walls_have_joints_and_slots():
     area = sum((b - a) * (d - c) for a, b, c, d in boxes)
     holes = sum((b - a) * (d - c) for a, b, c, d in board_holes(L, h))
     assert abs(area + holes - L * h) < 1e-9          # boxes cover the board except the holes
-    sc = shortcut_course(602, rooms=3)
+    sc = shortcut_course(602, cell=1.0, rooms=3, booklet=4)
     course = [o for o in sc['world'] if o['type'] == 'wall' and o.get('boards')]
     hall = [o for o in sc['world'] if o['type'] == 'wall' and not o.get('boards')]
     assert len(hall) == 4 and course
@@ -93,3 +93,22 @@ def test_short_board_wall_is_one_piece():
     stub = {'type': 'wall', 'x1': 3.0, 'y1': 3.5, 'x2': 3.03, 'y2': 3.5, 'height': 0.55,
             'boards': True, 'thick': 0.02}
     assert '<visual name="w">' in wall_model(0, stub)
+
+
+def test_booklet_v5_courses():
+    """Booklet v5 (2026-11-14): 1.02 m cells, a 1 m curtain bar, two survivors and one QR code
+    in a survivor's room, and the five missions."""
+    for seed in range(540, 550):
+        sc = shortcut_course(seed, rooms=(4, 6))
+        assert sc['arena_info']['cell'] == 1.02
+        cur = next(o for o in sc['world'] if o['type'] == 'curtain')
+        assert cur['top'] == 1.0
+        objs = sc['objectives']
+        surv = [o for o in objs if o['type'] == 'survivor']
+        qr = [o for o in objs if o['type'] == 'qr_code']
+        assert len(surv) == 2 and len(qr) == 1
+        assert qr[0]['room'] in {o['room'] for o in surv}
+        ids = [m['id'] for m in sc['missions']]
+        assert ids == ['M01', 'M02', 'M03', 'M04', 'M05']
+        ex = next(s['explore'] for s in sc['mission']['steps'] if 'explore' in s)
+        assert len(ex['missions']['rooms']) == 2 and ex['missions']['qr'] == 1

@@ -24,6 +24,10 @@ obstacle_detector:
 
 crossing_manager:
   ros__parameters:
+    # gait between obstacles, after every crossing: H-Step as in the sim training (caven
+    # 2026-11-14). The flat gait fell on every sim run (r187) where Nav2's path cut over the
+    # start platform or a terrain cell edge (4-15 cm)
+    walk_gait: rug_h_step
     global_frame: map
     odom_frame: odom
     robot_frame: base_link
@@ -38,6 +42,9 @@ crossing_manager:
     max_tilt_deg: 35.0
     ensure_auto_mode: false   # run lite3_auto yourself, with a hand on the remote
     dry_run: false
+    # AI gait on the stairs only (course staff 2026-11-17). Launch arg stairs_ai:=true overrides.
+    stairs_ai: false
+    stairs_ai_speed: 0.12     # m/s; AI is fast, stairs.py caps it at 0.20
     # failure recovery
     nav_retries: 2            # Nav2 tries per attempt, backing the pre-stage pose off 0.3 m each
     nav_timeout: 60.0             # per Nav2 try to the pre-stage pose (3 tries)
@@ -57,3 +64,11 @@ mission_runner:
     cross_timeout: 400.0
     on_fail: operator         # operator | skip | stop (a mission file's on_fail wins)
     operator_timeout: 0.0     # 0 = wait for the operator forever
+    # booklet v5 (2026-11-14) task reports: group id registered with the organisers (also the
+    # VLM id), arena cell pitch, scoring server. mission_hints: fill in from the mission sheet
+    # before the run, e.g. 'M01=clinic:medical_kit M02=:high_voltage M03=kitchen M05=market'
+    # (blank parts are fine; the QR text fills in M05's room on its own).
+    team_id: group14_a141
+    report_cell: 1.02
+    report_url: http://192.168.10.141:8001/task_report
+    mission_hints: ''

@@ -4,7 +4,14 @@ Hand-designed courses, run with
 
     ros2 run lite3_gazebo_sim practice --nav nav2 --timeout 3600 --out-dir <dir> --scenario src/lite3_gazebo_sim/courses/<name>.yaml
 
-* `curtain_shortcut_4x6.yaml` (caven, 2026-11-11): 4 x 6 cells of 1 m, 17 obstacles, 5 min.
+* `rooms_4x6_seed560.yaml` (**the fixed course from 2026-11-13**, caven: "swap all now, use a new
+  fixed seed from the new room rules"): `challenge_course --shortcut --cols 4 --rows 6 --obstacles 17
+  --rooms 4-6 --seed 560`, stored so later generator changes don't move it. 4 scene rooms (kitchen,
+  medical, workshop, electrical) in dead ends, 3 QR codes and 3 survivors on room side walls. Without
+  the curtain the way out runs through 18 of the 24 cells (75 %), through it 8 (33 %); stairs on every
+  way out, near the exit. Picture: `rooms_4x6_seed560.png`.
+* `curtain_shortcut_4x6.yaml` (caven, 2026-11-11, **retired 2026-11-13**: no scene rooms, replaced by
+  seed 560 above; kept for comparison with rounds 45-170): 4 x 6 cells of 1 m, 17 obstacles, 5 min.
   Without the curtain the way out runs through 19 of the 24 cells (79 %); through the curtain,
   which hangs round the bottom-right corner four cells from the start, it is 9 cells (38 %).
   The stairs are the second to last cell of every way out (flat cells either side). Picture:

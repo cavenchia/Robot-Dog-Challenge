@@ -76,6 +76,21 @@ def lookup_z_tilt(buffer, target, source):
     return tf.transform.translation.z, math.atan2(math.hypot(zx, zy), zz)
 
 
+def lookup_side_lean(buffer, target, source):
+    """How far `source` leans sideways (roll, rad, from the body z axis across its heading),
+    or None. A slope taken head-on (a ramp) leans along the heading, not across it."""
+    try:
+        tf = buffer.lookup_transform(target, source, Time())
+    except Exception:
+        return None
+    q = tf.transform.rotation
+    zx = 2 * (q.x * q.z + q.w * q.y)
+    zy = 2 * (q.y * q.z - q.w * q.x)
+    yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+    side = -zx * math.sin(yaw) + zy * math.cos(yaw)
+    return abs(math.asin(max(-1.0, min(1.0, side))))
+
+
 def make_pose(x, y, yaw, z=0.0):
     p = Pose()
     p.position.x, p.position.y, p.position.z = float(x), float(y), float(z)
@@ -103,3 +118,28 @@ def to_robot_frame(robot, target):
     c, s = math.cos(robot[2]), math.sin(robot[2])
     from .geometry import wrap_angle
     return c * dx + s * dy, -s * dx + c * dy, wrap_angle(target[2] - robot[2])
+
+
+def init_keep_context_on_signal():
+    """rclpy.init() without rclpy's SIGINT handler, and SIGTERM turned into KeyboardInterrupt.
+
+    rclpy's own handler shuts the context down on Ctrl-C before our `finally` runs, so a last
+    /simple_cmd (Exit AI) could no longer be published. With this, Ctrl-C and `ros2 launch`'s
+    SIGINT/SIGTERM raise KeyboardInterrupt in the main thread with the context still alive; the
+    caller must call rclpy.try_shutdown() itself at the end."""
+    import signal
+
+    import rclpy
+    try:
+        from rclpy.signals import SignalHandlerOptions
+        rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    except (ImportError, TypeError):
+        rclpy.init()     # older rclpy: falls back to the default handlers
+
+    def _term(*_):
+        raise KeyboardInterrupt
+    try:
+        signal.signal(signal.SIGTERM, _term)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+    except ValueError:
+        pass             # not the main thread (tests)

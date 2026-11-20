@@ -233,6 +233,15 @@ class ObstacleDetector(Node):
                 quat_to_yaw(q.x, q.y, q.z, q.w), rtf.transform.translation.z)
 
     def process(self):
+        try:
+            self._process()
+        except Exception as e:          # noqa: BLE001
+            # one bad cloud (an odd real-sensor frame) must not end the node: rclpy re-raises a
+            # timer's exception out of spin(), and the dog would walk on blind
+            self.get_logger().error(f'cloud processing failed: {e!r}',
+                                    throttle_duration_sec=2.0)
+
+    def _process(self):
         """Detect in each fresh cloud separately, primary (first topic) first.
 
         The primary cloud (the Gemini) is the only one trusted for the type and the exact entry: it
@@ -355,6 +364,8 @@ class ObstacleDetector(Node):
             o.depth = float(t.depth)
             o.max_height = float(t.max_height)
             o.observations = t.observations
+            nv = sum(t.type_votes.values()) if t.type_votes else 0
+            o.type_share = float(t.type_votes.get(t.type, 0)) / nv if nv else 0.0
             o.confirmed = self.tracker.confirmed(t)
             o.crossed = t.crossed
             age = time.monotonic() - t.last_seen

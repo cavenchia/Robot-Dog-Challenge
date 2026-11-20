@@ -23,7 +23,7 @@ from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
 from lite3_gazebo_sim.practice import (score, scan_event, scanned_objectives, FLAT_GAITS,
-                                       in_final_cell)
+                                       in_final_cell, wait_final_stop)
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 CHASE = dict(w=640, h=360, rate=5, fov=1.2)
@@ -108,9 +108,9 @@ def main():
         t_step = next((tm for tm, d in rec['mission'] if d.startswith('STEP:')), None)
         if t_step is not None and report.get('final_cell_time') is None and \
                 in_final_cell(sc, st['x'], st['y']):
-            # the ground run ends in the final cell (TA, 2026-11-13)
+            # first time in the final cell; the run ends on the mission's own stop
+            # (caven 2026-11-15), as in practice.py
             report['final_cell_time'] = round(t - t_step, 1)
-            report['mission_time'] = report['final_cell_time']
         tr = report['track']
         if not tr or math.hypot(st['x'] - tr[-1][0], st['y'] - tr[-1][1]) > 0.2:
             tr.append((st['x'], st['y']))
@@ -265,8 +265,13 @@ def main():
         while proc.poll() is None:
             if now() > a.timeout:
                 raise subprocess.TimeoutExpired(proc.args, a.timeout)
-            if report.get('final_cell_time') is not None:
-                time.sleep(3.0)           # a few frames of the dog in the final cell
+            last = rec['mission'][-1][1] if rec['mission'] else ''
+            if last in ('COMPLETE', 'FAILED'):
+                # a few frames of the dog in the final cell, and did it stop there
+                st = report.get('status') or {}
+                if st and in_final_cell(sc, st.get('x', 0), st.get('y', 0)):
+                    wait_final_stop(report, sc, timeout=6.0)
+                time.sleep(1.0)
                 break
             time.sleep(0.5)
     except subprocess.TimeoutExpired:

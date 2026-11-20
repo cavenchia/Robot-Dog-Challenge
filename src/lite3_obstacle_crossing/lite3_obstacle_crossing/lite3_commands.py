@@ -9,6 +9,14 @@ MANUAL_MODE = 0x21010C02    # remote drives (lite3_manual)
 STAND_SIT = 0x21010202      # toggle
 SOFT_ESTOP = 0x21020C0E
 
+# AI gait state (course staff, 2026-11-17; official Motion Host interface). Allowed ONLY for the
+# stairs: enter at most 1 cell before, exit at most 1 cell after. Only Enter and Exit are defined
+# on purpose. The AI sub-modes (jump, stand, fast, ...) are banned stunts that can wreck the
+# robot: never add their codes here, and never pick them on the remote. Gait codes don't work
+# while in AI; send AI_EXIT first. AI must be unlocked per robot by the TA (unit 07: check).
+AI_ENTER = 0x21010528
+AI_EXIT = 0x2101052B
+
 GAITS = {
     'flat_slow': 0x21010300,
     'flat_medium': 0x21010307,

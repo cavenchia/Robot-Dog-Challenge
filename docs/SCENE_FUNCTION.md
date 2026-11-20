@@ -58,7 +58,15 @@ answer filled in.
 | `view.in_background(fn, *args)` | Run `fn` on a thread, one at a time. |
 | `view.runner` | The whole mission node, if you need more. Read from it, but don't rewire it. |
 
-## The default (today)
+## On the dog (2026-11-16)
+
+`scene_reader:=dog` (robot.launch.py `scene:=true`) switches SCENE to `dog_scene`: the QR text
+from the live spotter or a decode of the still frame, otherwise one VLM query in the background
+asking for the booklet's scene_type / objects / hazards. The live spotter (`scene_spotter`)
+publishes `/objectives/seen` from the camera. Why it is split that way, the CPU numbers and how
+to run it: [SCENE_ON_DOG.md](SCENE_ON_DOG.md).
+
+## The default (today, in the sim)
 
 `default_scene(view)` returns None. The sim has no QR or VLM reading: the practice scorer
 credits a scan when the dog held still and square on to the item for 3 s, as the TAs' rule
