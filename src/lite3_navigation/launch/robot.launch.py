@@ -100,9 +100,9 @@ def generate_launch_description():
         DeclareLaunchArgument('start_slam', default_value='true'),
         DeclareLaunchArgument('start_nav2', default_value='true'),
         DeclareLaunchArgument('lidar_topic', default_value='/livox/points'),
-        DeclareLaunchArgument('odom_floor_z', default_value='-0.30',
+        DeclareLaunchArgument('odom_floor_z', default_value='-0.35',
                               description='z of the floor in odom (FAST-LIO: about -base_height)'),
-        DeclareLaunchArgument('base_height', default_value='0.30'),
+        DeclareLaunchArgument('base_height', default_value='0.35'),
         # unit 07's lab twist_mux (dumped 2026-11-13): joystick joy_cmd_vel priority 100,
         # navigation nav_cmd_vel priority 10, output /cmd_vel. Driving through it keeps the
         # joystick on top and leaves /cmd_vel with one publisher.
