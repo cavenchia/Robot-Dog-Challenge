@@ -7774,7 +7774,12 @@ class MissionRunner(Node):
         sw = max(gap_stretch(grid, x + k * ox, y + k * oy, ox, oy, band=0.05, seen=True,
                              bounds=self.bounds)[2]
                  for k in (0.0, 0.05))
-        if sw < 0.3 and not getattr(self, 'unseen_exit_ok', False):
+        # the far wall with the stairs crossed (or under a minute left) goes through at once:
+        # 546 r560 D had its real far-wall gap refused 3 times as "never seen" with 83 s left
+        # and stopped on the exit wall; "never seen" cost 30-60 s in 3 of 4 546 passes in set
+        # 42, and 540 r558 E twice. The side walls keep the rule (511, round 147).
+        if sw < 0.3 and not getattr(self, 'unseen_exit_ok', False) and \
+                not (far and (self.done_type('stairs') or (left is not None and left < 60.0))):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
             self.get_logger().info(
                 f'exit: the way out at ({x:.1f},{y:.1f}) is open only where the wall was '
