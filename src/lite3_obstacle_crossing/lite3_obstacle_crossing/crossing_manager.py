@@ -60,8 +60,8 @@ from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, fit_standoff, free_distance, free_standoff
 from .obstacle_types import Segment, cap_plan, load_config
-from .ros_utils import (lookup_xyyaw, make_pose_stamped, pose_xyyaw, to_robot_frame,
-                        velocity_qos, simple_cmd_qos)
+from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, make_pose_stamped,
+                        pose_xyyaw, to_robot_frame, velocity_qos, simple_cmd_qos)
 
 
 NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
@@ -174,6 +174,14 @@ class CrossingManager(Node):
         P('backout_speed', 0.08)
         P('ensure_auto_mode', False)    # send lite3_auto before moving
         P('dry_run', False)             # log gait switches but don't send them
+        # AI gait for the stairs (course staff 2026-11-17: allowed ONLY on the stairs, in at most
+        # 1 cell before and out at most 1 cell after). Off until the TA has unlocked AI on unit 07
+        # and ai_gait_test has passed. STAIRS (stairs.py) uses it only on a stairs track that
+        # passes its label checks; anything else crosses in REG/RUG gaits as before.
+        P('stairs_ai', False)
+        P('stairs_ai_speed', 0.12)      # m/s in AI (AI is fast; stairs.py caps it at 0.20)
+        P('ai_enter_wait', 2.0)         # s standing still after Enter AI
+        P('ai_exit_wait', 2.0)          # s standing still after Exit AI, before auto mode
         # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans
         # draw false walls and shift the map. '' disables. Skipped quietly without slam_toolbox.
         P('slam_pause_service', '/slam_toolbox/pause_new_measurements')
@@ -217,6 +225,9 @@ class CrossingManager(Node):
         self.busy = threading.Lock()
         self.state = 'IDLE'
         self.current_gait = None
+        self.in_ai = False              # True from Enter AI until Exit AI has been sent
+        self.ai_lock = threading.Lock()
+        self.shutting_down = False
         self.last_along = 0.0
         self.override = OverrideListener(self, self.cb, on_change=self.on_override)
         self.slam_paused = False
@@ -268,6 +279,10 @@ class CrossingManager(Node):
             self.state_pub.publish(String(data='MANUAL_OVERRIDE'))
 
     def on_simple_cmd(self, msg):
+        if msg.cmd_code == cmds.AI_ENTER:
+            self.in_ai = True           # also when the teleop or a test tool sent it
+        elif msg.cmd_code == cmds.AI_EXIT:
+            self.in_ai = False
         name = self.gait_by_code.get(msg.cmd_code)
         if name is not None and name != self.current_gait:
             if self.current_gait is not None:
@@ -309,12 +324,66 @@ class CrossingManager(Node):
         self.hold(self.p['gait_switch_wait'], gh)
 
     def check_cancel(self, gh):
+        if self.shutting_down or not rclpy.ok():
+            raise Aborted('shutdown')
         if self.override.engaged:
             raise Overridden()
-        if gh.is_cancel_requested:
+        if gh is not None and gh.is_cancel_requested:
             raise Aborted('cancelled')
-        if not rclpy.ok():
-            raise Aborted('shutdown')
+
+    # ---------------------------------------------------------------- AI gait (stairs only)
+    def enter_ai(self, gh):
+        """Stand still, send Enter AI, stand still ai_enter_wait. Only STAIRS calls this, after
+        its label checks; the caller must make sure exit_ai() runs (try/finally)."""
+        self.set_state('STAIRS:AI_ENTER', gh)
+        self.hold(0.5, gh)
+        with self.ai_lock:
+            self.in_ai = True           # before sending: an error after this still exits
+            self.send_code(cmds.AI_ENTER, 'enter AI')
+        self.current_gait = None        # gait codes don't apply in AI
+        self.hold(self.p['ai_enter_wait'], gh)
+
+    def exit_ai(self, reason=''):
+        """Leave AI: stop, Exit AI, wait, auto mode. Safe to call any time and more than once
+        (does nothing unless in AI). Never raises and ignores cancel / override / shutdown, so it
+        runs on every way out: done, retry, abort, timeout, Ctrl-C, node shutdown."""
+        with self.ai_lock:
+            if not self.in_ai:
+                return True
+            log = self.get_logger()
+            log.warn('leaving AI gait' + (f' ({reason})' if reason else ''))
+            period = 1.0 / self.p['cmd_rate']
+
+            def still(seconds):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    try:
+                        t = Twist()       # straight to the publisher: even under override
+                        self.cmd_pub.publish(t)
+                    except Exception:
+                        return
+                    time.sleep(period)
+            still(0.5)
+            ok = False
+            for code, label in ((cmds.AI_EXIT, 'exit AI'), (cmds.AUTO_MODE, 'auto mode')):
+                try:
+                    log.info(f'/simple_cmd {label} ({hex(code)})'
+                             + (' [dry run, not sent]' if self.p['dry_run'] else ''))
+                    if not self.p['dry_run']:
+                        # publish even without a matched subscriber: the topic is transient-
+                        # local, so a driver that (re)joins still gets it as the last command
+                        cmds.wait_for_subscriber(self.simple_pub, 2.0, log, self)
+                        self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, code))
+                    ok = ok or code == cmds.AI_EXIT
+                except Exception as e:
+                    log.error(f'could not send {label}: {e}')
+                still(self.p['ai_exit_wait'] if code == cmds.AI_EXIT else 0.5)
+            if ok:
+                self.in_ai = False
+            else:
+                log.error('Exit AI NOT sent: switch the dog back by hand (remote / lite3_manual)')
+            self.current_gait = None    # unknown after AI: the next gait switch is really sent
+            return ok
 
     def hold(self, seconds, gh):
         """Publish zero velocity for `seconds`."""
@@ -1651,6 +1720,7 @@ class CrossingManager(Node):
                 gh.abort()
         finally:
             self.send_vel()
+            self.exit_ai('crossing ended')     # no-op unless STAIRS left the dog in AI
             self.slam_pause(False)
             self.set_state('MANUAL_OVERRIDE' if self.override.engaged else 'IDLE')
             self.busy.release()
@@ -1658,18 +1728,24 @@ class CrossingManager(Node):
 
 
 def main():
-    rclpy.init()
+    # keep the context alive on Ctrl-C / SIGTERM so the AI gait can still be left on shutdown
+    init_keep_context_on_signal()
     node = CrossingManager()
     ex = MultiThreadedExecutor(num_threads=4)
     ex.add_node(node)
     try:
-        ex.spin()
+        # spin_once with a timeout, not spin(): without rclpy's signal handler, a blocking wait
+        # with nothing arriving would never let Python see Ctrl-C / SIGTERM
+        while rclpy.ok():
+            ex.spin_once(timeout_sec=0.2)
     except KeyboardInterrupt:
         pass
     finally:
+        node.shutting_down = True      # a running STAIRS stops at its next move
         try:
             node.send_vel()
         except Exception:
             pass   # context already shut down by Ctrl-C
+        node.exit_ai('node shutting down')
         node.destroy_node()
         rclpy.try_shutdown()

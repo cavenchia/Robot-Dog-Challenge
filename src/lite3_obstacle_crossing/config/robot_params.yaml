@@ -38,6 +38,9 @@ crossing_manager:
     max_tilt_deg: 35.0
     ensure_auto_mode: false   # run lite3_auto yourself, with a hand on the remote
     dry_run: false
+    # AI gait on the stairs only (course staff 2026-11-17). Launch arg stairs_ai:=true overrides.
+    stairs_ai: false
+    stairs_ai_speed: 0.12     # m/s; AI is fast, stairs.py caps it at 0.20
     # failure recovery
     nav_retries: 2            # Nav2 tries per attempt, backing the pre-stage pose off 0.3 m each
     nav_timeout: 60.0             # per Nav2 try to the pre-stage pose (3 tries)

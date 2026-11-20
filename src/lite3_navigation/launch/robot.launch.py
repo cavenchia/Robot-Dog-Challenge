@@ -69,7 +69,7 @@ def setup(context):
     if lc('crossing').lower() == 'true':
         cross_share = get_package_share_directory('lite3_obstacle_crossing')
         args = {'dry_run': lc('dry_run'), 'mission': lc('mission'),
-                'cmd_vel_topic': lc('cmd_vel_out')}
+                'cmd_vel_topic': lc('cmd_vel_out'), 'stairs_ai': lc('stairs_ai')}
         if lc('relay').lower() == 'true':
             # the detector reads the relayed clouds too (one copy of each over the NUC link)
             clouds = (['/lite3_nav/relay/camera'] if lc('camera').lower() == 'true' else []) +                 ['/lite3_nav/relay/livox']
@@ -131,6 +131,8 @@ def generate_launch_description():
         DeclareLaunchArgument('dry_run', default_value='true',
                               description='crossing manager without gait switches'),
         DeclareLaunchArgument('mission', default_value=''),
+        DeclareLaunchArgument('stairs_ai', default_value='false',
+                              description='STAIRS in the AI gait (TA unlock + ai_gait_test first)'),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])

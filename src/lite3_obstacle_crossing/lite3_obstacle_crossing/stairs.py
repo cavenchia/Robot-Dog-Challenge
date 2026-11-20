@@ -7,7 +7,16 @@ for the contract and how to test it.
 Edit STAIRS below. Its default, default_stairs(run), is the crossing every training round has
 used so far: the plan from config/obstacles.yaml (H-Step gait, the stairs' segments) driven
 straight on odometry, with the stall and tilt checks of crossing_manager.drive_straight.
+
+AI gait (course staff, 2026-11-17): with the crossing_manager parameter stairs_ai:=true, STAIRS
+enters the AI gait at the line-up spot (0.45 m before the first step, inside the cell before),
+walks over slowly, and exits AI once level past the stairs (inside the cell after). It is used
+only on a track that passes ai_label_check(); anything else goes the old way. Exit AI runs on
+every way out (done, retry, abort, cancel, override, timeout, Ctrl-C). Based on Iyaad's AI
+STAIRS (branch iyaad/stairs, 2026-11-18).
 """
+import math
+import time
 
 
 class StairsRun:
@@ -57,6 +66,14 @@ class StairsRun:
                 + self.cm.p['cross_timeout_extra']
         self.cm.drive_straight(distance, speed, self.gh, state, timeout, check_tilt)
 
+    def enter_ai(self):
+        """Stand still and enter the AI gait. Only from ai_stairs(), which always exits."""
+        self.cm.enter_ai(self.gh)
+
+    def exit_ai(self, reason=''):
+        """Stop and leave the AI gait (back to auto mode; gait unknown). Never raises."""
+        return self.cm.exit_ai(reason)
+
     def walked(self):
         """How far the last walk() got (m)."""
         return float(getattr(self.cm, 'last_along', 0.0))
@@ -93,13 +110,171 @@ def default_stairs(run):
     run.cm.run_plan(run.obstacle, run.plan, run.gh)
 
 
+# ===================== AI gait STAIRS (Iyaad's, knobs to tune on the dog) =====================
+AI_MAX_SPEED = 0.20         # m/s hard cap, whatever stairs_ai_speed says (AI is FAST)
+AI_EXIT_M = 0.5             # walk on this far once level past the stairs, then leave AI
+AI_FIND_CLIMB_M = 0.8       # no nose-up pitch within this far: not stairs, leave AI and give up
+# Never walk further than this in AI from where it was entered (m). Entered 0.45 m before the
+# first step; the stairs cell is 1.02 m and AI must be off within the cell after: 0.45 + 2 x 1.02.
+AI_MAX_TOTAL_M = 2.3
+AI_MAX_S = 60.0             # and never longer than this in AI
+CLIMB_DEG = 6.0             # |pitch| above this = on the slope
+LEVEL_DEG = 3.0             # |pitch| below this = level again
+ROLL_LIMIT_DEG = 12.0       # sideways lean: stop and let it settle
+ROLL_SETTLE_S = 3.0
+PITCH_UP_SIGN = 1           # +1: nose-up pitch reads positive (checked on the dog)
+MAX_UP_M = 1.2              # cumulative caps per phase (metres along the stairs)
+MAX_TOP_M = 0.5
+MAX_DOWN_M = 1.2
+RATE = 20.0                 # Hz control loop
+LEVEL_START_DEG = 5.0       # must stand this level before entering AI (not already on something)
+
+
+class _AiTimeout(Exception):
+    pass
+
+
+def ai_label_check(run):
+    """(ok, why): enter AI only on a track that really is the stairs. Points scored in AI on any
+    other cell don't count, so a wrong label must never put the dog in AI."""
+    cm, o = run.cm, run.obstacle
+    if getattr(o, 'type', 'stairs') != 'stairs':
+        return False, f'track type is {o.type}'
+    if getattr(cm, 'planned_type', 'stairs') != 'stairs':
+        return False, f'crossing was planned as {cm.planned_type}'
+    if not getattr(o, 'confirmed', True):
+        return False, 'track not confirmed'
+    t = None
+    cfg = getattr(cm, 'config', None)
+    if cfg is not None and hasattr(cfg, 'type_by_name'):
+        t = cfg.type_by_name('stairs')
+    lo, hi = getattr(t, 'entry_step_height', (0.13, 0.18)) if t is not None else (0.13, 0.18)
+    h = float(o.entry_step_height)
+    if not lo <= h <= hi:
+        return False, f'first step {h:.3f} m outside the stairs range {lo:.2f}-{hi:.2f} m'
+    inner = getattr(t, 'inner_height', None) if t is not None else None
+    if inner is not None and hasattr(o, 'max_height') and float(o.max_height) < inner[0]:
+        return False, f'highest point {float(o.max_height):.2f} m: lower than the stairs top'
+    live = cm.track_by_id(o.id) if hasattr(cm, 'track_by_id') and hasattr(o, 'id') else None
+    if live is not None and live.type != 'stairs':
+        return False, f'live track {o.id} now reads {live.type}'
+    tilt = run.tilt()
+    if tilt is not None and max(abs(math.degrees(a)) for a in tilt) > LEVEL_START_DEG:
+        return False, 'not standing level before the stairs'
+    return True, 'stairs'
+
+
+def _ai_speed(run):
+    v = float(run.cm.p.get('stairs_ai_speed', 0.12))
+    return max(0.03, min(v, AI_MAX_SPEED))
+
+
+def _along(run, start):
+    """Metres walked from `start` (odom x, y)."""
+    p = run.odom_pose()
+    return 0.0 if p is None or start is None else math.hypot(p[0] - start[0], p[1] - start[1])
+
+
+def _went(run, start, trk):
+    """Distance walked in AI: odometry, or the commanded distance when odometry is missing or
+    jumps (FAST-LIO on the stairs)."""
+    went_t = trk['est']
+    if start is None or run.odom_pose() is None:
+        return went_t
+    went_o = _along(run, start)
+    return went_o if abs(went_o - went_t) < 0.5 + 0.5 * went_t else went_t
+
+
+def _phase(run, name, speed, max_m, done, start, trk):
+    """Walk forward at `speed` until done(pitch_deg) is true. Returns True when it was, False
+    past max_m (cumulative from the AI start). Raises _AiTimeout past the AI distance/time caps."""
+    run.state(name)
+    while True:
+        roll, pitch = run.tilt() or (0.0, 0.0)
+        pitch_deg = PITCH_UP_SIGN * math.degrees(pitch)
+        roll_deg = math.degrees(roll)
+        went = _went(run, start, trk)
+        if went > AI_MAX_TOTAL_M or time.monotonic() - trk['t0'] > AI_MAX_S:
+            raise _AiTimeout(f'{name}: {went:.2f} m / {time.monotonic() - trk["t0"]:.0f} s in AI')
+        if abs(roll_deg) > ROLL_LIMIT_DEG:
+            # leaning sideways: freeze and let the dog steady itself
+            run.stop()
+            run.log.warn(f'{name}: roll {roll_deg:+.1f} deg, holding still to settle')
+            t_hold = time.monotonic()
+            while time.monotonic() - t_hold < ROLL_SETTLE_S:
+                r, _ = run.tilt() or (0.0, 0.0)
+                if abs(math.degrees(r)) < ROLL_LIMIT_DEG * 0.6:
+                    break
+                run.velocity(0.0, 0.0, 0.0)       # checks cancel / override
+                time.sleep(1.0 / RATE)
+            else:
+                if went < 0.3:   # still on the floor in front: back out and line up again
+                    run.retry(f'{name}: rolling {roll_deg:.0f} deg at the start', went)
+            continue
+        if done(pitch_deg):
+            return True
+        if went > max_m:
+            run.log.warn(f'{name}: no pitch change after {went:.2f} m')
+            return False
+        run.velocity(speed, 0.0, 0.0)
+        trk['est'] += speed / RATE
+        time.sleep(1.0 / RATE)
+
+
+def ai_stairs(run):
+    """STAIRS in the AI gait: Enter AI (only Enter/Exit, per course staff), send a slow forward
+    command until the dog has gone up, over and down (from the IMU pitch), walk AI_EXIT_M on,
+    then Exit AI. The AI gait does the footwork; we only send forward speed and watch roll.
+    Exit AI always runs (finally), and the manager's finally and shutdown run it again if needed."""
+    speed = _ai_speed(run)
+    run.log.info(f'STAIRS in AI gait at {speed:.2f} m/s')
+    trk = {'est': 0.0, 't0': time.monotonic()}
+    try:
+        run.enter_ai()
+        trk['t0'] = time.monotonic()
+        p = run.odom_pose()
+        start = (p[0], p[1]) if p else None
+        if not _phase(run, 'STAIRS:AI_UP_START', speed, AI_FIND_CLIMB_M,
+                      lambda pd: pd > CLIMB_DEG, start, trk):
+            went = _went(run, start, trk)
+            run.stop()
+            run.exit_ai('no climb: not stairs')
+            run.abort(f'AI: walked {went:.2f} m and never pitched up: not the stairs')
+        _phase(run, 'STAIRS:AI_UP', speed, MAX_UP_M, lambda pd: abs(pd) < LEVEL_DEG, start, trk)
+        _phase(run, 'STAIRS:AI_TOP', speed, MAX_UP_M + MAX_TOP_M, lambda pd: pd < -CLIMB_DEG,
+               start, trk)
+        _phase(run, 'STAIRS:AI_DOWN', speed, MAX_UP_M + MAX_TOP_M + MAX_DOWN_M,
+               lambda pd: abs(pd) < LEVEL_DEG, start, trk)
+        run.state('STAIRS:AI_EXIT_WALK')
+        target = _went(run, start, trk) + AI_EXIT_M
+        while _went(run, start, trk) < min(target, AI_MAX_TOTAL_M) \
+                and time.monotonic() - trk['t0'] < AI_MAX_S:
+            run.velocity(speed, 0.0, 0.0)
+            trk['est'] += speed / RATE
+            time.sleep(1.0 / RATE)
+        run.stop()
+    except _AiTimeout as e:
+        run.log.error(f'AI cap reached ({e}): stopping and leaving AI')
+        run.stop()
+        run.exit_ai('AI distance/time cap')
+        if _went(run, None, trk) < 1.0:
+            run.abort(str(e))
+        # far enough to be past the stairs: carry on as crossed
+    finally:
+        if not run.exit_ai('stairs done'):
+            run.log.error('could not leave AI cleanly: use the remote / lite3_manual')
+    run.state('STAIRS:AI_LEFT')
+
+
 def STAIRS(run):
-    """Cross the stairs. Called squared up in front of them; return once the body is past
-    the top (or wherever the plan ends), or call run.retry(...) / run.abort(...).
+    """Cross the stairs. Called squared up in front of them; return once over, or
+    run.retry(...) / run.abort(...)."""
+    if run.cm.p.get('stairs_ai', False):
+        ok, why = ai_label_check(run)
+        if ok:
+            return ai_stairs(run)
+        run.log.warn(f'stairs_ai is on but NOT entering AI: {why}. Crossing in REG/RUG gaits.')
+    return default_stairs(run)
 
-    Teammates: replace the body below with your own crossing. Keep default_stairs(run) as the
-    fallback until yours passes in the sim and on the dog."""
-    default_stairs(run)
 
-
-__all__ = ['STAIRS', 'StairsRun', 'default_stairs']
+__all__ = ['STAIRS', 'StairsRun', 'default_stairs', 'ai_stairs', 'ai_label_check']
