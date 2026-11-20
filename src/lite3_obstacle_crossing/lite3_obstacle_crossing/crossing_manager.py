@@ -696,9 +696,14 @@ class CrossingManager(Node):
         """Turn on the spot to a map heading, the short way."""
         period = 1.0 / self.p['cmd_rate']
         end = time.monotonic() + 20.0
-        # not turning (a foot against a wall): step back once, then give up. 548 r233 E sent
-        # angular z -0.4 for 60 s against the start cell's wall, yaw unchanged
-        mark_t, mark_yaw, backed = time.monotonic(), None, False
+        # not turning (a foot against a wall): step away and try again, then give up. 548 r233
+        # E sent angular z -0.4 for 60 s against the start cell's wall, yaw unchanged. Back
+        # first, then forward, then to either side: in 540's start corner (lite, no Nav2
+        # sidesteps) the back step alone left the turn blocked in 10 of 22 runs (L1-L3, J), and
+        # the run was lost there every time
+        mark_t, mark_yaw = time.monotonic(), None
+        escapes = [(-0.1, 0.0, 'back'), (0.1, 0.0, 'forward'), (0.0, 0.1, 'left'),
+                   (0.0, -0.1, 'right')]
         while time.monotonic() < end:
             self.check_cancel(gh)
             r = self.robot(self.p['global_frame'])
@@ -712,18 +717,18 @@ class CrossingManager(Node):
                 mark_yaw = r[2]
             elif time.monotonic() - mark_t > 4.0:
                 if abs(wrap_angle(r[2] - mark_yaw)) < math.radians(3):
-                    if backed:
+                    if not escapes:
                         self.get_logger().warn('turn on the spot: not turning; giving up the turn')
                         break
+                    vx, vy, way = escapes.pop(0)
                     self.get_logger().warn('turn on the spot: not turning (against something?); '
-                                           'stepping back 0.12 m')
+                                           f'stepping {way} 0.12 m')
                     t_b = time.monotonic() + 1.2
                     while time.monotonic() < t_b:
                         self.check_cancel(gh)
-                        self.send_vel(-0.1, 0.0, 0.0)
+                        self.send_vel(vx, vy, 0.0)
                         time.sleep(period)
                     self.send_vel()
-                    backed = True
                 mark_t, mark_yaw = time.monotonic(), None
                 continue
             self.send_vel(0.0, 0.0, math.copysign(max(0.15, min(speed, 1.2 * abs(err))), err))
