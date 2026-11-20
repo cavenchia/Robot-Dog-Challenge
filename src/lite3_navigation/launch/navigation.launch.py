@@ -122,6 +122,11 @@ def setup(context):
                  name='lidar_to_scan', output='screen',
                  remappings=[('cloud_in', lidar_feed), ('scan', '/scan')],
                  parameters=[{**common, 'target_frame': 'base_flat', 'transform_tolerance': 0.05,
+                              # each cloud waits here until FAST-LIO's odom for its stamp is on
+                              # /tf (~0.5 s). The default queue (a few clouds) overflowed at the
+                              # relay's full 10 Hz and dropped EVERY scan, so SLAM froze (real
+                              # dog 2026-11-20); before the relay the LiDAR arrived at 1-3 Hz.
+                              'queue_size': 50,
                               'min_height': zmin, 'max_height': zmax,
                               'angle_min': -3.14159, 'angle_max': 3.14159,
                               'angle_increment': 0.00873,       # 0.5 deg
