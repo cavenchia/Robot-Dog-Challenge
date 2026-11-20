@@ -115,7 +115,8 @@ class SceneSpotter(Node):
         self.depth = None              # (monotonic, metres array)
         self.seen = {}                 # id -> (monotonic, entry dict)
         self.tracker = sv.ItemTracker()
-        self.timers = {k: Timer() for k in ('decode', 'qr', 'people', 'room')}
+        # not self.timers: rclpy's Node has a read-only 'timers' property (crashed at start)
+        self.stage_timers = {k: Timer() for k in ('decode', 'qr', 'people', 'room')}
         self.cpu0 = self._cpu()
         self.wall0 = time.monotonic()
         self.frames_in = 0
@@ -215,7 +216,7 @@ class SceneSpotter(Node):
     def on_compressed(self, msg):
         t0 = time.perf_counter()
         img = self.cv2.imdecode(np.frombuffer(msg.data, np.uint8), self.cv2.IMREAD_COLOR)
-        self.timers['decode'].add(time.perf_counter() - t0)
+        self.stage_timers['decode'].add(time.perf_counter() - t0)
         if img is not None:
             self._new_frame(img)
 
@@ -302,7 +303,7 @@ class SceneSpotter(Node):
             loc = self._locate((u1, v1, u2, v2), color, depth, 0.15)
             if loc is not None and loc.get('top', 0) < 1.2:
                 hits.append(('hazard', loc, '', (u1, v1, u2, v2)))
-        self.timers['qr'].add(time.perf_counter() - t0)
+        self.stage_timers['qr'].add(time.perf_counter() - t0)
         self._add(hits, img if self.debug_pub else None)
 
     def people_step(self):
@@ -328,7 +329,7 @@ class SceneSpotter(Node):
                 hits.append(('survivor', loc, '', box))
             else:
                 self.event('PERSON', f'ignored (top {loc["top"]:.2f} m, flat {loc.get("flat")})')
-        self.timers['people'].add(time.perf_counter() - t0)
+        self.stage_timers['people'].add(time.perf_counter() - t0)
         self._add(hits, None)
 
     def room_step(self):
@@ -360,7 +361,7 @@ class SceneSpotter(Node):
             loc = self._locate(box, color, depth, None)
             if loc is not None and 0.6 < loc['range'] < 3.0:
                 hits.append((f'room_{best}', loc, '', box))
-        self.timers['room'].add(time.perf_counter() - t0)
+        self.stage_timers['room'].add(time.perf_counter() - t0)
         self._add(hits, None)
 
     def _locate(self, box, color, depth, size_m):
@@ -441,7 +442,7 @@ class SceneSpotter(Node):
         fps = self.frames_in / max(1e-3, wall - self.wall0)
         self.cpu0, self.wall0, self.frames_in = cpu, wall, 0
         parts = []
-        for k, tm in self.timers.items():
+        for k, tm in self.stage_timers.items():
             ms, n = tm.take()
             if n:
                 parts.append(f'{k} {ms:.0f} ms x{n}')
