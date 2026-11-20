@@ -8,7 +8,8 @@ Edit STAIRS below. Its default, default_stairs(run), is the crossing every train
 used so far: the plan from config/obstacles.yaml (H-Step gait, the stairs' segments) driven
 straight on odometry, with the stall and tilt checks of crossing_manager.drive_straight.
 
-AI gait (course staff, 2026-11-17): with the crossing_manager parameter stairs_ai:=true, STAIRS
+AI gait (course staff, 2026-11-17; on by default on the real dog, caven 2026-11-20; the sims keep
+stairs_ai false because they can't simulate it): with stairs_ai true, STAIRS
 enters the AI gait at the line-up spot (0.45 m before the first step, inside the cell before),
 walks over slowly, and exits AI once level past the stairs (inside the cell after). It is used
 only on a track that passes ai_label_check(); anything else goes the old way. Exit AI runs on
@@ -114,8 +115,13 @@ def default_stairs(run):
 AI_MAX_SPEED = 0.20         # m/s hard cap, whatever stairs_ai_speed says (AI is FAST)
 AI_EXIT_M = 0.5             # walk on this far once level past the stairs, then leave AI
 AI_FIND_CLIMB_M = 0.8       # no nose-up pitch within this far: not stairs, leave AI and give up
-# Never walk further than this in AI from where it was entered (m). Entered 0.45 m before the
-# first step; the stairs cell is 1.02 m and AI must be off within the cell after: 0.45 + 2 x 1.02.
+# TA rule: AI on at most 1 cell before the stairs and off at most 1 cell after.
+CELL_M = 1.02
+AI_MAX_ENTER_M = 0.9        # enter AI only this close to the first step (inside the cell before)
+# Never walk further than this in AI from where it was entered (m): from the first step, the
+# stairs cell and the cell after are 2 x 1.02 m; AI is off 0.1 m before that ends, and in any
+# case after 2.3 m. The crossing manager's AI guard enforces the same limit on its own.
+AI_AFTER_ENTRY_M = 2 * CELL_M - 0.1
 AI_MAX_TOTAL_M = 2.3
 AI_MAX_S = 60.0             # and never longer than this in AI
 CLIMB_DEG = 6.0             # |pitch| above this = on the slope
@@ -161,7 +167,31 @@ def ai_label_check(run):
     tilt = run.tilt()
     if tilt is not None and max(abs(math.degrees(a)) for a in tilt) > LEVEL_START_DEG:
         return False, 'not standing level before the stairs'
+    d = entry_distance(run)
+    if d is None:
+        return False, 'no pose or stairs entry: cannot check the 1-cell rule'
+    if d > AI_MAX_ENTER_M:
+        return False, f'{d:.2f} m from the first step: more than {AI_MAX_ENTER_M} m (1-cell rule)'
     return True, 'stairs'
+
+
+def entry_distance(run):
+    """Metres from the body to the stairs' first step edge, along the crossing direction
+    (map frame), or None. 0.45 m (cross_standoff) when STAIRS is called normally."""
+    e = getattr(run.obstacle, 'entry_pose', None)
+    r = run.pose()
+    if e is None or r is None:
+        return None
+    q = e.orientation
+    yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+    dx, dy = e.position.x - r[0], e.position.y - r[1]
+    return dx * math.cos(yaw) + dy * math.sin(yaw)
+
+
+def ai_max_m(run):
+    """How far the dog may walk in AI from here: out of AI inside the cell after the stairs."""
+    d = entry_distance(run)
+    return min(AI_MAX_TOTAL_M, (d if d is not None else 0.45) + AI_AFTER_ENTRY_M)
 
 
 def _ai_speed(run):
@@ -185,6 +215,16 @@ def _went(run, start, trk):
     return went_o if abs(went_o - went_t) < 0.5 + 0.5 * went_t else went_t
 
 
+def _check_ai(run, trk):
+    """Raise _AiTimeout past the AI caps, or when the manager's guard (or anyone) left AI."""
+    went = _went(run, trk['start'], trk)
+    if went > trk['max_m'] or time.monotonic() - trk['t0'] > AI_MAX_S:
+        raise _AiTimeout(f'{went:.2f} m / {time.monotonic() - trk["t0"]:.0f} s in AI')
+    if not getattr(run.cm, 'in_ai', True) or getattr(run.cm, 'ai_leaving', False):
+        raise _AiTimeout('AI was switched off (guard or operator)')
+    return went
+
+
 def _phase(run, name, speed, max_m, done, start, trk):
     """Walk forward at `speed` until done(pitch_deg) is true. Returns True when it was, False
     past max_m (cumulative from the AI start). Raises _AiTimeout past the AI distance/time caps."""
@@ -193,9 +233,7 @@ def _phase(run, name, speed, max_m, done, start, trk):
         roll, pitch = run.tilt() or (0.0, 0.0)
         pitch_deg = PITCH_UP_SIGN * math.degrees(pitch)
         roll_deg = math.degrees(roll)
-        went = _went(run, start, trk)
-        if went > AI_MAX_TOTAL_M or time.monotonic() - trk['t0'] > AI_MAX_S:
-            raise _AiTimeout(f'{name}: {went:.2f} m / {time.monotonic() - trk["t0"]:.0f} s in AI')
+        went = _check_ai(run, trk)
         if abs(roll_deg) > ROLL_LIMIT_DEG:
             # leaning sideways: freeze and let the dog steady itself
             run.stop()
@@ -227,13 +265,16 @@ def ai_stairs(run):
     then Exit AI. The AI gait does the footwork; we only send forward speed and watch roll.
     Exit AI always runs (finally), and the manager's finally and shutdown run it again if needed."""
     speed = _ai_speed(run)
-    run.log.info(f'STAIRS in AI gait at {speed:.2f} m/s')
-    trk = {'est': 0.0, 't0': time.monotonic()}
+    max_m = ai_max_m(run)
+    run.log.info(f'STAIRS in AI gait at {speed:.2f} m/s, at most {max_m:.2f} m in AI')
+    p = run.odom_pose()
+    start = (p[0], p[1]) if p else None
+    trk = {'est': 0.0, 't0': time.monotonic(), 'start': start, 'max_m': max_m}
+    if hasattr(run.cm, 'set_ai_guard'):
+        run.cm.set_ai_guard(max_m, AI_MAX_S)
     try:
         run.enter_ai()
         trk['t0'] = time.monotonic()
-        p = run.odom_pose()
-        start = (p[0], p[1]) if p else None
         if not _phase(run, 'STAIRS:AI_UP_START', speed, AI_FIND_CLIMB_M,
                       lambda pd: pd > CLIMB_DEG, start, trk):
             went = _went(run, start, trk)
@@ -247,8 +288,8 @@ def ai_stairs(run):
                lambda pd: abs(pd) < LEVEL_DEG, start, trk)
         run.state('STAIRS:AI_EXIT_WALK')
         target = _went(run, start, trk) + AI_EXIT_M
-        while _went(run, start, trk) < min(target, AI_MAX_TOTAL_M) \
-                and time.monotonic() - trk['t0'] < AI_MAX_S:
+        while _went(run, start, trk) < min(target, max_m - 0.05):
+            _check_ai(run, trk)
             run.velocity(speed, 0.0, 0.0)
             trk['est'] += speed / RATE
             time.sleep(1.0 / RATE)
@@ -257,7 +298,7 @@ def ai_stairs(run):
         run.log.error(f'AI cap reached ({e}): stopping and leaving AI')
         run.stop()
         run.exit_ai('AI distance/time cap')
-        if _went(run, None, trk) < 1.0:
+        if _went(run, start, trk) < 1.0:
             run.abort(str(e))
         # far enough to be past the stairs: carry on as crossed
     finally:

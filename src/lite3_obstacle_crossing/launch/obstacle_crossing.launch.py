@@ -3,7 +3,7 @@
   ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py
   ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py mission:=/path/to/mission.yaml
   ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py dry_run:=true
-  ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py stairs_ai:=true   # AI gait on stairs
+  ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py stairs_ai:=false  # stairs WITHOUT the AI gait
   ros2 launch lite3_obstacle_crossing obstacle_crossing.launch.py cmd_vel_topic:=/some_mux_input
 
 Start the base layer and Nav2 first (lite3_navigation robot.launch.py starts both, and this file
@@ -61,9 +61,9 @@ def generate_launch_description():
         DeclareLaunchArgument('params', default_value=os.path.join(share, 'config', 'robot_params.yaml')),
         DeclareLaunchArgument('mission', default_value=''),
         DeclareLaunchArgument('dry_run', default_value='false'),
-        DeclareLaunchArgument('stairs_ai', default_value='false',
-                              description='STAIRS in the AI gait (only once the TA has unlocked '
-                                          'AI on the dog and ai_gait_test passed)'),
+        DeclareLaunchArgument('stairs_ai', default_value='true',
+                              description='STAIRS in the AI gait (real dog default, caven '
+                                          '2026-11-20); false = REG/RUG gaits on the stairs'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('cmd_vel_topic', default_value='',
                               description="topic that drives the dog ('' = robot_params.yaml)"),
