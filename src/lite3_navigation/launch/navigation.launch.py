@@ -204,7 +204,7 @@ def generate_launch_description():
         # z of the floor in the odom frame. 0.0 if odom -> base_link z is the body height (sim);
         # -base_height if the robot's odom keeps base_link at z = 0.
         DeclareLaunchArgument('odom_floor_z', default_value='0.0'),
-        DeclareLaunchArgument('base_height', default_value='0.35'),
+        DeclareLaunchArgument('base_height', default_value='0.30'),
         DeclareLaunchArgument('cmd_vel_out', default_value='/cmd_vel',
                               description='where Nav2 (collision_monitor) sends the final command'),
         DeclareLaunchArgument('collision_monitor', default_value='true',
