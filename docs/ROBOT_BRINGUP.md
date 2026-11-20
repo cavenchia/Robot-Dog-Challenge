@@ -224,7 +224,7 @@ ros2 launch lite3_navigation robot.launch.py lite:=true blind_cross:=true crossi
 
 **`lite:=true`: a stiffer, cheaper Nav2** (`config/nav2_lite.yaml` over `nav2_params.yaml`).
 - Regulated Pure Pursuit instead of MPPI: it turns on the spot towards the path, then walks it at
-  a fixed 0.30 m/s. It never reverses and never strafes. MPPI rolls 1000 trajectories of 56 steps
+  a fixed 0.40 m/s. It never reverses and never strafes. MPPI rolls 1000 trajectories of 56 steps
   20 times a second and drifts a little around the path. RPP is a few lines of geometry per cycle,
   and what it does is easy to predict.
 - The path is replanned every 3 s, not every second (`behavior_trees/navigate_lite.xml`), so the

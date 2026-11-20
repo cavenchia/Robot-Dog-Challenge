@@ -6,12 +6,12 @@
 #
 # What changes and why (docs/ROBOT_BRINGUP.md, "Lite mode"):
 # - Regulated Pure Pursuit instead of MPPI: turn on the spot to the path, then follow it at a
-#   fixed 0.30 m/s, never reverse. MPPI rolled 1000 x 56-step trajectories 20 times a second and
+#   fixed 0.40 m/s (0.30 in L1-L2), never reverse. MPPI rolled 1000 x 56-step trajectories 20 times a second and
 #   wanders a little around the path; RPP is a few lines of geometry per cycle and its motion is
 #   predictable (turn, walk, stop). No sideways walking.
 # - Controller at 10 Hz, costmaps smaller and slower (local 3 x 3 m at 3 Hz, global 1 Hz),
 #   published less often (RViz on the laptop pulls them over the network).
-# - Velocity smoother capped to the same 0.30 m/s, 0.6 rad/s, no strafing.
+# - Velocity smoother capped to the same 0.40 m/s, 0.8 rad/s, no strafing.
 # The BT (behavior_trees/navigate_lite.xml: replan every 3 s) and the dropped nodes
 # (smoother_server, waypoint_follower: nothing calls them) are set in navigation.launch.py.
 
@@ -22,13 +22,15 @@ controller_server:
     FollowPath:
       _replace: true
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
-      desired_linear_vel: 0.30
+      # 0.40 m/s and 0.8 rad/s from Gazebo L3 (r551), same caps as MPPI in full mode: at 0.30 /
+      # 0.6 most L1-L2 losses were time-outs (stairs legs 60-95 s, passes with 3-15 s to spare).
+      desired_linear_vel: 0.40
       lookahead_dist: 0.6
       min_lookahead_dist: 0.4
       max_lookahead_dist: 0.9
       lookahead_time: 1.5
       use_velocity_scaled_lookahead_dist: false
-      rotate_to_heading_angular_vel: 0.6
+      rotate_to_heading_angular_vel: 0.8
       transform_tolerance: 1.5
       min_approach_linear_velocity: 0.05
       approach_velocity_scaling_dist: 0.5
@@ -73,7 +75,7 @@ planner_server:
 velocity_smoother:
   ros__parameters:
     smoothing_frequency: 10.0
-    max_velocity: [0.30, 0.0, 0.6]
-    min_velocity: [0.0, 0.0, -0.6]
+    max_velocity: [0.40, 0.0, 0.8]
+    min_velocity: [0.0, 0.0, -0.8]
     max_accel: [0.5, 0.0, 1.0]
     max_decel: [-0.8, 0.0, -1.5]

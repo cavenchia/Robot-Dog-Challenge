@@ -172,7 +172,7 @@ def generate_launch_description():
         DeclareLaunchArgument('stairs_ai', default_value='true',
                               description='STAIRS in the AI gait (default); false = REG/RUG'),
         DeclareLaunchArgument('lite', default_value='false',
-                              description='true: slower, stiffer, cheaper Nav2 (RPP, 0.30 m/s, '
+                              description='true: slower, stiffer, cheaper Nav2 (RPP, 0.40 m/s, '
                                           'replan every 3 s) and the scene spotter without depth '
                                           '(docs/ROBOT_BRINGUP.md, "Lite mode")'),
         DeclareLaunchArgument('scene_depth', default_value='true',
