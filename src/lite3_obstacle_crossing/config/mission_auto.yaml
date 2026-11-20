@@ -14,8 +14,10 @@
 #   more than 45 s left), scans only with time to spare, the 40 s cap per room.
 # depth_first (explore): the must-dos first (curtain, then stairs), cell-by-cell depth-first
 #   exploration with backtracking to the last junction (caven 2026-11-14).
-# cell: the course's cell size in metres (~1.1 m on the real course). Without it the cell is
-#   taken as twice the "behind" bound, which only works when the dog starts mid-cell.
+# cell: the course's cell size in metres: 1.02 m between cell centres (booklet v5, 1.00 m walls
+#   + 0.02 m posts). Without it the cell is taken as twice the "behind" bound, which only works
+#   when the dog starts mid-cell. Put the dog at the centre of the marked start cell, facing the
+#   marked direction: that pose is the origin of the reported positions (booklet v5 arena frame).
 # scan_walls: face walls the camera never saw before ending (QR codes and scenes hang on them).
 on_fail: operator
 wait_for_start: true
@@ -23,6 +25,6 @@ time_limit: 300
 steps:
   - auto_mode: true
   - gait: rug_h_step          # H-Step between obstacles, as in the sim (caven 2026-11-14)
-  - explore: {bounds: [-0.55, 8.0, -4.0, 4.0], timeout: 300, depth_first: true, cell: 1.1,
+  - explore: {bounds: [-0.51, 8.0, -4.0, 4.0], timeout: 300, depth_first: true, cell: 1.02,
               scan_walls: true}
   - exit: {timeout: 120}

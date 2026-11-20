@@ -67,7 +67,9 @@ class SceneView:
         rep = location_report.make_report(self.team(), kind or self.kind(), self.name(),
                                           self.x, self.y, self.t,
                                           r.get_parameter('report_cell').value,
-                                          content=content)
+                                          content=content, start=r.start_pose,
+                                          seen_from=getattr(self, 'seen_from', None))
+        rep['tasks'] = r.tasks.submit(rep)
         r.report_pub.publish(String(data=json.dumps(rep)))
         self.log.info(location_report.to_text(rep))
 

@@ -61,3 +61,11 @@ mission_runner:
     cross_timeout: 400.0
     on_fail: operator         # operator | skip | stop (a mission file's on_fail wins)
     operator_timeout: 0.0     # 0 = wait for the operator forever
+    # booklet v5 (2026-11-14) task reports: group id registered with the organisers (also the
+    # VLM id), arena cell pitch, scoring server. mission_hints: fill in from the mission sheet
+    # before the run, e.g. 'M01=clinic:medical_kit M02=:high_voltage M03=kitchen M05=market'
+    # (blank parts are fine; the QR text fills in M05's room on its own).
+    team_id: group14_a141
+    report_cell: 1.02
+    report_url: http://192.168.10.141:8001/task_report
+    mission_hints: ''
