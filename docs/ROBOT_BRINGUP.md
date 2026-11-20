@@ -126,6 +126,12 @@ show `/map`, `/scan`, TF and `/livox/points`. Drive two slow laps of the arena.
 **8. Record a bag** of steps 5 and 6, so it can be replayed:
 `ros2 bag record /tf /tf_static /map /scan /livox/points /imu/data /cmd_vel /local_costmap/costmap /camera/depth/points`.
 
+**9. Scene recognition (optional, 10 min).** docs/SCENE_ON_DOG.md, steps 1-3:
+`ros2 launch lite3_obstacle_crossing scene.launch.py` beside the running stack (live spotter +
+mock AI servers), hold a QR code, hazard sign and survivor picture in front of the camera, then
+`ros2 run lite3_obstacle_crossing scene_check --report M02`. With the mission:
+`robot.launch.py ... scene:=true mock_ai:=true`. Note the spotter's `CPU ...` line.
+
 **Send back:** the lab-report output, the twist_mux dump, the preflight report
 (`lite3_logs/check_*.md` on the VC), the measured `base_height`, and anything that surprised you.
 

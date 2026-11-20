@@ -28,6 +28,9 @@ setup(
             'terrain_gate = lite3_obstacle_crossing.terrain_gate:main',
             'gait_check = lite3_obstacle_crossing.gait_check:main',
             'teleop_override = lite3_obstacle_crossing.teleop_override:main',
+            'scene_spotter = lite3_obstacle_crossing.scene_spotter:main',
+            'mock_ai_server = lite3_obstacle_crossing.mock_ai_server:main',
+            'scene_check = lite3_obstacle_crossing.scene_check:main',
         ],
     },
 )

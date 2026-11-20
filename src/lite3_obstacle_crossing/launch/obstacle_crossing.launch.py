@@ -39,13 +39,18 @@ def generate_launch_description():
     def driving_nodes(context):
         topic = LaunchConfiguration('cmd_vel_topic').perform(context).strip()
         cmd = {'cmd_vel_topic': topic} if topic else {}    # '' keeps robot_params.yaml's
+        # scene reading on the dog (docs/SCENE_ON_DOG.md); '' keeps the node's own default
+        sc = {k: LaunchConfiguration(k).perform(context).strip()
+              for k in ('scene_reader', 'scene_image_topic', 'vlm_url', 'report_url')}
+        sc = {k: v for k, v in sc.items() if v}
+        vlm = {k: v for k, v in sc.items() if k == 'vlm_url'}
         return [
             Node(package='lite3_obstacle_crossing', executable='crossing_manager', output='screen',
-                 parameters=[params, common, cmd, sim,
+                 parameters=[params, common, cmd, sim, vlm,
                              {'dry_run': ParameterValue(LaunchConfiguration('dry_run'), value_type=bool)}]),
             Node(package='lite3_obstacle_crossing', executable='mission_runner', output='screen',
                  condition=IfCondition(PythonExpression(["'", mission, "' != ''"])),
-                 parameters=[params, common, cmd, sim, {'mission_file': mission}]),
+                 parameters=[params, common, cmd, sim, sc, {'mission_file': mission}]),
         ]
 
     return LaunchDescription([
@@ -56,6 +61,13 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('cmd_vel_topic', default_value='',
                               description="topic that drives the dog ('' = robot_params.yaml)"),
+        DeclareLaunchArgument('scene_reader', default_value='',
+                              description="SCENE reader: 'dog' (QR + VLM) or 'none' (sim)"),
+        DeclareLaunchArgument('scene_image_topic', default_value=''),
+        DeclareLaunchArgument('vlm_url', default_value='',
+                              description="VLM query URL ('' = the node's default)"),
+        DeclareLaunchArgument('report_url', default_value='',
+                              description="task report URL ('' = the node's default)"),
         DeclareLaunchArgument('cloud_topics', default_value='',
                               description="comma list overriding the detector's cloud_topics "
                                           "('' = robot_params.yaml)"),

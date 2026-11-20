@@ -4,6 +4,7 @@
   ros2 launch lite3_navigation robot.launch.py crossing:=true dry_run:=true
   ros2 launch lite3_navigation robot.launch.py crossing:=true mission:=$HOME/ros2_ws/missions/m.yaml
   ros2 launch lite3_navigation robot.launch.py lab_launch:=none      # base layer already running
+  ros2 launch lite3_navigation robot.launch.py crossing:=true mission:=... scene:=true mock_ai:=true
 
 Replaces `ros2 launch lite3_launcher lite3.launch.py slam:=True` (do not run both). It runs that
 same lab launch file with the same arguments (lab_args), minus everything that belongs to the lab's
@@ -66,14 +67,33 @@ def setup(context):
             'start_slam', 'start_nav2', 'lidar_topic', 'odom_floor_z', 'base_height',
             'cmd_vel_out', 'terrain_gate', 'collision_monitor', 'body_crop', 'camera', 'relay',
             'camera_stride', 'camera_max_range', 'camera_rate', 'log_level')}.items())]
+    scene = lc('scene').lower() == 'true'
+    mock = lc('mock_ai').lower() == 'true'
+    if scene or mock:
+        # docs/SCENE_ON_DOG.md: live spotter -> /objectives/seen, mock AI servers on this host
+        cross_share = get_package_share_directory('lite3_obstacle_crossing')
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(cross_share, 'launch', 'scene.launch.py')),
+            launch_arguments={'spotter': str(scene).lower(), 'mock_ai': str(mock).lower(),
+                              'image_topic': lc('scene_image_topic'),
+                              'room_model': lc('room_model')}.items()))
     if lc('crossing').lower() == 'true':
         cross_share = get_package_share_directory('lite3_obstacle_crossing')
         args = {'dry_run': lc('dry_run'), 'mission': lc('mission'),
                 'cmd_vel_topic': lc('cmd_vel_out')}
         if lc('relay').lower() == 'true':
             # the detector reads the relayed clouds too (one copy of each over the NUC link)
-            clouds = (['/lite3_nav/relay/camera'] if lc('camera').lower() == 'true' else []) +                 ['/lite3_nav/relay/livox']
+            cam = ['/lite3_nav/relay/camera'] if lc('camera').lower() == 'true' else []
+            clouds = cam + ['/lite3_nav/relay/livox']
             args['cloud_topics'] = ','.join(clouds)
+        if scene:
+            args.update(scene_reader='dog', scene_image_topic=lc('scene_image_topic'))
+        if mock:        # the mission talks to the mock servers on this host
+            args.update(vlm_url='http://127.0.0.1:8000/query',
+                        report_url='http://127.0.0.1:8001/task_report')
+        for k in ('vlm_url', 'report_url'):
+            if lc(k):
+                args[k] = lc(k)
         ours.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(cross_share, 'launch', 'obstacle_crossing.launch.py')),
@@ -131,6 +151,18 @@ def generate_launch_description():
         DeclareLaunchArgument('dry_run', default_value='true',
                               description='crossing manager without gait switches'),
         DeclareLaunchArgument('mission', default_value=''),
+        DeclareLaunchArgument('scene', default_value='false',
+                              description='live scene spotter + SCENE reads at scan stops'),
+        DeclareLaunchArgument('mock_ai', default_value='false',
+                              description='mock VLM (:8000) + task report (:8001) on this host'),
+        DeclareLaunchArgument('scene_image_topic',
+                              default_value='/camera/color/image_raw/compressed'),
+        DeclareLaunchArgument('room_model', default_value='off',
+                              description="'clip': CLIP room guess in the spotter"),
+        DeclareLaunchArgument('vlm_url', default_value='',
+                              description='override the VLM query URL'),
+        DeclareLaunchArgument('report_url', default_value='',
+                              description='override the task report URL'),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])
