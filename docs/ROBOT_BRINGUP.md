@@ -185,7 +185,18 @@ Run these on the **VC**, not the laptop (a laptop subscriber is one more copy ov
 - CPU and memory are not the limit: 10 cores, ~13 % used and 0.6 of 6 GB with our stack.
 - Even the lab stack alone showed `/livox/imu` at 10-15 Hz on the VC CLI while FAST-LIO stayed
   stable, so judge FAST-LIO by the odom check, and the IMU rate by comparing to the
-  nothing-running baseline. Open question for the lab/TA: how the domain bridge on the NUC is
+  nothing-running baseline.
+- **Confirmed fix (2026-11-20 evening):** with `cloud_relay` on and the camera off, the full
+  stack ran with `/livox/imu` at ~197 Hz, `/livox/lidar` at 10 Hz, odom steady within 1-3 cm for
+  5+ min, and two 1 m Nav2 goals SUCCEEDED (bags drive_1349, drive_1400): peak 0.36-0.39 m/s,
+  heading within 1 deg, collision monitor passed every command unchanged (PR #16 self-filter works).
+- The NUC side can still drop out on its own (LiDAR silent, `/simple_cmd` unknown, switch LED for
+  the NUC dark), seen twice that day after ~20 min. A power-cycle brings it back. Check
+  `ros2 topic info /simple_cmd` (1 subscriber) before a drive, and note the time of any dropout.
+- Switch modes with the VC aliases `lite3_auto` / `lite3_manual`. A bare
+  `ros2 topic pub --once /simple_cmd ...` exits before it connects and the dog never gets it
+  (add `-w 1` if you use it).
+- Record bags in a **VC** terminal. A bag recorded on the laptop caught only two topics. Open question for the lab/TA: how the domain bridge on the NUC is
   configured (QoS, buffers) and whether other groups see IMU loss.
 
 ## What not to do (real dog, 2026-11-20)
