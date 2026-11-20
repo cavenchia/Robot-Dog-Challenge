@@ -85,6 +85,8 @@ def setup(context):
                               # the sim courses' cells (1.0 m); the real course is ~1.1 m
                               'grid_cell': str((sc.get('arena_info') or {}).get('cell', 1.1)),
                               'start_slam': 'true', 'start_nav2': 'true',
+                              # LITE3_LITE=true in the environment: the lite Nav2 (PR #24) in sim
+                              'lite': os.environ.get('LITE3_LITE', 'false').lower(),
                               'log_level': lc('nav_log_level')}.items()))
     elif nav == 'ground_truth':
         actions.append(Node(package='lite3_crossing_sim', executable='fake_nav2', output='screen',
@@ -100,7 +102,10 @@ def setup(context):
              # CURTAIN_CHECK answers from the scenario's real curtains (no camera picture in
              # the sim), wrong 5 % of the time, 5 s each (docs/CURTAIN_FUNCTION.md)
              parameters=[{'config_file': obstacles, 'curtain_check': 'sim',
-                          'curtain_truth': scenario_path, **sc.get('crossing_params', {})}]),
+                          'curtain_truth': scenario_path,
+                          # LITE3_BLIND_CROSS=true: crossings on /leg_odom2 + the jump check
+                          'blind_cross': os.environ.get('LITE3_BLIND_CROSS', 'false').lower() == 'true',
+                          **sc.get('crossing_params', {})}]),
     ]
     if lc('rviz').lower() == 'true':
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='log',
