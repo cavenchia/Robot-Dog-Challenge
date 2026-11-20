@@ -118,3 +118,28 @@ def to_robot_frame(robot, target):
     c, s = math.cos(robot[2]), math.sin(robot[2])
     from .geometry import wrap_angle
     return c * dx + s * dy, -s * dx + c * dy, wrap_angle(target[2] - robot[2])
+
+
+def init_keep_context_on_signal():
+    """rclpy.init() without rclpy's SIGINT handler, and SIGTERM turned into KeyboardInterrupt.
+
+    rclpy's own handler shuts the context down on Ctrl-C before our `finally` runs, so a last
+    /simple_cmd (Exit AI) could no longer be published. With this, Ctrl-C and `ros2 launch`'s
+    SIGINT/SIGTERM raise KeyboardInterrupt in the main thread with the context still alive; the
+    caller must call rclpy.try_shutdown() itself at the end."""
+    import signal
+
+    import rclpy
+    try:
+        from rclpy.signals import SignalHandlerOptions
+        rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    except (ImportError, TypeError):
+        rclpy.init()     # older rclpy: falls back to the default handlers
+
+    def _term(*_):
+        raise KeyboardInterrupt
+    try:
+        signal.signal(signal.SIGTERM, _term)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+    except ValueError:
+        pass             # not the main thread (tests)

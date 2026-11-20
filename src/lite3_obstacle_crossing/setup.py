@@ -31,6 +31,7 @@ setup(
             'scene_spotter = lite3_obstacle_crossing.scene_spotter:main',
             'mock_ai_server = lite3_obstacle_crossing.mock_ai_server:main',
             'scene_check = lite3_obstacle_crossing.scene_check:main',
+            'ai_gait_test = lite3_obstacle_crossing.ai_gait_test:main',
         ],
     },
 )
