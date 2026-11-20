@@ -58,7 +58,7 @@ def setup(context):
         PythonLaunchDescriptionSource(os.path.join(nav_share, 'launch', 'navigation.launch.py')),
         launch_arguments={k: lc(k) for k in (
             'start_slam', 'start_nav2', 'lidar_topic', 'odom_floor_z', 'base_height',
-            'cmd_vel_out', 'terrain_gate', 'collision_monitor', 'body_crop', 'log_level')}.items())]
+            'cmd_vel_out', 'terrain_gate', 'collision_monitor', 'body_crop', 'camera', 'log_level')}.items())]
     if lc('crossing').lower() == 'true':
         cross_share = get_package_share_directory('lite3_obstacle_crossing')
         args = {'dry_run': lc('dry_run'), 'mission': lc('mission'),
@@ -103,6 +103,8 @@ def generate_launch_description():
                               description='false: field fallback if it stops the dog for no reason'),
         DeclareLaunchArgument('body_crop', default_value='true',
                               description="collision monitor LiDAR without the dog's own body"),
+        DeclareLaunchArgument('camera', default_value='true',
+                              description='false: costmaps and collision monitor use the LiDAR only'),
         DeclareLaunchArgument('crossing', default_value='false',
                               description='also start the detector and crossing manager'),
         DeclareLaunchArgument('dry_run', default_value='true',

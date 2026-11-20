@@ -34,6 +34,8 @@ the monitor zeroed every command (2026-11-13).
 import os
 import tempfile
 
+import yaml
+
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
@@ -69,6 +71,19 @@ def setup(context):
     lidar_in = gated[lc('lidar_topic')] if gated else lc('lidar_topic')
     rewrite(params_in, params, floor_z, base_h, sim, lc('cmd_vel_out'), gated,
             {lidar_in: CM_LIDAR} if crop else None)
+    if lc('camera').lower() != 'true':
+        # 2026-11-20: no depth-camera subscribers (costmaps, collision monitor). Test whether the
+        # depth cloud copies from the NUC starve FAST-LIO's IMU on the shared link.
+        with open(params) as f:
+            pr = yaml.safe_load(f)
+        for node, sub in (('local_costmap', 'local_costmap'), ('global_costmap', 'global_costmap')):
+            layer = pr[node][sub]['ros__parameters']['voxel_layer']
+            layer['observation_sources'] = ' '.join(
+                s for s in str(layer['observation_sources']).split() if s != 'camera')
+        cm = pr['collision_monitor']['ros__parameters']
+        cm['observation_sources'] = [s for s in cm['observation_sources'] if s != 'camera']
+        with open(params, 'w') as f:
+            yaml.safe_dump(pr, f, sort_keys=False)
     nav2_nodes = [n for n in NAV2_NODES if use_cm or n != 'collision_monitor']
     zmin, zmax = scan_slice(floor_z)
     common = {'use_sim_time': sim}
@@ -172,6 +187,8 @@ def generate_launch_description():
                               description='false: no collision monitor, the smoother drives cmd_vel_out'),
         DeclareLaunchArgument('body_crop', default_value='true',
                               description="collision monitor LiDAR without the dog's own body"),
+        DeclareLaunchArgument('camera', default_value='true',
+                              description='false: costmaps and collision monitor use the LiDAR only'),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])
