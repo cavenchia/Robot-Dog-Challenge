@@ -1,19 +1,21 @@
 """A small client for the course VLM gateway (Lab 6): one image + one prompt -> the answer text.
 
-The gateway (booklet, Lab 6): http://192.168.10.141:8000 on RI_network only, group id
-'group14' (maybe 'group14_a141'), images within 1024x768 (else HTTP 413), one query at a time
+The gateway (booklet, Lab 6): http://192.168.10.141:8000 on RI_network only, POST /analyze
+(checked 2026-11-20: /query is a 404), group id 'group14_a141' (plain 'group14' gets 422
+invalid_group), images within 1024x768 (else HTTP 413), one query at a time
 per group, ~3-4 s. The reply is JSON: success, group_id, request_id, result (a string),
 processing_time_s.
 
-The request format below is a best guess (multipart: group_id, prompt, image as JPEG). The lab's
-client.py is the reference: check its endpoint path and form field names on the laptop and set
-the vlm_url parameter / FIELD names here to match. Any failure returns None, so a caller falls
+The request format below (multipart: group_id, prompt, image as JPEG) was checked against the
+gateway on 2026-11-20: answers 'yes'/'no' in 1.2-2.6 s. A 429 group_busy (another query of the
+group running) is retried until the timeout. Any failure returns None, so a caller falls
 back to what it would do without the VLM.
 """
 
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -73,10 +75,19 @@ def ask(url, group, prompt, image_msg=None, jpeg=None, timeout=8.0, log=None):
         return None
     try:
         body, ctype = _multipart({FIELD_GROUP: group, FIELD_PROMPT: prompt}, jpeg)
-        req = urllib.request.Request(url, data=body, headers={'Content-Type': ctype})
-        left = max(0.5, timeout - (time.monotonic() - t0))
-        with urllib.request.urlopen(req, timeout=left) as r:
-            rep = json.loads(r.read().decode('utf-8', 'replace'))
+        while True:
+            req = urllib.request.Request(url, data=body, headers={'Content-Type': ctype})
+            left = max(0.5, timeout - (time.monotonic() - t0))
+            try:
+                with urllib.request.urlopen(req, timeout=left) as r:
+                    rep = json.loads(r.read().decode('utf-8', 'replace'))
+                break
+            except urllib.error.HTTPError as e:
+                # 429 group_busy: another query of the group (SCENE, a teammate's laptop) is
+                # running; the lock above only covers this process. Retry while time is left.
+                if e.code != 429 or time.monotonic() - t0 + 0.5 > timeout:
+                    raise
+                time.sleep(0.5)
         if not rep.get('success', True):
             raise RuntimeError(rep.get('error'))
         return rep.get('result')

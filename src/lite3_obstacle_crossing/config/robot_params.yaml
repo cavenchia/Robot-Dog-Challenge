@@ -24,6 +24,10 @@ obstacle_detector:
 
 crossing_manager:
   ros__parameters:
+    # gait between obstacles, after every crossing: H-Step as in the sim training (caven
+    # 2026-11-14). The flat gait fell on every sim run (r187) where Nav2's path cut over the
+    # start platform or a terrain cell edge (4-15 cm)
+    walk_gait: rug_h_step
     global_frame: map
     odom_frame: odom
     robot_frame: base_link

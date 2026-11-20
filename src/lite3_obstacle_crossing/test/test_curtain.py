@@ -49,9 +49,26 @@ def test_sim_check_answers_from_the_truth(tmp_path):
     assert CURTAIN_CHECK(CurtainView(cm, real)) is True
     assert CURTAIN_CHECK(CurtainView(cm, fake)) is False
     assert abs(CurtainView(cm, real).distance() - 0.9) < 1e-6
-    # always wrong at error rate 1
+    # through the cell beside it (1 m off sideways, same axis): not the curtain (558 r445 B)
+    beside = SimpleNamespace(type='curtain', id=3, entry=(1.0, 3.5, 0.0))
+    assert CurtainView(cm, beside).truth() is False
+    # always wrong at error rate 1: two "no"s on the real one give it up
     cm.p['curtain_check_error'] = 1.0
     assert sim_check(CurtainView(cm, real)) is False
+    assert CURTAIN_CHECK(CurtainView(cm, real)) is False
+    # one wrong "no" is asked again: first ask wrong, second right, the third decides
+    import random
+    draws = iter([0.01, 0.9, 0.9])
+    orig = random.random
+    random.random = lambda: next(draws)
+    try:
+        cm.p['curtain_check_error'] = 0.05
+        assert CURTAIN_CHECK(CurtainView(cm, real)) is True
+        # on a fake: right "no", wrong "yes", right "no" gives it up
+        draws = iter([0.9, 0.01, 0.9])
+        assert CURTAIN_CHECK(CurtainView(cm, fake)) is False
+    finally:
+        random.random = orig
     # no scenario known: can't tell
     cm.p['curtain_truth'] = ''
     assert sim_check(CurtainView(cm, real)) is None
@@ -87,7 +104,7 @@ def test_vlm_client_round_trip():
 
     srv = HTTPServer(('127.0.0.1', 0), H)
     threading.Thread(target=srv.handle_request, daemon=True).start()
-    url = f'http://127.0.0.1:{srv.server_port}/query'
+    url = f'http://127.0.0.1:{srv.server_port}/analyze'
     assert vlm.ask(url, 'group14', 'curtain?', jpeg=b'\xff\xd8fake\xff\xd9') == 'yes'
     assert b'name="group_id"' in got['body'] and b'group14' in got['body']
     assert b'curtain?' in got['body'] and b'\xff\xd8fake' in got['body']

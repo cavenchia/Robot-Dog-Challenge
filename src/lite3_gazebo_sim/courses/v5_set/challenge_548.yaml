@@ -1,0 +1,259 @@
+world:
+- {type: wall, x1: 0, y1: 0, x2: 4.08, y2: 0, height: 0.55, thick: 0.02, boards: true}
+- {type: wall, x1: 0, y1: 0, x2: 0, y2: 6.12, height: 0.55, thick: 0.02, boards: true}
+- {type: wall, x1: 4.08, y1: 0, x2: 4.08, y2: 6.12, height: 0.55, thick: 0.02, boards: true}
+- {type: wall, x1: 0, y1: 6.12, x2: 1.02, y2: 6.12, height: 0.55, thick: 0.02, boards: true}
+- {type: wall, x1: 2.04, y1: 6.12, x2: 4.08, y2: 6.12, height: 0.55, thick: 0.02,
+  boards: true}
+- {type: wall, x1: -3.0, y1: -3.0, x2: 7.08, y2: -3.0, height: 0.55}
+- {type: wall, x1: -3.0, y1: 9.12, x2: 7.08, y2: 9.12, height: 0.55}
+- {type: wall, x1: -3.0, y1: -3.0, x2: -3.0, y2: 9.12, height: 0.55}
+- {type: wall, x1: 7.08, y1: -3.0, x2: 7.08, y2: 9.12, height: 0.55}
+- {type: wall, x1: 1.02, y1: 1.02, x2: 1.02, y2: 2.04, height: 0.55, thick: 0.02,
+  boards: true}
+- {type: wall, x1: 0.0, y1: 2.04, x2: 1.02, y2: 2.04, height: 0.55, thick: 0.02, boards: true}
+- {type: wall, x1: 1.02, y1: 4.08, x2: 1.02, y2: 5.1, height: 0.55, thick: 0.02, boards: true}
+- {type: wall, x1: 0.0, y1: 5.1, x2: 1.02, y2: 5.1, height: 0.55, thick: 0.02, boards: true}
+- {type: wall, x1: 1.02, y1: 1.02, x2: 2.04, y2: 1.02, height: 0.55, thick: 0.02,
+  boards: true}
+- {type: wall, x1: 1.02, y1: 3.06, x2: 2.04, y2: 3.06, height: 0.55, thick: 0.02,
+  boards: true}
+- {type: wall, x1: 2.04, y1: 3.06, x2: 2.04, y2: 4.08, height: 0.55, thick: 0.02,
+  boards: true}
+- {type: wall, x1: 1.02, y1: 4.08, x2: 2.04, y2: 4.08, height: 0.55, thick: 0.02,
+  boards: true}
+- {type: wall, x1: 2.04, y1: 4.08, x2: 2.04, y2: 5.1, height: 0.55, thick: 0.02, boards: true}
+- {type: wall, x1: 2.04, y1: 1.02, x2: 3.06, y2: 1.02, height: 0.55, thick: 0.02,
+  boards: true}
+- {type: wall, x1: 2.04, y1: 2.04, x2: 3.06, y2: 2.04, height: 0.55, thick: 0.02,
+  boards: true}
+- {type: wall, x1: 3.06, y1: 2.04, x2: 3.06, y2: 3.06, height: 0.55, thick: 0.02,
+  boards: true}
+- {type: wall, x1: 2.04, y1: 4.08, x2: 3.06, y2: 4.08, height: 0.55, thick: 0.02,
+  boards: true}
+- {type: wall, x1: 3.06, y1: 4.08, x2: 3.06, y2: 5.1, height: 0.55, thick: 0.02, boards: true}
+- {type: floor_platform, x: 0.51, y: 0.51, size: 1.02, height: 0.1}
+- {type: floor_platform, x: 0.51, y: 1.53, size: 1.02, height: 0.1}
+- type: terrain_gravel
+  x: 1.02
+  y: 2.55
+  yaw_deg: 180.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+  seed: 407
+- type: terrain_ramp
+  x: 0.51
+  y: 3.06
+  yaw_deg: 90.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+  seed: 371
+- {type: floor_platform, x: 0.51, y: 4.59, size: 1.02, height: 0.1}
+- {type: floor_platform, x: 0.51, y: 5.61, size: 1.02, height: 0.1}
+- type: terrain_stones
+  x: 1.02
+  y: 0.51
+  yaw_deg: 0.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+  seed: 759
+- type: terrain_platform
+  x: 2.04
+  y: 1.53
+  yaw_deg: 180.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+  seed: 434
+- type: terrain_troughs
+  x: 1.53
+  y: 2.04
+  yaw_deg: 90.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+- {type: floor_platform, x: 1.53, y: 3.57, size: 1.02, height: 0.1}
+- {type: floor_platform, x: 1.53, y: 4.59, size: 1.02, height: 0.1}
+- {type: floor_platform, x: 1.53, y: 5.61, size: 1.02, height: 0.1}
+- type: terrain_washboard
+  x: 2.04
+  y: 0.51
+  yaw_deg: 0.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+  seed: 767
+- type: terrain_blocks
+  x: 3.06
+  y: 1.53
+  yaw_deg: 180.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+  seed: 114
+  heights: [0.1, 0.15]
+  empty: 0.3
+- type: terrain_tilted
+  x: 2.04
+  y: 2.55
+  yaw_deg: 0.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+  seed: 822
+- type: terrain_gravel
+  x: 3.06
+  y: 3.57
+  yaw_deg: 180.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+  seed: 514
+- {type: floor_platform, x: 2.55, y: 4.59, size: 1.02, height: 0.1}
+- type: terrain_hurdles
+  x: 3.06
+  y: 5.61
+  yaw_deg: 180.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+  seed: 765
+- type: terrain_checker
+  x: 3.06
+  y: 0.51
+  yaw_deg: 0.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+  seed: 606
+- type: terrain_logs
+  x: 3.57
+  y: 1.02
+  yaw_deg: 90.0
+  width: 0.92
+  depth: 1.02
+  open_sides: [left, right]
+  seed: 84
+- {type: floor_platform, x: 3.57, y: 2.55, size: 1.02, height: 0.1}
+- {type: floor_platform, x: 3.57, y: 3.57, size: 1.02, height: 0.1}
+- {type: floor_platform, x: 3.57, y: 4.59, size: 1.02, height: 0.1}
+- {type: stairs, x: 3.57, y: 4.34, yaw_deg: 90.0, base: 0.1}
+- {type: wall, x1: 3.1, y1: 4.59, x2: 3.06, y2: 4.59, height: 0.55, thick: 0.02, boards: true}
+- {type: wall, x1: 4.04, y1: 4.59, x2: 4.08, y2: 4.59, height: 0.55, thick: 0.02,
+  boards: true}
+- {type: floor_platform, x: 3.57, y: 5.61, size: 1.02, height: 0.1}
+- {type: curtain, x: 3.57, y: 2.55, yaw_deg: 90.0, gap: 0.94, top: 1.0, bottom: 0.3}
+start: [0.51, 0.51, 90.0]
+sim_params:
+  odom_scale_error: 0.025
+  map_to_odom: [0.0, 0.0, 0.0]
+mission:
+  on_fail: stop
+  time_limit: 300.0
+  steps:
+  - {auto_mode: true}
+  - {gait: rug_h_step}
+  - explore:
+      bounds: [-0.51, 5.61, -3.57, 0.51]
+      timeout: 300.0
+      scan_walls: true
+      depth_first: true
+      missions:
+        rooms: [room_workshop, room_kitchen]
+        survivors: 2
+        qr: 1
+  - exit: {timeout: 120}
+crossing_params: {walk_gait: rug_h_step}
+arena_info:
+  cols: 4
+  rows: 6
+  cell: 1.02
+  exit: [1.53, 7.62]
+  route:
+  - [0, 0]
+  - [1, 0]
+  - [2, 0]
+  - [3, 0]
+  - [3, 1]
+  - [3, 2]
+  - [3, 3]
+  - [3, 4]
+  - [3, 5]
+  - [2, 5]
+  - [1, 5]
+  long_route:
+  - [0, 0]
+  - [1, 0]
+  - [2, 0]
+  - [3, 0]
+  - [3, 1]
+  - [2, 1]
+  - [1, 1]
+  - [1, 2]
+  - [2, 2]
+  - [2, 3]
+  - [3, 3]
+  - [3, 4]
+  - [3, 5]
+  - [2, 5]
+  - [1, 5]
+  time_limit: 300.0
+  terrain_mode: challenge
+expect: {arena: true}
+layout_seed: 548
+rooms:
+- type: room_kitchen
+  cell: [0, 1]
+  x: 0.51
+  y: 2.03
+  yaw_deg: -90.0
+  base: 0.1
+- type: room_electrical
+  cell: [0, 4]
+  x: 0.51
+  y: 5.09
+  yaw_deg: -90.0
+  base: 0.1
+- type: room_bathroom
+  cell: [0, 5]
+  x: 0.01
+  y: 5.61
+  yaw_deg: 0.0
+  base: 0.1
+- type: room_medical
+  cell: [1, 3]
+  x: 2.03
+  y: 3.57
+  yaw_deg: 180.0
+  base: 0.1
+- type: room_workshop
+  cell: [1, 4]
+  x: 1.53
+  y: 4.09
+  yaw_deg: 90.0
+  base: 0.1
+- type: room_medical
+  cell: [2, 4]
+  x: 2.55
+  y: 4.09
+  yaw_deg: 90.0
+  base: 0.1
+objectives:
+- {type: qr_code, room: 5, x: 2.056, y: 4.936, yaw_deg: -0.0}
+- {type: survivor, room: 1, x: 0.016, y: 4.378, yaw_deg: 0.0}
+- {type: survivor, room: 5, x: 3.044, y: 4.811, yaw_deg: 180.0}
+- {type: room_kitchen, room: 0, x: 0.51, y: 1.6, yaw_deg: -90.0}
+- {type: room_electrical, room: 1, x: 0.51, y: 4.76, yaw_deg: -90.0}
+- {type: room_bathroom, room: 2, x: 0.44, y: 5.61, yaw_deg: 0.0}
+- {type: room_medical, room: 3, x: 1.565, y: 3.57, yaw_deg: 180.0}
+- {type: room_workshop, room: 4, x: 1.53, y: 4.51, yaw_deg: 90.0}
+- {type: room_medical, room: 5, x: 2.55, y: 4.555, yaw_deg: 90.0}
+missions:
+- {id: M01, task: object, room_type: room_workshop, objective: 7}
+- {id: M02, task: hazard, room_type: room_kitchen, objective: 3}
+- {id: M03, task: survivor, room_type: room_medical, objective: 2}
+- {id: M04, task: qr, objective: 0, message: survivor 2 is in a room_electrical}
+- {id: M05, task: survivor, room_type: room_electrical, objective: 1}

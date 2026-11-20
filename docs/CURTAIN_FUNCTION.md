@@ -44,17 +44,18 @@ mission_runner  (LiDAR sees a curtain track, explore picks it)
 `view` gives `image()`, `ask_vlm(prompt)`, `distance()` (to the curtain line), `entry()`,
 `robot_pose()`, `mode()`, `hold(s)`, `log`, and in the sim `truth()`.
 
-**Before the dog uses it, check the VLM client against the lab's `client.py`.**
+**The VLM client (checked against the gateway 2026-11-20).**
 [`vlm.py`](../src/lite3_obstacle_crossing/lite3_obstacle_crossing/vlm.py) posts multipart
 `group_id`, `prompt` and `image` (JPEG, shrunk to fit 1024x768) to `vlm_url`
-(`http://192.168.10.141:8000/query`) and reads `result` from the JSON reply. The endpoint
-path and field names are guesses: set `vlm_url` and the `FIELD_*` names from `client.py`.
-`vlm_group` is `group14`; try `group14_a141` if the gateway refuses it. Test it on the laptop
-on RI_network with a saved photo of the curtain and of a wall:
+(`http://192.168.10.141:8000/analyze`) and reads `result` from the JSON reply (the gateway's
+OpenAPI lists only `/health` and `/analyze`; `/query` is a 404). A 429 `group_busy` (another query
+of the group running) is retried until `vlm_timeout`.
+`vlm_group` is `group14_a141` (plain `group14` gets 422 invalid_group). On the 2026-11-20 curtain bag frames it said yes at the line-up spot in all 4 takes and no to an
+OSB wall and the stairs (notes/rosbags.md). Test it on the laptop on RI_network with a saved photo:
 
 ```bash
 python3 -c "from lite3_obstacle_crossing import vlm, curtain; \
-  print(vlm.ask('http://192.168.10.141:8000/query', 'group14', curtain.PROMPT, \
+  print(vlm.ask('http://192.168.10.141:8000/analyze', 'group14_a141', curtain.PROMPT, \
                 jpeg=open('curtain.jpg','rb').read()))"
 ```
 
