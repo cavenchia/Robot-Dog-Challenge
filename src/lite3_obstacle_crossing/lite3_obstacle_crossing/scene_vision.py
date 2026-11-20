@@ -53,6 +53,17 @@ class Intrinsics:
         return self.cx + rx * self.fx, self.cy + ry * self.fy
 
 
+
+def qr_detectors():
+    """OpenCV's QR detectors available here. QRCodeDetectorAruco (more robust on small or tilted
+    codes) only exists from OpenCV 4.8; Ubuntu 22.04's python3-opencv is 4.5.4, where using it
+    crashed scene_spotter at start (found 2026-11-20)."""
+    import cv2
+    dets = [cv2.QRCodeDetector()]
+    if hasattr(cv2, 'QRCodeDetectorAruco'):
+        dets.append(cv2.QRCodeDetectorAruco())
+    return dets
+
 def optical_to_base(X, Y, Z, pitch=CAM_PITCH, cam_x=CAM_X, cam_z=CAM_Z, base_height=0.30):
     """Optical-frame point(s) -> (forward, left, height above the floor) in base_link terms.
     Works on numpy arrays."""
@@ -177,7 +188,7 @@ def decode_qr(img, detectors=None):
     Agnes's reader (tools/scene_tests/scene_node6.py): two OpenCV detectors, then a 3x
     upscaled, sharpened retry of codes that were found but not read."""
     import cv2
-    dets = detectors or [cv2.QRCodeDetector(), cv2.QRCodeDetectorAruco()]
+    dets = detectors or qr_detectors()
     found = []
     for det in dets:
         try:

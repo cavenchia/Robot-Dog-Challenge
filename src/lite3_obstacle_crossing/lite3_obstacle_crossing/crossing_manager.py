@@ -179,7 +179,9 @@ class CrossingManager(Node):
         # really is one before pushing through. 'vlm' (the course gateway), 'sim' (scenario
         # ground truth, for Gazebo) or 'off'
         P('curtain_check', 'vlm')
-        P('curtain_image_topic', '/camera/color/image_raw')
+        # compressed: the raw colour image is ~200 Mbit/s per subscriber from the NUC (2026-11-20:
+        # every NUC topic a VC node subscribes to is its own copy; see ROBOT_BRINGUP.md)
+        P('curtain_image_topic', '/camera/color/image_raw/compressed')
         # the Lab 6 gateway; the path is a guess until checked against the lab's client.py
         P('vlm_url', 'http://192.168.10.141:8000/analyze')
         P('vlm_group', 'group14_a141')     # booklet v5: same id as the scoring server
@@ -242,9 +244,10 @@ class CrossingManager(Node):
         self.curtain_image = None
         self.curtain_verdicts = {}      # (x, y) rounded to 0.5 m -> CURTAIN_CHECK's answer
         if self.p['curtain_check'] == 'vlm' and self.p['curtain_image_topic']:
-            from sensor_msgs.msg import Image
+            from sensor_msgs.msg import CompressedImage, Image
+            topic = self.p['curtain_image_topic']
             self.create_subscription(
-                Image, self.p['curtain_image_topic'],
+                CompressedImage if topic.endswith('compressed') else Image, topic,
                 lambda m: setattr(self, 'curtain_image', (time.monotonic(), m)),
                 QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
                 callback_group=self.cb)

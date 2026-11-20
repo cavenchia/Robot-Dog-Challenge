@@ -104,7 +104,8 @@ class SceneSpotter(Node):
             self.cv2 = cv2
         except ImportError:
             raise SystemExit('scene_spotter needs OpenCV (python3-opencv)')
-        self.qr_dets = [cv2.QRCodeDetector(), cv2.QRCodeDetectorAruco()]
+        from lite3_obstacle_crossing.scene_vision import qr_detectors
+        self.qr_dets = qr_detectors()
 
         self.lock = threading.Lock()
         self.frame = None              # (stamp_monotonic, BGR image)

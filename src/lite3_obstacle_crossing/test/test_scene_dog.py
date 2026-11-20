@@ -58,6 +58,8 @@ def test_tall_thing_is_not_on_a_wall():
 
 
 def test_qr_decode_and_size_range():
+    if not hasattr(cv2, 'QRCodeEncoder'):
+        pytest.skip('OpenCV < 4.6 has no QRCodeEncoder to draw a test code')
     enc = cv2.QRCodeEncoder.create()
     code = enc.encode('My friend is in the market.')
     code = cv2.resize(code, (120, 120), interpolation=cv2.INTER_NEAREST)
