@@ -36,7 +36,7 @@ slam_toolbox:
     # pipeline lags under load, Nav2 then asks for TF "in the future" and the controller aborts
     # (seen in Gazebo even with 0.5). restamp_tf stamps it now + transform_timeout instead:
     # map -> odom moves slowly, so using the latest one for the last half second is fine.
-    transform_timeout: 0.5
+    transform_timeout: 1.5
     restamp_tf: true
     tf_buffer_duration: 30.0
     stack_size_to_use: 40000000
