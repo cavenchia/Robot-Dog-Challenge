@@ -17,9 +17,12 @@ What the real dog showed, and what each part does about it:
   Troughs (type terrain_cell; also the slats and pipe cells that share it)
     RUG General crosses best but fails while rotating. H-Step is stable while rotating, but the
     dog needs 3 to 5 s to settle after every rotation and after every step into or out of a
-    trough. It cannot walk backwards out of the cell in H-Step. So: H-Step the whole way, the
-    crossing cut into short forward moves with a pause after each, no turning while moving,
-    and no back-out once on the cell (the manager would reverse in the same gait).
+    trough. Walking backwards out of the cell in H-Step is allowed (2026-11-20) but risky, so it
+    is done slowly. So: H-Step the whole way, the crossing cut into short forward moves with a
+    pause after each, no turning while moving, and a settle check (tilt small, body still)
+    after every pause before the next move. A stall on the cell is backed out of by this code,
+    in short slow steps with the same pause and settle check, to the squared-up start pose,
+    instead of the manager's one continuous reverse. The last forward move is slower.
 
   Slopes (the ramps of the triangles cell)
     RUG General is enough. Forward and rotating moves are kept apart (never an arc).
@@ -56,6 +59,12 @@ class Tuning:
     trough_gait: str = 'rug_h_step'
     trough_speed: float = 0.08          # m/s, the H-Step speed Caven uses for blocks
     trough_chunk: float = 0.20          # m per move between pauses, once past the edge
+    exit_speed: float = 0.05            # m/s for the last forward move (stepping out)
+    settle_tilt_deg: float = 6.0        # roll and pitch must be under this before the next move
+    settle_still_m: float = 0.015       # and the body must move less than this in 0.5 s
+    settle_timeout: float = 10.0        # s to wait for that before giving up (abort)
+    back_chunk: float = 0.15            # m per move while backing out of a trough
+    back_speed: float = 0.05            # m/s while backing out
     slope_gait: str = 'rug_general'
     slope_pause: float = 1.5            # short settle after the slope's forward move
     slope_max_step: float = 0.12        # above this first step (m) General is out of range
@@ -125,30 +134,87 @@ def turn_in_place(run, deg, rate=0.30, tol_deg=3.0, timeout=30.0):
     run.stop()
 
 
-def walk_with_pauses(run, chunks, speed, pause, can_back_out):
-    """Walk the moves in `chunks` straight ahead, standing still `pause` s after each.
+def wait_settled(run, tuning):
+    """Stand still until roll and pitch are small and the body has stopped moving. Aborts if
+    that does not happen in settle_timeout s (a person should look at the dog)."""
+    limit = math.radians(tuning.settle_tilt_deg)
+    t0 = time.monotonic()
+    calm = 0
+    prev = run.odom_pose()
+    while True:
+        run.stop(0.5)
+        r, tilt = run.odom_pose(), run.tilt()
+        moved = 0.0 if r is None or prev is None else math.hypot(r[0] - prev[0], r[1] - prev[1])
+        prev = r
+        tilted = tilt is not None and max(abs(tilt[0]), abs(tilt[1])) > limit
+        calm = calm + 1 if not tilted and moved < tuning.settle_still_m else 0
+        if calm >= 2:
+            return
+        if time.monotonic() - t0 > tuning.settle_timeout:
+            run.abort(f'the dog did not settle in {tuning.settle_timeout:.0f} s '
+                      f'(tilt over {tuning.settle_tilt_deg:.0f} deg or still moving)')
 
-    A stall within 0.35 m of the end counts as crossed (the manager's own rule). A stall
-    earlier is passed on as a retry when nothing is gained yet, or when the gait can back out;
-    otherwise it is an abort for a person, because the manager's back-out reverses in the
-    crossing gait."""
+
+def stabilise(run, pause, tuning=None):
+    """Stand still for `pause` s, then (if tuning is given) wait until the dog is settled."""
+    run.stop(pause)
+    if tuning is not None:
+        wait_settled(run, tuning)
+
+
+def back_out_slowly(run, origin, tuning, why):
+    """Back out of a trough in H-Step in short, slow moves, settling after each, to the pose the
+    crossing started from (squared up, before the edge). Then a retry with nothing left for
+    the manager to reverse. A stall or too much tilt while backing out needs a person."""
+    from .crossing_manager import Retryable
+    x0, y0, yaw0 = origin
+    r = run.odom_pose()
+    if r is None:
+        run.abort(f'{why}; no odometry to back out on, needs a person')
+    along = math.cos(yaw0) * (r[0] - x0) + math.sin(yaw0) * (r[1] - y0)
+    if along <= 0.05:
+        raise Retryable(why, 0.0)
+    chunks = chunk_plan(along, 0.0, tuning.back_chunk)
+    run.log.warn(f'{why}: backing out {along:.2f} m in {len(chunks)} slow moves')
+    stabilise(run, tuning.pause, tuning)
+    for i, d in enumerate(chunks):
+        run.state(f'BACK_OUT:{i + 1}/{len(chunks)}', 1.0 - (i / len(chunks)))
+        try:
+            run.cm.drive_straight(d, tuning.back_speed, run.gh, f'BACK_OUT:{i + 1}/{len(chunks)}',
+                                  d / tuning.back_speed * 3.0 + 5.0, True, reverse=True)
+        except Retryable as e:
+            run.abort(f'stalled while backing out ({e}), needs a person')
+        stabilise(run, tuning.pause, tuning)
+    raise Retryable(f'{why} (backed out in small steps)', 0.0)
+
+
+def walk_with_pauses(run, chunks, speed, pause, tuning=None, last_speed=None, origin=None,
+                     slow_back_out=False):
+    """Walk the moves in `chunks` straight ahead, standing still `pause` s after each, and
+    waiting for the dog to settle after each when `tuning` is given. The last move uses
+    `last_speed` when set.
+
+    A stall within 0.35 m of the end counts as crossed (the manager's own rule). An earlier
+    stall is passed on as a retry (the manager backs out in one move), or, with slow_back_out,
+    backed out of here in small moves first (needs `origin`, the odom pose it started from)."""
     from .crossing_manager import Retryable
     total, done = sum(chunks), 0.0
     for i, d in enumerate(chunks):
-        run.state(f'CROSS:{i + 1}/{len(chunks)}', done / total if total else 1.0)
+        name = f'CROSS:{i + 1}/{len(chunks)}'
+        run.state(name, done / total if total else 1.0)
+        v = last_speed if (last_speed and i == len(chunks) - 1) else speed
         try:
-            run.walk(d, speed, state=f'CROSS:{i + 1}/{len(chunks)}')
+            run.walk(d, v, state=name)
         except Retryable as e:
             went = done + run.walked()
             if went >= total - 0.35:
                 run.log.warn(f'{e}: {total - went:.2f} m short of the end, taking it as crossed')
                 return
-            if not can_back_out and went > 0.05:
-                run.abort(f'{e}; {went:.2f} m on the cell and this gait cannot walk backwards, '
-                          'needs a person')
+            if slow_back_out and origin is not None and went > 0.05:
+                back_out_slowly(run, origin, tuning, str(e))
             raise
         done += d
-        run.stop(pause)
+        stabilise(run, pause, tuning)
 
 
 def exit_turn(run, tuning):
@@ -163,7 +229,8 @@ def exit_turn(run, tuning):
 
 
 def troughs_crossing(run, tuning=TUNING):
-    """H-Step all the way, short forward moves, a pause after each, never backing out."""
+    """H-Step all the way, short forward moves, a pause and settle check after each, a slower
+    last move, and a slow stepwise back-out if it stalls on the cell."""
     total = sum(seg.distance for seg in run.plan)
     edge = float(run.cm.p.get('cross_standoff', 0.45))
     chunks = chunk_plan(total, edge, tuning.trough_chunk)
@@ -172,7 +239,9 @@ def troughs_crossing(run, tuning=TUNING):
     run.log.info(f'troughs: {tuning.trough_gait}, {len(chunks)} moves, {tuning.pause:.0f} s '
                  'pauses')
     run.gait(tuning.trough_gait)
-    walk_with_pauses(run, chunks, tuning.trough_speed, tuning.pause, can_back_out=False)
+    origin = run.odom_pose()
+    walk_with_pauses(run, chunks, tuning.trough_speed, tuning.pause, tuning=tuning,
+                     last_speed=tuning.exit_speed, origin=origin, slow_back_out=True)
     exit_turn(run, tuning)
 
 
@@ -189,7 +258,7 @@ def slopes_crossing(run, tuning=TUNING):
         speed = min(speed, tuning.step_speed)
         run.log.warn(f'slopes: first step {run.first_step_height():.2f} m, using {gait}')
     run.gait(gait)
-    walk_with_pauses(run, [total], speed, tuning.slope_pause, can_back_out=True)
+    walk_with_pauses(run, [total], speed, tuning.slope_pause)
     exit_turn(run, tuning)
 
 
@@ -205,7 +274,7 @@ def step_up_crossing(run, tuning=TUNING):
         run.stop(1.0)
     run.gait(tuning.step_gait)          # stands still before and after the switch
     walk_with_pauses(run, [max(0.0, total - approach)], tuning.step_speed, tuning.pause,
-                     can_back_out=True)
+                     tuning=tuning)
 
 
 def custom_start(cell):
@@ -224,5 +293,6 @@ def custom_terrain(run, tuning=TUNING):
         default_terrain(run)
 
 
-__all__ = ['Tuning', 'TUNING', 'chunk_plan', 'custom_start', 'custom_terrain', 'slopes_crossing',
-           'step_up_crossing', 'troughs_crossing', 'turn_in_place', 'walk_with_pauses']
+__all__ = ['Tuning', 'TUNING', 'back_out_slowly', 'chunk_plan', 'custom_start', 'custom_terrain',
+           'slopes_crossing', 'stabilise', 'step_up_crossing', 'troughs_crossing',
+           'turn_in_place', 'wait_settled', 'walk_with_pauses']

@@ -28,7 +28,7 @@ from lite3_obstacle_crossing.terrain import TerrainCell, TerrainRun  # noqa: E40
 
 
 class FakeManager:
-    def __init__(self, fail_at=None):
+    def __init__(self, fail_at=None, fail_back=False):
         self.log = []                      # what happened, in order
         self.p = {'global_frame': 'map', 'odom_frame': 'odom', 'cross_timeout_factor': 3.0,
                   'cross_timeout_extra': 10.0, 'cmd_rate': 1000.0, 'max_tilt_deg': 35.0,
@@ -38,6 +38,7 @@ class FakeManager:
         self.tilt = (0.0, 0.0)
         self.last_along = 0.0
         self.fail_at = fail_at             # (drive number, metres got before the stall)
+        self.fail_back = fail_back         # stall while reversing
         self.drives = 0
 
     def get_logger(self):
@@ -48,10 +49,19 @@ class FakeManager:
         self.current_gait = name
 
     def drive_straight(self, distance, speed, gh, state, timeout, check_tilt, reverse=False):
+        if reverse:
+            if self.fail_back:
+                raise Retryable('stalled backing', 0.0)
+            self.pose[0] -= distance
+            self.last_along = distance
+            self.log.append(('back', round(distance, 3), speed))
+            return
         self.drives += 1
         if self.fail_at and self.fail_at[0] == self.drives:
+            self.pose[0] += self.fail_at[1]
             self.last_along = self.fail_at[1]
             raise Retryable('stalled', self.last_along)
+        self.pose[0] += distance
         self.last_along = distance
         self.log.append(('walk', round(distance, 3), speed))
 
@@ -87,26 +97,50 @@ def test_chunk_plan_covers_the_distance_and_stops_at_the_edge():
     assert chunk_plan(0.0, 0.45, 0.20) == []
 
 
+def settles(cm):
+    """The pauses that matter: 3 s or more (the settle checks add 0.5 s holds)."""
+    return [e for e in cm.log if e[0] == 'pause' and e[1] >= 3.0]
+
+
 def test_troughs_use_h_step_and_pause_after_every_move():
     cm, run = run_for('terrain_cell')
     custom_terrain(run)
     assert cm.log[0] == ('gait', 'rug_h_step')
     walks = [e for e in cm.log if e[0] == 'walk']
-    pauses = [e for e in cm.log if e[0] == 'pause']
     assert sum(w[1] for w in walks) == pytest.approx(2.2)
-    assert all(w[2] == 0.08 for w in walks)
-    assert len(pauses) == len(walks) and all(3.0 <= p[1] <= 5.0 for p in pauses)
-    # a pause always follows a move, and the gait is only switched before the first one
-    assert [e[0] for e in cm.log[1:]] == ['walk', 'pause'] * len(walks)
+    assert all(w[2] == 0.08 for w in walks[:-1])
+    assert walks[-1][2] == 0.05                      # stepping out is slower
+    assert len(settles(cm)) == len(walks) and all(p[1] <= 5.0 for p in settles(cm))
+    # after every move: the pause, then the settle check, before the next move
+    order = [e[0] for e in cm.log[1:]]
+    for i, k in enumerate(order):
+        if k == 'walk' and i > 0:
+            assert order[i - 1] == 'pause'
 
 
-def test_troughs_stall_on_the_cell_is_an_abort_not_a_back_out():
+def test_troughs_stall_on_the_cell_backs_out_slowly_in_small_moves():
     cm = FakeManager(fail_at=(4, 0.05))
+    _, run = run_for('terrain_cell', cm=cm)
+    start_x = cm.pose[0]
+    with pytest.raises(Retryable) as e:
+        custom_terrain(run)
+    assert e.value.backout == 0.0                    # nothing left for the manager to reverse
+    backs = [x for x in cm.log if x[0] == 'back']
+    assert backs and all(b[1] <= 0.15 + 1e-9 and b[2] == 0.05 for b in backs)
+    assert cm.pose[0] == pytest.approx(start_x, abs=0.01)    # back at the start pose
+    # each reverse move is followed by a full pause
+    idx = [i for i, x in enumerate(cm.log) if x[0] == 'back']
+    for i in idx:
+        assert cm.log[i + 1] == ('pause', 4.0)
+
+
+def test_troughs_stall_while_backing_out_needs_a_person():
+    cm = FakeManager(fail_at=(4, 0.05), fail_back=True)
     _, run = run_for('terrain_cell', cm=cm)
     with pytest.raises(Aborted) as e:
         custom_terrain(run)
-    assert not isinstance(e.value, Retryable)        # a Retryable makes the manager reverse
-    assert 'backwards' in str(e.value)
+    assert not isinstance(e.value, Retryable)
+    assert 'needs a person' in str(e.value)
 
 
 def test_troughs_stall_before_moving_is_still_a_retry():
@@ -114,6 +148,15 @@ def test_troughs_stall_before_moving_is_still_a_retry():
     _, run = run_for('terrain_cell', cm=cm)
     with pytest.raises(Retryable):
         custom_terrain(run)
+    assert not [x for x in cm.log if x[0] == 'back']
+
+
+def test_dog_that_will_not_settle_is_an_abort():
+    cm, run = run_for('terrain_cell')
+    cm.tilt = (0.0, math.radians(10))                # over the 6 deg settle limit
+    with pytest.raises(Aborted) as e:
+        custom_terrain(run, Tuning(settle_timeout=0.05))
+    assert 'did not settle' in str(e.value)
 
 
 def test_stall_near_the_end_counts_as_crossed():
@@ -139,7 +182,7 @@ def test_slope_exit_turn_is_separate_from_walking_and_within_30_deg():
     cm, run = run_for('terrain_triangles', exit_side='left')
     custom_terrain(run, Tuning(exit_turn_deg=45.0))
     assert math.degrees(cm.pose[2]) == pytest.approx(30, abs=4)      # capped at 30
-    assert cm.pose[0] == 0.0                                          # turned on the spot
+    assert cm.pose[0] == pytest.approx(2.2)       # only the walk moved it: the turn was on the spot
 
 
 def test_turn_in_place_refuses_more_than_30_deg():
