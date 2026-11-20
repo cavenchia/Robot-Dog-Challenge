@@ -221,11 +221,13 @@ def generate_launch_description():
                               description='false: no collision monitor, the smoother drives cmd_vel_out'),
         DeclareLaunchArgument('body_crop', default_value='true',
                               description="collision monitor LiDAR without the dog's own body"),
-        DeclareLaunchArgument('camera', default_value='false',
-                              description='true: costmaps and collision monitor also use the depth '
-                                          'camera (440 Mbit/s from the NUC per copy: see ROBOT_BRINGUP)'),
-        DeclareLaunchArgument('relay', default_value='true',
-                              description='pull each NUC cloud once (cloud_relay) and share it'),
+        # Defaults keep the Gazebo sim as it was (camera in the costmaps, no relay). The real dog
+        # goes through robot.launch.py, which defaults to camera:=false relay:=true and passes both.
+        DeclareLaunchArgument('camera', default_value='true',
+                              description='false: costmaps and collision monitor use the LiDAR only '
+                                          '(the depth cloud is 440 Mbit/s from the NUC per copy)'),
+        DeclareLaunchArgument('relay', default_value='false',
+                              description='true: pull each NUC cloud once (cloud_relay) and share it'),
         DeclareLaunchArgument('camera_stride', default_value='4',
                               description='relay keeps every n-th depth row and column'),
         DeclareLaunchArgument('camera_max_range', default_value='3.0'),
