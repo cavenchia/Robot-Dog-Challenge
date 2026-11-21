@@ -31,6 +31,7 @@ def runner(tracks, walls, rooms=(), visited=((0.51, 0.51),), curtain_done=False,
     me.obstacle_kind = lambda o: MissionRunner.obstacle_kind(me, o)
     me.plan_edge_look = lambda *a: False
     me.behind_curtain = lambda c, leads=None: MissionRunner.behind_curtain(me, c, leads)
+    me.decision = lambda *a, **k: None
     me.plan_far_wall_look = lambda *a: False
     me.done_type = lambda t: False
     params = {'terrain_corners': False, 'terrain_corner_s': 120.0, 'plan_commit': False,

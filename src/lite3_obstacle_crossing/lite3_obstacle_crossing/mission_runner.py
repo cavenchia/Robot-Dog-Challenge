@@ -406,6 +406,15 @@ class MissionRunner(Node):
     def log(self, s):
         self.get_logger().info(s)
 
+    def decision(self, frm, to, why, straight=None):
+        """One line per decision (caven 2026-11-21), grep-able as DECISION, so the time each
+        rule costs in a run can be measured: 'DECISION 123.4 s cell (3,2) -> (3,3): nearest
+        unvisited, straight'."""
+        t0 = getattr(self, 'mission_t0', None)
+        t = f'{time.monotonic() - t0:.1f} s ' if t0 else ''
+        how = '' if straight is None else (', straight' if straight else ', turn')
+        self.log(f'DECISION {t}{frm} -> {to}: {why}{how}')
+
     def record_view(self):
         p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if p is None:
@@ -4113,6 +4122,9 @@ class MissionRunner(Node):
                                        throttle_duration_sec=20.0)
         self.plan_force_goal = force_goal
         if ct:
+            if getattr(self, 'decided_curtain', None) != ct[0][2][0].id:
+                self.decided_curtain = ct[0][2][0].id
+                self.decision('walk', f'curtain {ct[0][2][0].id}', 'curtain first, cross now')
             self.get_logger().info(f'walk: curtain {ct[0][2][0].id}: curtain first',
                                    throttle_duration_sec=20.0)
             self.cw_target = None
@@ -4161,6 +4173,9 @@ class MissionRunner(Node):
             # (39) tracked, and had no time left for it
             st.sort(key=lambda t: -min(t[2][0].observations, 30))
             if st:
+                if getattr(self, 'decided_stairs', None) != st[0][2][0].id:
+                    self.decided_stairs = st[0][2][0].id
+                    self.decision('walk', f'stairs {st[0][2][0].id}', 'stairs next, cross now')
                 self.get_logger().info(f'walk: stairs {st[0][2][0].id}: stairs next',
                                        throttle_duration_sec=20.0)
                 self.cw_target = None
@@ -4221,6 +4236,9 @@ class MissionRunner(Node):
                 looked.add(sl[0][2][0].id)
                 if sl[0][2][0].type == 'unknown':
                     ulooked.add(sl[0][2][0].id)
+                self.decision('walk', f'look at {sl[0][2][0].type}? {sl[0][2][0].id}',
+                              f'nearest lead, {getattr(self, "lead_look_spent", 0.0):.0f} s of '
+                              'the look budget used')
                 self.log(f'walk: stairs? {sl[0][2][0].id} close by: one look')
                 self.cw_target = None
                 return sl[0]
@@ -4589,6 +4607,7 @@ class MissionRunner(Node):
             tgt, self.cw_from = opts[0][1], opts[0][2]
             tries[tgt] = 0
             self.cw_pick_t = self.cw_target_t = time.monotonic()
+            self.decision(f'cell {cur}', f'cell {tgt}', why)
             self.log(f'walk: cell {cur} -> cell {tgt} ({why}'
                      f'{", by a stairs lead" if any(abs(tgt[0] - lc[0]) + abs(tgt[1] - lc[1]) <= 1 for lc in lead_cells) else ", leads elsewhere" if lead_cells else ""})')
         self.cw_target = tgt
@@ -5308,6 +5327,21 @@ class MissionRunner(Node):
             self.plan_logged = (goal, tuple(path))
             self.log(f'plan: goal {goal} in {t:.0f} s by {" ".join(str(c) for c in path)}; '
                      f'next {a} -> {b}')
+            if force is not None and goal == force:
+                why_d = 'curtain line-up cell'
+            elif exit_goal:
+                why_d = 'exit search (outline cell)'
+            elif goal == keep:
+                why_d = 'kept goal'
+            elif any(abs(goal[0] - lc[0]) + abs(goal[1] - lc[1]) <= 1
+                     for lc in (lead_cells or ())):
+                why_d = 'stairs lead'
+            elif goal not in cells.first:
+                why_d = 'nearest unvisited' if len(path) == 2 else 'best unvisited'
+            else:
+                why_d = 'backtrack'
+            self.decision(f'cell {a}', f'cell {b}', f'{why_d}, goal {goal} {t:.0f} s',
+                          straight=(h is None or heading_of(a, b) == h))
             try:
                 # the runners-up, time / value: why this goal and not the next (547 set 37:
                 # (3,0) over a lead at (3,3), (4,2) through terrain over (3,3))
@@ -7599,6 +7633,7 @@ class MissionRunner(Node):
                 # the middle of the final cell, inside the gap: the run ends there
                 tx, ty = self.final_target(x, y, ox, oy)
                 self.final_xy = (tx, ty)
+            self.decision('exit', f'({tx:.1f},{ty:.1f})', f'way out at ({x:.1f},{y:.1f})')
             self.log(f'exit: leaving at ({x:.1f},{y:.1f}) towards ({tx:.1f},{ty:.1f})')
             # the gap chosen: a straight walk out goes through it, not out the nearest side
             # (r191-192 548 chose (1.9,6.0) and walked east into the outer wall twice)
