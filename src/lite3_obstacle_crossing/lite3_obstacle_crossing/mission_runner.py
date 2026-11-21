@@ -197,6 +197,9 @@ class MissionRunner(Node):
         # the stand between those 30 deg turn steps on a terrain cell, for the dog to settle
         # (caven 2026-11-21: "only turn in small bouts so the dog can stabilise itself")
         self.declare_parameter('terrain_turn_pause', 1.2)
+        # stand this long on first entering each floor cell (0 = keep walking). LITE3_CELL_STOP
+        # in the environment (sim A/B, caven 2026-11-21: stop at every cell for the LiDAR)
+        self.declare_parameter('cell_stop_s', float(os.environ.get('LITE3_CELL_STOP', '0')))
         # 'full': the scan and look extras as tuned through set 46; 'simple': on-the-way scans
         # only (see simple_extras). LITE3_EXTRAS in the environment (sim A/B)
         self.declare_parameter('extras', os.environ.get('LITE3_EXTRAS', 'full'))
@@ -5527,6 +5530,14 @@ class MissionRunner(Node):
             new_cell = getattr(self, 'new_cell', None) is not None and \
                 self.new_cell == self.cells.of(robot[0], robot[1])
             self.new_cell = None
+            # cell-by-cell walk (caven 2026-11-21, sim A/B): a short stand on first entering a
+            # floor cell, for the LiDAR to fill in its junctions and room openings
+            stop_s = self.get_parameter('cell_stop_s').value
+            if new_cell and stop_s > 0.0 and (left is None or left > reserve + 15.0) and \
+                    not self.raised() and self.track_under(robot) is None:
+                self.stop()
+                self.log(f'explore: new cell {self.cells.current}: standing {stop_s:.1f} s')
+                self.sleep(stop_s)
             self.retry_retyped(state)
             self.retry_unreached(state, robot, left)
             self.unpin_if_stuck(robot)
