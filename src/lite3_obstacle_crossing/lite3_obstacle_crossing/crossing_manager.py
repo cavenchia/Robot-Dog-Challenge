@@ -909,6 +909,14 @@ class CrossingManager(Node):
         # arriving side-on: square-up turns the dog there. Not where it has no room to turn:
         # it ended sideways against the wall by the stairs, hit it on the turn and stayed
         # stuck (4x6b round 90 seeds 501, 502 and 503; round 84 seed 506)
+        if back and free < d + half + 0.05 and d <= 0.25:
+            # nearly there: back up only what fits and line up from here. 549 L4 r568 J gave
+            # up its stairs on "wall 0.53 m behind, 0.17 m to go", 0.04 m short of room
+            d = max(0.0, free - half - 0.05)
+            self.get_logger().info(f'pre-stage pose nearly reached: backing only {d:.2f} m '
+                                   f'(wall {free:.2f} m behind)')
+            if d < 0.05:
+                return True
         if back and free < d + half + 0.05:
             # backing blind: none of the 10 cm overlap allowed going forward. A 0.15 m back-up
             # into the wall behind wedged the dog for the rest of the run, 5 hits (4x6c round
