@@ -2806,6 +2806,14 @@ class MissionRunner(Node):
         g = ComputePathToPose.Goal()
         g.goal = make_pose_stamped(self.frame, self.get_clock().now().to_msg(), x, y, 0.0)
         g.use_start = False
+        # the dog standing on a lethal costmap cell (a wall it brushed, a ghost) fails every
+        # plan with "Starting point in lethal space": 549 r589 J dropped all 20 exits as
+        # "no plan" with the final cell 1 m away, and on the retry 76 s later found all 20.
+        # Plan from the nearest free cell then, the dog's own spot first in the path
+        start = self.free_start(robot[0], robot[1])
+        if start is not None:
+            g.use_start = True
+            g.start = make_pose_stamped(self.frame, g.goal.header.stamp, *start, robot[2])
         handle = self.wait_future(self.planner.send_goal_async(g), 5.0)
         if handle is None or not handle.accepted:
             return None
@@ -2813,7 +2821,33 @@ class MissionRunner(Node):
         if r is None or r.status != GoalStatus.STATUS_SUCCEEDED:
             return None
         poses = [(p.pose.position.x, p.pose.position.y) for p in r.result.path.poses]
+        if poses and start is not None:
+            poses.insert(0, (robot[0], robot[1]))
         return poses or None
+
+    def free_start(self, x, y, reach=0.5):
+        """None if (x, y) is not lethal on the global costmap (or there is none); else the
+        nearest cell within reach m that is below inscribed cost, or None if there is none."""
+        m = self.costmap
+        if m is None or m.info.resolution <= 0:
+            return None
+        res, w, h = m.info.resolution, m.info.width, m.info.height
+        ox, oy = m.info.origin.position.x, m.info.origin.position.y
+        cx, cy = int((x - ox) / res), int((y - oy) / res)
+        if not (0 <= cx < w and 0 <= cy < h) or m.data[cy * w + cx] < 100:
+            return None
+        r = int(math.ceil(reach / res))
+        best = None
+        for j in range(max(0, cy - r), min(h, cy + r + 1)):
+            for i in range(max(0, cx - r), min(w, cx + r + 1)):
+                d2 = (i - cx) ** 2 + (j - cy) ** 2
+                if d2 > r * r or not (0 <= m.data[j * w + i] < 99):
+                    continue
+                if best is None or d2 < best[0]:
+                    best = (d2, i, j)
+        if best is None:
+            return None
+        return ox + (best[1] + 0.5) * res, oy + (best[2] + 0.5) * res
 
     def first_leg(self, x, y, ahead=0.8):
         """Where Nav2's plan to (x, y) is ahead m along (the goal itself without a plan): the
