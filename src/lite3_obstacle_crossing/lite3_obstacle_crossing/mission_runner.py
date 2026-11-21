@@ -187,7 +187,8 @@ class MissionRunner(Node):
         # only has walls). In a tight grid the way on is often a cell the detector never typed,
         # which Nav2 treats as a wall (Gazebo, tight grid rounds 2-6). '' turns it off.
         self.declare_parameter('explore_walk_gait', 'rug_h_step')
-        self.declare_parameter('explore_walk_speed', 0.10)
+        self.declare_parameter('explore_walk_speed',
+                               float(os.environ.get('LITE3_EXPLORE_WALK_SPEED', '0.10')))
         self.declare_parameter('explore_walk_max', 6)        # walks per explore step
         # most a turn on the spot may be while the dog stands on a terrain cell (deg)
         self.declare_parameter('terrain_turn_max_deg', 30.0)
@@ -770,7 +771,42 @@ class MissionRunner(Node):
         return True
 
     def set_state(self, s):
+        self.cur_state = s
         self.state_pub.publish(String(data=s))
+
+    # states whose walks may stand in a new cell on the way (the cell stop inside a goal)
+    CELL_STAND_STATES = ('EXPLORE', 'EXPLORE:FRONTIER', 'EXPLORE:WALK', 'EXPLORE:INSPECT',
+                         'ROUTE')
+
+    def cell_stand_due(self):
+        """The cell stop (caven 2026-11-21, B7) inside a multi-cell goal: True once, when the
+        dog first comes within 0.4 m of a floor cell's centre while exploring. The explore
+        loop alone only ran between goals, so a 3-cell Nav2 goal stood in none of the cells
+        it passed (sim r622-623: 2-7 stands a run)."""
+        cells = getattr(self, 'cells', None)
+        if cells is None or getattr(self, 'cur_state', None) not in self.CELL_STAND_STATES:
+            return False
+        stop_s = float(self.get_parameter('cell_stop_s').value or 0.0)
+        if stop_s <= 0.0:
+            return False
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is None:
+            return False
+        c = cells.of(robot[0], robot[1])
+        stood = self.__dict__.setdefault('cell_stood', set())
+        if c is None or c in stood:
+            return False
+        (cx, cy), _ = cell_centre(cells, c)
+        if math.hypot(robot[0] - cx, robot[1] - cy) > 0.4:
+            return False
+        left = self.time_left()
+        if left is not None and left < 45.0:
+            return False
+        if self.raised() or self.track_under(robot) is not None:
+            return False
+        stood.add(c)
+        self.log(f'goto: new cell {c}: standing {stop_s:.1f} s')
+        return True
 
     # ---------------------------------------------------------------- motion helpers
     def check_pause(self):
@@ -1066,10 +1102,15 @@ class MissionRunner(Node):
                 return True
             return False
 
+        stand = [False]
+
         def stop(stop_if=stop_if):
             if settle[0] is not None and height_changed():
                 settle[0] = True
                 return 'a height change: settling'
+            if self.cell_stand_due():
+                stand[0] = True
+                return 'a new cell: standing'
             if in_room and time.monotonic() - t0 > 40.0:
                 return 'the 40 s room cap'
             if room is not None and time.monotonic() - t0 > 50.0:
@@ -1080,12 +1121,23 @@ class MissionRunner(Node):
                     return 'still in the room cell 10 s past its 40 s cap'
             return stop_if() if stop_if is not None else None
         end = time.monotonic() + (timeout or self.goto_timeout)
-        for k in range(5):
-            settle[0] = False if k < 4 else None      # (the 5th leg goes on without settles)
+        settles = 0
+        for k in range(16):
+            settle[0] = False if settles < 4 else None  # (after 4 settles, on without them)
+            stand[0] = False
             r = self.run_action(self.nav, g, 'navigate_to_pose',
                                 max(end - time.monotonic(), 3.0), stop_if=stop)
+            if stand[0] and not settle[0]:
+                # the cell stop: stand, then on with the same goal
+                self.stop()
+                self.sleep(float(self.get_parameter('cell_stop_s').value))
+                if time.monotonic() > end - 3.0:
+                    break
+                g.pose.header.stamp = self.get_clock().now().to_msg()
+                continue
             if not settle[0]:
                 break
+            settles += 1
             self.stop()
             self.log(f'goto: height changed {zs[-1] - zs[0]:+.2f} m on the way: settling '
                      f'{self.get_parameter("settle_after_step").value:.1f} s')
