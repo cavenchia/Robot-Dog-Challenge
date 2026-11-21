@@ -199,6 +199,7 @@ class MissionRunner(Node):
         self.declare_parameter('terrain_turn_pause', 1.2)
         # plan mode: a terrain cell may be a corner of the route (turned in those steps), not
         # only passed straight through (caven 2026-11-21; LITE3_TERRAIN_CORNERS=false: off)
+        self.declare_parameter('terrain_corner_s', 120.0)   # planner seconds a corner costs
         self.declare_parameter('terrain_corners', os.environ.get(
             'LITE3_TERRAIN_CORNERS', 'true').lower() in ('1', 'true', 'yes'))
         # confirmed tracks of these types Nav2 walks over itself (terrain_gate takes them out of
@@ -5106,9 +5107,11 @@ class MissionRunner(Node):
             """terrain_corners: a terrain cell may be a corner of the route, turned
             in 30 deg steps with a pause each (caven 2026-11-21: "it is inevitable that there
             will be a rough terrain cell in the corner, so 90 deg or more is necessary").
-            Never the stairs, the curtain or a tall unknown."""
+            Never the stairs, the curtain or a tall unknown. 120 s a corner: only when no other
+            way is near as quick (A/B r604-r606 at 15 s: corner routes failed their pre-stage,
+            ~70 s lost each, 5/24 passes vs 9/24)"""
             if kind.get(c) == 'terrain' and self.get_parameter('terrain_corners').value:
-                return 15.0
+                return float(self.get_parameter('terrain_corner_s').value)
             return None
 
         crow_open = [False]     # the curtain's own row, once nothing past it is left
@@ -5284,13 +5287,18 @@ class MissionRunner(Node):
             # search takes over (558 r591 B: (3,3) picked at (3,0), dropped for (4,1) one cell
             # on, (4,1) walled, back to (3,3) with 68 s left)
             def must_do(n):
+                # any stairs lead past the curtain, not only firm ones: r605 E NEW 540 held
+                # (5,2) 52 s over a lead at (4,2) 14 s and never crossed the stairs
                 return exit_goal or n in cur_firm or any(
                     abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1
-                    for lc in getattr(self, 'cw_strong_leads', ()))
+                    for lc in set(getattr(self, 'cw_strong_leads', ())) | set(lead_cells or ()))
+            left_k = self.time_left()
             if not must_do(best[0]) or must_do(keep):
                 reach_k = times_from(cells.ni, cells.nj, cur, h, edge_cost, through_only,
                                    turn_extra=turn_extra)
-                if keep in reach_k:
+                if keep in reach_k and (left_k is None or reach_k[keep][0] < 0.6 * left_k):
+                    # (not a goal that eats most of the time left: r604 E NEW 549 held (3,3)
+                    # at 188 s with 138 s left)
                     t_k, path_k = reach_k[keep]
                     if getattr(self, 'plan_hold_logged', None) != (keep, best[0]):
                         self.plan_hold_logged = (keep, best[0])
