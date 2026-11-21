@@ -25,7 +25,7 @@ def restamp_ns(now_ns, latency_s, last_ns):
 def main():
     import rclpy
     from rclpy.node import Node
-    from rclpy.qos import qos_profile_sensor_data
+    from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
     from rclpy.time import Time
     from sensor_msgs.msg import Imu
 
@@ -38,7 +38,10 @@ def main():
             gp = lambda n: self.get_parameter(n).value  # noqa: E731
             self.latency = float(gp('latency'))
             self.last = None
-            self.pub = self.create_publisher(Imu, gp('output'), qos_profile_sensor_data)
+            # RELIABLE: FAST-LIO subscribes with the default (reliable) QoS; a best-effort publisher
+            # never connected to it ("incompatible QoS", real dog 2026-11-21). Depth covers ~1 s.
+            self.pub = self.create_publisher(Imu, gp('output'), QoSProfile(
+                depth=200, reliability=ReliabilityPolicy.RELIABLE))
             self.create_subscription(Imu, gp('input'), self.cb, qos_profile_sensor_data)
             self.get_logger().info(f'{gp("input")} -> {gp("output")}, stamped on arrival '
                                    f'- {self.latency * 1000:.0f} ms')
