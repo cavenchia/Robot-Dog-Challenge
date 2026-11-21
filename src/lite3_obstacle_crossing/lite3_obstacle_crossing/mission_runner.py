@@ -4823,10 +4823,11 @@ class MissionRunner(Node):
             gait = segs[0].gait if segs else self.get_parameter('explore_walk_gait').value
             hi = max(float(getattr(into, 'entry_step_height', 0.0) or 0.0),
                      float(getattr(into, 'max_height', 0.0) or 0.0))
-            if gait == 'rug_general' and (into.type == 'terrain_cell' and hi > 0.10):
+            if gait == 'rug_general' and hi > 0.10:
                 # the General gait only on a cell measured low enough for it: sim r625 550
                 # walked a terrain_blocks cell typed terrain_cell in General and fell at a 15 cm
-                # edge (limit 12 cm). Anything taller goes in H-Step, the gait for every type
+                # edge (limit 12 cm); r625 549 a course_step at 14 cm. Any type taller than
+                # 10 cm goes in H-Step, the gait for every type
                 gait = 'rug_h_step'
         else:
             gait = self.get_parameter('explore_walk_gait').value
