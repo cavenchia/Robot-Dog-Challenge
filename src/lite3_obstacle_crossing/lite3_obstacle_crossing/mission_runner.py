@@ -4507,6 +4507,7 @@ class MissionRunner(Node):
                         continue
                     # (no "unknown leads only beyond the furthest row reached": caven
                     # 2026-11-21, no assumption about where the stairs are)
+                    tall = getattr(o, 'max_height', 0.0) >= 0.2
                     if o.type != 'stairs' and lc in cells.first:
                         # already stood in and looked at, still untyped: not the stairs. The
                         # set 17 541 video looped round the logs cell (2.4,3.4) on such leads
