@@ -197,6 +197,11 @@ class MissionRunner(Node):
         # the stand between those 30 deg turn steps on a terrain cell, for the dog to settle
         # (caven 2026-11-21: "only turn in small bouts so the dog can stabilise itself")
         self.declare_parameter('terrain_turn_pause', 1.2)
+        # a Nav2 walk stops for settle_after_step s when the body level changes by settle_dz
+        # (onto or off a terrain cell or the course base; caven 2026-11-21, the real dog flipped
+        # going terrain -> room floor -> terrain without a pause)
+        self.declare_parameter('settle_dz', 0.06)
+        self.declare_parameter('settle_after_step', 1.5)
         # plan mode: a terrain cell may be a corner of the route (turned in those steps), not
         # only passed straight through. Off since caven 2026-11-21 11:24 UTC (A/B r604-r606:
         # corner routes failed; LITE3_TERRAIN_CORNERS=true turns it on)
@@ -961,8 +966,32 @@ class MissionRunner(Node):
         t0 = getattr(self, 'room_t0', 0.0)
 
         room = getattr(self, 'room_cell', None)
+        # a height change on the way (onto or off a terrain cell or the course base, a room at
+        # lab-floor height 10 cm below): stop and settle, then go on. caven 2026-11-21: the real
+        # dog stepped terrain -> room -> terrain without a pause and flipped
+        zs, z_ref, settle = [], [None], [False]
+
+        def height_changed():
+            zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if zt is None:
+                return False
+            zs.append(zt[0])
+            del zs[:-5]
+            if len(zs) < 5:
+                return False
+            lvl = sum(zs) / len(zs)
+            if z_ref[0] is None:
+                z_ref[0] = lvl
+                return False
+            if abs(lvl - z_ref[0]) > self.get_parameter('settle_dz').value:
+                z_ref[0] = lvl
+                return True
+            return False
 
         def stop(stop_if=stop_if):
+            if settle[0] is not None and height_changed():
+                settle[0] = True
+                return 'a height change: settling'
             if in_room and time.monotonic() - t0 > 40.0:
                 return 'the 40 s room cap'
             if room is not None and time.monotonic() - t0 > 50.0:
@@ -972,8 +1001,21 @@ class MissionRunner(Node):
                 if here is not None and self.cells.of(here[0], here[1]) == room:
                     return 'still in the room cell 10 s past its 40 s cap'
             return stop_if() if stop_if is not None else None
-        r = self.run_action(self.nav, g, 'navigate_to_pose', timeout or self.goto_timeout,
-                            stop_if=stop)
+        end = time.monotonic() + (timeout or self.goto_timeout)
+        for k in range(5):
+            settle[0] = False if k < 4 else None      # (the 5th leg goes on without settles)
+            r = self.run_action(self.nav, g, 'navigate_to_pose',
+                                max(end - time.monotonic(), 3.0), stop_if=stop)
+            if not settle[0]:
+                break
+            self.stop()
+            self.log(f'goto: height changed {zs[-1] - zs[0]:+.2f} m on the way: settling '
+                     f'{self.get_parameter("settle_after_step").value:.1f} s')
+            self.sleep(self.get_parameter('settle_after_step').value)
+            zs.clear()
+            if time.monotonic() > end - 3.0:
+                break
+            g.pose.header.stamp = self.get_clock().now().to_msg()
         return r is not None and r.status == GoalStatus.STATUS_SUCCEEDED
 
     def obstacle_ahead(self, ignore):
@@ -1083,6 +1125,10 @@ class MissionRunner(Node):
             self.log(f'stuck on a terrain cell: turning {math.degrees(err):.0f} '
                      f'deg in {math.degrees(step):.0f} deg steps')
             self.forced_deg = getattr(self, 'forced_deg', 0.0) + math.degrees(abs(err))
+            # settle first: it may have just stepped up or down onto the cell (caven
+            # 2026-11-21: a flip from terrain to floor height and back without time to settle)
+            self.stop()
+            self.sleep(self.get_parameter('terrain_turn_pause').value)
             while abs(err) > math.radians(min_deg):
                 part = max(-step, min(step, err))
                 self.turn(part)
@@ -1149,6 +1195,10 @@ class MissionRunner(Node):
             self.log(f'in a turn on a terrain cell: turning {math.degrees(err):.0f} deg in '
                      f'{math.degrees(step):.0f} deg steps')
             self.turn_cell_deg = getattr(self, 'turn_cell_deg', 0.0) + math.degrees(abs(err))
+            # settle first: it may have just stepped up or down onto the cell (caven
+            # 2026-11-21: a flip from terrain to floor height and back without time to settle)
+            self.stop()
+            self.sleep(self.get_parameter('terrain_turn_pause').value)
             while abs(err) > math.radians(min_deg):
                 part = max(-step, min(step, err))
                 self.turn(part)
@@ -1695,9 +1745,11 @@ class MissionRunner(Node):
             self.log(f'walking over {o.type} {o.id} with Nav2 to ({past[0]:.1f},{past[1]:.1f})')
             ok = self.goto(past[0], past[1], math.degrees(yaw), timeout=min(18.0, 10.0 + 5.0 * d))
             # Nav2 "arrives" still moving: stand still before anyone switches gait (a route walk
-            # set its gait right after, "gait switch while moving")
+            # set its gait right after, "gait switch while moving"). The turn-step pause, not
+            # 0.6 s: off a terrain cell onto floor height the dog needs to settle (caven
+            # 2026-11-21, the real dog flipped there)
             self.stop()
-            self.sleep(0.6)
+            self.sleep(self.get_parameter('terrain_turn_pause').value)
         if not ok:
             # Nav2 timed out but the dog got over it anyway: past its far edge on the crossing
             # line. 541 r290 laptop logged "new cell" 4 s into an 18 s walk-over timeout, then

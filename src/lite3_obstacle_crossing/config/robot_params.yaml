@@ -37,7 +37,7 @@ crossing_manager:
     nav_standoff: 0.85
     cross_standoff: 0.45
     approach_speed: 0.10
-    settle_time: 1.0
+    settle_time: 2.0              # caven 2026-11-21: settle after every height change
     gait_switch_wait: 1.5
     max_tilt_deg: 35.0
     ensure_auto_mode: false   # run lite3_auto yourself, with a hand on the remote

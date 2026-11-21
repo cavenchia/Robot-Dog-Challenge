@@ -156,7 +156,9 @@ class CrossingManager(Node):
         P('square_max_vy', 0.10)
         P('square_max_wz', 0.35)
         P('approach_speed', 0.10)
-        P('settle_time', 1.0)
+        # 2.0 (was 1.0): caven 2026-11-21, the real dog flipped going from a terrain cell to
+        # lab-floor height and back without time to stabilise
+        P('settle_time', 2.0)
         P('look_time', 3.0)             # stand still after every crossing (state LOOK)
         P('gait_switch_wait', 1.5)
         P('cmd_rate', 20.0)
