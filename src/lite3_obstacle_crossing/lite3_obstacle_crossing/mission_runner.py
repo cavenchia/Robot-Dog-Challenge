@@ -3879,9 +3879,13 @@ class MissionRunner(Node):
         done = self.__dict__.setdefault('room_photo_done', set())
         if cur is None:
             return False
+        skip = []
         for r in sorted(self.lidar_room_cells()):
             if r in done or abs(r[0] - cur[0]) + abs(r[1] - cur[1]) != 1 or \
                     not self.cell_open_to(cur, r):
+                skip.append(f'{r} ' + ('done' if r in done else 'not next to ' + str(cur)
+                                       if abs(r[0] - cur[0]) + abs(r[1] - cur[1]) != 1
+                                       else 'not open to ' + str(cur)))
                 continue
             done.add(r)
             (cx, cy), _ = cell_centre(cells, cur)
@@ -3903,6 +3907,9 @@ class MissionRunner(Node):
             self.face(cx + 2.0 * math.cos(head), cy + 2.0 * math.sin(head), min_deg=10.0,
                       dwell=0.0)
             return True
+        if skip and tuple(skip) != getattr(self, 'room_skip_logged', None):
+            self.room_skip_logged = tuple(skip)
+            self.log(f'room photos: none from {cur}: {", ".join(skip)}')
         return False
 
     def room_cells(self):
@@ -5609,9 +5616,14 @@ class MissionRunner(Node):
                     self.stop()
                     self.log(f'explore: new cell {c_here}: standing {stop_s:.1f} s')
                     self.sleep(stop_s)
-            if self.get_parameter('room_photos').value in (True, 'true') and \
-                    (left is None or left > reserve + 20.0) and self.room_photos(robot):
-                continue
+            if self.get_parameter('room_photos').value in (True, 'true'):
+                if left is not None and left <= reserve + 20.0:
+                    if not getattr(self, 'room_time_logged', False):
+                        self.room_time_logged = True
+                        self.log(f'room photos: off from here, {left:.0f} s left, reserve '
+                                 f'{reserve:.0f} s + 20 s')
+                elif self.room_photos(robot):
+                    continue
             self.retry_retyped(state)
             self.retry_unreached(state, robot, left)
             self.unpin_if_stuck(robot)
