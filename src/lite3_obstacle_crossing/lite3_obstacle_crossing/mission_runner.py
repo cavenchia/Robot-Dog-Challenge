@@ -209,6 +209,11 @@ class MissionRunner(Node):
         # cells mode: 'last' takes another way on before a seen curtain (caven 2026-11-15, sets
         # 18-20), 'first' crosses it as soon as it is typed (caven 2026-11-14)
         self.declare_parameter('curtain_policy', os.environ.get('LITE3_CURTAIN_POLICY', 'last'))
+        # plan mode, opt-in (caven 2026-11-21): hold the picked goal cell until it is reached or
+        # fails; only a confirmed curtain, stairs or the exit may take over. Glimpse looks only
+        # on the planned route, and no exploring again once a real exit walk has started
+        self.declare_parameter('plan_commit', os.environ.get('LITE3_PLAN_COMMIT', 'false').lower()
+                               in ('1', 'true', 'yes'))
         # Before ending explore: look squarely at walls with unknown space behind them that the
         # camera never faced (a curtain is a wall to SLAM; see explore.unseen_barriers).
         # explore {scan_walls: true}: before ending, face every wall the camera hasn't seen from
@@ -4212,6 +4217,16 @@ class MissionRunner(Node):
                     return abs(math.atan2(math.sin(b - robot[2]),
                                           math.cos(b - robot[2]))) < math.radians(90.0)
                 sl = [t for t in sl if ahead_of(t)]
+            if sl and self.get_parameter('plan_commit').value and \
+                    self.get_parameter('explore_mode').value == 'plan':
+                # committed: a glimpse is looked at only on the planned route (its look spot or
+                # the track in a route cell)
+                route = getattr(self, 'plan_path_cells', set()) or set()
+
+                def on_route(t):
+                    ox_, oy_, _ = pose_xyyaw(t[2][0].entry_pose)
+                    return cells.of(t[2][1], t[2][2]) in route or cells.of(ox_, oy_) in route
+                sl = [t for t in sl if on_route(t)]
             if sl and len(looked) < 5:
                 lxy.append((sl[0][2][1], sl[0][2][2]))
                 # at most 5 such looks a run: 541 r341 I took 9, ~175 s, all false
@@ -5113,6 +5128,7 @@ class MissionRunner(Node):
         # unknown track standing over 0.6 m tall (terrain cells are under 0.2 m). 540 r494 E's
         # curtain track 1 read {terrain_cell 27, unknown 29, curtain 6} at the first plan line
         # (7.8 s), which went east to (0,1) for 50 s; "curtain first" came at 60 s
+        exit_goal = False       # the far-row search for the exit gap (endgame value_far)
         cur_sus, cur_firm = set(), set()
         if not self.done_curtain():
             sus_ids = getattr(self, 'curtain_suspects', set())
@@ -5227,6 +5243,7 @@ class MissionRunner(Node):
                     def value_far(n, todo=todo):
                         return 100.0 if n in todo else 0.0
                     value = value_far
+                    exit_goal = True
         yaw = robot[2] if len(robot) > 2 else 0.0
         ahead_c = cells.of(robot[0] + 1.02 * math.cos(yaw), robot[1] + 1.02 * math.sin(yaw))
         h = heading_of(cur, ahead_c) if ahead_c is not None else None
@@ -5241,6 +5258,26 @@ class MissionRunner(Node):
             return abs(n[1] - st[1]) if st is not None else 0
         best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only, keep=keep,
                           tie=tie)
+        if best is not None and keep is not None and best[0] != keep and keep != cur and \
+                force is None and self.get_parameter('plan_commit').value and \
+                keep not in cells.first and value(keep) > 0.0:
+            # committed: the goal picked before holds until reached or failed (unreachable, or
+            # worth nothing now). Only a confirmed curtain, a firm stairs lead or the exit
+            # search takes over (558 r591 B: (3,3) picked at (3,0), dropped for (4,1) one cell
+            # on, (4,1) walled, back to (3,3) with 68 s left)
+            def must_do(n):
+                return exit_goal or n in cur_firm or any(
+                    abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1
+                    for lc in getattr(self, 'cw_strong_leads', ()))
+            if not must_do(best[0]) or must_do(keep):
+                reach_k = times_from(cells.ni, cells.nj, cur, h, edge_cost, through_only)
+                if keep in reach_k:
+                    t_k, path_k = reach_k[keep]
+                    if getattr(self, 'plan_hold_logged', None) != (keep, best[0]):
+                        self.plan_hold_logged = (keep, best[0])
+                        self.log(f'plan: committed to {keep} ({t_k:.0f} s), not switching to '
+                                 f'{best[0]} ({best[2]:.0f} s)')
+                    best = (keep, path_k, t_k, t_k - value(keep))
         if best is None and force is not None:
             # no route to the curtain's line-up cell: the usual goals, and not forced again
             self.log(f'plan: no route to the curtain line-up cell {force}')
@@ -8285,7 +8322,10 @@ class MissionRunner(Node):
                 if kind == 'cross' and isinstance(arg, str):
                     arg = {'type': arg}
                 self.log(f'step {i + 1}/{len(self.steps)}: {kind} {arg}')
+                t_step = time.monotonic()
                 ok = self.run_with_recovery(i, kind, arg)
+                # plan_commit: an exit that walked 10 s+ has started; no exploring again
+                exit_walked = time.monotonic() - t_step >= 10.0
                 # no way out found with time still on the clock: explore again (a fresh look, given-up
                 # tracks included) and try the exit once more, rather than stand still until the
                 # end (3x6 seed 101: exploring declared done at 109 s with 190 s left)
@@ -8347,6 +8387,14 @@ class MissionRunner(Node):
                             (self.time_left() or 0.0) > 20.0:
                         self.far_swept = True
                         self.far_row_sweep()        # raises LastStop in the final cell
+                    if exit_walked and self.get_parameter('plan_commit').value:
+                        # committed to the exit: the way out again, not more exploring
+                        self.log(f'exit failed with {self.time_left():.0f} s left after '
+                                 'walking out: committed, trying the exit again')
+                        t_step = time.monotonic()
+                        ok = self.run_with_recovery(i, kind, arg)
+                        exit_walked = time.monotonic() - t_step >= 10.0 or exit_walked
+                        continue
                     self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
                     # given-up tracks get a second chance, but not a third
                     self.gave_up = {k for k, c in getattr(self, 'gave_up_total', {}).items()
