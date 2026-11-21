@@ -364,6 +364,13 @@ class MissionRunner(Node):
                                  callback_group=cb)
         self.create_subscription(String, '/objectives/seen', self.on_items, 10,
                                  callback_group=cb)
+        # rooms from the LiDAR alone (obstacle_detector, rooms.py): never entered; looked into
+        # from the corridor cell in front (caven 2026-11-21: square up facing the room, a photo
+        # straight in and one 30 deg each side, then walk on). room_photos: off by default
+        self.lidar_rooms = []
+        self.declare_parameter('room_photos', os.environ.get('LITE3_ROOM_PHOTOS', 'false'))
+        self.create_subscription(String, '/lite3_nav/rooms', self.on_lidar_rooms, 10,
+                                 callback_group=cb)
         self.scan_pub = self.create_publisher(String, '/mission/scan', 10)
         self.report_pub = self.create_publisher(String, '/mission/location_report', 10)
         self.tasks = location_report.TaskReporter(
@@ -3878,12 +3885,88 @@ class MissionRunner(Node):
             return math.hypot(data.goal[0] - k[1][0], data.goal[1] - k[1][1]) < 0.7
         return data[0].id == k[1]
 
+    def on_lidar_rooms(self, m):
+        try:
+            self.lidar_rooms = json.loads(m.data)
+        except ValueError:
+            pass
+
+    def lidar_room_cells(self):
+        """Cells holding a LiDAR room (rooms.py). Never the start cell, a cell the dog has
+        walked, or a curtain's cell: the cloth reads as a compact low blob too (sim 546/550
+        2026-11-21, both curtains came out as "rooms")."""
+        cells = getattr(self, 'cells', None)
+        if cells is None or not self.get_parameter('room_photos').value in (True, 'true'):
+            return set()
+        curtains = [pose_xyyaw(o.entry_pose)[:2]
+                    for o in (self.obstacles.obstacles if self.obstacles else [])
+                    if o.type == 'curtain' or getattr(o, 'type', '') == 'curtain?']
+        start = cells.of(*self.start_pose[:2]) if self.start_pose is not None else None
+        out = set()
+        for r in getattr(self, 'lidar_rooms', None) or []:
+            c = cells.of(r['x'], r['y'])
+            if c is None or c == start or c in cells.first:
+                continue
+            if any(cells.of(x, y) == c or math.hypot(x - r['x'], y - r['y']) < 0.8
+                   for x, y in curtains):
+                continue
+            nb = set(cells.neighbours(c))
+            # a pocket, not a passage: never open on two opposite sides (the curtain's cell
+            # is, and reads as a room before it is typed: 549 2026-11-21 looked into it)
+            if any(self.cell_open_to(c, (c[0] + di, c[1] + dj)) and
+                   self.cell_open_to(c, (c[0] - di, c[1] - dj))
+                   for di, dj in ((1, 0), (0, 1))
+                   if (c[0] + di, c[1] + dj) in nb and (c[0] - di, c[1] - dj) in nb):
+                continue
+            out.add(c)
+        return out
+
+    def room_photos(self, robot):
+        """In the corridor cell in front of an open LiDAR room not yet looked into: to the
+        cell's middle, square up facing the room, a look straight in and 30 deg to each side
+        (1 s each, scanning any item square in view), back to the grid heading. Never into
+        the room. True if it looked."""
+        cells = self.cells
+        cur = cells.of(robot[0], robot[1])
+        done = self.__dict__.setdefault('room_photo_done', set())
+        if cur is None:
+            return False
+        for r in sorted(self.lidar_room_cells()):
+            if r in done or abs(r[0] - cur[0]) + abs(r[1] - cur[1]) != 1 or \
+                    not self.cell_open_to(cur, r):
+                continue
+            done.add(r)
+            (cx, cy), _ = cell_centre(cells, cur)
+            (rx, ry), _ = cell_centre(cells, r)
+            head = math.atan2(ry - cy, rx - cx)
+            self.log(f'room: LiDAR room in cell {r}, open to {cur}: photos from the middle of '
+                     f'{cur}')
+            self.set_state('EXPLORE:ROOM')
+            if math.hypot(cx - robot[0], cy - robot[1]) > 0.25:
+                self.goto(cx, cy, math.degrees(head), timeout=20.0)
+            for off in (0.0, 30.0, -30.0):
+                a = head + math.radians(off)
+                self.face(cx + 2.0 * math.cos(a), cy + 2.0 * math.sin(a), min_deg=5.0,
+                          dwell=1.0)
+                self.sleep(1.0)
+                for k, o in list((getattr(self, 'items', None) or {}).items()):
+                    if k not in self.scanned and self.item_in_view(k):
+                        self.do_scan(o)
+            self.face(cx + 2.0 * math.cos(head), cy + 2.0 * math.sin(head), min_deg=10.0,
+                      dwell=0.0)
+            return True
+        return False
+
     def room_cells(self):
-        """Cells with a seen room scene well inside them (within 0.45 m of the middle)."""
+        """Cells with a seen room scene well inside them (within 0.45 m of the middle), and
+        the LiDAR rooms (never entered)."""
         out = set()
         cells = getattr(self, 'cells', None)
         if cells is None:
             return out
+        lr = getattr(self, 'lidar_room_cells', None)
+        if lr is not None:
+            out |= lr()
         for it in (getattr(self, 'items', None) or {}).values():
             if not str(it.get('type', '')).startswith('room_'):
                 continue
@@ -5547,6 +5630,9 @@ class MissionRunner(Node):
                     self.stop()
                     self.log(f'explore: new cell {c_here}: standing {stop_s:.1f} s')
                     self.sleep(stop_s)
+            if self.get_parameter('room_photos').value in (True, 'true') and \
+                    (left is None or left > reserve + 20.0) and self.room_photos(robot):
+                continue
             self.retry_retyped(state)
             self.retry_unreached(state, robot, left)
             self.unpin_if_stuck(robot)
