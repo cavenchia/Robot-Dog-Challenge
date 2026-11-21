@@ -1590,6 +1590,25 @@ class MissionRunner(Node):
                 why.append(f'({gx:.1f},{gy:.1f}) here')
                 continue
             yaw = math.atan2(gy - robot[1], gx - robot[0])
+            cells = getattr(self, 'cells', None)
+            if cells is not None:
+                # along the grid only, never on a slant across it (Rithika 2026-11-21: other
+                # groups' dogs cut diagonally at a goal to the side, past an obstacle in
+                # front, and clipped inner corners). A goal off the cell axes is left to the
+                # cell walk, which goes cell by cell with 90 deg turns
+                a0 = cells.bounds.start[2]
+                k = round((yaw - a0) / (math.pi / 2))
+                ax_yaw = a0 + k * math.pi / 2
+                e = math.atan2(math.sin(yaw - ax_yaw), math.cos(yaw - ax_yaw))
+                if abs(e) > math.radians(15) and d * abs(math.sin(e)) > 0.3:
+                    why.append(f'({gx:.1f},{gy:.1f}) off the grid axes')
+                    continue
+                yaw = ax_yaw
+                d = d * abs(math.cos(e))
+                gx, gy = robot[0] + d * math.cos(yaw), robot[1] + d * math.sin(yaw)
+                if d < 0.5:
+                    why.append(f'({gx:.1f},{gy:.1f}) here along the axis')
+                    continue
             if any(math.hypot(sx - robot[0], sy - robot[1]) < 0.3 and
                    abs(math.atan2(math.sin(yaw - syaw), math.cos(yaw - syaw))) < math.radians(30)
                    for sx, sy, syaw in stuck):
