@@ -123,9 +123,6 @@ class NeedsOperator(Exception):
 # triangles and blocks can be turn cells; only the stairs and the curtain are always straight
 # through (the curtain cell is flat floor, so only the stairs need listing)
 NO_TURN_TYPES = ('stairs',)
-# stepped turns on terrain cells in a run, in all: a confused dog doesn't spin on terrain the
-# whole run. 1440 since corner terrain cells are part of the route (caven 2026-11-21)
-TURN_CELL_BUDGET_DEG = 1440.0
 NAV_MAX_RECOVERIES = 3
 
 
@@ -252,7 +249,13 @@ class MissionRunner(Node):
         # explore {scan_walls: true}: before ending, face every wall the camera hasn't seen from
         # within 2 m (QR codes and scenes hang on them), at most scan_look_max looks
         self.declare_parameter('scan_look_max', 40)
-        self.declare_parameter('exit_speed', 0.20)          # m/s, walking out (time budget)
+        # walk_speed: the walking top speed (Nav2's vx_max, 0.40 m/s). The walk-out time budget
+        # uses exit_speed_factor x walk_speed (turns, crossings and stops on the way: 0.5 gives
+        # the 0.20 m/s measured in sim), so speeding the dog up changes the reserve with it
+        # (caven 2026-11-21). exit_speed > 0 overrides it with a fixed m/s
+        self.declare_parameter('walk_speed', float(os.environ.get('LITE3_WALK_SPEED', '0.40')))
+        self.declare_parameter('exit_speed_factor', 0.5)
+        self.declare_parameter('exit_speed', 0.0)           # m/s, 0 = walk_speed x factor
         # booklet v5 (2026-11-14): the run ends in the final cell (the drone launch area, its
         # wall towards the drone target left out). Stop in it facing out, +10 for the stop
         self.declare_parameter('exit_final_cell', True)
@@ -262,7 +265,7 @@ class MissionRunner(Node):
         # has its final cell in the far wall
         self.declare_parameter('exit_far_wall',
                                os.environ.get('LITE3_EXIT_FAR_WALL', 'false').lower() == 'true')
-        self.declare_parameter('exit_margin', 60.0)         # s kept back on top of the walk (45 s: 4 runs in 3x6 round 13 were at the gap at 300 s)
+        self.declare_parameter('exit_margin', 20.0)         # s kept back on top of the walk (caven 2026-11-21: 20, was 60)
         self.declare_parameter('clock_cross_max', 60.0)     # s per crossing on the clock (a good one takes 25-45 s; round 6 seed 9 lost 2 x 90 s)
         self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
         # one time budget for looks at stairs/unknown leads past the curtain with the stairs
@@ -274,7 +277,7 @@ class MissionRunner(Node):
         # the image to the VLM server. Only the convenient ones: scan spot within scan_detour m.
         self.declare_parameter('scan_hold', 3.0)
         self.declare_parameter('scan_detour', 1.2)          # m, straight line to the scan spot (2.0 cost 30-45 s a run, 4x6c r130-131)
-        self.declare_parameter('scan_spare', 60.0)          # s on top of the exit reserve
+        self.declare_parameter('scan_spare', 0.0)           # s on top of the exit reserve (caven 2026-11-21: 0, was 60)
         self.declare_parameter('scan_budget', 40.0)         # s of scan detours per run at most
         # booklet v5 (2026-11-14): one group id for the VLM and the scoring server, 1.02 m
         # between cell centres, results POSTed to report_url ('' = don't send: the sim).
@@ -356,7 +359,7 @@ class MissionRunner(Node):
         self.create_subscription(String, '/crossing_manager/state',
                                  lambda m: setattr(self, 'manager_state', m.data), 10,
                                  callback_group=cb)
-        self.override = OverrideListener(self, cb)
+        self.override = OverrideListener(self, cb, on_mark=self.on_operator_mark)
         self.map = None
         self.create_subscription(
             OccupancyGrid, gp('map_topic'), lambda m: setattr(self, 'map', m),
@@ -1496,20 +1499,18 @@ class MissionRunner(Node):
         under = self.track_under(robot)
         if under is not None and under[0].type in NO_TURN_TYPES:
             return False
-        if getattr(self, 'turn_cell_deg', 0.0) >= TURN_CELL_BUDGET_DEG:
-            return False
+        # (no run-wide turn budget: caven 2026-11-21)
         # (no height limit: caven 2026-11-21, a tall terrain cell or one on the course base
         # stood more than 13 cm over the start floor and could not turn at all)
         return under is not None or self.raised()
 
     def in_turn_cell(self):
         """Is the dog where step_off_terrain found a wall across the end of the cell it is on
-        (a terrain cell in a turn)? Turns there are allowed in small steps, up to TURN_CELL_BUDGET_DEG in
-        all so a confused dog doesn't spin on terrain the whole run."""
+        (a terrain cell in a turn)? Turns there are allowed in small steps (no run-wide budget since
+        caven 2026-11-21)."""
         at = getattr(self, 'turn_cell_at', None)
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-        if at is None or now is None or getattr(self, 'turn_cell_deg', 0.0) >= TURN_CELL_BUDGET_DEG \
-                or math.hypot(now[0] - at[0], now[1] - at[1]) >= 0.3:
+        if at is None or now is None or math.hypot(now[0] - at[0], now[1] - at[1]) >= 0.3:
             return False
         # (no 13 cm height limit any more, caven 2026-11-21: it stopped turns on tall terrain
         # and on terrain over the course base; the stairs are kept off by NO_TURN_TYPES)
@@ -3338,7 +3339,7 @@ class MissionRunner(Node):
         # later (the exit points lie past the outline, ~2.6 m off from there)
         if d is None or d > 3.5:
             return reserve
-        return min(reserve, 1.5 * d / self.get_parameter('exit_speed').value + 30.0)
+        return min(reserve, 1.5 * d / self.exit_walk_speed() + 30.0)
 
     def exit_reserve(self, state):
         """Seconds to keep back for the walk out: the plan to the nearest exit seen so far at
@@ -3355,7 +3356,7 @@ class MissionRunner(Node):
         # the final cell 9-15 s later, 0/9 objectives
         near = sorted(self.exits, key=lambda e: math.hypot(e[0] - here[0], e[1] - here[1]))[:4]
         lens = [L for L in (self.plan_length(x, y) for x, y in near) if L is not None]
-        speed = self.get_parameter('exit_speed').value
+        speed = self.exit_walk_speed()
         # without a plan: 1.5x the straight line from where the dog is now. From the start it
         # read 86 s for a 20 s walk from row 5 (4x6c round 103 seed 516)
         L = min(lens) if lens else min(math.hypot(x - here[0], y - here[1])
@@ -5564,7 +5565,8 @@ class MissionRunner(Node):
             spare_s = self.get_parameter('scan_spare').value
             # the stairs and the curtain still to do are time the reserve doesn't count: 515
             # scanned twice before its stairs and got out at exactly 300 s (4x6c round 133)
-            spare_s += 45.0 * ((not self.done_type('stairs')) + (not self.done_curtain()))
+            # (30 s each, caven 2026-11-21; was 45)
+            spare_s += 30.0 * ((not self.done_type('stairs')) + (not self.done_curtain()))
             # the stairs seen and no exit gap: cross them now, whatever the time, till the
             # time-out (caven 2026-11-12). No scans or detours first.
             # Only once time is short (where it would head for the exit): with time to spare
@@ -6792,6 +6794,22 @@ class MissionRunner(Node):
     def done_curtain(self):
         return self.done_type('curtain')
 
+    def on_operator_mark(self, c):
+        """The operator's teleop t / c / f keys (caven 2026-11-21): after teleoping the stairs or
+        the curtain, mark it crossed so the mission carries on from there; f = the dog is in
+        the final cell, do the final stop now."""
+        if c == 'stairs_done':
+            self.__dict__.setdefault('crossed_types', set()).add('stairs')
+            self.log('operator: stairs marked crossed')
+        elif c == 'curtain_done':
+            self.__dict__.setdefault('crossed_types', set()).add('curtain')
+            if getattr(self, 'curtain_t', None) is None:
+                self.curtain_t = time.monotonic()
+            self.log('operator: curtain marked crossed')
+        elif c == 'finish':
+            self.finish_requested = True
+            self.log('operator: finish now, final stop here')
+
     def retry_retyped(self, state):
         """A track given up on as one type that has since firmed up as the curtain or the
         stairs gets one more go: 540 refused its curtain seen edge-on as a terrain cell ("a wall
@@ -7266,6 +7284,14 @@ class MissionRunner(Node):
     def final_mode(self):
         return bool(self.get_parameter('exit_final_cell').value)
 
+    def exit_walk_speed(self):
+        """m/s for the walk-out time budget: exit_speed if set, else walk_speed x factor."""
+        v = float(self.get_parameter('exit_speed').value or 0.0)
+        if v > 0.0:
+            return v
+        return max(0.05, float(self.get_parameter('walk_speed').value) *
+                   float(self.get_parameter('exit_speed_factor').value))
+
     def far_wall_only(self):
         try:
             return bool(self.get_parameter('exit_far_wall').value)
@@ -7360,6 +7386,14 @@ class MissionRunner(Node):
         wall: raise LastStop so the run ends with the stop there. Runs ended at time-up in
         the final cell, not stopped, 10 points short (r322-r333: B 542, D 545/546, H 541,
         C 544, A 549): the stop only counts when the mission ends itself."""
+        if getattr(self, 'finish_requested', False) and not getattr(self, 'last_stop_done', False):
+            # the operator's f: stop where the dog stands, facing the way it faces
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame, timeout=0.2)
+            yaw = robot[2] if robot is not None else 0.0
+            self.last_stop_done = True
+            self.finish_by_operator = True
+            self.last_stop_dir = (math.cos(yaw), math.sin(yaw))
+            raise LastStop()
         if getattr(self, 'last_stop_done', False) or not self.final_mode() or \
                 self.bounds is None or self.start_pose is None:
             return
@@ -8439,6 +8473,9 @@ class MissionRunner(Node):
                 return True
             if cmd == 'abort':
                 return False
+            if cmd == 'finish':
+                self.finish_requested = True
+                self.last_stop_check()          # raises LastStop: the final stop here
             failures = 0          # retry: a fresh set of retries
         return False
 
@@ -8633,7 +8670,7 @@ class MissionRunner(Node):
             # cell; if it is the wrong cell the run ends the same as at time-up
             self.stop()
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-            if robot is not None:
+            if robot is not None and not getattr(self, 'finish_by_operator', False):
                 self.last_stop_deeper(robot)
                 robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             if robot is not None:

@@ -28,7 +28,9 @@ from .ros_utils import velocity_qos, simple_cmd_qos
 OVERRIDE_TOPIC = '/manual_override'
 COMMAND_TOPIC = '/mission/command'
 MISSION_STATE_TOPIC = '/mission/state'
-COMMANDS = ('retry', 'skip', 'abort', 'start')
+COMMANDS = ('retry', 'skip', 'abort', 'start', 'stairs_done', 'curtain_done', 'finish')
+# facts the operator tells the mission (after teleoping an obstacle), not hand-back commands
+MARKS = ('stairs_done', 'curtain_done')
 
 
 def latched_qos():
@@ -39,8 +41,9 @@ def latched_qos():
 class OverrideListener:
     """Tracks /manual_override and /mission/command for a node that runs autonomously."""
 
-    def __init__(self, node, callback_group=None, on_change=None):
+    def __init__(self, node, callback_group=None, on_change=None, on_mark=None):
         self.engaged = False
+        self._on_mark = on_mark         # called at once with stairs_done / curtain_done / finish
         self.engaged_count = 0          # goes up every time someone takes over
         self.commands = []              # (monotonic time, command)
         self._on_change = on_change
@@ -66,11 +69,14 @@ class OverrideListener:
             self._log.warn(f'unknown mission command "{msg.data}"')
             return
         self.commands.append((time.monotonic(), c))
+        if self._on_mark is not None and (c in MARKS or c == 'finish'):
+            self._on_mark(c)
 
     def command_since(self, t):
-        """The latest command received after monotonic time t, or None."""
+        """The latest hand-back command (retry / skip / abort / start / finish) received after
+        monotonic time t, or None. Marks (stairs_done, curtain_done) are not hand-backs."""
         for when, c in reversed(self.commands):
-            if when >= t:
+            if when >= t and c not in MARKS:
                 return c
         return None
 
