@@ -198,10 +198,11 @@ class MissionRunner(Node):
         # (caven 2026-11-21: "only turn in small bouts so the dog can stabilise itself")
         self.declare_parameter('terrain_turn_pause', 1.2)
         # plan mode: a terrain cell may be a corner of the route (turned in those steps), not
-        # only passed straight through (caven 2026-11-21; LITE3_TERRAIN_CORNERS=false: off)
+        # only passed straight through. Off since caven 2026-11-21 11:24 UTC (A/B r604-r606:
+        # corner routes failed; LITE3_TERRAIN_CORNERS=true turns it on)
         self.declare_parameter('terrain_corner_s', 120.0)   # planner seconds a corner costs
         self.declare_parameter('terrain_corners', os.environ.get(
-            'LITE3_TERRAIN_CORNERS', 'true').lower() in ('1', 'true', 'yes'))
+            'LITE3_TERRAIN_CORNERS', 'false').lower() in ('1', 'true', 'yes'))
         # confirmed tracks of these types Nav2 walks over itself (terrain_gate takes them out of
         # its costmaps, caven 2026-11-11): no stop at them, and a "gateway" over one is a Nav2
         # goal past its far edge, with the crossing manager only if that fails. [''] = none.
