@@ -30,6 +30,8 @@ HELP = """
   q / e    turn left / right       x       stop
   + / -    faster / slower
   1 2 3    gait flat_slow / rug_general / rug_h_step (stops first)
+  i / o    AI gait ON / OFF (stairs only: on at most 1 cell before, off at most 1 cell after;
+           hand-back turns it off)
   m        hand driving to the Lite3 remote (lite3_manual)
   r        HAND BACK, retry the step the mission was on
   n        HAND BACK, skip that step (e.g. you drove it over the obstacle)
@@ -126,6 +128,11 @@ class TeleopOverride(Node):
             else:
                 self.ctl.send_command(cmd)
                 self.say(f'sent "{cmd}" to the mission')
+        elif key in 'io':
+            on = key == 'i'
+            self.say('stopping, then AI gait ' + ('ON (stairs only, drive slowly)' if on
+                                                  else 'OFF'))
+            threading.Thread(target=self.ctl.set_ai, args=(on,), daemon=True).start()
         elif key in 'tc':
             cmd = 'stairs_done' if key == 't' else 'curtain_done'
             self.ctl.send_command(cmd)

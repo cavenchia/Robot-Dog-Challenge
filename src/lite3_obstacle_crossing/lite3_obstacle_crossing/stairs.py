@@ -314,7 +314,17 @@ def STAIRS(run):
         ok, why = ai_label_check(run)
         if ok:
             return ai_stairs(run)
-        run.log.warn(f'stairs_ai is on but NOT entering AI: {why}. Crossing in REG/RUG gaits.')
+        # no H-Step stairs crossing while AI is on (caven 2026-11-21: the AI gait replaces it,
+        # with none of its stall / wait-for-a-person conditions). Too far or not level: line
+        # up again; not the stairs by its label: not crossed at all
+        # A track not labelled stairs (type, plan or live type) is crossed as what it is.
+        if why.startswith(('track type is', 'crossing was planned as', 'live track')):
+            return default_stairs(run)
+        if 'm from the first step' in why or 'not standing level' in why or \
+                'no pose' in why or 'not confirmed' in why:
+            run.retry(f'AI stairs: {why}: lining up again')
+        run.abort(f'AI stairs: not entering AI ({why}); no H-Step stairs crossing while '
+                  'stairs_ai is on')
     return default_stairs(run)
 
 

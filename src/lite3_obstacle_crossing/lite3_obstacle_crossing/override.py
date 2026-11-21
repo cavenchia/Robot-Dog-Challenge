@@ -95,6 +95,7 @@ class OverrideController:
         self.hold = hold
         self.engaged = False
         self.remote_mode = False        # handed to the Lite3 remote (lite3_manual)
+        self.in_ai = False              # Enter AI sent by the operator (stairs only, TA rule)
         self._vel = (0.0, 0.0, 0.0)
         self._vel_until = 0.0
         self._lock = threading.Lock()
@@ -149,6 +150,23 @@ class OverrideController:
         self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, self.gaits[name]))
         self.node.get_logger().info(f'gait -> {name}')
 
+    def set_ai(self, on, settle=1.0):
+        """Operator AI gait for the stairs (TA rule: stairs only, in at most 1 cell before, out
+        at most 1 cell after; switched by command). Stops first, then Enter / Exit AI. Exit
+        also puts the dog back in auto mode (obey /cmd_vel)."""
+        if not self.engaged:
+            self.engage()
+        self.stop()
+        time.sleep(settle)
+        cmds.wait_for_subscriber(self.simple_pub, 2.0, self.node.get_logger(), self.node)
+        self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD,
+                                                cmds.AI_ENTER if on else cmds.AI_EXIT))
+        self.in_ai = bool(on)
+        if not on:
+            time.sleep(2.0)
+            self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, cmds.AUTO_MODE))
+        self.node.get_logger().warn('AI gait ' + ('ON (stairs only)' if on else 'OFF'))
+
     def to_remote(self):
         """Hand driving to the Lite3's physical remote (lite3_manual)."""
         if not self.engaged:
@@ -167,6 +185,8 @@ class OverrideController:
         """Hand control back to the mission, which then retries or skips the step it was on."""
         self.stop()
         self.cmd_pub.publish(Twist())
+        if self.in_ai:
+            self.set_ai(False)          # never hand back in AI
         if self.remote_mode:
             cmds.wait_for_subscriber(self.simple_pub, 2.0, self.node.get_logger(), self.node)
             self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, cmds.AUTO_MODE))
