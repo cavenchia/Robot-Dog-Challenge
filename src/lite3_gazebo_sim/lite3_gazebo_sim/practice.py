@@ -611,7 +611,8 @@ def main(argv=None):
     ap.add_argument('--nav', default='live', choices=['live', 'ground_truth', 'nav2'],
                     help='Gazebo only: live (A* stand-in on the clouds), ground_truth, or nav2 '
                          '(real slam_toolbox + Nav2 from lite3_navigation)')
-    ap.add_argument('--detector-clouds', default='/camera/depth/points,/livox/points',
+    ap.add_argument('--detector-clouds', default=os.environ.get(
+        'LITE3_DETECTOR_CLOUDS', '/camera/depth/points,/livox/points'),
                     help='Gazebo only: comma-separated clouds for the detector')
     a = ap.parse_args(argv)
     paths = list(a.scenario)
