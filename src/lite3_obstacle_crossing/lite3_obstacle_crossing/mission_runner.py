@@ -3841,13 +3841,16 @@ class MissionRunner(Node):
                     for o in (self.obstacles.obstacles if self.obstacles else [])
                     if o.type == 'curtain' or getattr(o, 'type', '') == 'curtain?']
         start = cells.of(*self.start_pose[:2]) if self.start_pose is not None else None
-        out = set()
+        out, why = set(), []
         for r in getattr(self, 'lidar_rooms', None) or []:
             c = cells.of(r['x'], r['y'])
             if c is None or c == start or c in cells.first:
+                why.append(f'{c} ' + ('outside' if c is None else
+                                      'start' if c == start else 'walked'))
                 continue
             if any(cells.of(x, y) == c or math.hypot(x - r['x'], y - r['y']) < 0.8
                    for x, y in curtains):
+                why.append(f'{c} curtain')
                 continue
             nb = set(cells.neighbours(c))
             # a pocket, not a passage: never open on two opposite sides (the curtain's cell
@@ -3856,8 +3859,14 @@ class MissionRunner(Node):
                    self.cell_open_to(c, (c[0] - di, c[1] - dj))
                    for di, dj in ((1, 0), (0, 1))
                    if (c[0] + di, c[1] + dj) in nb and (c[0] - di, c[1] - dj) in nb):
+                why.append(f'{c} passage')
                 continue
             out.add(c)
+        key = (tuple(sorted(out)), tuple(why))
+        if key != getattr(self, 'room_cells_logged', None):
+            # one line each time the outcome changes: which LiDAR rooms count, which don't
+            self.room_cells_logged = key
+            self.log(f'room cells: {sorted(out)}; dropped: {", ".join(why) or "none"}')
         return out
 
     def room_photos(self, robot):
