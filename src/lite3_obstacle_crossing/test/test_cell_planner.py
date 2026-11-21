@@ -20,7 +20,8 @@ def track(i, typ, x, y, yaw, depth=1.02, crossed=False):
                            crossed=crossed, confirmed=True, observations=10)
 
 
-def runner(tracks, walls, rooms=(), visited=((0.51, 0.51),), curtain_done=False):
+def runner(tracks, walls, rooms=(), visited=((0.51, 0.51),), curtain_done=False,
+           extra_params=None):
     cells = CellMap(Bounds((0.51, 0.51, math.pi / 2), -0.51, 5.61, -3.57, 0.51), 1.02)
     for x, y in visited:
         cells.visit(x, y)
@@ -31,6 +32,10 @@ def runner(tracks, walls, rooms=(), visited=((0.51, 0.51),), curtain_done=False)
     me.plan_edge_look = lambda *a: False
     me.plan_far_wall_look = lambda *a: False
     me.done_type = lambda t: False
+    params = {'terrain_corners': False, 'plan_commit': False, 'curtain_policy': 'first',
+              'explore_mode': 'plan'}
+    params.update(extra_params or {})
+    me.get_parameter = lambda n: SimpleNamespace(value=params[n])
     w = {frozenset(e) for e in walls}
 
     def open_to(a, b):
@@ -51,6 +56,22 @@ def test_obstacle_cell_passed_straight():
     t = times_from(3, 3, (0, 1), 0, cost, through_only=lambda c: c == (1, 1))
     assert t[(2, 1)][1] == [(0, 1), (1, 1), (2, 1)]
     assert (1, 1) not in t[(1, 0)][1]          # no turning inside the terrain cell
+
+
+def test_terrain_corner_turn_costs_extra():
+    # with turn_extra, the terrain cell (1,1) may be a corner: (1,0) by (0,1) (1,1) (1,0)
+    # ((0,1)/(0,0) and (2,1)/(2,0) walled: no way round)
+    def cost(c, n):
+        return None if {c, n} in ({(0, 1), (0, 0)}, {(2, 1), (2, 0)}) else 5.0
+
+    t = times_from(3, 3, (0, 1), 0, cost, through_only=lambda c: c == (1, 1),
+                   turn_extra=lambda c: 15.0)
+    assert t[(1, 0)][1] == [(0, 1), (1, 1), (1, 0)], t[(1, 0)]
+    assert t[(1, 0)][0] == 5.0 + 5.0 + 4.0 + 15.0
+    # None keeps it straight-through
+    t = times_from(3, 3, (0, 1), 0, cost, through_only=lambda c: c == (1, 1),
+                   turn_extra=lambda c: None)
+    assert t[(1, 0)][1] != [(0, 1), (1, 1), (1, 0)]   # straight through (1,1) only
 
 
 def test_552_start_pocket_goes_east_over_the_logs():
