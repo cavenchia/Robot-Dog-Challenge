@@ -164,6 +164,15 @@ behaviour), `dds_profile:=true` (Fast DDS with 4 MB socket buffers and 8 MB shar
 process this launch starts, `config/fastdds_large_buffers.xml`; untested on the dog, so opt in and
 watch the checks below).
 
+## IMU gate (since 2026-11-21)
+
+`robot.launch.py` starts nothing (not even the lab base / FAST-LIO) until `/livox/imu` has
+arrived at >= 180 Hz with no gap over 0.05 s for 3 s in a row (`imu_gate`). FAST-LIO fixes gravity
+and level from its first IMU samples; started during a dip (the IMU drops to 60-140 Hz while the dog
+sits, and for up to a minute after it stands up) it settled a metre too low and every costmap
+was useless. The gate logs the rate every 5 s while it waits, and starts anyway after 120 s with an
+error. `imu_gate:=false` skips it.
+
 ## Pre-drive checks (2 min, every session)
 
 Run these on the **VC**, not the laptop (a laptop subscriber is one more copy over the link).

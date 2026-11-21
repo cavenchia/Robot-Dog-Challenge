@@ -33,7 +33,10 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription, LogInfo,
-                            OpaqueFunction, SetEnvironmentVariable, TimerAction)
+                            OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable,
+                            TimerAction)
+from launch.event_handlers import OnProcessExit
+from launch_ros.actions import Node
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
@@ -49,6 +52,7 @@ def setup(context):
                            'fastdds_large_buffers.xml')
         actions += [SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE', xml),
                     LogInfo(msg=f'Fast DDS profile {xml} (4 MB socket buffers, 8 MB shm)')]
+    pre, actions = actions, []      # pre: environment, set before the IMU gate and everything
 
     lab = lc('lab_launch').strip()
     if lab and lab.lower() != 'none':
@@ -102,7 +106,15 @@ def setup(context):
     actions.append(TimerAction(period=delay, actions=ours) if delay > 0 else ours[0])
     if delay <= 0:
         actions += ours[1:]
-    return actions
+    lab_runs = lab and lab.lower() != 'none'
+    if lc('imu_gate').lower() == 'true' and lab_runs:
+        # FAST-LIO (in the lab base) fixes gravity and level from its first IMU samples: start it
+        # only once /livox/imu is steady (lite3_navigation/imu_gate.py, real dog 2026-11-21)
+        gate = Node(package='lite3_navigation', executable='imu_gate', name='imu_gate',
+                    output='screen', parameters=[{'topic': lc('imu_gate_topic')}])
+        return pre + [gate, RegisterEventHandler(OnProcessExit(target_action=gate,
+                                                               on_exit=actions))]
+    return pre + actions
 
 
 def generate_launch_description():
@@ -142,6 +154,10 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_stride', default_value='4'),
         DeclareLaunchArgument('camera_max_range', default_value='3.0'),
         DeclareLaunchArgument('camera_rate', default_value='5.0'),
+        DeclareLaunchArgument('imu_gate', default_value='true',
+                              description='wait for /livox/imu at full rate before starting the lab '
+                                          'base (FAST-LIO); false: start at once'),
+        DeclareLaunchArgument('imu_gate_topic', default_value='/livox/imu'),
         DeclareLaunchArgument('dds_profile', default_value='false',
                               description='true: Fast DDS with 4 MB socket buffers and 8 MB shared '
                                           'memory for everything this launch starts '
