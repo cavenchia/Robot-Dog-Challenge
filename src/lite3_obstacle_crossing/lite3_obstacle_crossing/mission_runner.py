@@ -2271,7 +2271,7 @@ class MissionRunner(Node):
         if int(msg.cmd_code) in set(int(v) for v in self.config.gaits.values()):
             self.last_gait_code = int(msg.cmd_code)
 
-    def walk_straight(self, dist, gait, ignore=None):
+    def walk_straight(self, dist, gait, ignore=None, speed=None, stall_s=None):
         """Drive dist m straight ahead on TF in `gait`, holding the heading. Stops on no
         progress for 6 s, or at a typed obstacle the detector finds just ahead (explore then
         crosses it the proper way)."""
@@ -2287,7 +2287,7 @@ class MissionRunner(Node):
         start = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if start is None:
             return
-        speed = self.get_parameter('explore_walk_speed').value
+        speed = speed or self.get_parameter('explore_walk_speed').value
         c, s = math.cos(start[2]), math.sin(start[2])
         best, best_t = 0.0, time.monotonic()
         t_end = time.monotonic() + dist / speed * 3 + 10
@@ -2302,13 +2302,13 @@ class MissionRunner(Node):
             lateral = -s * (cur[0] - start[0]) + c * (cur[1] - start[1])
             if along >= dist:
                 break
-            if along > best + 0.03:
+            if along > best + (0.02 if stall_s else 0.03):
                 best, best_t = along, time.monotonic()
             # never got going: up against a wall the SLAM map didn't show beside the dog (each
             # 3 s pushing is another collision; round 4 seed 3 had 11)
             # (3.5 s once moving, was 6: 547 r350 laptop, 19 collisions in 3 runs, most on
             # "stuck here twice, no plan" straight walks pushing a wall)
-            if time.monotonic() - best_t > (2.5 if best < 0.05 else 3.5):
+            if time.monotonic() - best_t > (stall_s or (2.5 if best < 0.05 else 3.5)):
                 self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m')
                 break
             o = self.typed_ahead(cur, ignore)
@@ -4821,6 +4821,7 @@ class MissionRunner(Node):
         if into is not None:
             segs = self.config.plan(into.type, into.depth, into.entry_step_height) or []
             gait = segs[0].gait if segs else self.get_parameter('explore_walk_gait').value
+            step_speed = getattr(segs[0], 'speed', None) if segs else None
             hi = max(float(getattr(into, 'entry_step_height', 0.0) or 0.0),
                      float(getattr(into, 'max_height', 0.0) or 0.0))
             if gait == 'rug_general' and hi > 0.10:
@@ -4831,6 +4832,7 @@ class MissionRunner(Node):
                 gait = 'rug_h_step'
         else:
             gait = self.get_parameter('explore_walk_gait').value
+            step_speed = None
         settle = float(self.get_parameter('terrain_cell_settle').value)
         what = into.type if into is not None else 'floor'
         self.decision(f'cell {cur}', f'cell {tgt}', f'terrain step onto {what} in {gait}')
@@ -4858,7 +4860,11 @@ class MissionRunner(Node):
         p0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
         dist = math.hypot(tx - p0[0], ty - p0[1])
         ign = {o.id for o in (into, here) if o is not None}
-        self.walk_straight(dist, gait, ignore=ign)     # one committed move, heading held
+        # the climb gets the crossing's patience: 8 s for 2 cm of progress, at the type's own
+        # segment speed (sim r629-631: 12 of 13 steps "stalled" at 0.00-0.09 m on the 3.5 s
+        # floor-walk check while the H-Step gait worked its way up the edge)
+        self.walk_straight(dist, gait, ignore=ign, speed=step_speed,
+                           stall_s=8.0)                # one committed move, heading held
         self.stop()
         self.sleep(settle)                     # and still after it
         p1 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or p0
