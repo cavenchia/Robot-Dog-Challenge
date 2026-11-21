@@ -54,6 +54,9 @@ Last updated 2026-11-22.
 9. Planner cell costs are walking time: a new cell ~10 s (with its cell stop), a visited cell
    the same minus the stop, a terrain cell ~15 s (settle, walk, settle). Params `cell_new_s`,
    `terrain_cell_s`. (22 Nov)
+10. Drive cell centre to centre, one cell per step, turning only in a cell's middle (90°
+    legs, no corner cutting, also when backtracking). `cell_centres`, on by default; an A/B
+    that shows it losing goes to caven before it is turned off. (22 Nov)
 
 ## C. Obstacles and safety
 
@@ -132,5 +135,4 @@ Last updated 2026-11-22.
 
 ## F. Proposed, waiting for caven
 
-- Centre-to-centre driving (`LITE3_CELL_CENTRES`) on by default, after the sim A/B.
 - Exit replaced by a drone launch step: being built in its own thread.

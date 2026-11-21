@@ -214,9 +214,9 @@ class MissionRunner(Node):
         self.declare_parameter('terrain_cell_s', 15.0)
         # cell_centres: plan mode drives cell centre to cell centre, one cell per step, turning
         # only in a cell's middle (caven 2026-11-21: stay off the walls, incl. the inner wall
-        # of U-turns). Opt-in for a sim A/B: LITE3_CELL_CENTRES=true
+        # of U-turns). On by default (caven 2026-11-22); LITE3_CELL_CENTRES=false turns it off
         self.declare_parameter('cell_centres',
-                               os.environ.get('LITE3_CELL_CENTRES', 'false').lower() == 'true')
+                               os.environ.get('LITE3_CELL_CENTRES', 'true').lower() == 'true')
         # 'full': the scan and look extras as tuned through set 46; 'simple': on-the-way scans
         # only (see simple_extras), the default since caven 2026-11-21. LITE3_EXTRAS in the
         # environment (sim A/B: LITE3_EXTRAS=full for the old behaviour)
