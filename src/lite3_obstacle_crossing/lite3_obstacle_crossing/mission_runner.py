@@ -196,7 +196,9 @@ class MissionRunner(Node):
         self.declare_parameter('terrain_turn_pause', 1.2)
         # stand this long on first entering each floor cell (0 = keep walking). LITE3_CELL_STOP
         # in the environment (sim A/B, caven 2026-11-21: stop at every cell for the LiDAR)
-        self.declare_parameter('cell_stop_s', float(os.environ.get('LITE3_CELL_STOP', '0')))
+        # On by default at 2 s since caven 2026-11-21 (sim A/B r616-618, LiDAR-only: 2 s stand
+        # 1/6 passes, 40 pts vs continuous 0/6, -95 pts). LITE3_CELL_STOP=0 turns it off
+        self.declare_parameter('cell_stop_s', float(os.environ.get('LITE3_CELL_STOP', '2')))
         # cell_centres: plan mode drives cell centre to cell centre, one cell per step, turning
         # only in a cell's middle (caven 2026-11-21: stay off the walls, incl. the inner wall
         # of U-turns). Opt-in for a sim A/B: LITE3_CELL_CENTRES=true
@@ -556,17 +558,11 @@ class MissionRunner(Node):
         scan_detour m (caven 2026-11-12: rush out, but stop for those along the way). True if
         it tried one."""
         max_d = self.get_parameter('scan_detour').value if max_d is None else max_d
-        if budget and getattr(self, 'scan_spent', 0.0) > self.get_parameter('scan_budget').value:
-            return False
-        cool = getattr(self, 'scan_cooldown', None)
-        if cool is not None and time.monotonic() - cool[2] < 30.0 and \
-                math.hypot(robot[0] - cool[0], robot[1] - cool[1]) < 1.0:
-            # a scan spot out of reach from here: none other from here for 30 s. 550 L5 G
-            # timed out on 3-4 spots in a row past the curtain (8 s each, ~40 s, r572-r575)
-            return False
+        # (caven 2026-11-21: no run-wide scan budget, no 30 s cooldown, one try per item; the
+        # rules kept are the 1.2 m detour, spare time and the 40 s per room)
         best = None
         for k, o in list(self.items.items()):  # the scene callback adds to it (r353 J crash)
-            if k in self.scanned or self.scan_tries.get(k, 0) >= 2:
+            if k in self.scanned or self.scan_tries.get(k, 0) >= 1:
                 continue
             if types is not None and not str(o['type']).startswith(types):
                 continue
@@ -589,24 +585,8 @@ class MissionRunner(Node):
             if sp is None:
                 continue
             cm = getattr(self, 'cells', None)
-            lu = getattr(self, 'curtain_lineup_cell', None)
-            if cm is not None and lu is not None and not self.done_curtain() and \
-                    cm.of(robot[0], robot[1]) == lu and cm.of(sp[0], sp[1]) != lu:
-                # in the curtain's line-up cell with the curtain to cross: not out of it for a
-                # scan. 556 r489 I b reached (1,1) at 48 s, left it for QR-1/Survivor-2 in
-                # (1,0) (6 s out over the platform) and took 150 s over two terrain cells to
-                # get back; the curtain came at 264 s. The scans wait for the way back
-                continue
-            if cm is not None and self.done_curtain() and not self.done_type('stairs') and \
-                    self.get_parameter('explore_mode').value == 'plan':
-                sc = cm.of(sp[0], sp[1])
-                if sc != cm.of(robot[0], robot[1]) and \
-                        sc not in getattr(self, 'plan_path_cells', set()):
-                    # past the curtain with the stairs to find: no scan out of this cell off
-                    # the planned route. 546 r495/r496 D went east for Room-3 straight after
-                    # the curtain, planned from there and failed; r491/r494 skipped it, planned
-                    # (2,3) from (2,2) and passed
-                    continue
+            # (no "not out of the curtain line-up cell" or "not off the planned route" rules:
+            # caven 2026-11-21)
             if self.simple_extras() and cm is not None:
                 # simple extras: a scan spot in the dog's cell or one next to it only (never
                 # a detour of more than a cell), each item once
