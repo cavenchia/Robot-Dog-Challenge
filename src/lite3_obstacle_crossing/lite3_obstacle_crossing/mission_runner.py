@@ -226,9 +226,6 @@ class MissionRunner(Node):
                                                      'terrain_triangles', 'course_step'])
         self.declare_parameter('guard_ahead', 0.9)  # stop a frontier goal at a new track this close
         self.declare_parameter('explore_look_dwell', 1.5)
-        # stairs scan: until the stairs are seen, one look round in each new cell with 2+ open
-        # sides on the map, at most stairs_scan_max per run, 1 m apart, not in the start cell
-        self.declare_parameter('stairs_scan_max', 4)
         # 'cells' (caven 2026-11-15: "it should just go"): one target at a time, the next
         # unvisited cell, kept until reached or failed twice; only the must-dos interrupt.
         # 'targets': the older ranking of every frontier, crossing and lead each step.
@@ -2383,90 +2380,6 @@ class MissionRunner(Node):
                 return True
         return False        # glimpses are looked at anyway; a false one stopped every scan
 
-    def stairs_scan(self, robot, left, reserve):
-        """Look round once at each junction until the stairs are seen. The stairs show only
-        from their open side, inside a walled cell, and went unseen on about half the runs:
-        frontier walks face where they go and pass the cell beside them (sets 1-3, r145-170).
-        A junction is a spot with 3+ open sides on the map; a look is 4 x 90 deg, ~10 s."""
-        if self.simple_extras():
-            return False
-        if self.done_type('stairs') or self.stairs_seen():
-            return False
-        if left is not None and left < reserve + 60.0:
-            return False
-        done = self.__dict__.setdefault('stairs_scans', [])
-        if len(done) >= int(self.get_parameter('stairs_scan_max').value) or \
-                near_any(robot[:2], done, 1.0) or self.map is None or self.raised():
-            return False
-        # not on a terrain cell or against the outer wall: 543 and 544 looked round at
-        # (0.1,3.4) on the cell just past their curtain, couldn't turn, and sat 38-43 s until
-        # a get-loose (r273 C, also r264 C)
-        b = getattr(self, 'bounds', None)
-        if self.track_under(robot) is not None or \
-                (b is not None and not b.inside(robot[0], robot[1], 0.3)):
-            return False
-        # not in the start cell: a turn on the spot before SLAM has a map skewed 549's map by
-        # ~25 deg (round 173), and the start cell faces its open side anyway
-        if self.start_pose is not None and \
-                math.hypot(robot[0] - self.start_pose[0], robot[1] - self.start_pose[1]) < 1.0:
-            return False
-        grid = Grid.from_msg(self.map)
-        # 0.7 m: from a spot off the cell centre, 0.9 m missed every junction after the start
-        # one (round 172: one scan per run, all at the start)
-        # 2 open sides: 3 at 0.7-0.9 m only ever fired in the start cell (rounds 172-173); a
-        # new cell (1 m from the last look) with a way on is reason enough, at most 4 a run
-        sides = sum(free_distance(grid, robot[0], robot[1], robot[2] + k * math.pi / 2) > 0.7
-                    for k in range(4))
-        if sides < 2:
-            return False
-        # room to turn round: just past 541's curtain, at (1.7,2.2) between the ramp and the
-        # wall 0.3 m east, the turn hit the wall, stalled ~26 s and needed a get-loose in most
-        # runs (r288-r289 H, I). The next cell's look is enough there
-        if min(free_distance(grid, robot[0], robot[1], k * math.pi / 6, skip=0.0,
-                             max_range=1.0, half_width=0.05)
-               for k in range(12)) < self.config.robot_length / 2 + 0.05:
-            return False
-        # only towards what the 360 deg LiDAR already sees and the camera has not typed: the
-        # types come from the front depth camera alone, the Mid-360 adds untyped candidates
-        # anywhere round the dog. A full turn (20-26 s) at 541's junction past the curtain
-        # faced walls on three sides (caven 15 Nov: "why does the dog need to spin?")
-        cands = []
-        for t in list(self.obstacles.obstacles if self.obstacles else []) + \
-                list(self.unexplored.obstacles if self.unexplored else []):
-            if getattr(t, 'crossed', False) or t.type not in ('unknown', 'unexplored'):
-                continue
-            tx, ty, _ = pose_xyyaw(t.entry_pose)
-            d = math.hypot(tx - robot[0], ty - robot[1])
-            if 0.5 < d < 3.0 and self.in_sight(robot[0], robot[1], tx, ty):
-                b = math.atan2(ty - robot[1], tx - robot[0])
-                err = math.atan2(math.sin(b - robot[2]), math.cos(b - robot[2]))
-                if abs(err) > math.radians(30):     # in the camera's view already otherwise
-                    cands.append((abs(err), tx, ty))
-        done.append(tuple(robot[:2]))
-        if not cands:
-            self.log(f'explore: stairs not seen yet: nothing untyped in sight of the junction '
-                     f'({robot[0]:.1f},{robot[1]:.1f}): no look round (scan {len(done)})')
-            return False
-        self.log(f'explore: stairs not seen yet: facing {len(cands)} untyped LiDAR '
-                 f'candidate(s) from the junction ({robot[0]:.1f},{robot[1]:.1f}) '
-                 f'(scan {len(done)})')
-        faced = []
-        for _, tx, ty in sorted(cands)[:6]:
-            b = math.atan2(ty - robot[1], tx - robot[0])
-            if any(abs(math.atan2(math.sin(b - f), math.cos(b - f))) < math.radians(30)
-                   for f in faced):
-                continue
-            if len(faced) >= 3:
-                break
-            faced.append(b)
-            self.face(tx, ty, min_deg=20.0, dwell=0.8)
-        # standing still on purpose is not being pinned: the 27 s look round put 541 within
-        # 0.3 m for 40 s, and a get-loose fired right after it in most r298-r300 runs
-        rb = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-        if rb is not None:
-            self.pin_anchor = (rb[0], rb[1], time.monotonic())
-        return True
-
     def prestage_suspect(self, oid):
         """Line-up spots of three different obstacles out of reach in a row within 90 s:
         the map or the pose is off (a jump), not the cells. Clear the costmap and look round
@@ -3178,7 +3091,7 @@ class MissionRunner(Node):
         # (notes/sim_worker/exit_550.md)
         cm = getattr(self, 'cells', None)
         tgt = getattr(self, 'cw_target', None)
-        if cm is not None and tgt is not None and \
+        if cm is not None and tgt is not None and self.far_wall_only() and \
                 time.monotonic() - getattr(self, 'cw_target_t', -1e9) < 40.0:
             top = max((cm.ahead((i, j)) for i in range(cm.ni) for j in range(cm.nj)),
                       default=0)
@@ -3826,7 +3739,7 @@ class MissionRunner(Node):
                 # far along the way the dog started (the stairs sit near the end, by the exit
                 # in the far wall), not just far: Manhattan distance sent 541/547 sideways
                 # after the curtain and the stairs were never seen (r218)
-                adj -= 0.45 * min(max(cells.ahead(c), 0), 6) + \
+                adj -= 0.45 * min(cells.dist(c), 6) + \
                     0.1 * min(cells.far(c), 6) + (0.5 if cells.on_outline(c) else 0.0)
             elif outline and c is not None and rule != 'revisit' and cells.on_outline(c):
                 adj -= 1.0
@@ -4261,18 +4174,14 @@ class MissionRunner(Node):
             # an untyped glimpse close by in the far half too, deepest first: 541 r334 H b
             # had unknown 42 at (1.4,4.0), 0.6 m off the real stairs, in view 4 s after the
             # curtain; the one look went to a false stairs? nearer the start and it went east
-            here = cells.ahead(cells.of(robot[0], robot[1]))
-            far = max((cells.ahead((i, j)) for i in range(cells.ni) for j in range(cells.nj)),
-                      default=0)
             # (no count cap: the lead look budget covers all looks past the curtain)
             ulooked = self.__dict__.setdefault('cw_unknown_looks', set())
             ul = [t for t in targets if
                   t[1] == 'inspect' and t[2][0].type == 'unknown' and
                   t[2][0].id not in looked and self.past_curtain(t[2][0]) and
                   self.stairs_shaped(t[2][0]) and
-                  math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 2.0 and
-                  cells.ahead(cells.of(t[2][1], t[2][2])) >= here and
-                  cells.ahead(cells.of(t[2][1], t[2][2])) > far / 2]
+                  math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]) < 2.0]
+            # (no "only leads further along / in the far half": caven 2026-11-21)
             # not where a look went already under another id: 547 r346 I took three looks at
             # stairs? 36, 41 and 46, all near (3.5,4.2), ~115 s, all false
             lxy = self.__dict__.setdefault('cw_look_xy', [])
@@ -4526,13 +4435,8 @@ class MissionRunner(Node):
                     lc = cells.of(*pose_xyyaw(o.entry_pose)[:2])
                     if lc is None:
                         continue
-                    reach = max((cells.ahead(c) for c in list(cells.first)), default=0)
-                    # a tall one (0.2 m+) up to a row back counts: 546's stairs sit sideways
-                    # beside the curtain's far cell, seen as unknown (0.4,2.9) right after
-                    # the curtain in 3 of 4 runs (r365-r366 G, H), and every lead went east
-                    tall = getattr(o, 'max_height', 0.0) >= 0.2
-                    if o.type == 'unknown' and cells.ahead(lc) <= reach - (1 if tall else 0):
-                        continue
+                    # (no "unknown leads only beyond the furthest row reached": caven
+                    # 2026-11-21, no assumption about where the stairs are)
                     if o.type != 'stairs' and lc in cells.first:
                         # already stood in and looked at, still untyped: not the stairs. The
                         # set 17 541 video looped round the logs cell (2.4,3.4) on such leads
@@ -4625,7 +4529,7 @@ class MissionRunner(Node):
                     dl = min((abs(n[0] - lc[0]) + abs(n[1] - lc[1]) for lc in lead_cells),
                              default=9)
                     score = L - (1.0 if c == cur else 0.0) - 0.6 * max(0, 3 - dl) - \
-                        (0.5 if far else 0.3) * min(max(cells.ahead(n), 0), 6)
+                        (0.5 if far else 0.3) * min(cells.dist(n), 6)
                     if any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in strong_leads):
                         # in or beside a firm lead: 2.5 m more, so the cell beside the
                         # flight beats a neighbour one row further along (546's (2,3) lost
@@ -4635,8 +4539,8 @@ class MissionRunner(Node):
                         # one step on: an open unvisited cell further along beyond it. 541
                         # r330 J and most fails: from (3,2) the east cell (3,1) beat the west
                         # one (3,3), whose far neighbour (4,3) is the only way to the stairs
-                        a_n = cells.ahead(n)
-                        a2 = max((cells.ahead(m) for m in cells.neighbours(n)
+                        a_n = cells.dist(n)
+                        a2 = max((cells.dist(m) for m in cells.neighbours(n)
                                   if m not in cells.first and m != c and open_to(n, m)),
                                  default=a_n)
                         score -= 0.4 * max(0, a2 - a_n)
@@ -4647,7 +4551,7 @@ class MissionRunner(Node):
                         # 3 m a row, not 10: 559's stairs pocket (1,2)/(0,2) is entered from
                         # (1,3) one row back, over blocks, and 12/12 set 28 runs never went
                         # there; forward cells still win unless they are 3 m+ further
-                        score += 3.0 * max(0, cells.ahead(c) - a_n)
+                        score += 3.0 * max(0, cells.dist(c) - a_n)
                     if far and not any(o.type == 'stairs' for o in live_obs):
                         # stairs unseen past the curtain: the least-seen part of the course
                         # first, 0.25 m per unvisited cell within 2 (coordinator's set 17 541
@@ -4909,11 +4813,11 @@ class MissionRunner(Node):
         looks = self.__dict__.setdefault('plan_edge_looks', set())
         todo = [n for n in cells.neighbours(cur)
                 if n not in cells.first and (cur, n) not in looks and
-                cells.ahead(n) >= cells.ahead(cur) and n not in self.room_cells() and
+                cells.dist(n) >= cells.dist(cur) and n not in self.room_cells() and
                 not open_to(cur, n)]
         if not todo:
             return False
-        todo.sort(key=lambda n: -cells.ahead(n))
+        todo.sort(key=lambda n: -cells.dist(n))
         for n in todo:
             looks.add((cur, n))
             (nx, ny), _ = cell_centre(cells, n)
@@ -5224,7 +5128,7 @@ class MissionRunner(Node):
             v += 6.0 * r_
             if v <= 0.0:
                 return 0.0
-            a = max(cells.ahead(n), 0)
+            a = cells.dist(n)       # by distance from the start, not rows (caven 2026-11-21)
             if far and not stairs_seen:
                 # the stairs sit near the end: the far rows, and any stairs lead. Not for a
                 # cell with nothing past it on the map (a dead end): from (2,2) on 541/546
@@ -5352,7 +5256,7 @@ class MissionRunner(Node):
             def value_any(n):
                 if n in cells.first or n in rooms or cells.ahead(n) <= crow:
                     return 0.0
-                return 5.0 + 2.0 * max(cells.ahead(n), 0)
+                return 5.0 + 2.0 * cells.dist(n)
             best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value_any, through_only,
                               keep=keep, tie=tie, turn_extra=turn_extra)
             if best is None and getattr(self, 'crow_along', False):
@@ -5555,8 +5459,7 @@ class MissionRunner(Node):
             # first, and only logging it walked 549 r231 A to frontiers twice
             stairs_now = left is not None and left < reserve + 30.0 and \
                 self.stairs_to_do(state) and (not self.exit_gap_seen() or left > 45.0)
-            if not stairs_now and self.stairs_scan(robot, left, reserve):
-                continue
+            # (no stairs look-round scans: caven 2026-11-21, the cell walk finds them)
             if not stairs_now and (left is None or left > reserve + spare_s) and \
                     self.scan_convenient(robot, max_d=1.0 if ready else None):
                 continue
@@ -7280,15 +7183,12 @@ class MissionRunner(Node):
 
     def exit_side_ok(self, nx, ny, x=None, y=None):
         """May a way out with outward direction (nx, ny) at (x, y) be the exit? Any outer wall
-        but the start cell's own (caven 2026-11-21: no assumption about where the exit is). With
-        exit_far_wall on, only the far wall (the one the dog faced at the start)."""
+        (caven 2026-11-21: no assumption about where the exit is, not even "not the start
+        cell's"). With exit_far_wall on, only the far wall (the one the dog faced at the start).
+        x, y are unused, kept for callers."""
         sp = getattr(self, 'start_pose', None)
         if sp is None:
             return True
-        if x is not None and y is not None:
-            cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.02
-            if math.hypot(x - sp[0], y - sp[1]) < 0.8 * cell:
-                return False
         if not self.far_wall_only():
             return True
         return math.cos(sp[2]) * nx + math.sin(sp[2]) * ny > 0.7
@@ -7431,7 +7331,7 @@ class MissionRunner(Node):
             ox, oy = c * lu - s_ * lv, s_ * lu + c * lv
             px, py = robot[0] + d * ox, robot[1] + d * oy
             if not self.exit_side_ok(ox, oy, robot[0], robot[1]):
-                # not the start cell's own wall (and with exit_far_wall, the far wall only:
+                # (with exit_far_wall on, the far wall only:
                 # 548 r251 E "stopped in the final cell" two cells east of the real one)
                 continue
             fxy = getattr(self, 'final_xy', None)
@@ -7625,7 +7525,7 @@ class MissionRunner(Node):
                     why['slit'] += 1
                     continue
                 if not self.exit_side_ok(*self.bounds.outward(*cross), *cross):
-                    # the start cell's own wall, or (exit_far_wall on) a side wall.
+                    # (exit_far_wall on) a side wall.
                     # 541 r477 H b took a false gap on the west wall at (-0.04,5.08) and spent
                     # 85 s there with the stairs done; only if nothing else is left
                     side.append((path_length(poses), *cross))

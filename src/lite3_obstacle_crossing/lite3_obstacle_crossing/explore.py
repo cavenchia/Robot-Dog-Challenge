@@ -712,6 +712,14 @@ class CellMap:
         s = self.of(*self.bounds.start[:2])
         return 0 if s is None or c is None else abs(c[0] - s[0]) + abs(c[1] - s[1])
 
+    def dist(self, c):
+        """Straight-line distance in cells from the start cell (caven 2026-11-21: at a junction
+        the cell further from the start by distance, not by rows, is the pull)."""
+        s = self.of(*self.bounds.start[:2])
+        if s is None or c is None:
+            return 0.0
+        return math.hypot(c[0] - s[0], c[1] - s[1])
+
     def ahead(self, c):
         """Cells from the start cell along the direction with the most course (cells) beyond
         the start, from the bounds. No claim about where the exit or the stairs are (caven

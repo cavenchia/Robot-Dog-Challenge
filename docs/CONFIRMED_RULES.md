@@ -93,7 +93,7 @@ Last updated 2026-11-21.
 ## E. Removed assumptions: do not reintroduce
 
 1. ~~The exit is in the far wall~~ / ~~never through a side wall~~. The exit can be in any outer
-   wall, even behind the start (−x, −y). Only the start cell's own wall is excluded. If the
+   wall, even behind the start (−x, −y), the start cell's own included. If the
    course on the day has its final cell in the far wall, `LITE3_EXIT_FAR_WALL=true` turns the
    old rule back on. (21 Nov)
 2. ~~The exit is never in the start half~~ / ~~never behind the start~~. (21 Nov)
