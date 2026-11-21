@@ -4809,6 +4809,13 @@ class MissionRunner(Node):
         failed = self.__dict__.setdefault('terrain_step_failed', set())
         if (cur, tgt) in failed:
             return None
+        under0 = self.track_under(robot)
+        if under0 is not None and under0[0].type in NO_TURN_TYPES:
+            # standing on the stairs: never a terrain step (no turning there), and not again
+            # from this cell (r632 D 546: 110 "terrain step onto floor" decisions in 58 s
+            # from on top of stairs 21, the dog never moving)
+            failed.add((cur, tgt))
+            return None
         (fx, fy), _ = cell_centre(cells, cur)
         (tx, ty), _ = cell_centre(cells, tgt)
         yaw = math.atan2(ty - fy, tx - fx)
