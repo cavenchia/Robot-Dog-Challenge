@@ -980,6 +980,10 @@ class MissionRunner(Node):
             if len(zs) < 5:
                 return False
             lvl = sum(zs) / len(zs)
+            if max(zs) - min(zs) > 0.025:
+                # still stepping: no stop half on an edge. caven 2026-11-21: commit to the step
+                # (hesitating on the way in was part of the flip), settle once on the new level
+                return False
             if z_ref[0] is None:
                 z_ref[0] = lvl
                 return False
