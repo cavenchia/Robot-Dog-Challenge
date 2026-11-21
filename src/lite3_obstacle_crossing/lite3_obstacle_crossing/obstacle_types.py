@@ -5,6 +5,7 @@ No ROS imports, so this is unit-testable on its own.
 
 from dataclasses import dataclass, field
 import math
+import os
 
 import numpy as np
 import yaml
@@ -165,6 +166,13 @@ def load_config(path):
             dist = s.get('distance', 'auto')
             segs.append(Segment(gait=s['gait'], distance=0.0 if dist == 'auto' else float(dist),
                                 speed=float(s.get('speed', 0.12)), auto=(dist == 'auto')))
+        tg = os.environ.get('LITE3_TERRAIN_GAIT', '')
+        if tg and name.startswith('terrain'):
+            # one gait for every terrain cell, e.g. 'rug_h_step:0.08' (the A/B arm A of
+            # caven 2026-11-21; unset: each type's own segments)
+            g_, _, v_ = tg.partition(':')
+            segs = [Segment(gait=g_, distance=x.distance, speed=float(v_ or x.speed),
+                            auto=x.auto) for x in segs]
         for s in segs:
             if s.gait not in gaits:
                 raise ValueError(f'obstacle type {name}: unknown gait {s.gait}')
