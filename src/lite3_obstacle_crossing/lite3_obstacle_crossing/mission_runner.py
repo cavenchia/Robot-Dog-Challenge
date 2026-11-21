@@ -200,7 +200,7 @@ class MissionRunner(Node):
         # a Nav2 walk stops for settle_after_step s when the body level changes by settle_dz
         # (onto or off a terrain cell or the course base; caven 2026-11-21, the real dog flipped
         # going terrain -> room floor -> terrain without a pause)
-        self.declare_parameter('settle_dz', 0.06)
+        self.declare_parameter('settle_dz', 0.04)   # any step, whatever its size (no room = 10 cm drop assumed)
         self.declare_parameter('settle_after_step', 1.5)
         # plan mode: a terrain cell may be a corner of the route (turned in those steps), not
         # only passed straight through. Off since caven 2026-11-21 11:24 UTC (A/B r604-r606:
