@@ -185,7 +185,7 @@ def generate_launch_description():
         DeclareLaunchArgument('drone_url', default_value='',
                               description="RPi listener URL ('' = node default)"),
         DeclareLaunchArgument('drone_confirm', default_value='true',
-                              description='wait for teleop y before launching'),
+                              description='wait for teleop f before launching'),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])
