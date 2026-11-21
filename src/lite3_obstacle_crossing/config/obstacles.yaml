@@ -15,6 +15,11 @@ gaits:
 flat_gait: flat_slow        # gait switched back to after every crossing
 robot_length: 0.61
 
+# Every terrain cell (terrain_blocks, terrain_triangles, terrain_cell) is crossed the same way
+# since 2026-11-21 (caven: "remove the need to classify uneven terrain"): H-Step at 0.08 m/s,
+# straight, turns on it only in 30 deg steps with a pause. The three types stay only as the
+# detector's shape classes; which one a cell gets no longer changes how it is crossed.
+#
 # depth ranges use the depth the camera sees from in front (often shorter than the real one).
 # Type names follow docs/NAMING.md: a type tuned for one cell carries that cell's name
 # (terrain_blocks, terrain_triangles, stairs, curtain); terrain_cell is the general low cell
@@ -116,7 +121,9 @@ obstacle_types:
     min_depth: 1.1                # cells 1.04-1.12 m inside floor, wall to wall (2026-11-03)
     exit_margin: 0.35
     segments:
-      - {gait: rug_general, distance: auto, speed: 0.12}
+      # one rough-terrain crossing for every terrain cell (caven 2026-11-21: no need to tell
+      # the uneven cells apart): H-Step, slow, straight. Was rug_general 0.12
+      - {gait: rug_h_step, distance: auto, speed: 0.08}
   terrain_cell:
     # General low terrain cell: terrain_troughs, and the booklet "uneven terrain" cells
     # (terrain_slats, terrain_pipe, terrain_diagonal): OSB floor with transverse slats, a pipe
@@ -135,7 +142,9 @@ obstacle_types:
     min_depth: 1.1
     exit_margin: 0.35
     segments:
-      - {gait: rug_general, distance: auto, speed: 0.12}
+      # the same rough-terrain crossing as every terrain cell (caven 2026-11-21). Was
+      # rug_general 0.12
+      - {gait: rug_h_step, distance: auto, speed: 0.08}
   curtain:
     # Cloth panels on a rod in a doorway, hanging to about the dog's back, clear floor below.
     # Found by shape only so far (a thin hanging panel between two posts or walls with the

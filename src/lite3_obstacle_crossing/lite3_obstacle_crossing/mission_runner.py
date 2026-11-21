@@ -123,6 +123,9 @@ class NeedsOperator(Exception):
 # triangles and blocks can be turn cells; only the stairs and the curtain are always straight
 # through (the curtain cell is flat floor, so only the stairs need listing)
 NO_TURN_TYPES = ('stairs',)
+# stepped turns on terrain cells in a run, in all: a confused dog doesn't spin on terrain the
+# whole run. 1440 since corner terrain cells are part of the route (caven 2026-11-21)
+TURN_CELL_BUDGET_DEG = 1440.0
 NAV_MAX_RECOVERIES = 3
 
 
@@ -191,6 +194,13 @@ class MissionRunner(Node):
         self.declare_parameter('explore_walk_max', 6)        # walks per explore step
         # most a turn on the spot may be while the dog stands on a terrain cell (deg)
         self.declare_parameter('terrain_turn_max_deg', 30.0)
+        # the stand between those 30 deg turn steps on a terrain cell, for the dog to settle
+        # (caven 2026-11-21: "only turn in small bouts so the dog can stabilise itself")
+        self.declare_parameter('terrain_turn_pause', 1.2)
+        # plan mode: a terrain cell may be a corner of the route (turned in those steps), not
+        # only passed straight through (caven 2026-11-21; LITE3_TERRAIN_CORNERS=false: off)
+        self.declare_parameter('terrain_corners', os.environ.get(
+            'LITE3_TERRAIN_CORNERS', 'true').lower() in ('1', 'true', 'yes'))
         # confirmed tracks of these types Nav2 walks over itself (terrain_gate takes them out of
         # its costmaps, caven 2026-11-11): no stop at them, and a "gateway" over one is a Nav2
         # goal past its far edge, with the crossing manager only if that fails. [''] = none.
@@ -1061,8 +1071,8 @@ class MissionRunner(Node):
         step = math.radians(self.get_parameter('terrain_turn_max_deg').value)
         under = self.track_under(robot)
         if force and under is not None and under[0].type in NO_TURN_TYPES:
-            # never on triangles, blocks or stairs, not even cornered (round 27 seed 309: a
-            # forced 41 deg turn on triangles, the fourth fall in the same spot)
+            # never on the stairs, not even cornered (caven 2026-11-21: no turn over 30 deg on
+            # the stairs). Every terrain cell turns in 30 deg steps with a pause between
             force = False
         if force and abs(err) > step and not self.step_off_terrain(robot):
             # last resort on the way out (challenge round 4, seed 7: stuck 70 s on the last
@@ -1074,7 +1084,7 @@ class MissionRunner(Node):
             while abs(err) > math.radians(min_deg):
                 part = max(-step, min(step, err))
                 self.turn(part)
-                self.sleep(0.6)
+                self.sleep(self.get_parameter('terrain_turn_pause').value)
                 err -= part
             self.sleep(dwell)
             return
@@ -1140,7 +1150,7 @@ class MissionRunner(Node):
             while abs(err) > math.radians(min_deg):
                 part = max(-step, min(step, err))
                 self.turn(part)
-                self.sleep(0.6)
+                self.sleep(self.get_parameter('terrain_turn_pause').value)
                 err -= part
             self.sleep(dwell)
             return
@@ -1347,12 +1357,12 @@ class MissionRunner(Node):
     def may_turn_on(self, robot):
         """Turn in small steps on any terrain cell but the stairs (caven 2026-11-11: triangles
         and blocks are turn cells too, only stairs and curtain are not). 4x6b round 47: dogs
-        parked on their first terrain cell refusing turns. Shares in_turn_cell's 720 deg budget
+        parked on their first terrain cell refusing turns. Shares in_turn_cell's turn budget
         and its 13 cm height check."""
         under = self.track_under(robot)
         if under is not None and under[0].type in NO_TURN_TYPES:
             return False
-        if getattr(self, 'turn_cell_deg', 0.0) >= 720:
+        if getattr(self, 'turn_cell_deg', 0.0) >= TURN_CELL_BUDGET_DEG:
             return False
         zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         if zt is not None and self.floor_z is not None and zt[0] - self.floor_z > 0.13:
@@ -1361,11 +1371,11 @@ class MissionRunner(Node):
 
     def in_turn_cell(self):
         """Is the dog where step_off_terrain found a wall across the end of the cell it is on
-        (a terrain cell in a turn)? Turns there are allowed in small steps, up to 720 deg in
+        (a terrain cell in a turn)? Turns there are allowed in small steps, up to TURN_CELL_BUDGET_DEG in
         all so a confused dog doesn't spin on terrain the whole run."""
         at = getattr(self, 'turn_cell_at', None)
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-        if at is None or now is None or getattr(self, 'turn_cell_deg', 0.0) >= 720 \
+        if at is None or now is None or getattr(self, 'turn_cell_deg', 0.0) >= TURN_CELL_BUDGET_DEG \
                 or math.hypot(now[0] - at[0], now[1] - at[1]) >= 0.3:
             return False
         # 13+ cm above the start floor (the course base): the stairs' top, not a terrain cell
@@ -5094,6 +5104,15 @@ class MissionRunner(Node):
         def through_only(c):
             return kind.get(c) is not None
 
+        def turn_extra(c):
+            """terrain_corners: a terrain cell may be a corner of the route, turned
+            in 30 deg steps with a pause each (caven 2026-11-21: "it is inevitable that there
+            will be a rough terrain cell in the corner, so 90 deg or more is necessary").
+            Never the stairs, the curtain or a tall unknown."""
+            if kind.get(c) == 'terrain' and self.get_parameter('terrain_corners').value:
+                return 15.0
+            return None
+
         crow_open = [False]     # the curtain's own row, once nothing past it is left
 
         # stairs that settle the search: confirmed, seen 5+ times, past the curtain. Any stairs
@@ -5258,7 +5277,7 @@ class MissionRunner(Node):
         def tie(n):
             return abs(n[1] - st[1]) if st is not None else 0
         best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only, keep=keep,
-                          tie=tie)
+                          tie=tie, turn_extra=turn_extra)
         if best is not None and keep is not None and best[0] != keep and keep != cur and \
                 force is None and self.get_parameter('plan_commit').value and \
                 keep not in cells.first and value(keep) > 0.0:
@@ -5271,7 +5290,8 @@ class MissionRunner(Node):
                     abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1
                     for lc in getattr(self, 'cw_strong_leads', ()))
             if not must_do(best[0]) or must_do(keep):
-                reach_k = times_from(cells.ni, cells.nj, cur, h, edge_cost, through_only)
+                reach_k = times_from(cells.ni, cells.nj, cur, h, edge_cost, through_only,
+                                   turn_extra=turn_extra)
                 if keep in reach_k:
                     t_k, path_k = reach_k[keep]
                     if getattr(self, 'plan_hold_logged', None) != (keep, best[0]):
@@ -5288,7 +5308,7 @@ class MissionRunner(Node):
             self.__dict__.setdefault('plan_force_none', {})[force] = time.monotonic()
             self.plan_force_goal = force = None
             best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only,
-                              keep=keep, tie=tie)
+                              keep=keep, tie=tie, turn_extra=turn_extra)
         if best is None and far and crow is not None:
             # every cell left reads 0 (typed terrain in it, nothing unseen past it): any
             # unvisited cell past the curtain row still beats the explore ranking. 547 r504 I b
@@ -5299,7 +5319,7 @@ class MissionRunner(Node):
                     return 0.0
                 return 5.0 + 2.0 * max(cells.ahead(n), 0)
             best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value_any, through_only,
-                              keep=keep, tie=tie)
+                              keep=keep, tie=tie, turn_extra=turn_extra)
             if best is None and getattr(self, 'crow_along', False):
                 # nothing past the curtain row left either: its own row, beside the cloth. 559's
                 # stairs are entered from (2,3), in the curtain's row 2: r514 J b had "no goal
@@ -5311,7 +5331,7 @@ class MissionRunner(Node):
                         return 0.0
                     return 5.0
                 best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value_row,
-                                  through_only, keep=keep, tie=tie)
+                                  through_only, keep=keep, tie=tie, turn_extra=turn_extra)
                 if best is not None:
                     self.log(f'plan: nothing left past the curtain row: its own row, '
                              f'{best[0]}')
@@ -5323,7 +5343,8 @@ class MissionRunner(Node):
             if getattr(self, 'plan_none_logged', None) != cur:
                 self.plan_none_logged = cur
                 try:
-                    reach = times_from(cells.ni, cells.nj, cur, h, edge_cost, through_only)
+                    reach = times_from(cells.ni, cells.nj, cur, h, edge_cost, through_only,
+                                   turn_extra=turn_extra)
                     nb = ', '.join(f'{n} {edge_cost(cur, n)}/{kind.get(n)}'
                                    for n in cells.neighbours(cur))
                     why = f' (reach {sorted(reach)}; next to it {nb})'
@@ -5350,7 +5371,8 @@ class MissionRunner(Node):
             try:
                 # the runners-up, time / value: why this goal and not the next (547 set 37:
                 # (3,0) over a lead at (3,3), (4,2) through terrain over (3,3))
-                reach = times_from(cells.ni, cells.nj, cur, h, edge_cost, through_only)
+                reach = times_from(cells.ni, cells.nj, cur, h, edge_cost, through_only,
+                                   turn_extra=turn_extra)
                 alts = sorted((tn - value(n), n, tn, value(n)) for n, (tn, _) in reach.items()
                               if n != cur and n != goal and value(n) > 0)[:3]
                 if alts:
