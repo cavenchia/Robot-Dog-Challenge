@@ -7259,9 +7259,11 @@ class MissionRunner(Node):
         for attempt in range(3):
             self.unseen_rejected = 0
             good, other, side = [], [], []
+            why = {'no plan': 0, 'behind start': 0, 'slit': 0}
             for x, y in self.exits:
                 poses = self.plan_path(x, y)
                 if poses is None:
+                    why['no plan'] += 1
                     continue
                 ok = grid is not None and crosses_through_gap(poses, self.bounds, grid)
                 # leave from where the plan crosses the outline, not from the open area at its
@@ -7272,8 +7274,10 @@ class MissionRunner(Node):
                 if self.behind_start(*cross):
                     # the way in is not the way out: 511 (4x6c round 104) tried the start edge
                     # behind it four times with its stairs and curtain done
+                    why['behind start'] += 1
                     continue
                 if self.slit(grid, *cross):
+                    why['slit'] += 1
                     continue
                 if self.bounds.local(*cross)[0] < self.bounds.xmax - 0.5:
                     # out through a side wall: the final cell is in the far wall (booklet v5).
@@ -7285,7 +7289,9 @@ class MissionRunner(Node):
             if not good and not other and side:
                 other = side
             self.log(f'exit: {len(good)} way(s) out through a seen gap, {len(other)} other '
-                     f'(of {len(self.exits)} open areas seen outside the bounds)')
+                     f'(of {len(self.exits)} open areas seen outside the bounds; '
+                     f'{len(side)} side wall, '
+                     + ', '.join(f'{v} {k}' for k, v in why.items()) + ')')
             if good or other or attempt == 2:
                 break
             if attempt == 1 or (attempt == 0 and self.unseen_rejected):
