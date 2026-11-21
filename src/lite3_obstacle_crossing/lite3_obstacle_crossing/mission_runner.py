@@ -5946,6 +5946,7 @@ class MissionRunner(Node):
                             self.log(f'explore: {o.type} {o.id} crossed on the route')
                             continue
                 via = state.setdefault('via_first', set())
+                budget_type = None
                 # only after a failed try at it: crossing the cell first cost 540 its pass
                 # (62 s, timed out, r222 G) and failed at the pre-stage in 4 of 9 runs
                 if o.type in ('stairs', 'curtain') and o.id not in via and \
@@ -5985,6 +5986,10 @@ class MissionRunner(Node):
                         via.add(o.id)
                         self.log(f'explore: {o.type} {o.id} line-up spot ({data[1]:.1f},'
                                  f'{data[2]:.1f}) is on or past {b.type} {b.id}: crossing that first')
+                        # with the stairs' / curtain's time budget: the terrain's own (30 s with
+                        # the exit reserve) ran out on Nav2's 25 s to its pre-stage, cancelled
+                        # 5 s into the drive (540 r571 J, 549 r574 J)
+                        budget_type = o.type
                         o = b
                 routed0 = state.setdefault('routed_to_lineup', set())
                 left0 = self.time_left()
@@ -6019,7 +6024,8 @@ class MissionRunner(Node):
                     else 'stairs' if o.id in getattr(self, 'stairs_suspects', set()) else o.type
                 t_cross = time.monotonic()
                 self.cross_from = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-                r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time(o.type))
+                r = self.run_action(self.cross, g, 'cross_obstacle',
+                                    self.cross_time(budget_type or o.type))
                 ok = r is not None and r.result.success
                 msg = r.result.message if r is not None else 'no result'
                 if r is None:
