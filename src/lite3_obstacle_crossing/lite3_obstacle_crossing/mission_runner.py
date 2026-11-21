@@ -201,8 +201,9 @@ class MissionRunner(Node):
         # in the environment (sim A/B, caven 2026-11-21: stop at every cell for the LiDAR)
         self.declare_parameter('cell_stop_s', float(os.environ.get('LITE3_CELL_STOP', '0')))
         # 'full': the scan and look extras as tuned through set 46; 'simple': on-the-way scans
-        # only (see simple_extras). LITE3_EXTRAS in the environment (sim A/B)
-        self.declare_parameter('extras', os.environ.get('LITE3_EXTRAS', 'full'))
+        # only (see simple_extras), the default since caven 2026-11-21. LITE3_EXTRAS in the
+        # environment (sim A/B: LITE3_EXTRAS=full for the old behaviour)
+        self.declare_parameter('extras', os.environ.get('LITE3_EXTRAS', 'simple'))
         # a Nav2 walk stops for settle_after_step s when the body level changes by settle_dz
         # (onto or off a terrain cell or the course base; caven 2026-11-21, the real dog flipped
         # going terrain -> room floor -> terrain without a pause)
