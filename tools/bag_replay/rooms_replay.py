@@ -48,12 +48,12 @@ def main():
     pts, path = np.concatenate(pts), np.array(path)
     floor = float(np.median(path[:, 2])) - a.base_height
     p = RoomParams()
-    counts, x0, y0 = occupancy(pts, floor, p)
-    rooms = find_rooms(counts, x0, y0, path[:, :2], p)
+    counts, tall, x0, y0 = occupancy(pts, floor, p)
+    rooms = find_rooms(counts, tall, x0, y0, path[:, :2], p)
     print(f'{len(pts)} points, floor z {floor:.2f}, {len(rooms)} room(s):')
     for r in rooms:
         print(f'  room at ({r.x:+.2f}, {r.y:+.2f}) odom, {r.size_x:.1f} x {r.size_y:.1f} m, '
-              f'{r.area:.2f} m2, {r.path_dist:.2f} m from the path')
+              f'{r.area:.2f} m2, {r.path_dist:.2f} m from the path, {r.tall_frac:.2f} above 1 m')
     try:
         import matplotlib
         matplotlib.use('Agg')
