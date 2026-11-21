@@ -131,7 +131,9 @@ def generate_launch_description():
         DeclareLaunchArgument('mission', default_value='true'),
         DeclareLaunchArgument('mission_delay', default_value='8.0'),
         DeclareLaunchArgument('nav_dump_dir', default_value=''),
-        DeclareLaunchArgument('detector_clouds', default_value='/camera/depth/points,/livox/points'),
+        DeclareLaunchArgument('detector_clouds', default_value=os.environ.get(
+            # LITE3_DETECTOR_CLOUDS=/livox/points: LiDAR only, as the real dog runs (camera:=false)
+            'LITE3_DETECTOR_CLOUDS', '/camera/depth/points,/livox/points')),
         DeclareLaunchArgument('detector_cloud', default_value='',
                               description='one cloud only (old option); overrides detector_clouds'),
         DeclareLaunchArgument('nav_log_level', default_value='warn'),
