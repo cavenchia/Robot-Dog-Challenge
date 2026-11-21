@@ -5128,7 +5128,10 @@ class MissionRunner(Node):
             if far and any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in lead_cells):
                 # (a small pull: most "stairs leads" in sets 31-32 were false and sent the
                 # walk east on 541, 546, 556 and 558 while the stairs were elsewhere)
-                v += 10.0
+                # 20 since the lead filters of sets 35-38: the plan took (3,2) "leads
+                # elsewhere" over a (2,3) stairs lead on 541/546 in 3 of 10 L5 runs
+                # (r572/r574/r575 I), the stairs in (3,3) never reached
+                v += 20.0
                 if any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1
                        for lc in getattr(self, 'cw_strong_leads', ())):
                     # a firm lead (seen 5+ times and stairs-typed or 0.13 m+ high, or a look
