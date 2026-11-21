@@ -94,6 +94,10 @@ class Config:
     flat_gait: str = 'flat_slow'
     robot_length: float = 0.61
     generic_by_step: list = field(default_factory=list)   # [(max_step, gait)], for "unknown"
+    # tie-breaker ONLY (caven 2026-11-21): a candidate that matches both the stairs and the
+    # triangles cell is the stairs if something stands this tall in it (the handrail uprights:
+    # real 0.70-0.84 m; sim triangles' side walls 0.60), else the triangles. Nothing else uses it
+    stairs_rail_height: float = 0.68
 
     def type_by_name(self, name):
         for t in self.types:
@@ -110,6 +114,12 @@ class Config:
                 return t.name
         for t in self.types:
             if t.matches(c):
+                if t.name in ('stairs', 'terrain_triangles'):
+                    other = self.type_by_name('terrain_triangles' if t.name == 'stairs'
+                                              else 'stairs')
+                    if other is not None and other.matches(c):
+                        t = self.type_by_name('stairs' if c.max_height >= self.stairs_rail_height
+                                              else 'terrain_triangles')
                 return t.name if dist <= t.classify_range else None
         # a hanging thing we don't know is never "unknown" (which may be stepped over by height)
         return 'blocked' if getattr(c, 'clearance', 0.0) > 0 else 'unknown'
@@ -198,7 +208,8 @@ def load_config(path):
             push_through=bool(d.get('push_through', False))))
     generic = [(float(m), g) for m, g in (raw.get('unknown_obstacles_by_step') or [])]
     return Config(types=types, gaits=gaits, flat_gait=raw.get('flat_gait', 'flat_slow'),
-                  robot_length=float(raw.get('robot_length', 0.61)), generic_by_step=generic)
+                  robot_length=float(raw.get('robot_length', 0.61)), generic_by_step=generic,
+                  stairs_rail_height=float(raw.get('stairs_rail_height', 0.68)))
 
 
 RECENT = 30

@@ -13,6 +13,7 @@ gaits:
   rug_h_step: '0x21010407'
 
 flat_gait: flat_slow        # gait switched back to after every crossing
+stairs_rail_height: 0.68    # stairs vs triangles tie-breaker only: the handrails stand 0.70-0.84
 robot_length: 0.61
 
 # depth ranges use the depth the camera sees from in front (often shorter than the real one).
@@ -83,7 +84,9 @@ obstacle_types:
       - {gait: rug_h_step, distance: auto, speed: 0.08}
   stairs:
     # Aluminium platform: 15 cm then 10 cm step, narrow top, symmetric down the far side.
-    entry_step_height: [0.13, 0.18]
+    # the LiDAR reads the real 15 cm first step 2-3 cm low (median 0.12-0.13, 21 Nov bags); where
+    # that overlaps the triangles cell, stairs_rail_height (top of this file) breaks the tie
+    entry_step_height: [0.10, 0.18]
     face_width: [0.45, 1.2]
     # from far away only the first tread is visible. At least 10 cm: the foot of a wall seen
     # close and side-on read as 15 cm "stairs" 5-6 cm deep (grid course seed 2, 2026-11-10)

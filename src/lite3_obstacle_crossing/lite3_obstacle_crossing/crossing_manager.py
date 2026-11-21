@@ -159,6 +159,12 @@ class CrossingManager(Node):
         # 2.0 (was 1.0): caven 2026-11-21, the real dog flipped going from a terrain cell to
         # lab-floor height and back without time to stabilise
         P('settle_time', 2.0)
+        # on a terrain cell or the stairs, a turn on the spot goes in steps of at most this
+        # much with a stand between (caven 2026-11-21: "only turn in small bouts so the dog can
+        # stabilise"; the mission's own turns already do). 558 r613 B: an 83 deg turn on the
+        # spot on terrain_blocks before a crossing, "fall: 35 deg slope in gait rug_h_step"
+        P('terrain_turn_max_deg', 30.0)
+        P('terrain_turn_pause', 1.2)
         P('look_time', 3.0)             # stand still after every crossing (state LOOK)
         P('gait_switch_wait', 1.5)
         P('cmd_rate', 20.0)
@@ -640,8 +646,50 @@ class CrossingManager(Node):
         x, y, yaw = pose_xyyaw(o.entry_pose)
         return x - standoff * math.cos(yaw), y - standoff * math.sin(yaw), yaw
 
+    def standing_on(self, robot):
+        """A confirmed, uncrossed-or-crossed terrain cell or stairs track whose footprint the
+        dog's centre is on (half a body length of margin in front), else None."""
+        if self.obstacles is None or robot is None:
+            return None
+        for t in self.obstacles.obstacles:
+            if not t.confirmed or not (t.type.startswith('terrain') or t.type == 'stairs'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            ct, st = math.cos(tyaw), math.sin(tyaw)
+            ty_ = self.config.type_by_name(t.type)
+            depth = ty_.extent(t.depth) if ty_ is not None else t.depth
+            a = ct * (robot[0] - tx) + st * (robot[1] - ty)
+            b = -st * (robot[0] - tx) + ct * (robot[1] - ty)
+            if -self.config.robot_length / 2 < a < depth and abs(b) < t.face_width / 2:
+                return t
+        return None
+
     def turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
-        """Turn on the spot to a map heading, the short way."""
+        """Turn on the spot to a map heading, the short way. On a terrain cell or the stairs,
+        in steps of terrain_turn_max_deg with terrain_turn_pause stands between."""
+        step = math.radians(self.p['terrain_turn_max_deg'])
+        r = self.robot(self.p['global_frame'])
+        t = self.standing_on(r) if r is not None else None
+        if t is not None and abs(wrap_angle(yaw - r[2])) > step + tol:
+            self.get_logger().info(f'turn on the spot on {t.type} {t.id}: '
+                                   f'{math.degrees(wrap_angle(yaw - r[2])):.0f} deg in '
+                                   f'{self.p["terrain_turn_max_deg"]:.0f} deg steps')
+            for _ in range(12):
+                r = self.robot(self.p['global_frame'])
+                if r is None:
+                    break
+                err = wrap_angle(yaw - r[2])
+                if abs(err) <= step + tol:
+                    break
+                self._turn_to(wrap_angle(r[2] + math.copysign(step, err)), gh, speed, tol)
+                self.send_vel()
+                end = time.monotonic() + self.p['terrain_turn_pause']
+                while time.monotonic() < end:
+                    self.check_cancel(gh)
+                    time.sleep(0.05)
+        self._turn_to(yaw, gh, speed, tol)
+
+    def _turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
         period = 1.0 / self.p['cmd_rate']
         end = time.monotonic() + 20.0
         # not turning (a foot against a wall): step away and try again, then give up. 548 r233
