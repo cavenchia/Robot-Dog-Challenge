@@ -207,6 +207,10 @@ class MissionRunner(Node):
         self.declare_parameter('terrain_cells',
                                os.environ.get('LITE3_TERRAIN_CELLS', 'true').lower() == 'true')
         self.declare_parameter('terrain_cell_settle', 1.5)   # s standing before and after
+        # planner cell costs as walking time (caven 2026-11-21): a new cell with its cell stop,
+        # a visited one the same less the stop, a terrain cell (settle, walk, settle)
+        self.declare_parameter('cell_new_s', 10.0)
+        self.declare_parameter('terrain_cell_s', 15.0)
         # cell_centres: plan mode drives cell centre to cell centre, one cell per step, turning
         # only in a cell's middle (caven 2026-11-21: stay off the walls, incl. the inner wall
         # of U-turns). Opt-in for a sim A/B: LITE3_CELL_CENTRES=true
@@ -392,9 +396,9 @@ class MissionRunner(Node):
                                  callback_group=cb)
         # rooms from the LiDAR alone (obstacle_detector, rooms.py): never entered; looked into
         # from the corridor cell in front (caven 2026-11-21: square up facing the room, a photo
-        # straight in and one 30 deg each side, then walk on). room_photos: off by default
+        # straight in and one 30 deg each side, then walk on). room_photos: on by default (caven 2026-11-21)
         self.lidar_rooms = []
-        self.declare_parameter('room_photos', os.environ.get('LITE3_ROOM_PHOTOS', 'false'))
+        self.declare_parameter('room_photos', os.environ.get('LITE3_ROOM_PHOTOS', 'true'))
         self.create_subscription(String, '/lite3_nav/rooms', self.on_lidar_rooms, 10,
                                  callback_group=cb)
         self.scan_pub = self.create_publisher(String, '/mission/scan', 10)
@@ -5045,6 +5049,11 @@ class MissionRunner(Node):
             return wall_seen[(c, n)]
 
         terrain_cells = bool(self.get_parameter('terrain_cells').value)
+        # cell costs are walking time (caven 2026-11-21): a new cell ~10 s with its cell stop,
+        # a visited one the same less the stop, a terrain cell ~15 s (settle, walk, settle)
+        new_s = float(self.get_parameter('cell_new_s').value)
+        visited_s = max(1.0, new_s - float(self.get_parameter('cell_stop_s').value or 0.0))
+        terrain_s = float(self.get_parameter('terrain_cell_s').value)
 
         def edge_cost(c, n):
             if (c, n) in blocked:
@@ -5079,6 +5088,8 @@ class MissionRunner(Node):
                     return 45.0 + extra if done_c else None
                 if k == 'curtain':
                     return 50.0 + extra
+                if terrain_cells and str(k).startswith('terrain'):
+                    return terrain_s + extra
                 return 35.0 + extra
             if kind.get(n) is not None:
                 # into an obstacle cell from its side: no way, unless it is terrain the dog
@@ -5086,11 +5097,13 @@ class MissionRunner(Node):
                 # (4,2)'s other edges walled, and had "no goal worth its time from (4,2) ...
                 # (4,1) None/terrain": no way back over the cell it had just walked
                 if n in cells.first and kind[n] not in ('stairs', 'curtain', 'tall'):
-                    return 35.0 + extra
+                    return (terrain_s if terrain_cells and kind[n] == 'terrain'
+                            else 35.0) + extra
                 if kind[n] == 'terrain' and terrain_cells:
                     # terrain_cells: entered from any side (it reads walled on the map: an
-                    # edge not seen open costs more; a real wall stalls the walk and blocks it)
-                    return (35.0 if open_to(c, n) else 50.0) + extra
+                    # edge not seen open costs 15 s more; a real wall stalls the walk and
+                    # blocks it)
+                    return (terrain_s if open_to(c, n) else terrain_s + 15.0) + extra
                 return None
             if not open_to(c, n):
                 return None
@@ -5103,7 +5116,7 @@ class MissionRunner(Node):
                     extra += 15.0
             if n in rooms and n in cells.first:
                 extra += 30.0        # a seen room is a dead end, not a way through
-            return (5.0 if n in cells.first else 10.0) + extra
+            return (visited_s if n in cells.first else new_s) + extra
 
         def through_only(c):
             return kind.get(c) is not None

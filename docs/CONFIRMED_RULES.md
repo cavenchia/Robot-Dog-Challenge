@@ -8,7 +8,7 @@ assumptions caven has removed: code that brings one back is a finding too.
 Keep this sheet current: add a rule when caven confirms one, with the date, and move a rule to E
 when caven drops it. Rules only proposed and not yet confirmed go in F, not above.
 
-Last updated 2026-11-21.
+Last updated 2026-11-22.
 
 ## A. Mission order and time
 
@@ -51,6 +51,9 @@ Last updated 2026-11-21.
    room opening (`cell_stop_s`, on by default since the sim A/B). (21 Nov)
 8. Don't spin for the sake of it. The LiDAR sees openness; the camera only turns toward a
    specific LiDAR candidate or a wall with a camera job. (15 Nov)
+9. Planner cell costs are walking time: a new cell ~10 s (with its cell stop), a visited cell
+   the same minus the stop, a terrain cell ~15 s (settle, walk, settle). Params `cell_new_s`,
+   `terrain_cell_s`. (22 Nov)
 
 ## C. Obstacles and safety
 
@@ -100,6 +103,7 @@ Last updated 2026-11-21.
    it is sending the image to the VLM. (12 Nov)
 8. Survivor position: photo bearing + LiDAR range. Results go on the TA topics; the location
    report format is a placeholder until the organisers publish theirs. (12, 21 Nov)
+9. Room photos (D3) are on by default (`room_photos`, LITE3_ROOM_PHOTOS). (22 Nov)
 
 ## E. Removed assumptions: do not reintroduce
 
