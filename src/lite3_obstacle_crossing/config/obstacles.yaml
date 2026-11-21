@@ -13,6 +13,7 @@ gaits:
   rug_h_step: '0x21010407'
 
 flat_gait: flat_slow        # gait switched back to after every crossing
+stairs_rail_height: 0.68    # stairs vs triangles tie-breaker only: the handrails stand 0.70-0.84
 robot_length: 0.61
 
 # depth ranges use the depth the camera sees from in front (often shorter than the real one).
@@ -83,7 +84,9 @@ obstacle_types:
       - {gait: rug_h_step, distance: auto, speed: 0.08}
   stairs:
     # Aluminium platform: 15 cm then 10 cm step, narrow top, symmetric down the far side.
-    entry_step_height: [0.13, 0.18]
+    # the LiDAR reads the real 15 cm first step 2-3 cm low (median 0.12-0.13, 21 Nov bags); where
+    # that overlaps the triangles cell, stairs_rail_height (top of this file) breaks the tie
+    entry_step_height: [0.10, 0.18]
     face_width: [0.45, 1.2]
     # from far away only the first tread is visible. At least 10 cm: the foot of a wall seen
     # close and side-on read as 15 cm "stairs" 5-6 cm deep (grid course seed 2, 2026-11-10)
@@ -144,6 +147,9 @@ obstacle_types:
     # explorer never tries that one again. The dog's own obstacle stop must be OFF for this.
     clearance: [0.15, 0.90]       # bottom edge above the floor (the sim cloth hangs to 20 cm since 2026-11-12)
     face_width: [0.4, 2.2]       # the LiDAR alone sees 0.44-0.52 m of a 0.92 m cloth
+    # the real curtain read 0.87-0.89 m (LiDAR-only bag staircurtain_1206, 21 Nov); a person
+    # standing 3 m off read 1.45 m and was confirmed as a curtain. Sim rod at 1.0 m on the base
+    max_height: [0.0, 1.3]       # upper cap only: from close by the camera sees just the cloth bottom
     depth: [0.0, 0.20]
     min_depth: 0.05
     exit_margin: 0.35

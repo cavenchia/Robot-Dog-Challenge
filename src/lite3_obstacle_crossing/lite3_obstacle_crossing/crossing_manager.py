@@ -156,7 +156,15 @@ class CrossingManager(Node):
         P('square_max_vy', 0.10)
         P('square_max_wz', 0.35)
         P('approach_speed', 0.10)
-        P('settle_time', 1.0)
+        # 2.0 (was 1.0): caven 2026-11-21, the real dog flipped going from a terrain cell to
+        # lab-floor height and back without time to stabilise
+        P('settle_time', 2.0)
+        # on a terrain cell or the stairs, a turn on the spot goes in steps of at most this
+        # much with a stand between (caven 2026-11-21: "only turn in small bouts so the dog can
+        # stabilise"; the mission's own turns already do). 558 r613 B: an 83 deg turn on the
+        # spot on terrain_blocks before a crossing, "fall: 35 deg slope in gait rug_h_step"
+        P('terrain_turn_max_deg', 30.0)
+        P('terrain_turn_pause', 1.2)
         P('look_time', 3.0)             # stand still after every crossing (state LOOK)
         P('gait_switch_wait', 1.5)
         P('cmd_rate', 20.0)
@@ -638,13 +646,60 @@ class CrossingManager(Node):
         x, y, yaw = pose_xyyaw(o.entry_pose)
         return x - standoff * math.cos(yaw), y - standoff * math.sin(yaw), yaw
 
+    def standing_on(self, robot):
+        """A confirmed, uncrossed-or-crossed terrain cell or stairs track whose footprint the
+        dog's centre is on (half a body length of margin in front), else None."""
+        if self.obstacles is None or robot is None:
+            return None
+        for t in self.obstacles.obstacles:
+            if not t.confirmed or not (t.type.startswith('terrain') or t.type == 'stairs'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            ct, st = math.cos(tyaw), math.sin(tyaw)
+            ty_ = self.config.type_by_name(t.type)
+            depth = ty_.extent(t.depth) if ty_ is not None else t.depth
+            a = ct * (robot[0] - tx) + st * (robot[1] - ty)
+            b = -st * (robot[0] - tx) + ct * (robot[1] - ty)
+            if -self.config.robot_length / 2 < a < depth and abs(b) < t.face_width / 2:
+                return t
+        return None
+
     def turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
-        """Turn on the spot to a map heading, the short way."""
+        """Turn on the spot to a map heading, the short way. On a terrain cell or the stairs,
+        in steps of terrain_turn_max_deg with terrain_turn_pause stands between."""
+        step = math.radians(self.p['terrain_turn_max_deg'])
+        r = self.robot(self.p['global_frame'])
+        t = self.standing_on(r) if r is not None else None
+        if t is not None and abs(wrap_angle(yaw - r[2])) > step + tol:
+            self.get_logger().info(f'turn on the spot on {t.type} {t.id}: '
+                                   f'{math.degrees(wrap_angle(yaw - r[2])):.0f} deg in '
+                                   f'{self.p["terrain_turn_max_deg"]:.0f} deg steps')
+            for _ in range(12):
+                r = self.robot(self.p['global_frame'])
+                if r is None:
+                    break
+                err = wrap_angle(yaw - r[2])
+                if abs(err) <= step + tol:
+                    break
+                self._turn_to(wrap_angle(r[2] + math.copysign(step, err)), gh, speed, tol)
+                self.send_vel()
+                end = time.monotonic() + self.p['terrain_turn_pause']
+                while time.monotonic() < end:
+                    self.check_cancel(gh)
+                    time.sleep(0.05)
+        self._turn_to(yaw, gh, speed, tol)
+
+    def _turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
         period = 1.0 / self.p['cmd_rate']
         end = time.monotonic() + 20.0
-        # not turning (a foot against a wall): step back once, then give up. 548 r233 E sent
-        # angular z -0.4 for 60 s against the start cell's wall, yaw unchanged
-        mark_t, mark_yaw, backed = time.monotonic(), None, False
+        # not turning (a foot against a wall): step away and try again, then give up. 548 r233
+        # E sent angular z -0.4 for 60 s against the start cell's wall, yaw unchanged. Back
+        # first, then forward, then to either side: in 540's start corner (lite, no Nav2
+        # sidesteps) the back step alone left the turn blocked in 10 of 22 runs (L1-L3, J), and
+        # the run was lost there every time
+        mark_t, mark_yaw = time.monotonic(), None
+        escapes = [(-0.1, 0.0, 'back'), (0.1, 0.0, 'forward'), (0.0, 0.1, 'left'),
+                   (0.0, -0.1, 'right')]
         while time.monotonic() < end:
             self.check_cancel(gh)
             r = self.robot(self.p['global_frame'])
@@ -658,18 +713,21 @@ class CrossingManager(Node):
                 mark_yaw = r[2]
             elif time.monotonic() - mark_t > 4.0:
                 if abs(wrap_angle(r[2] - mark_yaw)) < math.radians(3):
-                    if backed:
+                    if not escapes:
                         self.get_logger().warn('turn on the spot: not turning; giving up the turn')
                         break
+                    vx, vy, way = escapes.pop(0)
                     self.get_logger().warn('turn on the spot: not turning (against something?); '
-                                           'stepping back 0.12 m')
+                                           f'stepping {way} 0.12 m')
                     t_b = time.monotonic() + 1.2
                     while time.monotonic() < t_b:
                         self.check_cancel(gh)
-                        self.send_vel(-0.1, 0.0, 0.0)
+                        self.send_vel(vx, vy, 0.0)
                         time.sleep(period)
                     self.send_vel()
-                    backed = True
+                    # time to try the turn again after each step: the 20 s ran out after the
+                    # back and forward steps and the sideways ones never came (558 r572 B)
+                    end = max(end, time.monotonic() + 6.0)
                 mark_t, mark_yaw = time.monotonic(), None
                 continue
             self.send_vel(0.0, 0.0, math.copysign(max(0.15, min(speed, 1.2 * abs(err))), err))
@@ -847,6 +905,14 @@ class CrossingManager(Node):
         # arriving side-on: square-up turns the dog there. Not where it has no room to turn:
         # it ended sideways against the wall by the stairs, hit it on the turn and stayed
         # stuck (4x6b round 90 seeds 501, 502 and 503; round 84 seed 506)
+        if back and free < d + half + 0.05 and d <= 0.25:
+            # nearly there: back up only what fits and line up from here. 549 L4 r568 J gave
+            # up its stairs on "wall 0.53 m behind, 0.17 m to go", 0.04 m short of room
+            d = max(0.0, free - half - 0.05)
+            self.get_logger().info(f'pre-stage pose nearly reached: backing only {d:.2f} m '
+                                   f'(wall {free:.2f} m behind)')
+            if d < 0.05:
+                return True
         if back and free < d + half + 0.05:
             # backing blind: none of the 10 cm overlap allowed going forward. A 0.15 m back-up
             # into the wall behind wedged the dog for the rest of the run, 5 hits (4x6c round

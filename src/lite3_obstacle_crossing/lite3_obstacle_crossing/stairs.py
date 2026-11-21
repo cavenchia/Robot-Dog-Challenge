@@ -225,6 +225,31 @@ def _check_ai(run, trk):
     return went
 
 
+# Squareness on the stairs (caven 2026-11-21): hold the heading the dog had when it entered AI
+# (squared up to the flight) within HOLD_DEG; past that, a small turn-rate correction while
+# walking, capped at HOLD_WZ. Never a turn on the spot.
+HOLD_DEG = 5.0
+HOLD_DEADBAND_DEG = 2.0
+HOLD_K = 1.0                # rad/s per rad of heading error
+HOLD_WZ = 0.15              # rad/s cap
+
+
+def _heading_hold(run, trk):
+    """Turn rate that keeps the dog square to the stairs: 0 within the dead band, a gentle
+    correction beyond it. Logs once when the error passes HOLD_DEG."""
+    y0 = trk.get('yaw0')
+    p = run.odom_pose()
+    if y0 is None or p is None:
+        return 0.0
+    err = math.atan2(math.sin(p[2] - y0), math.cos(p[2] - y0))
+    if abs(math.degrees(err)) <= HOLD_DEADBAND_DEG:
+        return 0.0
+    if abs(math.degrees(err)) > HOLD_DEG and not trk.get('hold_logged'):
+        trk['hold_logged'] = True
+        run.log.warn(f'stairs: {math.degrees(err):+.1f} deg off square, correcting')
+    return max(-HOLD_WZ, min(HOLD_WZ, -HOLD_K * err))
+
+
 def _phase(run, name, speed, max_m, done, start, trk):
     """Walk forward at `speed` until done(pitch_deg) is true. Returns True when it was, False
     past max_m (cumulative from the AI start). Raises _AiTimeout past the AI distance/time caps."""
@@ -254,7 +279,7 @@ def _phase(run, name, speed, max_m, done, start, trk):
         if went > max_m:
             run.log.warn(f'{name}: no pitch change after {went:.2f} m')
             return False
-        run.velocity(speed, 0.0, 0.0)
+        run.velocity(speed, 0.0, _heading_hold(run, trk))
         trk['est'] += speed / RATE
         time.sleep(1.0 / RATE)
 
@@ -269,7 +294,8 @@ def ai_stairs(run):
     run.log.info(f'STAIRS in AI gait at {speed:.2f} m/s, at most {max_m:.2f} m in AI')
     p = run.odom_pose()
     start = (p[0], p[1]) if p else None
-    trk = {'est': 0.0, 't0': time.monotonic(), 'start': start, 'max_m': max_m}
+    trk = {'est': 0.0, 't0': time.monotonic(), 'start': start, 'max_m': max_m,
+           'yaw0': p[2] if p else None}
     if hasattr(run.cm, 'set_ai_guard'):
         run.cm.set_ai_guard(max_m, AI_MAX_S)
     try:
@@ -290,7 +316,7 @@ def ai_stairs(run):
         target = _went(run, start, trk) + AI_EXIT_M
         while _went(run, start, trk) < min(target, max_m - 0.05):
             _check_ai(run, trk)
-            run.velocity(speed, 0.0, 0.0)
+            run.velocity(speed, 0.0, _heading_hold(run, trk))
             trk['est'] += speed / RATE
             time.sleep(1.0 / RATE)
         run.stop()
@@ -314,7 +340,17 @@ def STAIRS(run):
         ok, why = ai_label_check(run)
         if ok:
             return ai_stairs(run)
-        run.log.warn(f'stairs_ai is on but NOT entering AI: {why}. Crossing in REG/RUG gaits.')
+        # no H-Step stairs crossing while AI is on (caven 2026-11-21: the AI gait replaces it,
+        # with none of its stall / wait-for-a-person conditions). Too far or not level: line
+        # up again; not the stairs by its label: not crossed at all
+        # A track not labelled stairs (type, plan or live type) is crossed as what it is.
+        if why.startswith(('track type is', 'crossing was planned as', 'live track')):
+            return default_stairs(run)
+        if 'm from the first step' in why or 'not standing level' in why or \
+                'no pose' in why or 'not confirmed' in why:
+            run.retry(f'AI stairs: {why}: lining up again')
+        run.abort(f'AI stairs: not entering AI ({why}); no H-Step stairs crossing while '
+                  'stairs_ai is on')
     return default_stairs(run)
 
 
