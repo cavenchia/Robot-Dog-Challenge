@@ -199,6 +199,14 @@ class MissionRunner(Node):
         # On by default at 2 s since caven 2026-11-21 (sim A/B r616-618, LiDAR-only: 2 s stand
         # 1/6 passes, 40 pts vs continuous 0/6, -95 pts). LITE3_CELL_STOP=0 turns it off
         self.declare_parameter('cell_stop_s', float(os.environ.get('LITE3_CELL_STOP', '2')))
+        # terrain_cells: a terrain cell is a label, not a crossing (caven 2026-11-21): in plan
+        # mode the dog walks centre to centre, stops on the flat before it, switches to the
+        # cell's gait, walks straight to its middle in one committed move, settles, and turns
+        # there in 30 deg bouts only if the route turns. No line-up, no side-entry rule. On by
+        # default; LITE3_TERRAIN_CELLS=false for the old crossings (sim A/B)
+        self.declare_parameter('terrain_cells',
+                               os.environ.get('LITE3_TERRAIN_CELLS', 'true').lower() == 'true')
+        self.declare_parameter('terrain_cell_settle', 1.5)   # s standing before and after
         # cell_centres: plan mode drives cell centre to cell centre, one cell per step, turning
         # only in a cell's middle (caven 2026-11-21: stay off the walls, incl. the inner wall
         # of U-turns). Opt-in for a sim A/B: LITE3_CELL_CENTRES=true
@@ -4595,6 +4603,12 @@ class MissionRunner(Node):
         # the cell, reached only at 252 s, got in
         side_on = getattr(self, 'side_on', set())
         targets = [t for t in targets if t[1] == 'frontier' or t[2][0].id not in side_on]
+        if self.get_parameter('explore_mode').value == 'plan' and \
+                self.get_parameter('terrain_cells').value and \
+                abs(cur[0] - tgt[0]) + abs(cur[1] - tgt[1]) == 1:
+            step = self.terrain_cell_step(cells, cur, tgt, robot)
+            if step is not None:
+                return step
         # a crossing into it if a tracked cell lies on the way, else Nav2 to its middle
         for t in targets:
             if t[1] == 'gateway' and self.target_cell('gateway', t[2]) == tgt and \
@@ -4706,6 +4720,83 @@ class MissionRunner(Node):
         facing = math.atan2(gy - robot[1], gx - robot[0])
         return (0.0, 'frontier', SimpleNamespace(goal=(gx, gy), centroid=(tx, ty), size=1.0,
                                                  facing=facing))
+
+    def terrain_in_cell(self, cells, c):
+        """A live terrain track (or course step) whose middle is in cell c, or None."""
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            if self.obstacle_kind(o) != 'terrain' or o.id in getattr(self, 'not_cells', ()):
+                continue
+            ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+            d = 0.5 * max(o.depth, 0.3)
+            if cells.of(ex + d * math.cos(eyaw), ey + d * math.sin(eyaw)) == c:
+                return o
+        return None
+
+    def terrain_cell_step(self, cells, cur, tgt, robot):
+        """terrain_cells (caven 2026-11-21): one step between neighbouring cells when either
+        holds terrain, as a cell walk, not a crossing. From this cell's middle, square to the
+        grid (30 deg bouts with a settle on terrain), stand terrain_cell_settle s, switch to
+        the gait of the cell being entered, walk straight to the next cell's middle in one
+        committed move, stand again. 'acted', or None to leave it to the old ways (no terrain
+        on this step, or it stalled here before)."""
+        into = self.terrain_in_cell(cells, tgt)
+        here = self.terrain_in_cell(cells, cur)
+        if into is None and here is None and self.track_under(robot) is None:
+            return None
+        failed = self.__dict__.setdefault('terrain_step_failed', set())
+        if (cur, tgt) in failed:
+            return None
+        (fx, fy), _ = cell_centre(cells, cur)
+        (tx, ty), _ = cell_centre(cells, tgt)
+        yaw = math.atan2(ty - fy, tx - fx)
+        # this cell's middle first (on floor only: on terrain the dog is in it already)
+        if here is None and self.track_under(robot) is None and \
+                math.hypot(robot[0] - fx, robot[1] - fy) > 0.25:
+            self.log(f'walk: terrain step {cur} -> {tgt}: to the middle of {cur} first')
+            self.goto(fx, fy, math.degrees(yaw), timeout=15.0)
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        if into is not None:
+            segs = self.config.plan(into.type, into.depth, into.entry_step_height) or []
+            gait = segs[0].gait if segs else self.get_parameter('explore_walk_gait').value
+        else:
+            gait = self.get_parameter('explore_walk_gait').value
+        settle = float(self.get_parameter('terrain_cell_settle').value)
+        what = into.type if into is not None else 'floor'
+        self.decision(f'cell {cur}', f'cell {tgt}', f'terrain step onto {what} in {gait}')
+        # square to the grid: on terrain in 30 deg bouts with a settle between (never the
+        # stairs: no terrain step starts on them), on floor one turn
+        err = math.atan2(math.sin(yaw - robot[2]), math.cos(yaw - robot[2]))
+        under = self.track_under(robot)
+        if under is not None and under[0].type in NO_TURN_TYPES:
+            return None
+        if abs(err) > math.radians(3.0):
+            if under is not None or self.raised():
+                bout = math.radians(self.get_parameter('terrain_turn_max_deg').value)
+                pause = self.get_parameter('terrain_turn_pause').value
+                self.stop()
+                self.sleep(pause)
+                while abs(err) > math.radians(3.0):
+                    part = max(-bout, min(bout, err))
+                    self.turn(part)
+                    self.sleep(pause)
+                    err -= part
+            else:
+                self.turn(err)
+        self.stop()
+        self.sleep(settle)                     # stand still before the height change
+        p0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        dist = math.hypot(tx - p0[0], ty - p0[1])
+        ign = {o.id for o in (into, here) if o is not None}
+        self.walk_straight(dist, gait, ignore=ign)     # one committed move, heading held
+        self.stop()
+        self.sleep(settle)                     # and still after it
+        p1 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or p0
+        moved = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+        if moved < min(0.35, 0.5 * dist):
+            failed.add((cur, tgt))
+            self.log(f'walk: terrain step {cur} -> {tgt} stalled at {moved:.2f} m: the old '
+                     'crossing from here next')
+        return 'acted'
 
     def plan_floor_step(self, cells, cur, tgt, robot, tx, ty):
         """Plan mode's one-cell move over plain floor: square to the grid and walk straight to
@@ -4975,6 +5066,8 @@ class MissionRunner(Node):
                     mx, my, (bx - ax) / d, (by - ay) / d)
             return wall_seen[(c, n)]
 
+        terrain_cells = bool(self.get_parameter('terrain_cells').value)
+
         def edge_cost(c, n):
             if (c, n) in blocked:
                 return None
@@ -5016,6 +5109,10 @@ class MissionRunner(Node):
                 # (4,1) None/terrain": no way back over the cell it had just walked
                 if n in cells.first and kind[n] not in ('stairs', 'curtain', 'tall'):
                     return 35.0 + extra
+                if kind[n] == 'terrain' and terrain_cells:
+                    # terrain_cells: entered from any side (it reads walled on the map: an
+                    # edge not seen open costs more; a real wall stalls the walk and blocks it)
+                    return (35.0 if open_to(c, n) else 50.0) + extra
                 return None
             if not open_to(c, n):
                 return None
@@ -5040,6 +5137,8 @@ class MissionRunner(Node):
             Never the stairs, the curtain or a tall unknown. 120 s a corner: only when no other
             way is near as quick (A/B r604-r606 at 15 s: corner routes failed their pre-stage,
             ~70 s lost each, 5/24 passes vs 9/24)"""
+            if kind.get(c) == 'terrain' and terrain_cells:
+                return 10.0         # 90 deg in 30 deg bouts with a settle each, in the middle
             if kind.get(c) == 'terrain' and self.get_parameter('terrain_corners').value:
                 return float(self.get_parameter('terrain_corner_s').value)
             return None
