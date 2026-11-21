@@ -62,9 +62,9 @@ Last updated 2026-11-21.
    switched by command (0x21010528 / 0x2101052B), low cmd_vel, no jumps or other AI sub-modes.
    No waiting on the stairs in AI gait. (TA 17 Nov, caven 21 Nov)
 6. Teleop is allowed to get unstuck: a takeover costs a penalty, but a stuck dog costs more.
-   Teleop, then resume auto. Teleop keys t / c tell the mission the stairs / curtain are done;
-   f = in the final cell, do the final stop now; i / o = AI gait on / off for the stairs
-   (hand-back always leaves AI). (21 Nov)
+   Teleop, then resume auto. Teleop keys t / u tell the mission the stairs / curtain are done;
+   i / o = AI gait on / off for the stairs (hand-back always leaves AI). The final-cell
+   finish key belongs to the drone launch (PR #31: l start, f fire, c cancel). (21 Nov)
 7. With the AI stairs gait on there is no H-Step stairs crossing and none of its stall or
    wait-for-a-person conditions. (21 Nov)
 8. No run-wide turn budget on terrain. Minimal turning when stepping up onto terrain. (21 Nov)

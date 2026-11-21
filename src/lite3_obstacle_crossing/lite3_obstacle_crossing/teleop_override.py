@@ -36,8 +36,7 @@ HELP = """
   r        HAND BACK, retry the step the mission was on
   n        HAND BACK, skip that step (e.g. you drove it over the obstacle)
   t        tell the mission the STAIRS are done (you teleoped them); then r to hand back
-  c        tell the mission the CURTAIN is done (you teleoped it); then r to hand back
-  f        FINISH NOW: the dog is in the final cell, hand back and do the final stop here
+  u        tell the mission the CURTAIN is done (you teleoped it); then r to hand back
   k        abort the mission (the dog stays stopped)
   h        this help             Ctrl-C  quit (control stays with you, the dog stays stopped)
 """
@@ -133,18 +132,11 @@ class TeleopOverride(Node):
             self.say('stopping, then AI gait ' + ('ON (stairs only, drive slowly)' if on
                                                   else 'OFF'))
             threading.Thread(target=self.ctl.set_ai, args=(on,), daemon=True).start()
-        elif key in 'tc':
+        elif key in 'tu':
             cmd = 'stairs_done' if key == 't' else 'curtain_done'
             self.ctl.send_command(cmd)
             self.say(f'told the mission: {cmd.replace("_", " ")} (r hands back, it carries on '
                      'from there)')
-        elif key == 'f':
-            if self.ctl.engaged:
-                self.say('handing back: final stop here')
-                threading.Thread(target=self.ctl.release, args=('finish',), daemon=True).start()
-            else:
-                self.ctl.send_command('finish')
-                self.say('sent "finish": final stop here')
         elif key == 'g':
             if self.ctl.engaged:
                 self.say('you have control: hand back with r first')
