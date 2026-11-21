@@ -55,14 +55,39 @@ def setup(context):
     pre, actions = actions, []      # pre: environment, set before the IMU gate and everything
 
     lab = lc('lab_launch').strip()
+    body_imu = lc('fastlio_imu').lower() == 'body'
     if lab and lab.lower() != 'none':
         path = resolve_launch_file(lab)
-        rules = Rules(Rules.split(lc('lab_drop')), Rules.split(lc('lab_keep')))
+        drop = Rules.split(lc('lab_drop'))
+        if body_imu:
+            # our own FAST-LIO and odom relay below replace the lab's
+            drop += ['fast_lio', 'fastlio_mapping', 'odom_relay']
+        rules = Rules(drop, Rules.split(lc('lab_keep')))
         log = lambda text: print(f'[robot.launch] {text}', flush=True)  # noqa: E731
         actions += [LogInfo(msg=f'lab base layer: {path} {lc("lab_args")}, without its SLAM/Nav2'),
                     lab_include(path, parse_args(lc('lab_args')), rules, log)]
     else:
         actions.append(LogInfo(msg='lab_launch:=none: expecting the base layer to be running already'))
+    if body_imu:
+        # FAST-LIO on the dog's body IMU (2026-11-21: /livox/imu at 5-20 Hz, ~1.3 s late on the
+        # VC while /imu/data was a steady 200 Hz). config/fastlio_body_imu.yaml has the mount.
+        cfg = os.path.join(get_package_share_directory('lite3_navigation'), 'config',
+                           'fastlio_body_imu.yaml')
+        actions += [
+            LogInfo(msg=f'FAST-LIO on the body IMU (/imu/data re-timed), {cfg}'),
+            Node(package='lite3_navigation', executable='imu_restamp', name='imu_restamp',
+                 output='screen', parameters=[{'latency': float(lc('imu_latency'))}]),
+            Node(package='fast_lio', executable='fastlio_mapping', name='laser_mapping',
+                 output='screen', parameters=[cfg, {'use_sim_time': False}],
+                 remappings=[('/Odometry', '/fastlio/odometry')]),
+            # FAST-LIO now reports base_link itself: the relay's mount is the identity
+            Node(package='lite3_launcher', executable='odom_relay.py', name='odom_relay',
+                 output='screen', parameters=[{
+                     'input_topic': '/fastlio/odometry', 'output_topic': '/odom',
+                     'odom_frame': 'odom', 'base_frame': 'base_link',
+                     'lidar_frame': 'base_link', 'lidar_init_frame': 'lidar_init',
+                     'publish_tf': True}]),
+        ]
 
     nav_share = get_package_share_directory('lite3_navigation')
     ours = [IncludeLaunchDescription(
@@ -110,8 +135,9 @@ def setup(context):
     if lc('imu_gate').lower() == 'true' and lab_runs:
         # FAST-LIO (in the lab base) fixes gravity and level from its first IMU samples: start it
         # only once /livox/imu is steady (lite3_navigation/imu_gate.py, real dog 2026-11-21)
+        gate_topic = lc('imu_gate_topic') or ('/imu/data' if body_imu else '/livox/imu')
         gate = Node(package='lite3_navigation', executable='imu_gate', name='imu_gate',
-                    output='screen', parameters=[{'topic': lc('imu_gate_topic')}])
+                    output='screen', parameters=[{'topic': gate_topic}])
         return pre + [gate, RegisterEventHandler(OnProcessExit(target_action=gate,
                                                                on_exit=actions))]
     return pre + actions
@@ -157,7 +183,13 @@ def generate_launch_description():
         DeclareLaunchArgument('imu_gate', default_value='true',
                               description='wait for /livox/imu at full rate before starting the lab '
                                           'base (FAST-LIO); false: start at once'),
-        DeclareLaunchArgument('imu_gate_topic', default_value='/livox/imu'),
+        DeclareLaunchArgument('imu_gate_topic', default_value='',
+                              description="'' = the IMU FAST-LIO uses (/livox/imu or /imu/data)"),
+        DeclareLaunchArgument('fastlio_imu', default_value='livox',
+                              description="'body': run our FAST-LIO on the dog's body IMU "
+                                          '(/imu/data, re-timed) instead of the lab one on /livox/imu'),
+        DeclareLaunchArgument('imu_latency', default_value='0.005',
+                              description='s subtracted from the body IMU arrival time'),
         DeclareLaunchArgument('dds_profile', default_value='false',
                               description='true: Fast DDS with 4 MB socket buffers and 8 MB shared '
                                           'memory for everything this launch starts '
