@@ -1139,8 +1139,9 @@ class MissionRunner(Node):
         step = math.radians(self.get_parameter('terrain_turn_max_deg').value)
         under = self.track_under(robot)
         if force and under is not None and under[0].type in NO_TURN_TYPES:
-            # never on the stairs, not even cornered (caven 2026-11-21: no turn over 30 deg on
-            # the stairs). Every terrain cell turns in 30 deg steps with a pause between
+            # never on the stairs, not even when the forced turn (nose against a wall, no other
+            # way) asks for one (caven 2026-11-21: no turning on the stairs). Every terrain
+            # cell turns in 30 deg steps with a pause between
             force = False
         if force and abs(err) > step and not self.step_off_terrain(robot):
             # last resort on the way out (challenge round 4, seed 7: stuck 70 s on the last
@@ -1276,10 +1277,6 @@ class MissionRunner(Node):
         half = self.config.robot_length / 2
         for t in self.obstacles.obstacles:
             if t.id in getattr(self, 'not_cells', ()):
-                continue
-            if t.type != 'unknown' and self.in_seen_room(t):
-                # a room prop (550's bathroom tub): the dog in the doorway beside it is on
-                # the floor, not "on terrain_triangles 1" with slow turns (r425 G, both runs)
                 continue
             if t.type == 'unknown':
                 # wall feet and cell side boards beside a platform cell (challenge course
@@ -1433,16 +1430,14 @@ class MissionRunner(Node):
     def may_turn_on(self, robot):
         """Turn in small steps on any terrain cell but the stairs (caven 2026-11-11: triangles
         and blocks are turn cells too, only stairs and curtain are not). 4x6b round 47: dogs
-        parked on their first terrain cell refusing turns. Shares in_turn_cell's turn budget
-        and its 13 cm height check."""
+        parked on their first terrain cell refusing turns. Shares in_turn_cell's turn budget."""
         under = self.track_under(robot)
         if under is not None and under[0].type in NO_TURN_TYPES:
             return False
         if getattr(self, 'turn_cell_deg', 0.0) >= TURN_CELL_BUDGET_DEG:
             return False
-        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-        if zt is not None and self.floor_z is not None and zt[0] - self.floor_z > 0.13:
-            return False
+        # (no height limit: caven 2026-11-21, a tall terrain cell or one on the course base
+        # stood more than 13 cm over the start floor and could not turn at all)
         return under is not None or self.raised()
 
     def in_turn_cell(self):
@@ -1454,14 +1449,8 @@ class MissionRunner(Node):
         if at is None or now is None or getattr(self, 'turn_cell_deg', 0.0) >= TURN_CELL_BUDGET_DEG \
                 or math.hypot(now[0] - at[0], now[1] - at[1]) >= 0.3:
             return False
-        # 13+ cm above the start floor (the course base): the stairs' top, not a terrain cell
-        # (triangles' ridge is ~12 cm above the base, blocks less). 4x6 round 36 seed 403 turned
-        # on the stairs tracked as a terrain cell and fell off a 25 cm edge
-        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-        if zt is not None and self.floor_z is not None and zt[0] - self.floor_z > 0.13:
-            self.get_logger().info(f'{zt[0] - self.floor_z:.2f} m up: no turn here (a step, '
-                                   'not a terrain cell)', throttle_duration_sec=5.0)
-            return False
+        # (no 13 cm height limit any more, caven 2026-11-21: it stopped turns on tall terrain
+        # and on terrain over the course base; the stairs are kept off by NO_TURN_TYPES)
         return True
 
     def walk_through(self, bounds, robot, state):
@@ -1666,9 +1655,6 @@ class MissionRunner(Node):
     def walk_over(self, o, state=None):
         """Nav2 to a spot just past the far edge of walkable track o, heading along it. True if
         it got there; the track is then marked crossed, as the crossing manager would."""
-        if self.in_seen_room(o):
-            self.log(f'walk over {o.type} {o.id}: in a seen room, a prop: not walking over it')
-            return False
         x, y, yaw = pose_xyyaw(o.entry_pose)
         t = self.config.type_by_name(o.type)
         depth = t.extent(o.depth) if t is not None else o.depth
@@ -3260,51 +3246,6 @@ class MissionRunner(Node):
         x, y, _ = pose_xyyaw(o.entry_pose)
         return self.bounds.inside(x, y, -margin) and not self.stairs_in_wall(o)
 
-    def in_seen_room(self, o):
-        """Is terrain track o a prop in a room scene seen already (entry or middle within
-        0.6 m of the room)? A room is a dead end, never a terrain cell to cross: 550/552's
-        bathroom tub tracked as terrain_triangles 0.31-0.36 m from the room was "crossed" at
-        2 s every run, leaving the dog raised in the doorway, then walls on every straight
-        walk out (notes/sim_worker/start_corner_552_550.md proposal A; r422 G a, 8 collisions)"""
-        if o.type in ('curtain', 'stairs') or not getattr(self, 'items', None):
-            return False
-        # (any type: 549's stairs typed terrain_cell 9 at (1.5,4.4) / triangles were written
-        # off as props in r511 E and r512 E, the stairs never crossed)
-        if getattr(o, 'max_height', 0.0) >= 0.2 and \
-                self.done_curtain() and not self.done_type('stairs'):
-            # a tall unknown past the curtain with the stairs still to find: maybe the stairs'
-            # end seen into the room next door. 549's stairs end at x 1.02 beside the workshop
-            # (1.53,4.67), tracked at (1.2,4.5): "a prop in a seen room" in r459 E and r471 E
-            return False
-        x, y, yaw = pose_xyyaw(o.entry_pose)
-        h = 0.5 * max(float(o.depth), 0.0)
-        pts = ((x, y), (x + h * math.cos(yaw), y + h * math.sin(yaw)))
-        g = Grid.from_msg(self.map) if getattr(self, 'map', None) is not None else None
-
-        def walled(ax, ay, bx, by):
-            # a wall on the map between the room item and the track: the cell next door, not
-            # the room. 549 r459 E wrote off unknown 23 on the stairs as a prop at 125 s, 558
-            # r459 G a the triangles in (4,0) beside the bathroom; the item itself hangs on a
-            # wall, so the first and last 0.15 m don't count
-            if g is None:
-                return False
-            d = math.hypot(bx - ax, by - ay)
-            H, W = g.data.shape
-            t = 0.15
-            while t < d - 0.15:
-                i, j = g.cell(ax + (bx - ax) * t / d, ay + (by - ay) * t / d)
-                if 0 <= i < H and 0 <= j < W and g.data[i, j] >= OCC_MIN:
-                    return True
-                t += g.res * 0.5
-            return False
-        for it in list(self.items.values()):  # on_items adds to it
-            if not str(it.get('type', '')).startswith('room_'):
-                continue
-            if any(math.hypot(px - it['x'], py - it['y']) < 0.6 and
-                   not walled(it['x'], it['y'], px, py) for px, py in pts):
-                return True
-        return False
-
     def stairs_in_wall(self, o, bounds=None):
         """A stairs track at the outer wall that climbs into it: the wall's 10 cm base read as a
         step. 540 r288 A crossed "stairs 7" at (0.06,2.31), yaw -179, depth 0.09 m, for its last
@@ -3505,14 +3446,6 @@ class MissionRunner(Node):
                     skipped.add(o.id)
                     self.log(f'explore: curtain {o.id} at ({x:.1f},{y:.1f}) is in the outer '
                              'wall: not a curtain to cross')
-                continue
-            if self.in_seen_room(o):
-                skipped = self.__dict__.setdefault('room_prop_skips', set())
-                if o.id not in skipped:
-                    skipped.add(o.id)
-                    self.log(f'explore: {o.type} {o.id} at ({x:.1f},{y:.1f}) is in a seen room: '
-                             'a prop, not a cell to cross')
-                self.__dict__.setdefault('no_guard', set()).add(o.id)
                 continue
             if o.type not in ('curtain', 'stairs', 'unknown') and \
                     o.id not in getattr(self, 'curtain_suspects', set()) and \
