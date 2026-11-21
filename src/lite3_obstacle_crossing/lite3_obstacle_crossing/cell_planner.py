@@ -16,6 +16,7 @@ import heapq
 # (di, dj) per heading index
 DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 TURN_S = 4.0      # seconds per 90 deg turn on the spot
+STRAIGHT_S = 2.0  # a goal whose route starts straight ahead wins a near tie by this much
 
 
 def turn_cost(a, b):
@@ -73,11 +74,13 @@ def times_from(ni, nj, start, start_dir, edge_cost, through_only=lambda c: False
 
 
 def plan_route(ni, nj, start, start_dir, edge_cost, value, through_only=lambda c: False,
-               keep=None, keep_bonus=15.0, tie=None, turn_extra=None):
+               keep=None, keep_bonus=15.0, tie=None, turn_extra=None, straight_bonus=STRAIGHT_S):
     """The best goal cell and the route there: the least (time - value) over cells of value
     > 0, the goal kept last time (keep) counted keep_bonus seconds better so a route is not
-    dropped for a near tie; an exact tie goes to the least tie(n) (when given), then the lower
-    index. Returns (goal, path, seconds, score) or None."""
+    dropped for a near tie, and a route whose first step goes straight on (start_dir)
+    straight_bonus seconds better (caven 2026-11-21: prefer straight ahead, fewer turns, the dog
+    keeps moving); an exact tie goes to the least tie(n) (when given), then the lower index.
+    Returns (goal, path, seconds, score) or None."""
     reach = times_from(ni, nj, start, start_dir, edge_cost, through_only, turn_extra)
     best = None
     for n, (t, path) in reach.items():
@@ -87,6 +90,8 @@ def plan_route(ni, nj, start, start_dir, edge_cost, value, through_only=lambda c
         if v <= 0:
             continue
         s = t - v - (keep_bonus if n == keep else 0.0)
+        if start_dir is not None and len(path) > 1 and heading_of(path[0], path[1]) == start_dir:
+            s -= straight_bonus
         if best is None or s < best[3] - 1e-9 or (abs(s - best[3]) < 1e-9 and (
                 (tie(n), n) < (tie(best[0]), best[0]) if tie is not None else n < best[0])):
             best = (n, path, t, s)

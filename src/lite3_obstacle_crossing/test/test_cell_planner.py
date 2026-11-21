@@ -145,3 +145,14 @@ def test_behind_curtain_is_one_rule():
     assert not MissionRunner.behind_curtain(me, (2, 0))
     me.done_type = lambda t: t == 'stairs'
     assert not MissionRunner.behind_curtain(me, (0, 0))
+
+
+def test_straight_ahead_wins_a_near_tie():
+    def cost(c, n):
+        return 10.0
+
+    def value(n):
+        return 30.0 if n in ((0, 1), (1, 0)) else 0.0
+    # heading index 2 is +j: (0,1) straight on, (1,0) a turn
+    assert plan_route(3, 3, (0, 0), 2, cost, value, turn_extra=None)[0] == (0, 1)
+    assert plan_route(3, 3, (0, 0), 0, cost, value)[0] == (1, 0)

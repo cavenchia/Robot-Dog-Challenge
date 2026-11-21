@@ -4080,106 +4080,37 @@ class MissionRunner(Node):
             lc, cur0 = cells.of(lx, ly), cells.of(robot[0], robot[1])
             self.curtain_lineup_cell = lc
             lt = self.__dict__.setdefault('cw_lineup_tries', {})
-            # off the curtain's column (more than 0.3 m sideways of its axis line, behind it):
-            # the floor cell behind it on the axis first, once, where the crossing's in-line
-            # drive works
-            rv = -math.sin(eax) * (robot[0] - ex) + math.cos(eax) * (robot[1] - ey)
-            ru = math.cos(eax) * (robot[0] - ex) + math.sin(eax) * (robot[1] - ey)
-            off_col = abs(rv) > 0.3 and ru < -0.3
-            # two goes from off the column: 552 r438 I b's walk into (1,0) was stopped by a
-            # terrain track 0.79 m ahead, the one go was spent and the crossing ran from the
-            # side, pre-stage refused 3 times (~85 s)
-            n_lt = 2 if off_col else 1
-            # the line-up cell is a terrain cell: the floor cell straight behind it on the
-            # curtain's axis instead, so the crossing's in-line direct drive (the only way onto
-            # the pre-stage that worked) starts from there. 4x6v6 556/557 r405-r406: walking
-            # into the terrain line-up cell itself stuck 55 s on the rubble, 170 s lost
-            bx, by = ex - 1.87 * math.cos(eyaw), ey - 1.87 * math.sin(eyaw)
-            bc = cells.of(bx, by)
-            if lc is not None and lc != cur0 and bc is not None and \
-                    lt.get(o.id, 0) < n_lt and (off_col or self.plan_path(lx, ly) is None):
-                wb = self.__dict__.setdefault('cw_walled_behind', set())
-                if bc == cur0 and o.id not in wb and not self.cell_open_to(bc, lc):
-                    # in line behind it, but walled off from the line-up cell now the wall is
-                    # seen: into the line-up cell itself, once more. 556 r481 B: (0,1) chosen
-                    # at 36 s before its wall to (1,1) was seen, the crossing from (0,1) failed
-                    # the pre-stage 3 times, and the next go came only at 185 s
-                    wb.add(o.id)
-                    lt[o.id] = min(lt.get(o.id, 0), n_lt - 1)
-                    self.log(f'walk: curtain {o.id}: cell {bc} behind it is walled off from its '
-                             f'line-up cell {lc}: into {lc} instead')
-                elif bc == cur0:
-                    lc = None           # already in line behind it: the crossing goes from here
-                elif off_col and not self.edge_seen_open(bc, lc):
-                    # off the column, the edge from the cell behind to the line-up cell not seen
-                    # yet: not into that cell on a guess. 556 r482 J / r483 G: (0,1) picked from
-                    # the start corner at 15 s, its wall to (1,1) (a dead-end room) seen only
-                    # once in it, then (1,1) refused by Nav2; the curtain came at 160-250 s
-                    self.get_logger().info(
-                        f'walk: curtain {o.id} off its column: edge {bc} -> {lc} not seen open '
-                        'yet', throttle_duration_sec=30.0)
-                elif self.cell_open_to(bc, lc):
-                    # (not through a wall: 556's (2,0) is walled off from its line-up cell (2,1),
-                    # r408 I pinned there 38 s)
-                    (bcx, bcy), _ = cell_centre(cells, bc)
-                    if self.plan_path(bcx, bcy) is not None:
-                        lc = bc
-                    elif off_col:
-                        self.get_logger().info(
-                            f'walk: curtain {o.id} off its column: no plan into cell {bc} '
-                            'behind it', throttle_duration_sec=30.0)
-                elif off_col:
-                    self.get_logger().info(
-                        f'walk: curtain {o.id} off its column: cell {bc} behind it not open to '
-                        f'its line-up cell {lc}', throttle_duration_sec=30.0)
-            if lc is not None and lc == cur0 and not off_col:
-                # (not when off the column: in the line-up cell already, the crossing goes
-                # from here. 556 r445 F bounced between (0,1) and (1,1) for 90-200 s)
-                # its line-up cell is this one but Nav2 can't get there (on a terrain cell):
-                # back to where it was first seen from. r315 F 541: from the east side both
-                # tries "pre-stage unreachable"; from the start side it crossed at 18-60 s
-                lc = getattr(self, 'cw_curtain_seen_cell', None)
-            # already on its way there: keep going (up to 40 s) instead of using up a try on
-            # every pick. 556 r446/r448 I: the walk into (1,1) was cut by a "track ahead" stop,
-            # the next pick 7-14 s later took the second try, the one after crossed from the
-            # side (136-168 s from the first pick to the crossing)
+            # ONE line-up rule (caven 2026-11-21): square up from the cell on its axis. When
+            # Nav2 plans to the line-up spot (and no crossing failed yet), the crossing goes
+            # now and squares up itself. Otherwise one go into the line-up cell (the
+            # planner's route there in plan mode, else a cell walk, up to 40 s); if that does
+            # not get there, cross from where the dog stands. (The off-column, cell-behind,
+            # walled-behind and seen-from-cell variants are gone.)
             going = lc is not None and getattr(self, 'cw_target', None) == lc and \
                 time.monotonic() - getattr(self, 'cw_target_t', 0.0) < 40.0
-            if lc is not None and cur0 is not None and lc != cur0 and \
-                    (lt.get(o.id, 0) < n_lt or going) and (self.plan_path(lx, ly) is None or
-                                             # (off the column, into whichever cell: 556
-                                             # r442 I, behind it walled off, the crossings
-                                             # from the side failed on the pre-stage twice)
-                                             off_col or
-                                             state['cross_fail'].get(o.id, 0) > 0):
-                # (or a try already failed there: Nav2 plans it but the crossing's own
-                # pre-stage drive doesn't get there, r316-r317 F/laptop 541)
-                # plan mode, the line-up cell 2+ cells away: the planner's route there, one cell
-                # (or crossing) at a time, for up to 100 s, not a Nav2 goal or a straight walk
-                # at it. 556 r481-r483 F/G/I/J b: "into (1,1) first" from the start corner, Nav2
-                # refused the stones cell, straight walks hit the (0,1)/(1,1) wall, the curtain
-                # came at 169-250 s or never; the way is (0,2) -> (1,2) -> (1,1), the route
-                # the course was built on
-                pf = self.__dict__.setdefault('plan_force_t', {})
-                if self.get_parameter('explore_mode').value == 'plan' and \
-                        abs(lc[0] - cur0[0]) + abs(lc[1] - cur0[1]) > 1 and \
-                        time.monotonic() - getattr(self, 'plan_force_none', {}).get(
-                            lc, -1e9) > 30.0 and \
-                        time.monotonic() - pf.setdefault(o.id, time.monotonic()) < 100.0:
-                    if getattr(self, 'plan_force_goal', None) != lc:
-                        self.log(f'walk: curtain {o.id}: line-up cell {lc} 2+ cells away: '
-                                 'the planner\'s route there')
-                        self.cw_target = None
-                    force_goal = lc
-                    ct = []
-                elif not going:
+            pf = self.__dict__.setdefault('plan_force_t', {})
+            need = lc is not None and cur0 is not None and lc != cur0 and \
+                (self.plan_path(lx, ly) is None or state['cross_fail'].get(o.id, 0) > 0)
+            if need and self.get_parameter('explore_mode').value == 'plan' and \
+                    abs(lc[0] - cur0[0]) + abs(lc[1] - cur0[1]) > 1 and \
+                    time.monotonic() - pf.setdefault(o.id, time.monotonic()) < 40.0:
+                if getattr(self, 'plan_force_goal', None) != lc:
+                    self.log(f'walk: curtain {o.id}: the planner\'s route to its line-up cell '
+                             f'{lc} (one go)')
+                    self.cw_target = None
+                force_goal = lc
+                ct = []
+            elif need and o.id not in pf and (lt.get(o.id, 0) < 1 or going):
+                if not going:
                     lt[o.id] = lt.get(o.id, 0) + 1
-                    self.log(f'walk: curtain {o.id}: '
-                             f'{"off its column" if off_col else "no Nav2 way to its line-up spot"}'
-                             f' ({lx:.2f},{ly:.2f}): into cell {lc} first')
-                if force_goal is None:
-                    lineup_cell = lc
-                    ct = []
+                    self.log(f'walk: curtain {o.id}: no Nav2 way to its line-up spot '
+                             f'({lx:.2f},{ly:.2f}): into its line-up cell {lc} first (one go)')
+                lineup_cell = lc
+                ct = []
+            elif need:
+                self.get_logger().info(f'walk: curtain {o.id}: line-up cell {lc} not reached '
+                                       'in one go: crossing from here',
+                                       throttle_duration_sec=20.0)
         self.plan_force_goal = force_goal
         if ct:
             self.get_logger().info(f'walk: curtain {ct[0][2][0].id}: curtain first',
@@ -5275,14 +5206,11 @@ class MissionRunner(Node):
         ahead_c = cells.of(robot[0] + 1.02 * math.cos(yaw), robot[1] + 1.02 * math.sin(yaw))
         h = heading_of(cur, ahead_c) if ahead_c is not None else None
         keep = getattr(self, 'plan_goal', None)
-        # an exact tie goes to the cell nearer the start's column: 547 r508 H b and r510 H b
-        # took (3,1)/(4,1) over (3,3)/(4,3) on the lower index alone, and the stairs were west.
-        # (7 of the 10 failed-seed courses have their exit within a column of the start's)
-        st = cells.of(self.start_pose[0], self.start_pose[1]) \
-            if getattr(self, 'start_pose', None) is not None else None
-
+        # a route starting straight ahead wins near ties (plan_route's straight_bonus); an
+        # exact tie goes to the cell nearer the dog (caven 2026-11-21: no "the exit is near
+        # the start's column" tie-break)
         def tie(n):
-            return abs(n[1] - st[1]) if st is not None else 0
+            return abs(n[0] - cur[0]) + abs(n[1] - cur[1])
         best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only, keep=keep,
                           tie=tie, turn_extra=turn_extra)
         if best is not None and keep is not None and best[0] != keep and keep != cur and \
