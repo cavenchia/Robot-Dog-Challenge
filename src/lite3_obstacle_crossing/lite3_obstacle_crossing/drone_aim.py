@@ -153,3 +153,86 @@ def find_aruco(bgr, dict_name='DICT_4X4_50', ids=()):
         if best is None or side > best[2]:
             best = (float(pts[:, 0].mean()), float(pts[:, 1].mean()), side)
     return best
+
+
+# ---------------------------------------------------------------- the ball, by LiDAR
+
+def find_ball(pts, floor_z=-0.365, bottom=2.0, diameter=1.5, min_range=4.0, max_range=30.0,
+              expect_range=15.0, hint=None, hint_tol_deg=70.0, cell=0.5, min_points=4,
+              clear_below=1.5):
+    """The hanging target ball in a LiDAR cloud, or None.
+
+    pts: Nx3 in a level frame centred on the dog (base_flat), floor at floor_z. The target
+    (caven 2026-11-22): a ball about 1.5 m across, its bottom 2 m above the floor, ~15 m from
+    the launch box. The dog's camera looks 20 deg down and can't see it; the Mid-360 (about
+    -22..+37 deg on the dog) can. What sets it apart in the hall: a lump of returns between
+    bottom and bottom + diameter (+-0.4 m) above the floor, 0.5-2.4 m across, with NO returns
+    under it between 0.3 m and clear_below above the floor (pillars, walls and people reach
+    down) and next to nothing in the 1.5 m above it (balcony fronts and wall tops go on up).
+
+    Returns (bearing rad + left, horizontal range m, centre height above floor m, points),
+    the cluster nearest expect_range (and within hint_tol_deg of hint, a bearing, if given).
+    """
+    p = np.asarray(pts, dtype=float).reshape(-1, 3)
+    if len(p) == 0:
+        return None
+    h = p[:, 2] - floor_z
+    r = np.hypot(p[:, 0], p[:, 1])
+    inr = (r >= min_range) & (r <= max_range)
+    lo, hi = bottom - 0.4, bottom + diameter + 0.4
+    band = p[inr & (h >= lo) & (h <= hi)]
+    under = p[inr & (h >= 0.3) & (h <= clear_below)]
+    above = p[inr & (h > hi) & (h <= hi + 1.5)]
+    if len(band) < min_points:
+        return None
+    # group the band points into connected 0.5 m grid cells
+    keys = np.floor(band[:, :2] / cell).astype(int)
+    cells = {}
+    for i, k in enumerate(map(tuple, keys)):
+        cells.setdefault(k, []).append(i)
+    under_cells = set(map(tuple, np.floor(under[:, :2] / cell).astype(int))) if len(under) \
+        else set()
+    above_count = {}
+    for k in map(tuple, np.floor(above[:, :2] / cell).astype(int)):
+        above_count[k] = above_count.get(k, 0) + 1
+    seen, found = set(), []
+    for start in cells:
+        if start in seen:
+            continue
+        stack, members = [start], []
+        seen.add(start)
+        while stack:
+            c = stack.pop()
+            members.append(c)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    n = (c[0] + dx, c[1] + dy)
+                    if n in cells and n not in seen:
+                        seen.add(n)
+                        stack.append(n)
+        idx = [i for c in members for i in cells[c]]
+        if len(idx) < min_points:
+            continue
+        q = band[idx]
+        span = float(np.max(np.ptp(q[:, :2], axis=0)))
+        if span < 0.3 or span > diameter + 0.9:
+            continue
+        # something standing under it: a pillar, a wall, a person, a balcony front
+        if any((c[0] + dx, c[1] + dy) in under_cells
+               for c in members for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+            continue
+        # something carrying on above it: a balcony front or a wall top (the ball hangs on
+        # a thin line, a return or two at most)
+        if sum(above_count.get((c[0] + dx, c[1] + dy), 0)
+               for c in members for dx in (-1, 0, 1) for dy in (-1, 0, 1)) >= 3:
+            continue
+        cx, cy = float(q[:, 0].mean()), float(q[:, 1].mean())
+        b = math.atan2(cy, cx)
+        if hint is not None and abs(wrap(b - hint)) > math.radians(hint_tol_deg):
+            continue
+        found.append((abs(math.hypot(cx, cy) - expect_range), b, math.hypot(cx, cy),
+                      float((q[:, 2] - floor_z).mean()), len(idx)))
+    if not found:
+        return None
+    best = min(found)
+    return best[1:]

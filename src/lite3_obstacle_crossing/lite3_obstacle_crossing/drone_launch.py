@@ -1,42 +1,29 @@
 """drone_launch: in the final cell, turn the dog to face the drone target and launch the drone.
 
   ros2 run lite3_obstacle_crossing drone_launch            (robot.launch.py drone:=true starts it)
-  teleop l = LAUNCH NOW (assume the dog is in the final cell), f = fire, c = cancel
+  teleop l = LAUNCH NOW (assume the dog is in the final cell), f = fire by hand, c = cancel
   ros2 topic pub --once /drone/command std_msgs/String "{data: launch}"
 
+The target: a lit ball ~1.5 m across, bottom 2 m up, ~15 m from the launch box. Guide, wiring
+and parameters: docs/DRONE_LAUNCH.md.
+
 When it runs
-  * after the mission: /mission/state goes COMPLETE (the mission stopped in the final cell)
-    and auto_after_mission is true. It waits after_mission_delay s first, so the booklet's
-    "stopped in the final cell" is recorded before the dog turns (booklet v5: the dog may
-    reposition after arriving, +10 for orienting to the target itself).
-  * on "launch" on /drone/command: the operator teleoped the dog into the final cell and
-    wants the launch now. teleop_override's l key hands control back with "abort" (so the
-    mission does not walk off again) and sends "launch".
+  * after the mission: /mission/state goes COMPLETE (stopped in the final cell) and
+    auto_after_mission is true. It waits after_mission_delay s first, so the stop counts.
+  * on "launch" on /drone/command (teleop l, which first ends the mission with "abort").
+  * "fire" (teleop f) launches at once whatever it is doing; an aim in progress stops.
 
-What it does
-  1. LOOKING   reads /scan once: the final cell's missing wall is the open side with the
-               longest clear view. Then turns, in steps, to look along: straight ahead (after
-               the mission it already faces out), the open side, then 30 deg steps either side
-               of it, checking the camera at each stop for the target (target_finder).
-  2. AIMING    turns to the target's bearing, rechecks with the camera, and repeats until it
-               is within aim_tol_deg. No target seen anywhere: aims at the open side.
-  3. AIMED     stands still aim_settle s.
-  4. CONFIRM   (confirm: true) waits for "fire" on /drone/command (teleop f). The booklet says
-               the launch is triggered manually, so this is the default.
-  5. LAUNCHED  sends the launch command to the RPi (trigger: topic / http / none) and stops.
-  "cancel" (teleop c) or the operator taking over (/manual_override) stops it at any point.
-
-State on /drone/state (latched): IDLE, LOOKING, AIMING, AIMED, CONFIRM, LAUNCHING, LAUNCHED,
-CANCELLED, FAILED:<why>.
-
-The camera image is subscribed only while aiming, so it adds no load on the NUC link during
-the run (the depth cloud is what hurt FAST-LIO on 20 Nov; this is the colour image only).
+Steps: LOOKING (open side from /scan as a hint, then the ball by camera colour and/or LiDAR),
+AIMING (turn to it, recheck, within aim_tol_deg; not seen: the open side), AIMED (stand still),
+CONFIRM (only with confirm: true, waits for fire), LAUNCHING, LAUNCHED. "cancel" or the operator
+taking over stops it. State on /drone/state (latched).
 """
 
 import json
 import math
 import threading
 import time
+import urllib.error
 import urllib.request
 
 import numpy as np
@@ -63,6 +50,10 @@ class Cancelled(Exception):
     pass
 
 
+class FiredByHand(Exception):
+    """The operator pressed fire mid-aim: fire_now launches, the aim just stops."""
+
+
 class DroneLaunch(Node):
 
     def __init__(self):
@@ -73,16 +64,29 @@ class DroneLaunch(Node):
         P('odom_frame', 'odom')
         P('base_frame', 'base_link')
         P('scan_topic', '/scan')
-        P('image_topic', '/camera/color/image_raw/compressed')
+        P('image_topic', '')                # the dog's front camera topic; '' = no camera
         P('camera_hfov_deg', 69.0)          # Orbbec colour, 640x480
         P('camera_yaw_deg', 0.0)            # camera heading vs the body (+ left)
-        # target_finder: 'aruco' | 'colour' | 'open_side' (LiDAR only, no camera)
-        P('target_finder', 'open_side')
+        # target_finder: 'auto' (default: the lit ball by colour in image_topic when it is in
+        # view, else the hanging ball in the Mid-360 cloud), 'colour', 'lidar', 'aruco', or
+        # 'open_side' (aim through the final cell's missing wall, nothing else).
+        # image_topic: the dog's own front camera (level, low res), NOT the Orbbec, which
+        # looks 20 deg down and can't see a ball 2-3.5 m up at 15 m
+        P('target_finder', 'auto')
+        P('cloud_topic', '/lite3_nav/relay/livox')   # cloud_relay's copy of /livox/points
+        P('level_frame', 'base_flat')       # level frame on the dog (flat_base)
+        P('floor_z', -0.365)                # floor height in level_frame
+        P('ball_bottom', 2.0)               # m above the floor (caven 2026-11-22)
+        P('ball_diameter', 1.5)
+        P('ball_range', 15.0)               # m, roughly, from the launch box
+        P('ball_max_range', 30.0)
+        P('cloud_window', 0.8)              # s of LiDAR clouds pooled per look (< look_dwell)
         P('aruco_dict', 'DICT_4X4_50')
         P('aruco_ids', [-1])                # [-1] = any id
         # red, both ends of the hue circle (OpenCV H 0-179)
         P('colour_hsv', '0,120,80,10,255,255;170,120,80,179,255,255')
-        P('colour_min_area', 400)
+        P('colour_above_middle', True)      # the ball must be in the top half of the image
+        P('colour_min_area', 60)            # px: the ball is ~20 px across at 320x240
         P('open_dist', 1.5)                 # m: a beam past this is open
         P('open_min_width_deg', 20.0)
         P('search_step_deg', 30.0)
@@ -95,7 +99,7 @@ class DroneLaunch(Node):
         P('turn_timeout', 15.0)
         P('auto_after_mission', True)
         P('after_mission_delay', 3.0)
-        P('confirm', True)                  # wait for "fire" (teleop f) before launching
+        P('confirm', False)                 # true: wait for "fire" (teleop f) before launching
         P('confirm_timeout', 0.0)           # s, 0 = wait for ever
         # trigger: 'http' (POST JSON to trigger_url: tools/drone_rpi_listener.py on the RPi,
         # no ROS needed there), 'topic' (std_msgs/String on trigger_topic, for a ROS node on
@@ -106,6 +110,10 @@ class DroneLaunch(Node):
         P('trigger_repeat', 5)              # sent this many times over a second (lossy links)
         P('trigger_url', 'http://raspberrypi.local:8080/launch')
         P('trigger_timeout', 2.0)
+        # shared secret the RPi listener checks (its --token). Keep it out of the repo: put it
+        # in a file on the VC and pass the path here, or the token itself
+        P('trigger_token', '')
+        P('trigger_token_file', '')
         self.p = {n: self.get_parameter(n).value for n in (
             'cmd_vel_topic', 'cmd_vel_best_effort', 'odom_frame', 'base_frame', 'scan_topic',
             'image_topic', 'camera_hfov_deg', 'camera_yaw_deg', 'target_finder', 'aruco_dict',
@@ -113,7 +121,19 @@ class DroneLaunch(Node):
             'search_step_deg', 'search_span_deg', 'look_dwell', 'aim_tol_deg', 'aim_settle',
             'turn_speed', 'turn_min_speed', 'turn_timeout', 'auto_after_mission',
             'after_mission_delay', 'confirm', 'confirm_timeout', 'trigger', 'trigger_topic',
-            'trigger_payload', 'trigger_repeat', 'trigger_url', 'trigger_timeout')}
+            'trigger_payload', 'trigger_repeat', 'trigger_url', 'trigger_timeout',
+            'trigger_token', 'trigger_token_file', 'cloud_topic', 'level_frame', 'floor_z',
+            'ball_bottom', 'ball_diameter', 'ball_range', 'ball_max_range', 'cloud_window',
+            'colour_above_middle')}
+        if self.p['trigger_token_file'] and not self.p['trigger_token']:
+            try:
+                with open(self.p['trigger_token_file']) as f:
+                    self.p['trigger_token'] = f.read().strip()
+            except OSError as e:
+                self.get_logger().error(f'drone: cannot read trigger_token_file: {e}')
+        self.clouds = []                # (monotonic, Nx3 in level_frame)
+        self.cloud_sub = None
+        self.fire_lock = threading.Lock()
         self.cb = ReentrantCallbackGroup()
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
@@ -156,6 +176,11 @@ class DroneLaunch(Node):
         self.commands.append((time.monotonic(), c))
         if c == 'launch':
             self.start('operator says launch now', from_mission=False)
+        elif c == 'fire' and self.state != 'CONFIRM':
+            # a manual launch, whatever the dog is doing: an aim still running is cancelled
+            # (its loop sees the "fire" as a stop) and the launch goes now
+            threading.Thread(target=self.fire_now, args=('operator pressed fire',),
+                             daemon=True).start()
 
     def on_mission_state(self, m):
         prev, self.mission_state = self.mission_state, m.data
@@ -176,10 +201,13 @@ class DroneLaunch(Node):
             return
         threading.Thread(target=self._sequence, args=(why, from_mission), daemon=True).start()
 
-    def check(self, t0):
-        """Raise Cancelled on "cancel" or when the operator takes over."""
+    def check(self, t0, fire_ok=False):
+        """Raise Cancelled on "cancel", on a manual "fire" (fire_now launches) or when the
+        operator takes over."""
         if self.command_since(t0, 'cancel'):
             raise Cancelled('cancelled by the operator')
+        if not fire_ok and self.command_since(t0, 'fire'):
+            raise FiredByHand()
         if self.override.engaged:
             raise Cancelled('the operator took over')
 
@@ -192,6 +220,10 @@ class DroneLaunch(Node):
             self.check(t0)
             self.stop()
             time.sleep(0.1)
+
+    def yaw_or(self, default):
+        y = self.yaw()
+        return default if y is None else y
 
     def yaw(self):
         p = lookup_xyyaw(self.tf_buffer, self.p['odom_frame'], self.p['base_frame'])
@@ -235,8 +267,32 @@ class DroneLaunch(Node):
                  f'{math.degrees(width):.0f} deg wide, clear {mean:.1f} m')
         return b
 
+    def on_cloud(self, m):
+        from .ros_utils import cloud_to_xyz, transform_points
+        try:
+            tf = self.tf_buffer.lookup_transform(self.p['level_frame'], m.header.frame_id,
+                                                 rclpy.time.Time())
+            pts = transform_points(cloud_to_xyz(m, max_points=40000), tf)
+        except Exception as e:          # noqa: BLE001
+            self.get_logger().warn(f'drone: cloud skipped: {e!r}', throttle_duration_sec=5.0)
+            return
+        now = time.monotonic()
+        self.clouds = [c for c in self.clouds if now - c[0] < 3.0] + [(now, pts)]
+
     def want_images(self, on):
-        if on and self.image_sub is None and self.p['target_finder'] in ('aruco', 'colour'):
+        if on and self.cloud_sub is None and self.p['target_finder'] in ('lidar', 'auto'):
+            from sensor_msgs.msg import PointCloud2
+            self.clouds = []
+            self.cloud_sub = self.create_subscription(
+                PointCloud2, self.p['cloud_topic'], self.on_cloud,
+                QoSProfile(depth=2, reliability=ReliabilityPolicy.BEST_EFFORT),
+                callback_group=self.cb)
+        elif not on and self.cloud_sub is not None:
+            self.destroy_subscription(self.cloud_sub)
+            self.cloud_sub = None
+            self.clouds = []
+        if on and self.image_sub is None and self.p['image_topic'] and \
+                self.p['target_finder'] in ('aruco', 'colour', 'auto'):
             from sensor_msgs.msg import CompressedImage, Image
             topic = self.p['image_topic']
             self.image = None
@@ -256,13 +312,46 @@ class DroneLaunch(Node):
         img = np.frombuffer(bytes(msg.data), np.uint8).reshape(msg.height, msg.width, -1)
         return cv2.cvtColor(img, cv2.COLOR_RGB2BGR) if msg.encoding == 'rgb8' else img
 
-    def target_bearing(self, after):
-        """Bearing (rad, + left, body frame) of the target in a camera image newer than
-        `after`, or None (not seen, no camera, or finder 'open_side')."""
+    def lidar_bearing(self, after, hint=None):
+        """Bearing (rad, + left of the body) of the ball in the clouds pooled since `after`."""
+        end = time.monotonic() + self.p['cloud_window'] + 1.0
+        while time.monotonic() < end and \
+                sum(1 for c in self.clouds if c[0] >= after) < 3:
+            time.sleep(0.05)
+        got = [c[1] for c in self.clouds if c[0] >= after]
+        if not got:
+            self.get_logger().warn('drone: no LiDAR clouds on ' + self.p['cloud_topic'],
+                                   throttle_duration_sec=5.0)
+            return None
+        hit = drone_aim.find_ball(
+            np.vstack(got), floor_z=self.p['floor_z'], bottom=self.p['ball_bottom'],
+            diameter=self.p['ball_diameter'], expect_range=self.p['ball_range'],
+            max_range=self.p['ball_max_range'], hint=hint)
+        if hit is None:
+            return None
+        b, rng, height, n = hit
+        # the level frame turns with the body's yaw, so this is a bearing off the heading
+        self.log(f'drone: ball seen at {math.degrees(b):+.1f} deg, {rng:.1f} m, centre '
+                 f'{height:.1f} m up ({n} returns)')
+        return b
+
+    def target_bearing(self, after, hint=None):
+        """Bearing (rad, + left, body frame) of the target seen after `after`, or None (not
+        seen, no sensor data, or finder 'open_side')."""
         finder = self.p['target_finder']
+        if finder == 'auto':
+            b = self.camera_bearing(after, 'colour', wait=0.5) if self.p['image_topic'] \
+                else None
+            return b if b is not None else \
+                self.lidar_bearing(after - self.p['cloud_window'] + 0.3, hint)
+        if finder == 'lidar':
+            return self.lidar_bearing(after - self.p['cloud_window'] + 0.3, hint)
         if finder not in ('aruco', 'colour'):
             return None
-        end = time.monotonic() + 1.5
+        return self.camera_bearing(after, finder)
+
+    def camera_bearing(self, after, finder, wait=1.5):
+        end = time.monotonic() + wait
         while time.monotonic() < end and (self.image is None or self.image[0] < after):
             time.sleep(0.05)
         if self.image is None or self.image[0] < after:
@@ -282,6 +371,11 @@ class DroneLaunch(Node):
             self.get_logger().error(f'drone: target finder failed: {e!r}')
             return None
         if hit is None:
+            return None
+        if finder == 'colour' and self.p['colour_above_middle'] and hit[1] > img.shape[0] / 2:
+            # the ball hangs 6-13 deg above a level camera: a blob low in the picture is a
+            # sign, a jacket or a mat
+            self.log(f'drone: colour blob low in the picture (py {hit[1]:.0f}), ignored')
             return None
         b = drone_aim.pixel_bearing(hit[0], img.shape[1], self.p['camera_hfov_deg']) + \
             math.radians(self.p['camera_yaw_deg'])
@@ -304,15 +398,23 @@ class DroneLaunch(Node):
             opened = self.open_side()
             first = ([0.0] if from_mission else []) + ([opened] if opened is not None else [])
             target = None                   # odom yaw of the target
-            for rel in drone_aim.search_yaws(first, self.p['search_step_deg'],
-                                             self.p['search_span_deg']):
+            looks = drone_aim.search_yaws(first, self.p['search_step_deg'],
+                                          self.p['search_span_deg'])
+            if self.p['target_finder'] == 'lidar' or \
+                    (self.p['target_finder'] == 'auto' and not self.p['image_topic']):
+                # the Mid-360 sees all round: a couple of looks (the body hides some of the
+                # back) and no more turning
+                looks = looks[:3]
+            for rel in looks:
                 self.turn_to(y0 + rel, t0)
                 self.still(self.p['look_dwell'], t0)
-                b = self.target_bearing(time.monotonic() - 0.3)
+                yn = self.yaw_or(y0 + rel)
+                hint = drone_aim.wrap(y0 + opened - yn) if opened is not None else None
+                b = self.target_bearing(time.monotonic() - 0.3, hint)
                 if b is not None:
-                    target = (self.yaw() or y0 + rel) + b
+                    target = yn + b
                     break
-                if self.p['target_finder'] not in ('aruco', 'colour'):
+                if self.p['target_finder'] == 'open_side':
                     break                   # nothing to look for: aim at the open side
             self.set_state('AIMING')
             if target is None:
@@ -328,7 +430,7 @@ class DroneLaunch(Node):
                     b = self.target_bearing(time.monotonic() - 0.3)
                     if b is None:
                         break
-                    target = (self.yaw() or target) + b
+                    target = self.yaw_or(target) + b
                     if abs(b) <= math.radians(self.p['aim_tol_deg']):
                         break
             self.want_images(False)
@@ -341,16 +443,15 @@ class DroneLaunch(Node):
                                        'std_msgs/String "{data: fire}")')
                 asked = time.monotonic()
                 while self.command_since(asked, 'fire') is None:
-                    self.check(t0)
+                    self.check(t0, fire_ok=True)
                     self.stop()
                     if self.p['confirm_timeout'] and \
                             time.monotonic() - asked > self.p['confirm_timeout']:
                         raise Cancelled('no fire command in time')
                     time.sleep(0.1)
-            self.set_state('LAUNCHING')
+            self.fire_now('aimed')
+        except FiredByHand:
             self.stop()
-            self.send_trigger()
-            self.set_state('LAUNCHED')
         except Cancelled as e:
             self.stop()
             self.set_state('CANCELLED')
@@ -362,19 +463,48 @@ class DroneLaunch(Node):
             self.want_images(False)
             self.busy.release()
 
+    def fire_now(self, why):
+        if not self.fire_lock.acquire(blocking=False):
+            return
+        try:
+            self.stop()
+            self.set_state('LAUNCHING')
+            self.log(f'drone: LAUNCH ({why})')
+            self.send_trigger()
+            self.set_state('LAUNCHED')
+        except Exception as e:          # noqa: BLE001
+            self.set_state(f'FAILED:launch: {e}')
+        finally:
+            self.fire_lock.release()
+
     def send_trigger(self):
         mode = self.p['trigger']
+        # one id per launch: the listener fires once per id, so a repeat can't fire twice
+        launch_id = f'{time.time():.3f}'
         if mode == 'topic':
             for _ in range(max(1, int(self.p['trigger_repeat']))):
-                self.trigger_pub.publish(String(data=self.p['trigger_payload']))
+                self.trigger_pub.publish(String(data=json.dumps(
+                    {'command': self.p['trigger_payload'], 'id': launch_id,
+                     'token': self.p['trigger_token']})))
                 time.sleep(0.2)
             self.log(f'drone: sent "{self.p["trigger_payload"]}" on {self.p["trigger_topic"]}')
         elif mode == 'http':
-            body = json.dumps({'command': self.p['trigger_payload']}).encode()
+            body = json.dumps({'command': self.p['trigger_payload'], 'id': launch_id}).encode()
             req = urllib.request.Request(self.p['trigger_url'], data=body, method='POST',
-                                         headers={'Content-Type': 'application/json'})
-            with urllib.request.urlopen(req, timeout=self.p['trigger_timeout']) as r:
-                self.log(f'drone: POST {self.p["trigger_url"]} -> {r.status}')
+                                         headers={'Content-Type': 'application/json',
+                                                  'X-Launch-Token': self.p['trigger_token']})
+            err = None
+            for _ in range(3):          # same id: a retry after a lost reply can't fire twice
+                try:
+                    with urllib.request.urlopen(req, timeout=self.p['trigger_timeout']) as r:
+                        self.log(f'drone: POST {self.p["trigger_url"]} -> {r.status}')
+                        return
+                except urllib.error.HTTPError:
+                    raise
+                except OSError as e:
+                    err = e
+                    time.sleep(0.3)
+            raise err
         else:
             self.get_logger().warn('drone: trigger none: NOT launching (test mode)')
 

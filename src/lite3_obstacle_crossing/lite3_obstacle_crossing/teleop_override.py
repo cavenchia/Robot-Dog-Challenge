@@ -40,7 +40,7 @@ HELP = """
   k        abort the mission (the dog stays stopped)
   l        LAUNCH NOW: the dog is in the final cell. Ends the mission, then drone_launch
            turns to the target and aims (needs drone_launch running, drone:=true)
-  f        FIRE: launch the drone once it says AIMED / CONFIRM
+  f        FIRE the drone by hand, any time (the dog also launches by itself once aimed)
   c        cancel the drone launch (the dog stops where it is)
   h        this help             Ctrl-C  quit (control stays with you, the dog stays stopped)
 """

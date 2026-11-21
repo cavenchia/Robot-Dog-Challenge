@@ -104,8 +104,18 @@ def setup(context):
         from launch_ros.actions import Node
         drone = {'cmd_vel_topic': lc('cmd_vel_out'), 'target_finder': lc('drone_finder'),
                  'trigger': lc('drone_trigger'), 'confirm': lc('drone_confirm').lower() == 'true'}
+        if lc('drone_image_topic'):
+            drone['image_topic'] = lc('drone_image_topic')
+        if lc('drone_colour'):
+            drone['colour_hsv'] = lc('drone_colour')
         if lc('drone_url'):
             drone['trigger_url'] = lc('drone_url')
+        token_file = os.path.expanduser(lc('drone_token_file'))
+        if os.path.isfile(token_file):
+            drone['trigger_token_file'] = token_file
+        else:
+            actions.append(LogInfo(msg=f'drone: no token file {token_file}: the RPi listener '
+                                       'will refuse the launch if it runs with --token'))
         ours.append(Node(package='lite3_obstacle_crossing', executable='drone_launch',
                          output='screen', parameters=[drone]))
     delay = float(lc('nav_delay'))
@@ -178,14 +188,22 @@ def generate_launch_description():
         DeclareLaunchArgument('drone', default_value='false',
                               description='drone_launch: aim + launch after the mission, or on '
                                           'teleop l'),
-        DeclareLaunchArgument('drone_finder', default_value='open_side',
-                              description="target finder: open_side (LiDAR), aruco, colour"),
+        DeclareLaunchArgument('drone_finder', default_value='auto',
+                              description='target finder: auto (camera colour, else LiDAR ball), '
+                                          'lidar, colour, open_side, aruco'),
         DeclareLaunchArgument('drone_trigger', default_value='http',
                               description='http (RPi listener), topic (/drone/launch), none'),
         DeclareLaunchArgument('drone_url', default_value='',
                               description="RPi listener URL ('' = node default)"),
-        DeclareLaunchArgument('drone_confirm', default_value='true',
-                              description='wait for teleop f before launching'),
+        DeclareLaunchArgument('drone_confirm', default_value='false',
+                              description='true: wait for teleop f before launching (f fires '
+                                          'by hand at any time either way)'),
+        DeclareLaunchArgument('drone_image_topic', default_value='',
+                              description="the dog's front camera ('' = LiDAR only)"),
+        DeclareLaunchArgument('drone_colour', default_value='',
+                              description="ball colour as OpenCV HSV ranges 'h,s,v,h,s,v;...'"),
+        DeclareLaunchArgument('drone_token_file', default_value='~/drone_token',
+                              description='file with the RPi listener token (not in git)'),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])

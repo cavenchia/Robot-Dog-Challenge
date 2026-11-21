@@ -107,7 +107,7 @@ def test_find_aruco():
     assert da.find_aruco(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR), 'DICT_4X4_50', (8,)) is None
 
 
-def test_rpi_listener_fires_once():
+def test_rpi_listener_token_ids_and_limit():
     tools = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'tools')
     sys.path.insert(0, os.path.abspath(tools))
     try:
@@ -115,22 +115,80 @@ def test_rpi_listener_fires_once():
     finally:
         sys.path.pop(0)
     from http.server import ThreadingHTTPServer
-    srv = ThreadingHTTPServer(('127.0.0.1', 0), rl.make_handler(rl.Launcher(dry_run=True)))
+    srv = ThreadingHTTPServer(('127.0.0.1', 0), rl.make_handler(
+        rl.Launcher(dry_run=True, token='s3cret', max_launches=3, min_gap=0.0)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f'http://127.0.0.1:{srv.server_address[1]}'
 
-    def post(path):
-        req = urllib.request.Request(url + path, data=json.dumps({'command': 'launch'}).encode(),
-                                     method='POST')
+    def post(path, launch_id=None, token='s3cret'):
+        req = urllib.request.Request(
+            url + path, data=json.dumps({'command': 'launch', 'id': launch_id}).encode(),
+            method='POST', headers={'X-Launch-Token': token})
         try:
             with urllib.request.urlopen(req, timeout=2) as r:
-                return r.status
+                return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
-            return e.code
+            return e.code, None
     try:
-        assert post('/launch') == 200
-        assert post('/launch') == 409          # never twice without re-arming
-        assert post('/arm') == 200
-        assert post('/launch') == 200
+        assert post('/launch', 'a', token='wrong')[0] == 401       # group 13 can't fire it
+        assert post('/launch', 'a', token='')[0] == 401
+        assert post('/launch', 'a') == (200, {'ok': True, 'dry_run': True})
+        assert post('/launch', 'a')[1].get('already_done')         # a retry doesn't refire
+        assert post('/launch', 'b')[0] == 200
+        assert post('/launch', 'c')[0] == 200
+        assert post('/launch', 'd')[0] == 409                      # 3 per run
+        assert post('/arm', token='wrong')[0] == 401
+        assert post('/arm')[0] == 200
+        assert post('/launch', 'e')[0] == 200
     finally:
         srv.shutdown()
+
+def hall_cloud(ball=(15.0, 1.0), floor_z=-0.365, seed=0):
+    """A hall seen from the launch box: the ball (1.5 m, bottom 2 m up), a pillar, a wall,
+    a balcony slab with its front, a person, the floor."""
+    rng = np.random.default_rng(seed)
+    pts = []
+    # ball surface, the half facing the dog
+    u = rng.normal(size=(300, 3))
+    u /= np.linalg.norm(u, axis=1, keepdims=True)
+    u = u[u[:, 0] < 0]
+    c = np.array([ball[0], ball[1], floor_z + 2.0 + 0.75])
+    pts.append(c + 0.75 * u)
+    # pillar 0.6 m across at (9, -4), floor to 8 m
+    z = rng.uniform(0, 8, 400)
+    a = rng.uniform(0, 2 * math.pi, 400)
+    pts.append(np.column_stack([9 + 0.3 * np.cos(a), -4 + 0.3 * np.sin(a), floor_z + z]))
+    # wall at x = 25, floor to 6 m
+    pts.append(np.column_stack([np.full(500, 25.0), rng.uniform(-10, 10, 500),
+                                floor_z + rng.uniform(0, 6, 500)]))
+    # balcony front at y = 8, 4-5.2 m up (its slab edge), nothing under it near
+    pts.append(np.column_stack([rng.uniform(5, 20, 300), np.full(300, 8.0),
+                                floor_z + rng.uniform(3.6, 5.2, 300)]))
+    # a person at (6, 3), 1.75 m tall
+    pts.append(np.column_stack([6 + rng.normal(0, 0.1, 100), 3 + rng.normal(0, 0.1, 100),
+                                floor_z + rng.uniform(0, 1.75, 100)]))
+    # floor
+    pts.append(np.column_stack([rng.uniform(1, 20, 500), rng.uniform(-6, 6, 500),
+                                np.full(500, floor_z)]))
+    return np.vstack(pts)
+
+
+@pytest.mark.parametrize('ball', [(15.0, 1.0), (14.0, -2.5), (18.0, 0.0), (8.0, 4.0)])
+def test_find_ball_in_hall(ball):
+    hit = da.find_ball(hall_cloud(ball))
+    assert hit is not None
+    b, rng_, height, n = hit
+    assert abs(math.degrees(b - math.atan2(ball[1], ball[0]))) < 2.0
+    assert abs(rng_ - math.hypot(*ball)) < 0.8
+    assert 2.0 < height < 3.5
+
+
+def test_find_ball_ignores_hall_without_ball():
+    p = hall_cloud()
+    near_ball = np.hypot(p[:, 0] - 15.0, p[:, 1] - 1.0) < 1.2
+    assert da.find_ball(p[~near_ball]) is None
+
+
+def test_find_ball_hint_rules_out_other_side():
+    assert da.find_ball(hall_cloud((15.0, 1.0)), hint=math.pi) is None
+    assert da.find_ball(hall_cloud((15.0, 1.0)), hint=0.0) is not None
