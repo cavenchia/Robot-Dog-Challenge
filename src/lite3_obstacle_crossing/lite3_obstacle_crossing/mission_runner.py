@@ -3208,8 +3208,8 @@ class MissionRunner(Node):
             # start with the curtain never crossed, stalled on it and ran out
             if cells is None:
                 return True
-            if cells.ahead(cells.of(*pose_xyyaw(o.entry_pose)[:2])) <= 1:
-                return False
+            # (no "not in the first two rows" any more, caven 2026-11-21: the stairs can be
+            # anywhere; curtain first is what orders them)
             # and past the curtain once it is crossed: 547 r349 J a took a trough at
             # (3.6,2.2), beside the curtain row, for "stairs first, whatever the time", 90 s
             if self.done_curtain():
@@ -3473,12 +3473,6 @@ class MissionRunner(Node):
             cm_s = getattr(self, 'cells', None)
             mx = x + 0.5 * max(o.depth, 0.3) * math.cos(yaw)
             my = y + 0.5 * max(o.depth, 0.3) * math.sin(yaw)
-            if o.type == 'stairs' and cm_s is not None and bounds is not None and \
-                    cm_s.of(mx, my) is not None and cm_s.of(mx, my) == cm_s.of(*bounds.start[:2]):
-                # the start cell is always flat floor: 541 r302 J took a "stairs?" at
-                # (0.8,0.3), the start cell's edge, as the stairs and walked back over the
-                # curtain for its last 120 s
-                continue
             if o.type == 'stairs' and self.done_type('stairs'):
                 # one stairs per course: 545 r229 G tried a second, false one (a platform) for
                 # 64 s after crossing the real stairs
@@ -7280,8 +7274,6 @@ class MissionRunner(Node):
                 break
             ox, oy = c * lu - s_ * lv, s_ * lu + c * lv
             px, py = robot[0] + d * ox, robot[1] + d * oy
-            if self.behind_start(px, py):
-                continue
             sp = self.start_pose
             if sp is not None and math.cos(sp[2]) * ox + math.sin(sp[2]) * oy < 0.7:
                 # the final cell is in the far wall (booklet v5): 548 r251 E walked out east
@@ -7434,13 +7426,6 @@ class MissionRunner(Node):
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         return self.final_cell_at(robot) is not None
 
-    def behind_start(self, x, y):
-        """True for a point behind where the dog started (the start edge of the course)."""
-        if self.start_pose is None:
-            return False
-        sx, sy, syaw = self.start_pose
-        return (x - sx) * math.cos(syaw) + (y - sy) * math.sin(syaw) < -0.2
-
     def leave_arena(self, spec):
         """Leave the arena through the gap seen during explore."""
         spec = spec if isinstance(spec, dict) else {}
@@ -7481,11 +7466,6 @@ class MissionRunner(Node):
                 # outer wall (mixed courses 17, 27, 28)
                 cross = next(((px, py) for px, py in poses
                               if not self.bounds.inside(px, py, 0.0)), (x, y))
-                if self.behind_start(*cross):
-                    # the way in is not the way out: 511 (4x6c round 104) tried the start edge
-                    # behind it four times with its stairs and curtain done
-                    why['behind start'] += 1
-                    continue
                 if self.slit(grid, *cross):
                     why['slit'] += 1
                     continue
@@ -7522,11 +7502,6 @@ class MissionRunner(Node):
             # cell in the far wall (r238)
             n = self.bounds.outward(r[1], r[2]) if self.bounds is not None else (0.0, 0.0)
             return math.cos(sy0) * n[0] + math.sin(sy0) * n[1] > 0.7
-        # seen gaps too: the booklet's exit is at the far end from the start corner, and
-        # 541 B and 548 E left east through side-wall "gaps" (board joints) with the far
-        # wall gap seen (r239)
-        good = [r for r in good if not self.in_start_half(r[1], r[2])]
-        other = [r for r in other if not self.in_start_half(r[1], r[2])]
         # only the far wall, stairs crossed or not (the final-cell stop only counts there).
         # 549 r244 A left east "at (4.1,3.6)" through a seen side-wall gap, 2 cells short of
         # the final cell; 542 r255 B, stairs crossed, left "at (-0.0,5.1)" through the west wall
@@ -7764,7 +7739,7 @@ class MissionRunner(Node):
                     continue
                 cross = next(((px, py) for px, py in poses
                               if not self.bounds.inside(px, py, 0.0)), (x, y))
-                if self.behind_start(*cross) or self.slit(grid, *cross):
+                if self.slit(grid, *cross):
                     continue
                 r = True
                 break
@@ -7780,9 +7755,7 @@ class MissionRunner(Node):
         c = getattr(self, '_gap_seen', None)
         if c is not None and now - c[0] < 2.0:
             return c[1]
-        # not behind the start: the exit step never leaves that way, and a gap there sent 547
-        # "heading for the exit" with its stairs unseen and 0 ways out (r213)
-        ex = [e for e in self.exits if not self.behind_start(*e)]
+        ex = list(self.exits)
         r = bool(ex) and seen_exit_gap(Grid.from_msg(self.map), self.bounds, ex)
         self._gap_seen = (now, r)
         return r
@@ -8013,16 +7986,6 @@ class MissionRunner(Node):
             return True
         return False
 
-    def in_start_half(self, x, y):
-        """A way out in the start half of the course is never the exit (booklet: the exit is at
-        the far end): 541 r242 B left "at (-0.0,2.1)", the side wall by the start, and 548/549
-        r243 H took SLAM routes out by the start."""
-        cells = getattr(self, 'cells', None)
-        if cells is None:
-            return False
-        a = cells.along(x, y)
-        return a is not None and a < 0.5 * max(cells.ni, cells.nj) * cells.cell - 0.5
-
     def gap_routes(self, grid, robot):
         """Exits whose route on the SLAM map leaves the arena through a gap the LiDAR has seen
         free, shortest route first. The others go out over a wall or through one it never saw
@@ -8032,8 +7995,6 @@ class MissionRunner(Node):
             return []
         out = []
         for x, y in self.exits:
-            if self.behind_start(x, y) or self.in_start_half(x, y):
-                continue
             route = grid_route(grid, robot[:2], (x, y))
             if not route:
                 continue
@@ -8134,7 +8095,7 @@ class MissionRunner(Node):
         def side(e):
             n = self.bounds.outward(e[0], e[1])
             return math.cos(sy0) * n[0] + math.sin(sy0) * n[1] <= 0.7
-        others = sorted([e for e in self.exits if not self.in_start_half(e[0], e[1])],
+        others = sorted(list(self.exits),
                         key=lambda e: (side(e), math.hypot(e[0] - robot[0],
                                                                        e[1] - robot[1])))
         # only through the far wall: 541 r266 F walked out east "by a side wall" with 26 s
