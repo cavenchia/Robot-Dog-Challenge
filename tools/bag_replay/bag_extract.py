@@ -38,9 +38,12 @@ def main():
         for t, parent, child, tr, rot in tf_message(d):
             tf.append((t, parent + '>' + child, tr + rot))
     q1 = 'select data from messages where topic_id = ? order by timestamp'
-    info = camera_info(con.execute(q1 + ' limit 1', (tid[a.info_topic],)).fetchone()[0])
+    # LiDAR-only bags (the dog runs camera:=false since 2026-11-20): no depth, empty arrays
+    has_depth = a.info_topic in tid and a.depth_topic in tid
+    info = camera_info(con.execute(q1 + ' limit 1', (tid[a.info_topic],)).fetchone()[0]) \
+        if has_depth else (0, '', 0, 0, [1, 0, 0, 0, 1, 0, 0, 0, 1])
     dep_t, dep, last = [], [], -1e9
-    for (d,) in con.execute(q1, (tid[a.depth_topic],)):
+    for (d,) in (con.execute(q1, (tid[a.depth_topic],)) if has_depth else []):
         t, frame, h, w, enc, step, data = image(d)
         if t - last < gap:
             continue
@@ -72,7 +75,8 @@ def main():
     np.savez_compressed(
         a.out, tf_t=np.array([r[0] for r in tf]), tf_names=np.array([r[1] for r in tf]),
         tf_v=np.array([r[2] for r in tf]), K=np.array(info[4]), depth_frame=info[1],
-        stride=a.stride, depth_t=np.array(dep_t), depth=np.stack(dep), lidar_frame=lframe,
+        stride=a.stride, depth_t=np.array(dep_t),
+        depth=np.stack(dep) if dep else np.zeros((0, 1, 1), np.uint16), lidar_frame=lframe,
         lidar_t=np.array(lid_t), lidar_n=np.array([len(x) for x in lid]),
         lidar=np.concatenate(lid), imu_t=np.array(imu_t), imu_rx=np.array(imu_rx), imu_v=np.array(imu_v).reshape(-1, 7),
         imu_frame=imu_frame)

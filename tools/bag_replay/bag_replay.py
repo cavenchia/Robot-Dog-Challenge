@@ -52,7 +52,8 @@ class TfBuffer:
 
     def edge(self, name, t):
         ts, vs = self.edges[name]
-        if len(ts) == 1:                       # /tf_static
+        # /tf_static (may be repeated in a bag, with stamps from before it started)
+        if len(ts) == 1 or np.allclose(vs, vs[0]):
             v = vs[0]
         else:
             if t < ts[0] or t > ts[-1]:
@@ -179,7 +180,7 @@ def main():
     if a.frame == 'level':
         C[:3, :3] = level_correction(tf, d)
     lid_off = np.concatenate([[0], np.cumsum(d['lidar_n'])])
-    t0 = min(d['depth_t'][0], d['lidar_t'][0])
+    t0 = min(list(d['depth_t'][:1]) + list(d['lidar_t'][:1]))   # LiDAR-only bags have no depth
     msgs = [(t, 'depth', i) for i, t in enumerate(d['depth_t'])]
     if not a.no_lidar:
         msgs += [(t, 'lidar', i) for i, t in enumerate(d['lidar_t'])]
@@ -206,8 +207,9 @@ def main():
         fresh.sort(key=lambda x: topics.index(x[0]))
         floor = float('nan')
         for topic, (stamp, i) in fresh:
-            primary = topic == 'depth'
-            frame = dframe if primary else lframe
+            # LiDAR-only bag: the LiDAR is the primary cloud, as on the dog with camera:=false
+            primary = topic == 'depth' or len(d['depth_t']) == 0
+            frame = dframe if topic == 'depth' else lframe
             T = tf.lookup(base, frame, stamp)
             R = tf.lookup(base, 'base_link', stamp)
             if T is None or R is None:
@@ -215,7 +217,7 @@ def main():
                 continue
             T, R = C @ T, C @ R
             n = max(1000, node['max_points'] // len(topics))
-            if primary:
+            if topic == 'depth':
                 raw = depth_to_points(d['depth'][i], K, stride)
             else:
                 raw = d['lidar'][lid_off[i]:lid_off[i + 1]].astype(np.float64)
