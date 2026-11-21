@@ -209,10 +209,11 @@ class MissionRunner(Node):
         # cells mode: 'last' takes another way on before a seen curtain (caven 2026-11-15, sets
         # 18-20), 'first' crosses it as soon as it is typed (caven 2026-11-14)
         self.declare_parameter('curtain_policy', os.environ.get('LITE3_CURTAIN_POLICY', 'last'))
-        # plan mode, opt-in (caven 2026-11-21): hold the picked goal cell until it is reached or
-        # fails; only a confirmed curtain, stairs or the exit may take over. Glimpse looks only
-        # on the planned route, and no exploring again once a real exit walk has started
-        self.declare_parameter('plan_commit', os.environ.get('LITE3_PLAN_COMMIT', 'false').lower()
+        # plan mode, on by default (caven 2026-11-21, A/B r601-r603 on 15/24 vs off 9/24;
+        # LITE3_PLAN_COMMIT=false turns it off): hold the picked goal cell until it is reached
+        # or fails; only a confirmed curtain, stairs or the exit may take over. Glimpse looks
+        # only on the planned route, and no exploring again once a real exit walk has started
+        self.declare_parameter('plan_commit', os.environ.get('LITE3_PLAN_COMMIT', 'true').lower()
                                in ('1', 'true', 'yes'))
         # Before ending explore: look squarely at walls with unknown space behind them that the
         # camera never faced (a curtain is a wall to SLAM; see explore.unseen_barriers).
