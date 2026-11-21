@@ -200,6 +200,11 @@ class MissionRunner(Node):
         # stand this long on first entering each floor cell (0 = keep walking). LITE3_CELL_STOP
         # in the environment (sim A/B, caven 2026-11-21: stop at every cell for the LiDAR)
         self.declare_parameter('cell_stop_s', float(os.environ.get('LITE3_CELL_STOP', '0')))
+        # cell_centres: plan mode drives cell centre to cell centre, one cell per step, turning
+        # only in a cell's middle (caven 2026-11-21: stay off the walls, incl. the inner wall
+        # of U-turns). Opt-in for a sim A/B: LITE3_CELL_CENTRES=true
+        self.declare_parameter('cell_centres',
+                               os.environ.get('LITE3_CELL_CENTRES', 'false').lower() == 'true')
         # 'full': the scan and look extras as tuned through set 46; 'simple': on-the-way scans
         # only (see simple_extras), the default since caven 2026-11-21. LITE3_EXTRAS in the
         # environment (sim A/B: LITE3_EXTRAS=full for the old behaviour)
@@ -4760,6 +4765,13 @@ class MissionRunner(Node):
         if al < 1e-6:
             return None
         off = abs((robot[0] - fx) * ay - (robot[1] - fy) * ax) / al
+        if off > 0.25 and self.get_parameter('cell_centres').value and \
+                math.hypot(robot[0] - fx, robot[1] - fy) > 0.2:
+            # cell_centres: back to this cell's middle first, facing the step, then straight on
+            self.log(f'walk: cell centres: to the middle of {cur} first')
+            self.goto(fx, fy, math.degrees(math.atan2(ay, ax)), timeout=15.0)
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            off = abs((robot[0] - fx) * ay - (robot[1] - fy) * ax) / al
         if off > 0.25:
             return None                 # off the cell line: Nav2 gets it there
         d = math.hypot(tx - robot[0], ty - robot[1])
@@ -5318,7 +5330,10 @@ class MissionRunner(Node):
         self.plan_path_cells = set(path)
         # (a visited terrain cell entered from its side is a step of its own too, not part of
         # a Nav2 walk through known floor)
-        step = next_step(path, lambda a, b: b not in cells.first or (a, b) in gate or
+        centres = bool(self.get_parameter('cell_centres').value)
+        # (cell_centres: every cell is a step of its own, no multi-cell Nav2 walk that cuts
+        # the corners)
+        step = next_step(path, lambda a, b: centres or b not in cells.first or (a, b) in gate or
                          b == goal or kind.get(b) is not None)
         if step is None:
             return []

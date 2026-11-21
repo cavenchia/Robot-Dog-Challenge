@@ -36,7 +36,7 @@ def runner(tracks, walls, rooms=(), visited=((0.51, 0.51),), curtain_done=False,
     me.done_type = lambda t: False
     params = {'terrain_corners': False, 'terrain_corner_s': 120.0, 'plan_commit': False,
               'curtain_policy': 'first',
-              'explore_mode': 'plan'}
+              'explore_mode': 'plan', 'cell_centres': False}
     params.update(extra_params or {})
     me.get_parameter = lambda n: SimpleNamespace(value=params[n])
     w = {frozenset(e) for e in walls}
