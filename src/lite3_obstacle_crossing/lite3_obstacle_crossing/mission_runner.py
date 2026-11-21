@@ -5419,12 +5419,18 @@ class MissionRunner(Node):
             self.new_cell = None
             # cell-by-cell walk (caven 2026-11-21, sim A/B): a short stand on first entering a
             # floor cell, for the LiDAR to fill in its junctions and room openings
+            # (every floor cell once, whenever the loop first finds the dog in it: the
+            # new_cell flag alone fired in 2-4 of ~10 cells, r616)
             stop_s = self.get_parameter('cell_stop_s').value
-            if new_cell and stop_s > 0.0 and (left is None or left > reserve + 15.0) and \
-                    not self.raised() and self.track_under(robot) is None:
-                self.stop()
-                self.log(f'explore: new cell {self.cells.current}: standing {stop_s:.1f} s')
-                self.sleep(stop_s)
+            c_here = self.cells.of(robot[0], robot[1]) if stop_s > 0.0 else None
+            stood = self.__dict__.setdefault('cell_stood', set())
+            if c_here is not None and c_here not in stood:
+                stood.add(c_here)
+                if (left is None or left > reserve + 15.0) and not self.raised() and \
+                        self.track_under(robot) is None:
+                    self.stop()
+                    self.log(f'explore: new cell {c_here}: standing {stop_s:.1f} s')
+                    self.sleep(stop_s)
             self.retry_retyped(state)
             self.retry_unreached(state, robot, left)
             self.unpin_if_stuck(robot)
