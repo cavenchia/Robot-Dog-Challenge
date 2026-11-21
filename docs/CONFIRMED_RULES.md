@@ -34,7 +34,9 @@ Last updated 2026-11-21.
    backtrack at once to the last junction with an untried branch, even back through the
    curtain. Never return to a proven dead end. (12, 14 Nov)
 3. A curtain that leads back into explored area: cross, turn 180°, cross again, carry on. (14 Nov)
-4. Backtracking is bad by default. Cut confusion time with these (21 Nov):
+4. At a junction the pull is toward the cell further from the start by straight-line
+   distance, not by rows. (21 Nov)
+5. Backtracking is bad by default. Cut confusion time with these (21 Nov):
    - one 30 s look budget for stairs/unknown leads past the curtain, nearest lead first, then
      walk unvisited cells (no per-lead look counts);
    - no expiring blacklists: a cell blocked from one side stays blocked from that side, and is
@@ -43,11 +45,11 @@ Last updated 2026-11-21.
      in one go, cross from where the dog stands;
    - prefer straight ahead: a route that starts straight on wins a near tie over a turn;
    - one `DECISION` log line per decision, so the time each rule costs can be measured.
-5. Mission logic stays a Python state machine (with a priority list per cell). No RL, no
+6. Mission logic stays a Python state machine (with a priority list per cell). No RL, no
    behaviour tree rewrite. (14 Nov, 21 Nov)
-6. Stand still ~2 s on first entering each floor cell, so the LiDAR can see the junction and any
+7. Stand still ~2 s on first entering each floor cell, so the LiDAR can see the junction and any
    room opening (`cell_stop_s`, on by default since the sim A/B). (21 Nov)
-7. Don't spin for the sake of it. The LiDAR sees openness; the camera only turns toward a
+8. Don't spin for the sake of it. The LiDAR sees openness; the camera only turns toward a
    specific LiDAR candidate or a wall with a camera job. (15 Nov)
 
 ## C. Obstacles and safety
@@ -56,8 +58,8 @@ Last updated 2026-11-21.
    straddling an edge. (21 Nov, flip lesson)
 2. Turning on terrain only in bouts of ≤ 30° with a settle pause between them. (21 Nov)
 3. Stairs: never more than 30° of turning in total on the stairs. (21 Nov)
-4. Terrain gaits: per-type gaits (troughs General, blocks/triangles H-Step), no planned turns in
-   terrain corners. H-Step between obstacles. (14, 21 Nov)
+4. Terrain gaits: per-type gaits (troughs General, blocks/triangles H-Step). H-Step between
+   obstacles. Turns on terrain only in a cell's middle, in ≤ 30° bouts (C10). (14, 21 Nov)
 5. AI gait only for the stairs: Enter AI at most 1 cell before, Exit AI at most 1 cell after,
    switched by command (0x21010528 / 0x2101052B), low cmd_vel, no jumps or other AI sub-modes.
    No waiting on the stairs in AI gait. (TA 17 Nov, caven 21 Nov)
@@ -65,10 +67,15 @@ Last updated 2026-11-21.
    Teleop, then resume auto. Teleop keys t / u tell the mission the stairs / curtain are done;
    i / o = AI gait on / off for the stairs (hand-back always leaves AI). The final-cell
    finish key belongs to the drone launch (PR #31: l start, f fire, c cancel). (21 Nov)
-7. With the AI stairs gait on there is no H-Step stairs crossing and none of its stall or
+7. On the stairs the dog keeps square: heading held within ±5° of the line-up, corrected
+   while walking, never a turn on the spot. (21 Nov)
+8. With the AI stairs gait on there is no H-Step stairs crossing and none of its stall or
    wait-for-a-person conditions. (21 Nov)
-8. No run-wide turn budget on terrain. Minimal turning when stepping up onto terrain. (21 Nov)
-9. Entering a terrain cell from its side may be loosened; never for the stairs. (21 Nov)
+9. No run-wide turn budget on terrain. Minimal turning when stepping up onto terrain. (21 Nov)
+10. Terrain cells are a label, not a crossing (`terrain_cells`, on by default; an A/B decides
+    whether it stays, and caven is told if it loses): walk centre to centre, settle before,
+    the cell's gait, one straight committed move to its middle, settle after, turn there in
+    ≤ 30° bouts only if the route turns. Any side may be entered. Never for the stairs. (21 Nov)
 
 ## D. Rooms, scans and reports
 
@@ -107,22 +114,19 @@ Last updated 2026-11-21.
 6. ~~Room props are never walked over~~ (`in_seen_room`) removed. (21 Nov)
 7. ~~No turning on a cell more than 13 cm up~~ removed. (21 Nov)
 8. Stairs no-turn rule: the "cornered" forced-turn exception line removed. (21 Nov)
-9. Scan rules removed: the 40 s run-wide scan budget, 2 tries per item, the 30 s cooldown, no
+9. ~~Stairs look-round scans~~ removed. (21 Nov)
+10. Scan rules removed: the 40 s run-wide scan budget, 2 tries per item, the 30 s cooldown, no
    scan from the curtain line-up cell, no scan off the planned route. (21 Nov)
-10. ~~1440° turn budget on terrain~~; ~~60 s scan spare and 60 s exit margin~~ (now 0 and 20 s);
+11. ~~1440° turn budget on terrain~~; ~~60 s scan spare and 60 s exit margin~~ (now 0 and 20 s);
     ~~45 s per must-do~~ (now 30 s). (21 Nov)
-11. The real competition layout changes on the morning of 27 Nov and can't be pre-mapped: no
+12. The real competition layout changes on the morning of 27 Nov and can't be pre-mapped: no
     rule may depend on one fixed course.
 
 ## F. Proposed, waiting for caven
 
-- Terrain cells as a label, not a crossing: walk cell centre to centre; at a terrain cell, stop
-  on the flat, switch gait, walk straight to the cell's middle (or through), turn there in
-  ≤ 30° bouts only if it is a junction. Needs a sim A/B.
 - Give-ups: keep `not_cells` and `no_guard`; drop the curtain "suspect" tries; make `gave_up`
   per approach side like blocked cells.
 - Drop the separate "item within 1 m: reserve + 15 s" and "room within 3 m: reserve + 30 s"
   gates; use the one spare-time rule (A7).
-- Remove the stairs look-round scans entirely (already off with extras simple).
 - Centre-to-centre driving (`LITE3_CELL_CENTRES`) on by default, after the sim A/B.
 - Exit replaced by a drone launch step: being built in its own thread.
