@@ -197,6 +197,9 @@ class MissionRunner(Node):
         # the stand between those 30 deg turn steps on a terrain cell, for the dog to settle
         # (caven 2026-11-21: "only turn in small bouts so the dog can stabilise itself")
         self.declare_parameter('terrain_turn_pause', 1.2)
+        # 'full': the scan and look extras as tuned through set 46; 'simple': on-the-way scans
+        # only (see simple_extras). LITE3_EXTRAS in the environment (sim A/B)
+        self.declare_parameter('extras', os.environ.get('LITE3_EXTRAS', 'full'))
         # a Nav2 walk stops for settle_after_step s when the body level changes by settle_dz
         # (onto or off a terrain cell or the course base; caven 2026-11-21, the real dog flipped
         # going terrain -> room floor -> terrain without a pause)
@@ -563,6 +566,13 @@ class MissionRunner(Node):
                     # the curtain, planned from there and failed; r491/r494 skipped it, planned
                     # (2,3) from (2,2) and passed
                     continue
+            if self.simple_extras() and cm is not None:
+                # simple extras: a scan spot in the dog's cell or one next to it only (never
+                # a detour of more than a cell), each item once
+                rc, sc_ = cm.of(robot[0], robot[1]), cm.of(sp[0], sp[1])
+                if rc is None or sc_ is None or abs(rc[0] - sc_[0]) + abs(rc[1] - sc_[1]) > 1 \
+                        or self.scan_tries.get(k, 0) >= 1:
+                    continue
             if room_cap is not None and getattr(self, 'cells', None) is not None and \
                     self.__dict__.setdefault('room_scan_s', {}).get(
                         self.cells.of(sp[0], sp[1]), 0.0) >= room_cap:
@@ -625,6 +635,12 @@ class MissionRunner(Node):
                 self.scan_tries[k] = 2
         self.note_scan_time(sx, sy, t_scan)
         return True
+
+    def simple_extras(self):
+        """extras 'simple' (caven 2026-11-21: simpler decisions, keep moving): items scanned
+        only from the dog's cell or the next one, once each; no stairs look-rounds, room wall
+        looks, cell glances or wall scans before the exit."""
+        return self.get_parameter('extras').value == 'simple'
 
     def note_scan_time(self, sx, sy, t_scan):
         """Scan time spent, for the run's budget and per room (the cell of the scan spot)."""
@@ -2339,6 +2355,8 @@ class MissionRunner(Node):
         from their open side, inside a walled cell, and went unseen on about half the runs:
         frontier walks face where they go and pass the cell beside them (sets 1-3, r145-170).
         A junction is a spot with 3+ open sides on the map; a look is 4 x 90 deg, ~10 s."""
+        if self.simple_extras():
+            return False
         if self.done_type('stairs') or self.stairs_seen():
             return False
         if left is not None and left < reserve + 60.0:
@@ -6832,6 +6850,8 @@ class MissionRunner(Node):
         side wall, then the right one, 1.5 s each, so the camera sees both (caven 2026-11-14:
         room 2's QR code was never seen). The scans follow from scan_convenient. True if it
         looked."""
+        if self.simple_extras():
+            return False
         if self.map is None or self.cells.current is None or self.missions_done():
             return False
         grid = Grid.from_msg(self.map)
@@ -6903,6 +6923,8 @@ class MissionRunner(Node):
         """Just in a new floor cell: turn to the nearest wall piece within about a metre the
         camera never faced, if that is a turn of 100 deg or less, and look 1 s. Items it sees
         are scanned by scan_convenient next. True if it turned."""
+        if self.simple_extras():
+            return False
         if self.map is None:
             return False
         grid = Grid.from_msg(self.map)
@@ -6930,6 +6952,8 @@ class MissionRunner(Node):
         """Face the nearest wall piece (outline included) the camera never saw from 0.4-2 m,
         from about a metre in front of it, or from where the dog stands if there is no spot.
         The objectives (QR codes, scenes) hang on walls. True if it looked at one."""
+        if self.simple_extras():
+            return False
         looked = state.setdefault('scanned', [])
         if len(looked) >= self.get_parameter('scan_look_max').value or self.map is None:
             return False
