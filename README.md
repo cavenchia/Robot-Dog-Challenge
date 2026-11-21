@@ -5,6 +5,7 @@ Code for the robot dog challenge: the Lite3 finds the stairs and the uneven-terr
 New to the team? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md): access, laptop setup, tests, the GitHub workflow and robot safety.
 Names for the cells, scenes, Gazebo models and rosbags: [docs/NAMING.md](docs/NAMING.md).
 On the robot, start everything with `ros2 launch lite3_navigation robot.launch.py`: see [docs/ROBOT_BRINGUP.md](docs/ROBOT_BRINGUP.md). For a full autonomous run (explore, cross, exit), see [docs/AUTO_RUN.md](docs/AUTO_RUN.md).
+Mission behaviour caven has confirmed (check code reviews against it): [docs/CONFIRMED_RULES.md](docs/CONFIRMED_RULES.md).
 
 Status (2026-10-29): it builds and passes all tests headless in the cloud against a simulated Lite3. **It has not run on the real robot yet.** The gait codes, topic names and frame names are still assumptions to check (see "First session on the robot").
 

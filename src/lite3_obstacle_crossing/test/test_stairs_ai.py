@@ -133,15 +133,11 @@ def test_ai_crosses_and_exits_in_the_next_cell():
 
 
 @pytest.mark.parametrize('kw,planned,live', [
-    ({'entry_step_height': 0.08}, 'stairs', None),      # a terrain cell's edge
-    ({'entry_step_height': 0.25}, 'stairs', None),
     ({'type': 'terrain_triangles'}, 'stairs', None),
     ({}, 'terrain_triangles', None),                     # planned as something else
-    ({'confirmed': False}, 'stairs', None),
-    ({'max_height': 0.12}, 'stairs', None),              # no stairs top
     ({}, 'stairs', SimpleNamespace(type='terrain_blocks')),   # relabelled since
 ])
-def test_wrong_label_never_enters_ai(kw, planned, live):
+def test_not_stairs_crossed_as_what_it_is(kw, planned, live):
     cm = FakeManager()
     cm.planned_type = planned
     cm.live = live
@@ -149,11 +145,26 @@ def test_wrong_label_never_enters_ai(kw, planned, live):
     assert cm.calls == ['run_plan']
 
 
+@pytest.mark.parametrize('kw,exc', [
+    ({'entry_step_height': 0.08}, Abort),     # a terrain cell's edge
+    ({'entry_step_height': 0.25}, Abort),
+    ({'max_height': 0.12}, Abort),            # no stairs top
+    ({'confirmed': False}, Retry),            # line up again, maybe confirmed by then
+])
+def test_stairs_label_failing_checks_no_h_step(kw, exc):
+    # caven 2026-11-21: with AI on there is no H-Step stairs crossing
+    cm = FakeManager()
+    with pytest.raises(exc):
+        STAIRS(Run(cm, None, stairs_track(**kw), []))
+    assert cm.calls == []
+
+
 def test_not_level_never_enters_ai():
     cm = FakeManager()
     cm.tilt = (0.0, math.radians(8.0))
-    STAIRS(Run(cm, None, stairs_track(), []))
-    assert cm.calls == ['run_plan']
+    with pytest.raises(Retry):
+        STAIRS(Run(cm, None, stairs_track(), []))
+    assert 'enter_ai' not in cm.calls
 
 
 def test_no_climb_exits_ai_and_aborts():
@@ -188,8 +199,9 @@ def test_speed_is_capped():
 def test_too_far_from_the_stairs_never_enters_ai():
     cm = FakeManager()
     cm.x = -0.6          # 1.05 m from the first step: more than the 1-cell rule allows
-    STAIRS(Run(cm, None, stairs_track(), []))
-    assert cm.calls == ['run_plan']
+    with pytest.raises(Retry):
+        STAIRS(Run(cm, None, stairs_track(), []))
+    assert 'enter_ai' not in cm.calls
 
 
 def test_ai_limit_ends_inside_the_cell_after():

@@ -30,9 +30,13 @@ HELP = """
   q / e    turn left / right       x       stop
   + / -    faster / slower
   1 2 3    gait flat_slow / rug_general / rug_h_step (stops first)
+  i / o    AI gait ON / OFF (stairs only: on at most 1 cell before, off at most 1 cell after;
+           hand-back turns it off)
   m        hand driving to the Lite3 remote (lite3_manual)
   r        HAND BACK, retry the step the mission was on
   n        HAND BACK, skip that step (e.g. you drove it over the obstacle)
+  t        tell the mission the STAIRS are done (you teleoped them); then r to hand back
+  u        tell the mission the CURTAIN is done (you teleoped it); then r to hand back
   k        abort the mission (the dog stays stopped)
   h        this help             Ctrl-C  quit (control stays with you, the dog stays stopped)
 """
@@ -123,6 +127,16 @@ class TeleopOverride(Node):
             else:
                 self.ctl.send_command(cmd)
                 self.say(f'sent "{cmd}" to the mission')
+        elif key in 'io':
+            on = key == 'i'
+            self.say('stopping, then AI gait ' + ('ON (stairs only, drive slowly)' if on
+                                                  else 'OFF'))
+            threading.Thread(target=self.ctl.set_ai, args=(on,), daemon=True).start()
+        elif key in 'tu':
+            cmd = 'stairs_done' if key == 't' else 'curtain_done'
+            self.ctl.send_command(cmd)
+            self.say(f'told the mission: {cmd.replace("_", " ")} (r hands back, it carries on '
+                     'from there)')
         elif key == 'g':
             if self.ctl.engaged:
                 self.say('you have control: hand back with r first')
