@@ -1765,7 +1765,10 @@ class MissionRunner(Node):
         g = CrossObstacle.Goal()
         g.obstacle_id = o.id
         g.obstacle_type = o.type
-        r = self.run_action(self.cross, g, 'cross_obstacle', self.cross_time(o.type))
+        lbl = getattr(self, 'route_label', None)
+        r = self.run_action(self.cross, g, 'cross_obstacle',
+                            self.cross_time('stairs' if lbl in ('line-up', 'curtain', 'exit',
+                                                                'exit row') else o.type))
         ok = r is not None and r.result.success
         self.log(f'route: cross {o.type} {o.id}: {ok} '
                  f'{r.result.message if r is not None else "no result"}')
@@ -1956,6 +1959,17 @@ class MissionRunner(Node):
         then leg by leg: face the next waypoint (on a floor cell), walk straight at it in
         explore_walk_gait, and cross a typed track that stops the walk with the crossing
         manager. Re-plans after every leg. True when within tol of the goal."""
+        # a terrain cell crossed on the way to a line-up spot or out of the arena gets the
+        # stairs/curtain budget, not the terrain's (30 s with the exit reserve): 540 r582 E,
+        # the route to curtain 1's line-up over blocks 42, cancelled at 30 s
+        prev = getattr(self, 'route_label', None)
+        self.route_label = label
+        try:
+            return self._route_walk(gx, gy, label, max_legs, tol, stop_if)
+        finally:
+            self.route_label = prev
+
+    def _route_walk(self, gx, gy, label, max_legs=14, tol=0.4, stop_if=None):
         gait = self.get_parameter('explore_walk_gait').value or 'rug_h_step'
         # not the ones explore gave up on (round 9 seed 3 took the stairs it had just timed
         # out on twice, again, from a route)
