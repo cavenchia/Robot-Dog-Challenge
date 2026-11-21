@@ -31,6 +31,11 @@ above 1 m, median height 1.04 m: not course props) and a 0.5 x 0.7 m one at (1.6
 mannequin) would fail the `low` test. The live detector labelled this room "stairs" +
 "terrain_triangles" (and the tall stuff behind-left "curtain"), so a room found here should win
 over those labels.
+
+More real bags (caven confirmed each): room1 (20 Nov, first 100 s) one room at (1.56, 1.50);
+stc_1319 one room at (0.0, 2.8); all three real rooms have 0.00 of their points above 1 m.
+stc2_1345 had a false room in the lab outside the maze with 0.09 above 1 m, so `max_tall_frac`
+is 0.05 (was 0.1). That bag's real room, at (1.1, 2.5), was never walked past and is not found.
 """
 
 import dataclasses
@@ -51,7 +56,7 @@ class RoomParams:
     max_aspect: float = 3.0
     max_path_dist: float = 2.0
     tall_height: float = 1.0
-    max_tall_frac: float = 0.1
+    max_tall_frac: float = 0.05
 
 
 @dataclasses.dataclass
