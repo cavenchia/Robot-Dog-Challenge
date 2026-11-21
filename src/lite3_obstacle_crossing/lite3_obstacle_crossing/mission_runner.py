@@ -227,11 +227,14 @@ class MissionRunner(Node):
         # 'cells' (caven 2026-11-15: "it should just go"): one target at a time, the next
         # unvisited cell, kept until reached or failed twice; only the must-dos interrupt.
         # 'targets': the older ranking of every frontier, crossing and lead each step.
+        # 'plan' (default since 2026-11-21: every sim since set 36 ran it, and the real dog had
+        # fallen back to 'targets' with no explore_mode set): the whole route on the grid.
         # LITE3_EXPLORE_MODE in the environment sets the default (sim A/B runs)
-        self.declare_parameter('explore_mode', os.environ.get('LITE3_EXPLORE_MODE', 'targets'))
+        self.declare_parameter('explore_mode', os.environ.get('LITE3_EXPLORE_MODE', 'plan'))
         # cells mode: 'last' takes another way on before a seen curtain (caven 2026-11-15, sets
-        # 18-20), 'first' crosses it as soon as it is typed (caven 2026-11-14)
-        self.declare_parameter('curtain_policy', os.environ.get('LITE3_CURTAIN_POLICY', 'last'))
+        # 18-20), 'first' crosses it as soon as it is typed (caven 2026-11-14; default since
+        # 2026-11-21, as every sim ran: curtain first won 98/326 vs 75/322)
+        self.declare_parameter('curtain_policy', os.environ.get('LITE3_CURTAIN_POLICY', 'first'))
         # plan mode, on by default (caven 2026-11-21, A/B r601-r603 on 15/24 vs off 9/24;
         # LITE3_PLAN_COMMIT=false turns it off): hold the picked goal cell until it is reached
         # or fails; only a confirmed curtain, stairs or the exit may take over. Glimpse looks
