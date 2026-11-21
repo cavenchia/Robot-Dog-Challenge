@@ -71,15 +71,15 @@ Last updated 2026-11-21.
    while walking, never a turn on the spot. (21 Nov)
 8. With the AI stairs gait on there is no H-Step stairs crossing and none of its stall or
    wait-for-a-person conditions. (21 Nov)
-11. Give-ups: `not_cells` (a misread wall foot is never walked onto) and `no_guard` (walks
-    don't brake again for a ruled-out obstacle) stay. `gave_up` holds only from the cells it
-    failed from: one more go from each other side. No curtain or stairs "suspect" tries.
-    (21 Nov)
 9. No run-wide turn budget on terrain. Minimal turning when stepping up onto terrain. (21 Nov)
 10. Terrain cells are a label, not a crossing (`terrain_cells`, on by default; an A/B decides
     whether it stays, and caven is told if it loses): walk centre to centre, settle before,
     the cell's gait, one straight committed move to its middle, settle after, turn there in
     ≤ 30° bouts only if the route turns. Any side may be entered. Never for the stairs. (21 Nov)
+11. Give-ups: `not_cells` (a misread wall foot is never walked onto) and `no_guard` (walks
+    don't brake again for a ruled-out obstacle) stay. `gave_up` holds only from the cells it
+    failed from: one more go from each other side. No curtain or stairs "suspect" tries.
+    (21 Nov)
 
 ## D. Rooms, scans and reports
 
