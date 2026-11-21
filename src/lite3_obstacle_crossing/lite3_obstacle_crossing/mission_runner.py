@@ -260,6 +260,10 @@ class MissionRunner(Node):
         self.declare_parameter('exit_margin', 60.0)         # s kept back on top of the walk (45 s: 4 runs in 3x6 round 13 were at the gap at 300 s)
         self.declare_parameter('clock_cross_max', 60.0)     # s per crossing on the clock (a good one takes 25-45 s; round 6 seed 9 lost 2 x 90 s)
         self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
+        # one time budget for looks at stairs/unknown leads past the curtain with the stairs
+        # still to find (caven 2026-11-21: replaces the per-lead look caps). After it, the
+        # dog walks unvisited cells; walking into a cell types the stairs anyway
+        self.declare_parameter('lead_look_budget', 30.0)
         # scan stops (caven 2026-11-12): a QR code, survivor or room counts only once the dog
         # has walked up to it and held still square on for scan_hold s, saying it is sending
         # the image to the VLM server. Only the convenient ones: scan spot within scan_detour m.
@@ -654,6 +658,36 @@ class MissionRunner(Node):
         only from the dog's cell or the next one, once each; no stairs look-rounds, room wall
         looks, cell glances or wall scans before the exit."""
         return self.get_parameter('extras').value == 'simple'
+
+    def same_cell(self, a, b):
+        """a and b in the same course cell (within 1 m without a cell map): a failed try is
+        retried only from a different cell (caven 2026-11-21)."""
+        cells = getattr(self, 'cells', None)
+        if cells is not None:
+            ca, cb = cells.of(a[0], a[1]), cells.of(b[0], b[1])
+            if ca is not None and cb is not None:
+                return ca == cb
+        return math.hypot(a[0] - b[0], a[1] - b[1]) < 1.0
+
+    def lead_look_phase(self):
+        """Past the curtain with the stairs still to find: the lead look budget applies."""
+        return self.done_curtain() and not self.done_type('stairs')
+
+    def lead_looks_left(self):
+        """True while looks at stairs/unknown leads are allowed: always before the curtain,
+        past it while lead_look_budget s of looks are not used up."""
+        if not self.lead_look_phase():
+            return True
+        try:
+            budget = float(self.get_parameter('lead_look_budget').value)
+        except Exception:
+            budget = 30.0
+        return getattr(self, 'lead_look_spent', 0.0) < budget
+
+    @staticmethod
+    def is_lead_look(t):
+        return t[1] == 'inspect' and t[2][0].type in ('stairs', 'unknown') and \
+            not t[2][0].confirmed
 
     def note_scan_time(self, sx, sy, t_scan):
         """Scan time spent, for the run's budget and per room (the cell of the scan spot)."""
@@ -3422,8 +3456,7 @@ class MissionRunner(Node):
                                      f'{tried} leads there looked at already: dropped')
                         continue
             fx = state.setdefault('fail_at', {}).get(o.id)
-            if fx is not None and o.type not in MUST_BONUS and \
-                    math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
+            if fx is not None and o.type not in MUST_BONUS and self.same_cell(robot, fx):
                 # failed from here already and not a must-do: not a target until the dog is
                 # somewhere else. With nothing else left it tried two unknowns from the same
                 # spot for the last minute instead of heading out (4x6b round 81 seed 506)
@@ -3644,7 +3677,7 @@ class MissionRunner(Node):
                 # place failed the same way and cost a minute (4x6b round 77: stairs on 506
                 # and 508, the curtain on 507)
                 fx = state.setdefault('fail_at', {}).get(o.id)
-                if fx is not None and math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
+                if fx is not None and self.same_cell(robot, fx):
                     later, must = 5.0, 0.0
                 out.append((d - gw_bonus - must + later, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id in state['inspected'] and cross_ok and \
@@ -4216,10 +4249,9 @@ class MissionRunner(Node):
             here = cells.ahead(cells.of(robot[0], robot[1]))
             far = max((cells.ahead((i, j)) for i in range(cells.ni) for j in range(cells.nj)),
                       default=0)
-            # two at most a run: 541 r343 H b spent ~150 s on three false east-side unknowns
-            # whose look spots were never reachable
+            # (no count cap: the lead look budget covers all looks past the curtain)
             ulooked = self.__dict__.setdefault('cw_unknown_looks', set())
-            ul = [t for t in targets if len(ulooked) < 2 and
+            ul = [t for t in targets if
                   t[1] == 'inspect' and t[2][0].type == 'unknown' and
                   t[2][0].id not in looked and self.past_curtain(t[2][0]) and
                   self.stairs_shaped(t[2][0]) and
@@ -4231,8 +4263,8 @@ class MissionRunner(Node):
             lxy = self.__dict__.setdefault('cw_look_xy', [])
             sl = sorted([t for t in sl + ul if all(
                 math.hypot(t[2][1] - x, t[2][2] - y) > 0.8 for x, y in lxy)],
-                key=lambda t: (-cells.ahead(cells.of(t[2][1], t[2][2])),
-                               t[2][0].type != 'stairs'))
+                key=lambda t: (math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]),
+                               t[2][0].type != 'stairs'))   # nearest lead first
             if sl and len(robot) > 2 and self.raised():
                 # standing on a cell (raised or leaning): not a look behind. Turns there go in
                 # 30 deg steps; 556 r488 H b turned -162 and -153 deg on the washboard for
@@ -4252,9 +4284,9 @@ class MissionRunner(Node):
                     ox_, oy_, _ = pose_xyyaw(t[2][0].entry_pose)
                     return cells.of(t[2][1], t[2][2]) in route or cells.of(ox_, oy_) in route
                 sl = [t for t in sl if on_route(t)]
-            if sl and len(looked) < 5:
+            if sl and self.lead_looks_left():
                 lxy.append((sl[0][2][1], sl[0][2][2]))
-                # at most 5 such looks a run: 541 r341 I took 9, ~175 s, all false
+                # (the lead look budget, not a count: 541 r341 I took 9 looks, ~175 s)
                 looked.add(sl[0][2][0].id)
                 if sl[0][2][0].type == 'unknown':
                     ulooked.add(sl[0][2][0].id)
@@ -4618,26 +4650,8 @@ class MissionRunner(Node):
             why = 'next'
             if opts and opts[0][2] != cur:
                 why = f'back to the branch at {opts[0][2]}'
-            # (not with curtain and stairs done and the plan out of goals: the exit step's.
-            # 547 r505 I b, "no more goals" at 243 s with 57 s left, retried blocked (4,2)
-            # for 19 s and left with 38 s for a 38 s walk out)
-            both_done = self.get_parameter('explore_mode').value == 'plan' and \
-                self.done_curtain() and self.done_type('stairs')
-            if not opts and blocked and not getattr(self, 'cw_unblocked', False) and \
-                    not both_done:
-                # every way tried: the blocked cells once more (the map and the tracks have
-                # moved on since), before the old ranking takes over
-                self.cw_unblocked = True
-                self.log(f'walk: nothing left: trying the {len(blocked)} blocked cells again')
-                blocked.clear()
-                tries.clear()
-                if self.get_parameter('explore_mode').value == 'plan':
-                    # the planner again, not the old ranking (r459 F b: after "blocked cells
-                    # again" the walk's own picks decided for the rest of the run)
-                    opts = self.plan_options(robot, cur, blocked, far, crow, lead_cells,
-                                             live_obs, open_to)
-                else:
-                    opts = options()
+            # (no "blocked cells again" (caven 2026-11-21): a cell blocked from one side stays
+            # blocked from that side; it is still tried from any other neighbouring cell)
             if not opts:
                 self.cw_target = None
                 return None
@@ -5702,6 +5716,14 @@ class MissionRunner(Node):
                 state['failed_goals'].clear()
                 retries = 0
                 continue
+            if targets and not self.lead_looks_left():
+                # the lead look budget is used up: no more looks at leads, walk cells instead
+                if any(self.is_lead_look(t) for t in targets) and \
+                        not getattr(self, 'lead_budget_logged', False):
+                    self.lead_budget_logged = True
+                    self.log(f'explore: {getattr(self, "lead_look_spent", 0.0):.0f} s of lead '
+                             'looks past the curtain: no more looks, walking unvisited cells')
+                targets = [t for t in targets if not self.is_lead_look(t)]
             if not targets:
                 self.log(f'exploration done in {time.monotonic() - start:.0f} s: no frontier, '
                          f'obstacle or unknown left inside the bounds; exits seen: '
@@ -5842,6 +5864,8 @@ class MissionRunner(Node):
                         lfl = getattr(self, 'look_fail', {})
                         st = [t for t in st if snc.get(t[2][0].id, 0) <
                               (1 if lfl.get(t[2][0].id) and t[2][0].type == 'unknown' else 2)]
+                        if not self.lead_looks_left():
+                            st = []
                         cm = getattr(self, 'cells', None)
                         if cm is not None and len(st) > 1:
                             # furthest along the course first: the stairs sit near the far
@@ -5849,15 +5873,13 @@ class MissionRunner(Node):
                             # one at y 4.5; 544 F looked at two false ones first (r238)
                             # (one once typed stairs before any other)
                             ev = getattr(self, 'ever_stairs', set())
+                            # nearest lead first (caven 2026-11-21: no "stairs at the far end")
                             st.sort(key=lambda t: (t[2][0].id not in ev,
-                                                   -(cm.along(t[2][1], t[2][2]) or 0.0)))
+                                                   math.hypot(t[2][1] - robot[0],
+                                                              t[2][2] - robot[1])))
                             st = st[:1]   # the pick below goes by cost: only this one
                         sn = self.__dict__.setdefault('stairs_next_unknown', set())
-                        tl0 = self.time_left()
-                        cap = 3 if tl0 is None or tl0 > 100.0 else 2
-                        if len(sn - {t[2][0].id for t in st}) >= cap:
-                            st = []
-                        elif st:
+                        if st:
                             sn.add(st[0][2][0].id)
                             snc[st[0][2][0].id] = snc.get(st[0][2][0].id, 0) + 1
                     if st:
@@ -6309,6 +6331,8 @@ class MissionRunner(Node):
                         self.__dict__.setdefault('gave_up_t', {})[o.id] = time.monotonic()
             elif kind == 'inspect':
                 o, vx, vy, yaw = data
+                look_t0 = time.monotonic() if self.lead_look_phase() and \
+                    o.type in ('stairs', 'unknown') and not o.confirmed else None
                 if o.id in state['inspected']:
                     if o.id in state.setdefault('side_looked', set()) or \
                             (o.type == 'unknown' and self.lead_near_edge(o)):
@@ -6403,6 +6427,9 @@ class MissionRunner(Node):
                     # for a walk that timed out. Seen from in front and not stairs, a second
                     # look cost 511 and 512 their last 120 s (round 169)
                     self.__dict__.setdefault('hint_looks', {})[o.id] = 2
+                if look_t0 is not None:
+                    self.lead_look_spent = getattr(self, 'lead_look_spent', 0.0) + \
+                        time.monotonic() - look_t0
             else:
                 f = data
                 self.set_state('EXPLORE:FRONTIER')
@@ -6747,7 +6774,7 @@ class MissionRunner(Node):
                 # the 4.08 m east wall, a second time after two "no"s
                 continue
             fx = state.get('fail_at', {}).get(o.id)
-            if fx is not None and math.hypot(robot[0] - fx[0], robot[1] - fx[1]) < 1.0:
+            if fx is not None and self.same_cell(robot, fx):
                 continue
             tried.add(o.id)
             self.log(f'explore: {o.type} {o.id}: given up from '
