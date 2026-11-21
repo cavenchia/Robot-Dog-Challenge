@@ -20,6 +20,7 @@ Publishes
 
 import copy
 import dataclasses
+import json
 import math
 import time
 
@@ -41,6 +42,7 @@ from .geometry import DetectorParams, detect_obstacles, estimate_floor_near, qua
 from .obstacle_types import Tracker, load_config
 from .ros_utils import cloud_to_xyz, make_pose, pose_xyyaw, transform_points
 from .unexplored import UnexploredTracker
+from .rooms import RoomParams, find_rooms
 
 
 
@@ -169,6 +171,14 @@ class ObstacleDetector(Node):
         self.footprint_padding = max(0.0, float(gp('footprint_padding').value))
         self.footprint_robot_clear = [float(v) for v in gp('footprint_robot_clear').value]
         self.create_timer(0.5, self.publish)
+        # rooms beside the path from the LiDAR alone (rooms.py, PR #29): a top view of what
+        # stands 0.35-1.7 m above the floor, accumulated over the run, searched every 2 s for
+        # compact low clutter (props) near the path. JSON list on /lite3_nav/rooms
+        self.room_p = RoomParams()
+        self.room_grid = None            # (counts, tall, x0, y0)
+        self.room_path = []
+        self.room_pub = self.create_publisher(String, '/lite3_nav/rooms', 10)
+        self.create_timer(2.0, self.publish_rooms)
         self.get_logger().info(
             f'listening on {self.cloud_topics}, tracking in {self.global_frame}, '
             f'types: {[t.name for t in self.config.types]}')
@@ -232,6 +242,47 @@ class ObstacleDetector(Node):
                 np.array([rtf.transform.translation.x, rtf.transform.translation.y]),
                 quat_to_yaw(q.x, q.y, q.z, q.w), rtf.transform.translation.z)
 
+    def add_room_points(self, pts, floor_z, robot_xy):
+        p = self.room_p
+        if self.room_grid is None:
+            # a fixed 24 m square round where the dog first was (the course is 4 x 6 m)
+            x0, y0 = robot_xy[0] - 12.0, robot_xy[1] - 12.0
+            n = int(24.0 / p.res) + 1
+            self.room_grid = (np.zeros((n, n), np.int32), np.zeros((n, n), np.int32), x0, y0)
+        counts, tall, x0, y0 = self.room_grid
+        h = pts[:, 2] - floor_z
+        k = (h > p.min_height) & (h <= p.max_height)
+        ix = ((pts[k, 0] - x0) / p.res).astype(int)
+        iy = ((pts[k, 1] - y0) / p.res).astype(int)
+        hi = h[k] > p.tall_height
+        ok = (ix >= 0) & (ix < counts.shape[0]) & (iy >= 0) & (iy < counts.shape[1])
+        np.add.at(counts, (ix[ok], iy[ok]), 1)
+        np.add.at(tall, (ix[ok & hi], iy[ok & hi]), 1)
+        if not self.room_path or math.hypot(robot_xy[0] - self.room_path[-1][0],
+                                            robot_xy[1] - self.room_path[-1][1]) > 0.1:
+            self.room_path.append((float(robot_xy[0]), float(robot_xy[1])))
+
+    def publish_rooms(self):
+        if self.room_grid is None or not self.room_path:
+            return
+        try:
+            counts, tall, x0, y0 = self.room_grid
+            rooms = find_rooms(counts, tall, x0, y0, np.array(self.room_path), self.room_p)
+        except Exception as e:          # noqa: BLE001
+            self.get_logger().error(f'room finder failed: {e!r}', throttle_duration_sec=10.0)
+            return
+        out = [dict(x=round(r.x, 2), y=round(r.y, 2), sx=round(r.size_x, 2),
+                    sy=round(r.size_y, 2), area=round(r.area, 2), tall=round(r.tall_frac, 3))
+               for r in rooms]
+        known = getattr(self, 'rooms_logged', [])
+        for r in out:
+            if not any(math.hypot(r['x'] - a, r['y'] - b) < 0.5 for a, b in known):
+                known.append((r['x'], r['y']))
+                self.get_logger().info(f"room (LiDAR) at ({r['x']:.2f},{r['y']:.2f}), "
+                                       f"{r['sx']:.1f} x {r['sy']:.1f} m")
+        self.rooms_logged = known
+        self.room_pub.publish(String(data=json.dumps(out)))
+
     def process(self):
         try:
             self._process()
@@ -279,6 +330,8 @@ class ObstacleDetector(Node):
             bx0, bx1, by0, by1 = self.self_box
             keep &= ~((u > bx0) & (u < bx1) & (v > by0) & (v < by1))
             pts = pts[keep]
+            if 'depth' not in topic and self.stand_height is not None:
+                self.add_room_points(pts, robot_z - self.stand_height, robot_xy)
             params = self.params
             if primary and math.isnan(params.fixed_floor_z):
                 # the floor the dog stands on, not the lowest one in view (the lab floor past the
