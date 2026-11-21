@@ -713,26 +713,35 @@ class CellMap:
         return 0 if s is None or c is None else abs(c[0] - s[0]) + abs(c[1] - s[1])
 
     def ahead(self, c):
-        """Cells from the start cell towards the far end: along the direction with the most
-        cells beyond the start (on the 4x6 maps the start is in a corner and the exit in the
-        far short wall, to the dog's left, not ahead of it)."""
+        """Cells from the start cell along the direction with the most course (cells) beyond
+        the start, from the bounds. No claim about where the exit or the stairs are (caven
+        2026-11-21): it only points the far-reaching pulls at the bigger unexplored part."""
         s = self.of(*self.bounds.start[:2])
         if s is None or c is None:
             return 0
-        room = [(self.ni - 1 - s[0], 0, 1), (s[0], 0, -1),
-                (self.nj - 1 - s[1], 1, 1), (s[1], 1, -1)]
-        _, axis, sign = max(room)
+        axis, sign = self.ahead_axis(s)
         return sign * (c[axis] - s[axis])
 
+    def ahead_axis(self, s=None):
+        """(axis, sign) of ahead(): the side of the start with the most cells. A tie (a start
+        mid-wall or in a T-junction) goes to the way the dog faces at the start, then its
+        left, then its right, then behind it."""
+        if s is None:
+            s = self.of(*self.bounds.start[:2])
+        if s is None:
+            return 0, 1
+        room = [(self.ni - 1 - s[0], 3, 0, 1), (s[0], 0, 0, -1),
+                (self.nj - 1 - s[1], 2, 1, 1), (s[1], 1, 1, -1)]
+        _, _, axis, sign = max(room)
+        return axis, sign
+
     def along(self, x, y):
-        """Metres from the start towards the far end (the axis and sign ahead() uses), or None
+        """Metres from the start along ahead()'s axis and sign, or None
         when the start is off the grid."""
         s = self.of(*self.bounds.start[:2])
         if s is None:
             return None
-        room = [(self.ni - 1 - s[0], 0, 1), (s[0], 0, -1),
-                (self.nj - 1 - s[1], 1, 1), (s[1], 1, -1)]
-        _, axis, sign = max(room)
+        axis, sign = self.ahead_axis(s)
         uv = self.bounds.local(x, y)
         su = self.bounds.local(*self.bounds.start[:2])
         return sign * (uv[axis] - su[axis])

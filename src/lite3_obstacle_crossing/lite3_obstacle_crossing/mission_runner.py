@@ -250,6 +250,12 @@ class MissionRunner(Node):
         # booklet v5 (2026-11-14): the run ends in the final cell (the drone launch area, its
         # wall towards the drone target left out). Stop in it facing out, +10 for the stop
         self.declare_parameter('exit_final_cell', True)
+        # exit_far_wall: only take a way out through the far wall (the one the dog faces at the
+        # start). Off by default (caven 2026-11-21: the exit can be in any outer wall, even
+        # behind the start). Turn it on (LITE3_EXIT_FAR_WALL=true) if the course on the day
+        # has its final cell in the far wall
+        self.declare_parameter('exit_far_wall',
+                               os.environ.get('LITE3_EXIT_FAR_WALL', 'false').lower() == 'true')
         self.declare_parameter('exit_margin', 60.0)         # s kept back on top of the walk (45 s: 4 runs in 3x6 round 13 were at the gap at 300 s)
         self.declare_parameter('clock_cross_max', 60.0)     # s per crossing on the clock (a good one takes 25-45 s; round 6 seed 9 lost 2 x 90 s)
         self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
@@ -4883,6 +4889,21 @@ class MissionRunner(Node):
         sp = self.start_pose
         if cur is None or sp is None:
             return False
+        (cx, cy), _ = cell_centre(cells, cur)
+        if not self.far_wall_only():
+            # the exit may be in any outer wall (caven 2026-11-21): in an outline cell, face
+            # its outer wall(s) once each
+            sides = [n for n in outward_sides(self.bounds, cx, cy, near=0.6 * cells.cell)
+                     if self.exit_side_ok(n[0], n[1], cx, cy)]
+            looked = self.__dict__.setdefault('plan_far_looks', set())
+            if not sides or cur in looked or math.hypot(robot[0] - cx, robot[1] - cy) > 0.6:
+                return False
+            looked.add(cur)
+            for ox, oy in sides:
+                self.log(f'plan: in outline cell {cur}: facing its outer wall 1.5 s for the '
+                         'exit gap')
+                self.face(robot[0] + ox, robot[1] + oy, min_deg=10.0, dwell=1.5)
+            return True
         top = max((cells.ahead((i, j)) for i in range(cells.ni) for j in range(cells.nj)),
                   default=0)
         # or the row before it: the stairs on 550 land in (4,3), 1 m below the final cell in a
@@ -5203,22 +5224,33 @@ class MissionRunner(Node):
                 # frontier and walked out of it; back with 6 s to spare
                 top = max((cells.ahead((i, j)) for i in range(cells.ni)
                            for j in range(cells.nj)), default=0)
+
+                def exit_cell(c):
+                    # a cell the exit may be in: on the outline, not the start cell (caven
+                    # 2026-11-21: any outer wall); the far row only with exit_far_wall on
+                    if self.far_wall_only():
+                        return cells.ahead(c) == top
+                    if not cells.on_outline(c):
+                        return False
+                    (cx_, cy_), _ = cell_centre(cells, c)
+                    return any(self.exit_side_ok(ox_, oy_, cx_, cy_) for ox_, oy_ in
+                               outward_sides(self.bounds, cx_, cy_, near=0.6 * cells.cell))
                 todo = {(i, j) for i in range(cells.ni) for j in range(cells.nj)
-                        if cells.ahead((i, j)) == top and (i, j) not in cells.first and
+                        if exit_cell((i, j)) and (i, j) not in cells.first and
                         (i, j) not in blocked}
                 if (gap or not todo) and left < 60.0:
                     self.log(f'plan: curtain and stairs done, {left:.0f} s left: no more goals')
                     self.plan_goal = None
                     return []
                 if not gap and todo:
-                    # no exit gap seen yet: the unvisited far-row cells only (the exit is in
-                    # the far wall). 550 r497 A said "no more goals" in (5,3) at 255 s and the
+                    # no exit gap seen yet: the unvisited cells the exit may be in only (any
+                    # outline cell; the far row with exit_far_wall on). 550 r497 A said "no more goals" in (5,3) at 255 s and the
                     # frontier ranking walked it back south to (4,3); it ended 32 cm short
                     key = tuple(sorted(todo))
                     if getattr(self, 'plan_far_logged', None) != key:
                         self.plan_far_logged = key
                         self.log(f'plan: curtain and stairs done, {left:.0f} s left, no exit '
-                                 f'gap seen: the far-row cells {sorted(todo)} only')
+                                 f'gap seen: the outline cells {sorted(todo)} only')
 
                     def value_far(n, todo=todo):
                         return 100.0 if n in todo else 0.0
@@ -7068,8 +7100,7 @@ class MissionRunner(Node):
             # side (+10 for the stop, +10 more for facing it at the launch)
             if robot is not None and self.bounds is not None and self.start_pose is not None:
                 n = self.bounds.outward(robot[0], robot[1])
-                sy = self.start_pose[2]
-                if math.cos(sy) * n[0] + math.sin(sy) * n[1] <= 0.7 and \
+                if not self.exit_side_ok(n[0], n[1], robot[0], robot[1]) and \
                         self.final_cell_at(robot) is None:
                     # "out" by a side wall on a map gone wrong: 548 r255 G "stopped in the
                     # final cell at (5.0,4.4)", east of the course, 2 cells from the real one
@@ -7143,6 +7174,27 @@ class MissionRunner(Node):
 
     def final_mode(self):
         return bool(self.get_parameter('exit_final_cell').value)
+
+    def far_wall_only(self):
+        try:
+            return bool(self.get_parameter('exit_far_wall').value)
+        except Exception:
+            return False
+
+    def exit_side_ok(self, nx, ny, x=None, y=None):
+        """May a way out with outward direction (nx, ny) at (x, y) be the exit? Any outer wall
+        but the start cell's own (caven 2026-11-21: no assumption about where the exit is). With
+        exit_far_wall on, only the far wall (the one the dog faced at the start)."""
+        sp = getattr(self, 'start_pose', None)
+        if sp is None:
+            return True
+        if x is not None and y is not None:
+            cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.02
+            if math.hypot(x - sp[0], y - sp[1]) < 0.8 * cell:
+                return False
+        if not self.far_wall_only():
+            return True
+        return math.cos(sp[2]) * nx + math.sin(sp[2]) * ny > 0.7
 
     def far_row_sweep(self):
         """Both must-dos done and the exit step found no way out: walk the cells along the far
@@ -7239,11 +7291,10 @@ class MissionRunner(Node):
         if robot is None or self.bounds is None or self.start_pose is None:
             return None
         cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
-        sy = self.start_pose[2]
         # well inside the row, not on its inner edge: 540 r334 A stopped at (2.30,5.23) by the
         # scorer, 0.85 m off the exit wall and in the cell below the final one
         for ox, oy in outward_sides(self.bounds, robot[0], robot[1], near=0.6 * cell):
-            if math.cos(sy) * ox + math.sin(sy) * oy > 0.7:
+            if self.exit_side_ok(ox, oy, robot[0], robot[1]):
                 return (ox, oy)
         return None
 
@@ -7274,10 +7325,9 @@ class MissionRunner(Node):
                 break
             ox, oy = c * lu - s_ * lv, s_ * lu + c * lv
             px, py = robot[0] + d * ox, robot[1] + d * oy
-            sp = self.start_pose
-            if sp is not None and math.cos(sp[2]) * ox + math.sin(sp[2]) * oy < 0.7:
-                # the final cell is in the far wall (booklet v5): 548 r251 E walked out east
-                # and "stopped in the final cell" two cells east of the real one
+            if not self.exit_side_ok(ox, oy, robot[0], robot[1]):
+                # not the start cell's own wall (and with exit_far_wall, the far wall only:
+                # 548 r251 E "stopped in the final cell" two cells east of the real one)
                 continue
             fxy = getattr(self, 'final_xy', None)
             if fxy is not None:
@@ -7469,8 +7519,8 @@ class MissionRunner(Node):
                 if self.slit(grid, *cross):
                     why['slit'] += 1
                     continue
-                if self.bounds.local(*cross)[0] < self.bounds.xmax - 0.5:
-                    # out through a side wall: the final cell is in the far wall (booklet v5).
+                if not self.exit_side_ok(*self.bounds.outward(*cross), *cross):
+                    # the start cell's own wall, or (exit_far_wall on) a side wall.
                     # 541 r477 H b took a false gap on the west wall at (-0.04,5.08) and spent
                     # 85 s there with the stairs done; only if nothing else is left
                     side.append((path_length(poses), *cross))
@@ -7497,11 +7547,11 @@ class MissionRunner(Node):
         sy0 = self.start_pose[2] if self.start_pose is not None else 0.0
 
         def far_wall(r):
-            # out through the far wall (the way the dog started facing) before a side wall:
-            # with no seen gap, 545/546 D and 548 G left "towards (4.1,4.6)" east, the final
-            # cell in the far wall (r238)
+            # a wall the exit may be in: any outer wall but the start cell's (with exit_far_wall
+            # on, the far wall only: 545/546 D and 548 G left east, the final cell in the far
+            # wall, r238)
             n = self.bounds.outward(r[1], r[2]) if self.bounds is not None else (0.0, 0.0)
-            return math.cos(sy0) * n[0] + math.sin(sy0) * n[1] > 0.7
+            return self.exit_side_ok(n[0], n[1], r[1], r[2])
         # only the far wall, stairs crossed or not (the final-cell stop only counts there).
         # 549 r244 A left east "at (4.1,3.6)" through a seen side-wall gap, 2 cells short of
         # the final cell; 542 r255 B, stairs crossed, left "at (-0.0,5.1)" through the west wall
@@ -7579,7 +7629,8 @@ class MissionRunner(Node):
 
                     def side_key(n):
                         seen = self.open_widths(grid, x, y, *n, seen=True, bounds=self.bounds)[0]
-                        far = math.cos(sy) * n[0] + math.sin(sy) * n[1] > 0.7
+                        far = self.far_wall_only() and \
+                            math.cos(sy) * n[0] + math.sin(sy) * n[1] > 0.7
                         return (far and seen >= 0.3, min(seen, 0.6), far,
                                 self.open_widths(grid, x, y, *n, bounds=self.bounds)[0])
                     ox, oy = max(sides, key=side_key)
@@ -7952,8 +8003,10 @@ class MissionRunner(Node):
         # the exit is at the far end and a map jump during the curtain widened the real gap
         # there to 1.8-2.0 m, refused 300-380 times (course r164, 543 r165, 518 r161/r163). Side
         # walls stay refused (the course's east wall, r159/r162/r163).
+        # (only with exit_far_wall on: with the exit anywhere, a gap that wide is let through
+        # only under a minute left)
         far = False
-        if self.start_pose is not None:
+        if self.start_pose is not None and self.far_wall_only():
             far = math.cos(self.start_pose[2]) * ox + math.sin(self.start_pose[2]) * oy > 0.7
         # (or under a minute left: 540 r265 A refused its real final cell at 37 s left, the
         # far-wall gap read 1.75 m, the stairs never found, and ended with no final cell)
@@ -8027,7 +8080,7 @@ class MissionRunner(Node):
 
         def side(x, y):
             n = self.bounds.outward(x, y)
-            return math.cos(sy) * n[0] + math.sin(sy) * n[1] <= 0.7
+            return not self.exit_side_ok(n[0], n[1], x, y)
         # the stairs not crossed: the far wall only (547 r246 F took a route out the west
         # side wall with the stairs unseen)
         # stairs crossed too (542 r255 B left by the west wall after its stairs)
@@ -8094,7 +8147,7 @@ class MissionRunner(Node):
 
         def side(e):
             n = self.bounds.outward(e[0], e[1])
-            return math.cos(sy0) * n[0] + math.sin(sy0) * n[1] <= 0.7
+            return not self.exit_side_ok(n[0], n[1], e[0], e[1])
         others = sorted(list(self.exits),
                         key=lambda e: (side(e), math.hypot(e[0] - robot[0],
                                                                        e[1] - robot[1])))
