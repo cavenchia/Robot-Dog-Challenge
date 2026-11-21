@@ -491,6 +491,12 @@ class MissionRunner(Node):
         max_d = self.get_parameter('scan_detour').value if max_d is None else max_d
         if budget and getattr(self, 'scan_spent', 0.0) > self.get_parameter('scan_budget').value:
             return False
+        cool = getattr(self, 'scan_cooldown', None)
+        if cool is not None and time.monotonic() - cool[2] < 30.0 and \
+                math.hypot(robot[0] - cool[0], robot[1] - cool[1]) < 1.0:
+            # a scan spot out of reach from here: none other from here for 30 s. 550 L5 G
+            # timed out on 3-4 spots in a row past the curtain (8 s each, ~40 s, r572-r575)
+            return False
         best = None
         for k, o in list(self.items.items()):  # the scene callback adds to it (r353 J crash)
             if k in self.scanned or self.scan_tries.get(k, 0) >= 2:
@@ -567,6 +573,7 @@ class MissionRunner(Node):
                 # runs, while a spot at an angle from the start cell is open floor
                 bad = self.__dict__.setdefault('scan_spot_failed', {}).setdefault(k, [])
                 bad.append((sx, sy))
+                self.scan_cooldown = (robot[0], robot[1], time.monotonic())
                 self.log(f'scan: {o["name"]}: could not reach the scan spot: no scan' +
                          (', another spot later' if len(bad) < 2 else ''))
                 self.scan_tries[k] = 1 if len(bad) < 2 else 2
