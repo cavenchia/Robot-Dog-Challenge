@@ -5950,7 +5950,11 @@ class MissionRunner(Node):
                 # (62 s, timed out, r222 G) and failed at the pre-stage in 4 of 9 runs
                 if o.type in ('stairs', 'curtain') and o.id not in via and \
                         (state['cross_fail'].get(o.id, 0) > 0 or
-                         (o.type == 'curtain' and self.plan_path(data[1], data[2]) is None)):
+                         self.plan_path(data[1], data[2]) is None):
+                    # the stairs too when Nav2 has no plan to the line-up spot at all: 540's
+                    # stairs line-up past triangles 13/17 failed two full tries first (about 30 s,
+                    # "the line runs over terrain_triangles", r572-r573 E, L4/L5 J), then the
+                    # walk over the triangles got it across
                     b = self.track_over(data[1], data[2], skip=o.id, state=state)
                     if b is None and robot is not None:
                         # or a terrain cell between the dog and it: 549's curtain line-up spot
