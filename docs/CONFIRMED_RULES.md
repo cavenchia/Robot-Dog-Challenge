@@ -22,6 +22,10 @@ Last updated 2026-11-21.
 4. No exit gap seen and stairs never seen → keep exploring, whatever the time. Don't head for
    the exit with no exit gap seen and the stairs unseen. (12 Nov)
 5. Time limit 300 s from pressing g in teleop_override (`wait_for_start: true`). (14 Nov)
+6. Exit reserve = walk to the nearest seen exit ÷ walk-out speed + 20 s (0 while no exit is
+   seen). The walk-out speed follows the walking speed (`walk_speed` × 0.5), so a faster dog
+   gets a smaller reserve. (21 Nov)
+7. Spare time for a scan: time left > reserve + 30 s × (stairs and curtain still to do). (21 Nov)
 
 ## B. Exploration and backtracking
 
@@ -41,7 +45,9 @@ Last updated 2026-11-21.
    - one `DECISION` log line per decision, so the time each rule costs can be measured.
 5. Mission logic stays a Python state machine (with a priority list per cell). No RL, no
    behaviour tree rewrite. (14 Nov, 21 Nov)
-6. Don't spin for the sake of it. The LiDAR sees openness; the camera only turns toward a
+6. Stand still ~2 s on first entering each floor cell, so the LiDAR can see the junction and any
+   room opening (`cell_stop_s`, on by default since the sim A/B). (21 Nov)
+7. Don't spin for the sake of it. The LiDAR sees openness; the camera only turns toward a
    specific LiDAR candidate or a wall with a camera job. (15 Nov)
 
 ## C. Obstacles and safety
@@ -56,7 +62,13 @@ Last updated 2026-11-21.
    switched by command (0x21010528 / 0x2101052B), low cmd_vel, no jumps or other AI sub-modes.
    No waiting on the stairs in AI gait. (TA 17 Nov, caven 21 Nov)
 6. Teleop is allowed to get unstuck: a takeover costs a penalty, but a stuck dog costs more.
-   Teleop, then resume auto. (21 Nov)
+   Teleop, then resume auto. Teleop keys t / c tell the mission the stairs / curtain are done;
+   f = in the final cell, do the final stop now; i / o = AI gait on / off for the stairs
+   (hand-back always leaves AI). (21 Nov)
+7. With the AI stairs gait on there is no H-Step stairs crossing and none of its stall or
+   wait-for-a-person conditions. (21 Nov)
+8. No run-wide turn budget on terrain. Minimal turning when stepping up onto terrain. (21 Nov)
+9. Entering a terrain cell from its side may be loosened; never for the stairs. (21 Nov)
 
 ## D. Rooms, scans and reports
 
@@ -71,7 +83,8 @@ Last updated 2026-11-21.
 4. No explicit "never stop on a cell line" check in code. Photo poses are simply cell
    centres. (21 Nov)
 5. A room scan stop never takes longer than 40 s; after that, give up and move on. (14, 21 Nov)
-6. Scans happen only with spare time. (21 Nov)
+6. Scans happen only with spare time (A7), within the 1.2 m detour limit, one try per item.
+   (21 Nov)
 7. A scan counts only after: seen at a distance, walked closer, a 3 s square-on stop, saying
    it is sending the image to the VLM. (12 Nov)
 8. Survivor position: photo bearing + LiDAR range. Results go on the TA topics; the location
@@ -96,18 +109,20 @@ Last updated 2026-11-21.
 8. Stairs no-turn rule: the "cornered" forced-turn exception line removed. (21 Nov)
 9. Scan rules removed: the 40 s run-wide scan budget, 2 tries per item, the 30 s cooldown, no
    scan from the curtain line-up cell, no scan off the planned route. (21 Nov)
-10. The real competition layout changes on the morning of 27 Nov and can't be pre-mapped: no
+10. ~~1440° turn budget on terrain~~; ~~60 s scan spare and 60 s exit margin~~ (now 0 and 20 s);
+    ~~45 s per must-do~~ (now 30 s). (21 Nov)
+11. The real competition layout changes on the morning of 27 Nov and can't be pre-mapped: no
     rule may depend on one fixed course.
 
 ## F. Proposed, waiting for caven
 
-- Stairs: when the H-Step crossing stalls more than 0.5 m up, keep walking forward off the top
-  instead of waiting for a person.
-- Allow entering a terrain cell from its side (sim test first); keep the rule for the stairs.
-- Remove the 1440° turn budget on terrain.
-- Keep the 1.2 m scan detour limit.
-- Teleop keys: "stairs done", "curtain done", "I'm in the final cell, finish now".
-- Drive cell centre to cell centre (turn only in cell middles) and stand ~1 s in each new cell
-  (`LITE3_CELL_STOP`), after a sim A/B.
-- Exit replaced by a drone launch step (aim at the target from the final cell, send the launch
-  command to the RPi): being built in its own thread.
+- Terrain cells as a label, not a crossing: walk cell centre to centre; at a terrain cell, stop
+  on the flat, switch gait, walk straight to the cell's middle (or through), turn there in
+  ≤ 30° bouts only if it is a junction. Needs a sim A/B.
+- Give-ups: keep `not_cells` and `no_guard`; drop the curtain "suspect" tries; make `gave_up`
+  per approach side like blocked cells.
+- Drop the separate "item within 1 m: reserve + 15 s" and "room within 3 m: reserve + 30 s"
+  gates; use the one spare-time rule (A7).
+- Remove the stairs look-round scans entirely (already off with extras simple).
+- Centre-to-centre driving (`LITE3_CELL_CENTRES`) on by default, after the sim A/B.
+- Exit replaced by a drone launch step: being built in its own thread.
