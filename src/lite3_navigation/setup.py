@@ -29,6 +29,7 @@ setup(
             'body_crop = lite3_navigation.body_crop:main',
             'cloud_relay = lite3_navigation.cloud_relay:main',
             'imu_gate = lite3_navigation.imu_gate:main',
+            'imu_restamp = lite3_navigation.imu_restamp:main',
             'lab_launch_report = lite3_navigation.lab_launch_report:main',
         ],
     },

@@ -173,6 +173,23 @@ sits, and for up to a minute after it stands up) it settled a metre too low and 
 was useless. The gate logs the rate every 5 s while it waits, and starts anyway after 120 s with an
 error. `imu_gate:=false` skips it.
 
+## FAST-LIO on the body IMU (`fastlio_imu:=body`, since 2026-11-21)
+
+The Livox IMU (`/livox/imu`) can reach the VC at 5-20 Hz and ~1.3 s late for long stretches
+(seen all session on 2026-11-21, also with nothing of ours heavy running), while the dog's body IMU
+(`/imu/data`) arrives at a steady 200 Hz over the same bridge. With `fastlio_imu:=body`,
+`robot.launch.py` drops the lab's FAST-LIO and odom relay and starts:
+
+- `imu_restamp`: `/imu/data` stamped on arrival (its own stamps count from the dog's boot) ->
+  `/lite3_nav/imu_restamped`
+- `fast_lio/fastlio_mapping` with `config/fastlio_body_imu.yaml` (the lab's mid360.yaml, IMU topic
+  and extrinsic changed: the body IMU frame is base_link, LiDAR 0.187 m ahead, 0.125 m up,
+  15 deg down)
+- the lab's `odom_relay.py` with `lidar_frame: base_link` (FAST-LIO now reports base_link itself)
+
+The IMU gate then watches `/imu/data`. Check `/livox/imu` vs `/imu/data` with `ros2 topic hz` to
+decide which one to use.
+
 ## Pre-drive checks (2 min, every session)
 
 Run these on the **VC**, not the laptop (a laptop subscriber is one more copy over the link).
