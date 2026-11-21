@@ -1,7 +1,7 @@
 """drone_launch: in the final cell, turn the dog to face the drone target and launch the drone.
 
   ros2 run lite3_obstacle_crossing drone_launch            (robot.launch.py drone:=true starts it)
-  teleop l = LAUNCH NOW (assume the dog is in the final cell), f = fire, c = cancel
+  teleop l = LAUNCH NOW (assume the dog is in the final cell), y = fire, z = cancel
   ros2 topic pub --once /drone/command std_msgs/String "{data: launch}"
 
 When it runs
@@ -21,10 +21,10 @@ What it does
   2. AIMING    turns to the target's bearing, rechecks with the camera, and repeats until it
                is within aim_tol_deg. No target seen anywhere: aims at the open side.
   3. AIMED     stands still aim_settle s.
-  4. CONFIRM   (confirm: true) waits for "fire" on /drone/command (teleop f). The booklet says
+  4. CONFIRM   (confirm: true) waits for "fire" on /drone/command (teleop y). The booklet says
                the launch is triggered manually, so this is the default.
   5. LAUNCHED  sends the launch command to the RPi (trigger: topic / http / none) and stops.
-  "cancel" (teleop c) or the operator taking over (/manual_override) stops it at any point.
+  "cancel" (teleop z) or the operator taking over (/manual_override) stops it at any point.
 
 State on /drone/state (latched): IDLE, LOOKING, AIMING, AIMED, CONFIRM, LAUNCHING, LAUNCHED,
 CANCELLED, FAILED:<why>.
@@ -95,7 +95,7 @@ class DroneLaunch(Node):
         P('turn_timeout', 15.0)
         P('auto_after_mission', True)
         P('after_mission_delay', 3.0)
-        P('confirm', True)                  # wait for "fire" (teleop f) before launching
+        P('confirm', True)                  # wait for "fire" (teleop y) before launching
         P('confirm_timeout', 0.0)           # s, 0 = wait for ever
         # trigger: 'http' (POST JSON to trigger_url: tools/drone_rpi_listener.py on the RPi,
         # no ROS needed there), 'topic' (std_msgs/String on trigger_topic, for a ROS node on
@@ -336,7 +336,7 @@ class DroneLaunch(Node):
             self.still(self.p['aim_settle'], t0)
             if self.p['confirm']:
                 self.set_state('CONFIRM')
-                self.get_logger().warn('drone: AIMED. teleop f = fire, c = cancel (or: ros2 '
+                self.get_logger().warn('drone: AIMED. teleop y = fire, z = cancel (or: ros2 '
                                        f'topic pub --once {DRONE_COMMAND_TOPIC} '
                                        'std_msgs/String "{data: fire}")')
                 asked = time.monotonic()

@@ -40,8 +40,8 @@ HELP = """
   k        abort the mission (the dog stays stopped)
   l        LAUNCH NOW: the dog is in the final cell. Ends the mission, then drone_launch
            turns to the target and aims (needs drone_launch running, drone:=true)
-  f        FIRE: launch the drone once it says AIMED / CONFIRM
-  c        cancel the drone launch (the dog stops where it is)
+  y        FIRE (yes): launch the drone once it says CONFIRM
+  z        cancel the drone launch (the dog stops where it is)
   h        this help             Ctrl-C  quit (control stays with you, the dog stays stopped)
 """
 
@@ -151,10 +151,10 @@ class TeleopOverride(Node):
         elif key == 'l':
             self.say('LAUNCH NOW: ending the mission, then the dog aims at the drone target')
             threading.Thread(target=self.launch_now, daemon=True).start()
-        elif key == 'f':
+        elif key == 'y':
             self.drone_pub.publish(String(data='fire'))
             self.say('sent "fire" to drone_launch')
-        elif key == 'c':
+        elif key == 'z':
             self.drone_pub.publish(String(data='cancel'))
             self.say('sent "cancel" to drone_launch')
         elif key == 'h':
