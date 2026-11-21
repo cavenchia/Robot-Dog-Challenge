@@ -1,0 +1,113 @@
+# Confirmed rules (caven)
+
+The mission's behaviour as caven (team captain) has confirmed it. **Any review or critique of the
+code checks it against this sheet**: a code path that breaks a rule here is a finding, and a
+rule here wins over a code comment, a sim-tuned patch or an old memory. Section E lists
+assumptions caven has removed: code that brings one back is a finding too.
+
+Keep this sheet current: add a rule when caven confirms one, with the date, and move a rule to E
+when caven drops it. Rules only proposed and not yet confirmed go in F, not above.
+
+Last updated 2026-11-21.
+
+## A. Mission order and time
+
+1. Order: curtain first, then the stairs, then the exit (final cell), with room scans along the
+   way. The planner owns this order (`curtain_policy: first`). (14, 15, 21 Nov)
+2. Runs default to explore mode `plan`, curtain policy `first`, extras `simple` on the real dog,
+   without extra launch arguments. (21 Nov)
+3. Time-short endgame (time left < walk out + 30 s): exit seen and stairs crossed → exit; exit
+   and stairs seen with > 45 s left → stairs; ≤ 45 s left or stairs unseen → exit; stairs seen
+   and no exit → cross the stairs; nothing seen → explore. The 45 s cut is confirmed. (12, 14 Nov)
+4. No exit gap seen and stairs never seen → keep exploring, whatever the time. Don't head for
+   the exit with no exit gap seen and the stairs unseen. (12 Nov)
+5. Time limit 300 s from pressing g in teleop_override (`wait_for_start: true`). (14 Nov)
+
+## B. Exploration and backtracking
+
+1. Be decisive: one target at a time, kept until reached or failed. No glimpse chasing. (12, 15 Nov)
+2. Depth-first by cells: remember visited cells and tried junction branches. At a dead end,
+   backtrack at once to the last junction with an untried branch, even back through the
+   curtain. Never return to a proven dead end. (12, 14 Nov)
+3. A curtain that leads back into explored area: cross, turn 180°, cross again, carry on. (14 Nov)
+4. Backtracking is bad by default. Cut confusion time with these (21 Nov):
+   - one 30 s look budget for stairs/unknown leads past the curtain, nearest lead first, then
+     walk unvisited cells (no per-lead look counts);
+   - no expiring blacklists: a cell blocked from one side stays blocked from that side, and is
+     retried only from a different neighbouring cell (no "try the blocked cells again");
+   - one curtain line-up rule: square up from the cell on its axis; if that cell isn't reached
+     in one go, cross from where the dog stands;
+   - prefer straight ahead: a route that starts straight on wins a near tie over a turn;
+   - one `DECISION` log line per decision, so the time each rule costs can be measured.
+5. Mission logic stays a Python state machine (with a priority list per cell). No RL, no
+   behaviour tree rewrite. (14 Nov, 21 Nov)
+6. Don't spin for the sake of it. The LiDAR sees openness; the camera only turns toward a
+   specific LiDAR candidate or a wall with a camera job. (15 Nov)
+
+## C. Obstacles and safety
+
+1. Height changes: pause on flat before, cross in one committed move, pause after. Never stop
+   straddling an edge. (21 Nov, flip lesson)
+2. Turning on terrain only in bouts of ≤ 30° with a settle pause between them. (21 Nov)
+3. Stairs: never more than 30° of turning in total on the stairs. (21 Nov)
+4. Terrain gaits: per-type gaits (troughs General, blocks/triangles H-Step), no planned turns in
+   terrain corners. H-Step between obstacles. (14, 21 Nov)
+5. AI gait only for the stairs: Enter AI at most 1 cell before, Exit AI at most 1 cell after,
+   switched by command (0x21010528 / 0x2101052B), low cmd_vel, no jumps or other AI sub-modes.
+   No waiting on the stairs in AI gait. (TA 17 Nov, caven 21 Nov)
+6. Teleop is allowed to get unstuck: a takeover costs a penalty, but a stuck dog costs more.
+   Teleop, then resume auto. (21 Nov)
+
+## D. Rooms, scans and reports
+
+1. Rooms open off the main corridor. Floor height is not a room cue. Detect rooms with the
+   LiDAR in passing; the room rule runs before stairs classification. (21 Nov)
+2. NEVER walk into a room (step-down flip risk). (21 Nov)
+3. Room photos, all from the centre of the corridor cell in front of the opening: square up
+   facing the room (stepped turns on terrain, settle first), straight photo, ±30° left and
+   right photos, turn back, walk on without waiting for the VLM. Store the pose with each
+   photo, decode QR on the dog, queue photos to the VLM one at a time. Skip a QR code that
+   can't be read from there. Photograph rooms even when the outside cell is terrain. (21 Nov)
+4. No explicit "never stop on a cell line" check in code. Photo poses are simply cell
+   centres. (21 Nov)
+5. A room scan stop never takes longer than 40 s; after that, give up and move on. (14, 21 Nov)
+6. Scans happen only with spare time. (21 Nov)
+7. A scan counts only after: seen at a distance, walked closer, a 3 s square-on stop, saying
+   it is sending the image to the VLM. (12 Nov)
+8. Survivor position: photo bearing + LiDAR range. Results go on the TA topics; the location
+   report format is a placeholder until the organisers publish theirs. (12, 21 Nov)
+
+## E. Removed assumptions: do not reintroduce
+
+1. ~~The exit is in the far wall~~ / ~~never through a side wall~~. The exit can be in any outer
+   wall, even behind the start (−x, −y). Only the start cell's own wall is excluded. If the
+   course on the day has its final cell in the far wall, `LITE3_EXIT_FAR_WALL=true` turns the
+   old rule back on. (21 Nov)
+2. ~~The exit is never in the start half~~ / ~~never behind the start~~. (21 Nov)
+3. ~~The stairs are never in the start cell or the first 2 rows~~. Curtain first is the planner's
+   job instead. (21 Nov)
+4. ~~The stairs sit near the far end~~ / ~~the start is in a corner and the exit in the far short
+   wall~~. `CellMap.ahead()` only means "the side of the start with the most cells"; a tie (for
+   example a start in a T-junction) goes to the start heading, then left, right, behind. (21 Nov)
+5. ~~Exact planner ties go to the cell nearer the start's column~~. Ties go to straight on, then
+   the nearer cell. (21 Nov)
+6. ~~Room props are never walked over~~ (`in_seen_room`) removed. (21 Nov)
+7. ~~No turning on a cell more than 13 cm up~~ removed. (21 Nov)
+8. Stairs no-turn rule: the "cornered" forced-turn exception line removed. (21 Nov)
+9. Scan rules removed: the 40 s run-wide scan budget, 2 tries per item, the 30 s cooldown, no
+   scan from the curtain line-up cell, no scan off the planned route. (21 Nov)
+10. The real competition layout changes on the morning of 27 Nov and can't be pre-mapped: no
+    rule may depend on one fixed course.
+
+## F. Proposed, waiting for caven
+
+- Stairs: when the H-Step crossing stalls more than 0.5 m up, keep walking forward off the top
+  instead of waiting for a person.
+- Allow entering a terrain cell from its side (sim test first); keep the rule for the stairs.
+- Remove the 1440° turn budget on terrain.
+- Keep the 1.2 m scan detour limit.
+- Teleop keys: "stairs done", "curtain done", "I'm in the final cell, finish now".
+- Drive cell centre to cell centre (turn only in cell middles) and stand ~1 s in each new cell
+  (`LITE3_CELL_STOP`), after a sim A/B.
+- Exit replaced by a drone launch step (aim at the target from the final cell, send the launch
+  command to the RPi): being built in its own thread.
