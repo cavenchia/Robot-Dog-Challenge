@@ -71,6 +71,10 @@ Last updated 2026-11-21.
    while walking, never a turn on the spot. (21 Nov)
 8. With the AI stairs gait on there is no H-Step stairs crossing and none of its stall or
    wait-for-a-person conditions. (21 Nov)
+11. Give-ups: `not_cells` (a misread wall foot is never walked onto) and `no_guard` (walks
+    don't brake again for a ruled-out obstacle) stay. `gave_up` holds only from the cells it
+    failed from: one more go from each other side. No curtain or stairs "suspect" tries.
+    (21 Nov)
 9. No run-wide turn budget on terrain. Minimal turning when stepping up onto terrain. (21 Nov)
 10. Terrain cells are a label, not a crossing (`terrain_cells`, on by default; an A/B decides
     whether it stays, and caven is told if it loses): walk centre to centre, settle before,
@@ -90,8 +94,8 @@ Last updated 2026-11-21.
 4. No explicit "never stop on a cell line" check in code. Photo poses are simply cell
    centres. (21 Nov)
 5. A room scan stop never takes longer than 40 s; after that, give up and move on. (14, 21 Nov)
-6. Scans happen only with spare time (A7), within the 1.2 m detour limit, one try per item.
-   (21 Nov)
+6. One scan rule: spare time (A7), within the 1.2 m detour limit, one try per item, 40 s per
+   room. No separate +15 s / +30 s tiers. (21 Nov)
 7. A scan counts only after: seen at a distance, walked closer, a 3 s square-on stop, saying
    it is sending the image to the VLM. (12 Nov)
 8. Survivor position: photo bearing + LiDAR range. Results go on the TA topics; the location
@@ -124,9 +128,5 @@ Last updated 2026-11-21.
 
 ## F. Proposed, waiting for caven
 
-- Give-ups: keep `not_cells` and `no_guard`; drop the curtain "suspect" tries; make `gave_up`
-  per approach side like blocked cells.
-- Drop the separate "item within 1 m: reserve + 15 s" and "room within 3 m: reserve + 30 s"
-  gates; use the one spare-time rule (A7).
 - Centre-to-centre driving (`LITE3_CELL_CENTRES`) on by default, after the sim A/B.
 - Exit replaced by a drone launch step: being built in its own thread.
