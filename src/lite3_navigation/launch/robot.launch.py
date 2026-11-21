@@ -5,6 +5,7 @@
   ros2 launch lite3_navigation robot.launch.py crossing:=true mission:=$HOME/ros2_ws/missions/m.yaml
   ros2 launch lite3_navigation robot.launch.py lab_launch:=none      # base layer already running
   ros2 launch lite3_navigation robot.launch.py crossing:=true mission:=... scene:=true mock_ai:=true
+  ros2 launch lite3_navigation robot.launch.py crossing:=true mission:=... drone:=true drone_url:=http://<rpi>:8080/launch
 
 Replaces `ros2 launch lite3_launcher lite3.launch.py slam:=True` (do not run both). It runs that
 same lab launch file with the same arguments (lab_args), minus everything that belongs to the lab's
@@ -98,6 +99,15 @@ def setup(context):
             PythonLaunchDescriptionSource(
                 os.path.join(cross_share, 'launch', 'obstacle_crossing.launch.py')),
             launch_arguments=args.items()))
+    if lc('drone').lower() == 'true':
+        # docs/DRONE_LAUNCH.md: aim at the drone target in the final cell, launch via the RPi
+        from launch_ros.actions import Node
+        drone = {'cmd_vel_topic': lc('cmd_vel_out'), 'target_finder': lc('drone_finder'),
+                 'trigger': lc('drone_trigger'), 'confirm': lc('drone_confirm').lower() == 'true'}
+        if lc('drone_url'):
+            drone['trigger_url'] = lc('drone_url')
+        ours.append(Node(package='lite3_obstacle_crossing', executable='drone_launch',
+                         output='screen', parameters=[drone]))
     delay = float(lc('nav_delay'))
     actions.append(TimerAction(period=delay, actions=ours) if delay > 0 else ours[0])
     if delay <= 0:
@@ -165,6 +175,17 @@ def generate_launch_description():
                               description='override the task report URL'),
         DeclareLaunchArgument('stairs_ai', default_value='true',
                               description='STAIRS in the AI gait (default); false = REG/RUG'),
+        DeclareLaunchArgument('drone', default_value='false',
+                              description='drone_launch: aim + launch after the mission, or on '
+                                          'teleop l'),
+        DeclareLaunchArgument('drone_finder', default_value='open_side',
+                              description="target finder: open_side (LiDAR), aruco, colour"),
+        DeclareLaunchArgument('drone_trigger', default_value='http',
+                              description='http (RPi listener), topic (/drone/launch), none'),
+        DeclareLaunchArgument('drone_url', default_value='',
+                              description="RPi listener URL ('' = node default)"),
+        DeclareLaunchArgument('drone_confirm', default_value='true',
+                              description='wait for teleop f before launching'),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])

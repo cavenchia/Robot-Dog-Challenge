@@ -12,6 +12,7 @@ import os
 import select
 import sys
 import threading
+import time
 
 import rclpy
 from rclpy.executors import MultiThreadedExecutor
@@ -21,6 +22,9 @@ from std_msgs.msg import Bool, String
 from . import lite3_commands as cmds
 from .obstacle_types import load_config
 from .override import MISSION_STATE_TOPIC, OVERRIDE_TOPIC, OverrideController, latched_qos
+
+DRONE_COMMAND_TOPIC = '/drone/command'      # drone_launch.py
+DRONE_STATE_TOPIC = '/drone/state'
 
 HELP = """
   LITE3 MANUAL OVERRIDE
@@ -34,6 +38,10 @@ HELP = """
   r        HAND BACK, retry the step the mission was on
   n        HAND BACK, skip that step (e.g. you drove it over the obstacle)
   k        abort the mission (the dog stays stopped)
+  l        LAUNCH NOW: the dog is in the final cell. Ends the mission, then drone_launch
+           turns to the target and aims (needs drone_launch running, drone:=true)
+  f        FIRE: launch the drone once it says AIMED / CONFIRM
+  c        cancel the drone launch (the dog stops where it is)
   h        this help             Ctrl-C  quit (control stays with you, the dog stays stopped)
 """
 
@@ -67,6 +75,10 @@ class TeleopOverride(Node):
                                       gaits, hold=gp('key_hold'))
         self.mission_state = '?'
         self.crossing_state = '?'
+        self.drone_state = '-'
+        self.drone_pub = self.create_publisher(String, DRONE_COMMAND_TOPIC, 10)
+        self.create_subscription(String, DRONE_STATE_TOPIC,
+                                 lambda m: self._set('drone_state', m.data), latched_qos())
         self.create_subscription(String, MISSION_STATE_TOPIC,
                                  lambda m: self._set('mission_state', m.data), latched_qos())
         self.create_subscription(String, '/crossing_manager/state',
@@ -82,12 +94,15 @@ class TeleopOverride(Node):
         who = 'YOU (remote)' if self.ctl.remote_mode else ('YOU' if self.ctl.engaged
                                                              else 'mission')
         sys.stdout.write(f'\r\x1b[K[control: {who}] mission: {self.mission_state} | '
-                         f'crossing: {self.crossing_state} | speed {self.lin:.2f} m/s ')
+                         f'crossing: {self.crossing_state} | drone: {self.drone_state} | speed {self.lin:.2f} m/s ')
         sys.stdout.flush()
 
     def say(self, text):
         sys.stdout.write(f'\r\x1b[K{text}\r\n')
         self.status()
+
+    def launch_now(self):
+        launch_now(self.ctl, self.drone_pub)
 
     def on_key(self, key):
         v = key_to_velocity(key, self.lin, self.ang)
@@ -133,9 +148,28 @@ class TeleopOverride(Node):
             self.ctl.engage()
             self.ctl.send_command('abort')
             self.say('mission aborted, you have control')
+        elif key == 'l':
+            self.say('LAUNCH NOW: ending the mission, then the dog aims at the drone target')
+            threading.Thread(target=self.launch_now, daemon=True).start()
+        elif key == 'f':
+            self.drone_pub.publish(String(data='fire'))
+            self.say('sent "fire" to drone_launch')
+        elif key == 'c':
+            self.drone_pub.publish(String(data='cancel'))
+            self.say('sent "cancel" to drone_launch')
         elif key == 'h':
             sys.stdout.write(HELP.replace('\n', '\r\n'))
         self.status()
+
+
+def launch_now(ctl, drone_pub):
+    """Stop the mission for good and hand the dog to drone_launch: take over (the mission
+    pauses), hand back with "abort" (it ends instead of walking on), then "launch"."""
+    ctl.engage()
+    time.sleep(0.3)
+    ctl.release('abort')
+    time.sleep(0.3)
+    drone_pub.publish(String(data='launch'))
 
 
 def read_keys(node, stop):
