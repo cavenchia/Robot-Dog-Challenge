@@ -84,6 +84,24 @@ class TfBuffer:
         return T
 
 
+def standing_odom(tf, d):
+    """A bag recorded without the nav stack has no /tf, so no odometry. Stand in for it with the
+    dog in one place, turned as the body IMU says (/imu/data orientation, receive time). Only
+    right for a dog standing or turning on the spot (staircurtain_1206, 2026-11-21)."""
+    if 'base_link' in tf.parent:
+        return
+    if 'imu_rx' in d and len(d['imu_rx']):
+        t, q = d['imu_rx'][::4], d['imu_v'][::4, :4]
+        q = q * np.sign(q[:, 3:4] + 1e-12)
+        print(f'no odom->base_link in the bag: dog taken as standing in one place, turned by '
+              f'the IMU ({len(t)} samples)')
+    else:
+        t, q = np.array([0.0]), np.array([[0, 0, 0, 1.0]])
+        print('no odom->base_link and no IMU in the bag: dog taken as standing still')
+    tf.edges['odom>base_link'] = (t, np.c_[np.zeros((len(t), 3)), q])
+    tf.parent['base_link'] = 'odom'
+
+
 def level_correction(tf, d):
     """Rotation (3x3) to put in front of odom so that the IMU's up is odom's z.
 
@@ -170,7 +188,8 @@ def main():
 
     with np.load(a.npz) as z:
         d = {key: z[key] for key in z.files}   # an NpzFile decompresses on every access
-    tf =TfBuffer(d['tf_t'], d['tf_names'], d['tf_v'])
+    tf = TfBuffer(d['tf_t'], d['tf_names'], d['tf_v'])
+    standing_odom(tf, d)
     K = d['K']
     stride = int(d['stride']) if 'stride' in d else 2
     dframe = str(d['depth_frame']) if 'depth_frame' in d else 'camera_depth_optical_frame'

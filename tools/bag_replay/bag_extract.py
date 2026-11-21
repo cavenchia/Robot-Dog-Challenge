@@ -34,7 +34,8 @@ def main():
 
     tf = []
     q = 'select data from messages where topic_id in (?, ?) order by timestamp'
-    for (d,) in con.execute(q, (tid['/tf'], tid.get('/tf_static', -1))):
+    # a bag recorded without the nav stack running has /tf_static only
+    for (d,) in con.execute(q, (tid.get('/tf', -1), tid.get('/tf_static', -1))):
         for t, parent, child, tr, rot in tf_message(d):
             tf.append((t, parent + '>' + child, tr + rot))
     q1 = 'select data from messages where topic_id = ? order by timestamp'

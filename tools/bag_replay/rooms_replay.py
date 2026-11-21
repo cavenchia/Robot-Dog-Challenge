@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'src', 'lite3_obstacle_crossing'))
 
-from bag_replay import TfBuffer  # noqa: E402
+from bag_replay import TfBuffer, standing_odom  # noqa: E402
 from lite3_obstacle_crossing.rooms import RoomParams, find_rooms, occupancy  # noqa: E402
 
 
@@ -31,6 +31,7 @@ def main():
     a = ap.parse_args()
     d = dict(np.load(a.npz))
     tf = TfBuffer(d['tf_t'], d['tf_names'], d['tf_v'])
+    standing_odom(tf, d)
     lframe = str(d['lidar_frame'])
     off = np.concatenate([[0], np.cumsum(d['lidar_n'])])
     t0 = d['lidar_t'][0]
