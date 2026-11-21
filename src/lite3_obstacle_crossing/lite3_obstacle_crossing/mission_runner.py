@@ -7265,6 +7265,9 @@ class MissionRunner(Node):
             good, other, side = [], [], []
             why = {'no plan': 0, 'behind start': 0, 'slit': 0}
             for x, y in self.exits:
+                # the gap checks alone can run past time-up: 550 r577 A sat in the final cell
+                # re-checking a side-wall gap from 291 s to the end, never stopped
+                self.last_stop_check()
                 poses = self.plan_path(x, y)
                 if poses is None:
                     why['no plan'] += 1
