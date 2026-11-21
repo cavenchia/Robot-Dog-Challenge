@@ -3597,8 +3597,8 @@ class MissionRunner(Node):
                 # it, no more looks. 542 r286 B had its real stairs 36 confirmed (98 votes) at
                 # 200 s, then three unreachable looks until 279 s and ran out mid-cross
                 direct = True
-            if hint and o.type != 'stairs' and self.done_curtain() and \
-                    not self.done_type('stairs') and not self.past_curtain(o):
+            if hint and o.type != 'stairs' and self.track_behind_curtain(o):
+                # (behind_curtain: the one stay-past-the-curtain rule)
                 # an unknown? glimpse back across the curtain: 556 r523 B walked from (2,0)
                 # back to (1,0) at 256 s to look at unknown? 4 at (3.3,1.4), then stuck twice
                 continue
@@ -3642,8 +3642,8 @@ class MissionRunner(Node):
                 if t is not None:
                     out.append(t)
                 continue
-            if o.type.startswith('terrain') and self.done_curtain() and \
-                    not self.done_type('stairs') and not self.past_curtain(o):
+            if o.type.startswith('terrain') and self.track_behind_curtain(o):
+                # (behind_curtain: the one stay-past-the-curtain rule)
                 # not a terrain cell back across the curtain while the stairs are to find (the
                 # frontier cells there are dropped too): 558 r522 B tried terrain_cell 10 on the
                 # start side after its curtain, failed the pre-stage and stuck twice
@@ -4589,58 +4589,12 @@ class MissionRunner(Node):
                     self.get_logger().info(f'walk: stairs leads {dict(sorted(lead_ids.items()))}',
                                            throttle_duration_sec=20.0)
             self.cw_strong_leads = strong_leads
+            self.cw_lead_cells = lead_cells
             far = self.done_curtain() and not self.done_type('stairs')
             live_obs = [o for o in (self.obstacles.obstacles if self.obstacles else [])
                         if not o.crossed]
-            if far and getattr(self, 'curtain_xy', None) is None:
-                # done with no pose kept (crossed inside another crossing: 547 r507 F b went
-                # through the cloth on terrain 7's crossing and logged "its row None"): the
-                # curtain track's own pose, a crossed one first
-                ct = sorted((o for o in (self.obstacles.obstacles if self.obstacles else [])
-                             if o.type == 'curtain' and
-                             getattr(o, 'entry_pose', None) is not None),
-                            key=lambda o: (not o.crossed,
-                                           -int(getattr(o, 'observations', 0))))
-                if ct:
-                    cx_, cy_, cyw_ = pose_xyyaw(ct[0].entry_pose)
-                    cd_ = min(max(float(getattr(ct[0], 'depth', 0.0) or 0.0), 0.0), 1.3)
-                    self.curtain_xy = (cx_, cy_)
-                    self.curtain_yaw = cyw_
-                    self.curtain_far = (cx_ + cd_ * math.cos(cyw_), cy_ + cd_ * math.sin(cyw_))
-            cf = getattr(self, 'curtain_far', None) or getattr(self, 'curtain_xy', None)
-
             open_to = self.cell_open_to
-            crow = None
-            cxy = getattr(self, 'curtain_xy', None)
-            if cf is not None and cxy is not None:
-                # the cloth's cell: 0.15 m past the entry towards the far side (the entry
-                # sits at the cloth's near face, mid-cell on the challenge course)
-                dx, dy = cf[0] - cxy[0], cf[1] - cxy[1]
-                dd = math.hypot(dx, dy)
-                cyw = getattr(self, 'curtain_yaw', None)
-                if cyw is not None and dd < 0.3:
-                    # the cloth's depth is a few cm (or 0): its crossing direction instead
-                    dx, dy, dd = math.cos(cyw), math.sin(cyw), 1.0
-                k = min(0.15, dd) / dd if dd > 1e-6 else 0.0
-                cc = cells.of(cxy[0] + k * dx, cxy[1] + k * dy)
-                if cc is not None:
-                    crow = cells.ahead(cc)
-                    # crossed along the rows (into a row further on): the cloth's own row is
-                    # the start side too (558's curtain sits mid-cell in row 2)
-                    # (a cell on past the cloth, not curtain_far itself: that can sit in the
-                    # cloth's own cell, and 558 r495 G b still planned (2,0) at 175 s)
-                    fc = cells.of(cxy[0] + 1.02 * dx / max(dd, 1e-6),
-                                  cxy[1] + 1.02 * dy / max(dd, 1e-6)) if dd > 1e-6 else None
-                    self.crow_along = fc is not None and cells.ahead(fc) > crow
-            elif cf is not None:
-                cc = cells.of(*cf[:2])
-                if cc is not None:
-                    crow = cells.ahead(cc)
-            self.plan_crow = crow
-            if far and (crow, getattr(self, 'crow_along', None)) != getattr(self, 'crow_logged', 0):
-                self.crow_logged = (crow, getattr(self, 'crow_along', None))
-                self.log(f'walk: past the curtain: its row {crow}, crossed along the rows '
-                         f'{getattr(self, "crow_along", None)} (curtain at {cxy}, far {cf})')
+            crow = self.curtain_row()
 
             def frontier_cells():
                 """Unvisited cells next to a visited one (or the dog's), open on the map from
@@ -4651,7 +4605,8 @@ class MissionRunner(Node):
                         if n in cells.first or n in seen or (c, n) in blocked or \
                                 not open_to(c, n):
                             continue
-                        if far and crow is not None and cells.ahead(n) < crow:
+                        if self.behind_curtain(n, lead_cells):
+                            # (behind_curtain: the one stay-past-the-curtain rule)
                             # not back behind the curtain while the stairs are to find: r311
                             # G walked 71 s at a start-side cell through the curtain again.
                             # By rows from the cloth's cell, not metres from its far point:
@@ -5032,6 +4987,7 @@ class MissionRunner(Node):
         never a wall; an obstacle cell is passed straight through; the goal is the cell whose
         value beats its time by most, kept unless another wins by 15 s."""
         cells = self.cells
+        self.plan_crow = crow           # behind_curtain reads it
         rooms = self.room_cells()
         nav_failed = getattr(self, 'cw_nav_failed', set())
         kind, gate, kind_of = {}, {}, {}
@@ -5132,19 +5088,19 @@ class MissionRunner(Node):
                               ('stairs', 'curtain'))) and walled_after_look(c, n):
                 return None
             extra = 20.0 if n in nav_failed else 0.0
-            if far and crow is not None and (cells.ahead(n) < crow or (
-                    cells.ahead(n) == crow and getattr(self, 'crow_along', False) and
-                    not crow_open[0])):
+            if self.behind_curtain(n):
+                # behind_curtain: the one stay-past-the-curtain rule. Off limits unless next
+                # to a stairs lead, then 10 s more in the curtain's own row, 40 s further back
                 # no route back behind the curtain: 541 r499 D planned (2,1)
                 # "in 132 s by (2,2) (1,2) (0,2) (0,1) (1,1) (2,1)", back through the curtain
                 # to the start side, with the stairs never seen. No way at all since 558
                 # r499 G b planned "(3,0) in 118 s by (1,1) (1,0) (2,0) (3,0)" from (3,1)
                 # with the 40 s on and sat on it to the end. (Toward a stairs lead back
                 # there, 40 s a cell still: 559's stairs are start-side of its curtain)
-                if not any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in lead_cells):
-                    return None
                 # 10 s only in the curtain's own row: 559 r517 H b had its stairs lead on (3,3),
                 # walled from (3,2), and planned (4,2) away from it over (2,3), the stairs' foot
+                if self.behind_curtain(n, lead_cells):
+                    return None
                 extra += 10.0 if cells.ahead(n) == crow else 40.0
             if o is not None:
                 k = kind_of.get(o.id) or self.obstacle_kind(o)
@@ -5192,7 +5148,7 @@ class MissionRunner(Node):
                 return float(self.get_parameter('terrain_corner_s').value)
             return None
 
-        crow_open = [False]     # the curtain's own row, once nothing past it is left
+        self.crow_open = False  # the curtain's own row, once nothing past it is left
 
         # stairs that settle the search: confirmed, seen 5+ times, past the curtain. Any stairs
         # track dropped the far pull and the leads: 547 r469 F b saw stairs? at 222 s, never
@@ -5266,14 +5222,9 @@ class MissionRunner(Node):
                 return 150.0
             if cur_sus and any(abs(n[0] - c_[0]) + abs(n[1] - c_[1]) <= 1 for c_ in cur_sus):
                 return 60.0
-            if far and crow is not None and cells.ahead(n) < crow:
-                return 0.0           # not back behind the curtain while the stairs are to find
-            if far and crow is not None and cells.ahead(n) == crow and \
-                    getattr(self, 'crow_along', False) and \
-                    not any(abs(n[0] - lc[0]) + abs(n[1] - lc[1]) <= 1 for lc in lead_cells):
-                # nor the cloth's own row: 558 r493 G b crossed into row 3 at 89 s, then
-                # planned (2,1) and (2,0) beside the curtain cell, 116 s on them, with the
-                # stairs in row 5
+            if self.behind_curtain(n, lead_cells):
+                # behind_curtain: the one stay-past-the-curtain rule (558 r493 G b: 116 s on
+                # cells beside the curtain cell with the stairs in row 5)
                 return 0.0
             # a cell whose content is known (a typed obstacle) is only a way through
             v = 0.0 if kind.get(n) is not None else 25.0
@@ -5408,7 +5359,7 @@ class MissionRunner(Node):
                 # nothing past the curtain row left either: its own row, beside the cloth. 559's
                 # stairs are entered from (2,3), in the curtain's row 2: r514 J b had "no goal
                 # worth its time from (3,1)" with (2,1) None/curtain and never went west
-                crow_open[0] = True
+                self.crow_open = True
 
                 def value_row(n):
                     if n in cells.first or n in rooms or cells.ahead(n) != crow:
@@ -5420,7 +5371,7 @@ class MissionRunner(Node):
                     self.log(f'plan: nothing left past the curtain row: its own row, '
                              f'{best[0]}')
                 else:
-                    crow_open[0] = False
+                    self.crow_open = False
         if best is None:
             # (546 r507/r508 D: no goal from (1,2) just past the curtain, and the explore
             # gateway took over unlogged)
@@ -5807,14 +5758,9 @@ class MissionRunner(Node):
                     # the planner had nothing: the old picks, but none back behind the
                     # curtain. 558 r496 I b took "gateway into cell (2,1), backtrack" from
                     # (3,0) at 210 s and ended on the start side
-                    cr, along = self.plan_crow, getattr(self, 'crow_along', False)
-
                     def behind(t):
-                        c_ = self.target_cell(t[1], t[2])
-                        if c_ is None:
-                            return False
-                        a_ = self.cells.ahead(c_)
-                        return a_ < cr or (along and a_ == cr)
+                        # behind_curtain: the one stay-past-the-curtain rule
+                        return self.behind_curtain(self.target_cell(t[1], t[2]))
                     keep_t = [t for t in targets if not behind(t)]
                     if keep_t:
                         targets = keep_t
@@ -6690,6 +6636,99 @@ class MissionRunner(Node):
             # away in a straight line, for stairs next after its curtain (r220)
             return a > ac - 0.3
         return math.hypot(x - sx, y - sy) > math.hypot(cxy[0] - sx, cxy[1] - sy) - 0.3
+
+    def curtain_row(self):
+        """The curtain's row in cells along the course (CellMap.ahead), or None; sets
+        self.crow_along (crossed along the rows: the cloth's own row is start side too) and
+        self.plan_crow. Used by behind_curtain."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return None
+        far = self.done_curtain() and not self.done_type('stairs')
+        if far and getattr(self, 'curtain_xy', None) is None:
+            # done with no pose kept (crossed inside another crossing: 547 r507 F b went
+            # through the cloth on terrain 7's crossing and logged "its row None"): the
+            # curtain track's own pose, a crossed one first
+            ct = sorted((o for o in (self.obstacles.obstacles if self.obstacles else [])
+                         if o.type == 'curtain' and
+                         getattr(o, 'entry_pose', None) is not None),
+                        key=lambda o: (not o.crossed,
+                                       -int(getattr(o, 'observations', 0))))
+            if ct:
+                cx_, cy_, cyw_ = pose_xyyaw(ct[0].entry_pose)
+                cd_ = min(max(float(getattr(ct[0], 'depth', 0.0) or 0.0), 0.0), 1.3)
+                self.curtain_xy = (cx_, cy_)
+                self.curtain_yaw = cyw_
+                self.curtain_far = (cx_ + cd_ * math.cos(cyw_), cy_ + cd_ * math.sin(cyw_))
+        cf = getattr(self, 'curtain_far', None) or getattr(self, 'curtain_xy', None)
+        crow = None
+        cxy = getattr(self, 'curtain_xy', None)
+        if cf is not None and cxy is not None:
+            # the cloth's cell: 0.15 m past the entry towards the far side (the entry
+            # sits at the cloth's near face, mid-cell on the challenge course)
+            dx, dy = cf[0] - cxy[0], cf[1] - cxy[1]
+            dd = math.hypot(dx, dy)
+            cyw = getattr(self, 'curtain_yaw', None)
+            if cyw is not None and dd < 0.3:
+                # the cloth's depth is a few cm (or 0): its crossing direction instead
+                dx, dy, dd = math.cos(cyw), math.sin(cyw), 1.0
+            k = min(0.15, dd) / dd if dd > 1e-6 else 0.0
+            cc = cells.of(cxy[0] + k * dx, cxy[1] + k * dy)
+            if cc is not None:
+                crow = cells.ahead(cc)
+                # crossed along the rows (into a row further on): the cloth's own row is
+                # the start side too (558's curtain sits mid-cell in row 2)
+                # (a cell on past the cloth, not curtain_far itself: that can sit in the
+                # cloth's own cell, and 558 r495 G b still planned (2,0) at 175 s)
+                fc = cells.of(cxy[0] + 1.02 * dx / max(dd, 1e-6),
+                              cxy[1] + 1.02 * dy / max(dd, 1e-6)) if dd > 1e-6 else None
+                self.crow_along = fc is not None and cells.ahead(fc) > crow
+        elif cf is not None:
+            cc = cells.of(*cf[:2])
+            if cc is not None:
+                crow = cells.ahead(cc)
+        self.plan_crow = crow
+        if far and (crow, getattr(self, 'crow_along', None)) != getattr(self, 'crow_logged', 0):
+            self.crow_logged = (crow, getattr(self, 'crow_along', None))
+            self.log(f'walk: past the curtain: its row {crow}, crossed along the rows '
+                     f'{getattr(self, "crow_along", None)} (curtain at {cxy}, far {cf})')
+        return crow
+
+    def behind_curtain(self, c, leads=None):
+        """THE one "stay past the curtain" rule (caven 2026-11-21: one rule, not seven). With
+        the curtain crossed and the stairs still to find, cell c on the start side of the
+        curtain is off limits: a row nearer the start than the cloth's, or the cloth's own row
+        when it was crossed along the rows (unless nothing past that row is left:
+        self.crow_open). The one exception: a cell in or next to a stairs lead (`leads`, a set
+        of cells; 559's stairs are start-side of its curtain). False when the rule is off
+        (curtain not crossed, stairs done, no grid or no curtain row) or c is None.
+        History it replaces: r311 G, 541 r499 D, 558 r493/r496/r499/r522 B, 556 r523 B."""
+        cells = getattr(self, 'cells', None)
+        if c is None or cells is None or not self.done_curtain() or self.done_type('stairs'):
+            return False
+        crow = getattr(self, 'plan_crow', None)
+        if crow is None:
+            crow = self.curtain_row()
+        if crow is None:
+            return False
+        a = cells.ahead(c)
+        behind = a < crow or (a == crow and getattr(self, 'crow_along', False) and
+                              not getattr(self, 'crow_open', False))
+        if not behind:
+            return False
+        if leads and any(abs(c[0] - l[0]) + abs(c[1] - l[1]) <= 1 for l in leads):
+            return False
+        return True
+
+    def track_behind_curtain(self, o):
+        """behind_curtain for a track: the cell its crossing leads into (or its own cell)."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return self.done_curtain() and not self.done_type('stairs') and \
+                not self.past_curtain(o)
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        c = cells.of(x + 0.5 * math.cos(yaw), y + 0.5 * math.sin(yaw)) or cells.of(x, y)
+        return self.behind_curtain(c, getattr(self, 'cw_lead_cells', None))
 
     def done_curtain(self):
         return self.done_type('curtain')

@@ -30,6 +30,7 @@ def runner(tracks, walls, rooms=(), visited=((0.51, 0.51),), curtain_done=False,
                          log=lambda m: None)
     me.obstacle_kind = lambda o: MissionRunner.obstacle_kind(me, o)
     me.plan_edge_look = lambda *a: False
+    me.behind_curtain = lambda c, leads=None: MissionRunner.behind_curtain(me, c, leads)
     me.plan_far_wall_look = lambda *a: False
     me.done_type = lambda t: False
     params = {'terrain_corners': False, 'terrain_corner_s': 120.0, 'plan_commit': False,
@@ -123,3 +124,24 @@ def test_edge_look_faces_walled_edges_further_along_once():
     assert MissionRunner.plan_edge_look(me, (0.51, 0.51, 0.0), (0, 3), open_to)
     assert len(faced) == 1
     assert not MissionRunner.plan_edge_look(me, (0.51, 0.51, 0.0), (0, 3), open_to)
+
+
+def test_behind_curtain_is_one_rule():
+    # curtain crossed from row 1 into row 2 (along the rows), stairs not found: rows 0-2 are
+    # the start side (the cloth's own row too), row 3 on is open; a stairs lead opens its cell
+    # and the cells next to it; the stairs done (or the curtain not crossed) turns it off
+    me, cells, _ = runner([], [], curtain_done=True)
+    me.plan_crow, me.crow_along = 2, True
+    assert cells.ahead((0, 0)) == 0 and cells.ahead((3, 0)) == 3
+    assert MissionRunner.behind_curtain(me, (1, 0))
+    assert MissionRunner.behind_curtain(me, (2, 0))            # the cloth's own row
+    assert not MissionRunner.behind_curtain(me, (3, 0))
+    assert not MissionRunner.behind_curtain(me, (1, 0), leads={(1, 1)})
+    assert not MissionRunner.behind_curtain(me, None)
+    me.crow_open = True                                        # nothing past it is left
+    assert not MissionRunner.behind_curtain(me, (2, 0))
+    assert MissionRunner.behind_curtain(me, (1, 0))
+    me.crow_open, me.crow_along = False, False                 # crossed sideways
+    assert not MissionRunner.behind_curtain(me, (2, 0))
+    me.done_type = lambda t: t == 'stairs'
+    assert not MissionRunner.behind_curtain(me, (0, 0))
