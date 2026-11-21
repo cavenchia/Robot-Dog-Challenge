@@ -1,0 +1,29 @@
+--- v5
++++ v5.1
+@@ -160,7 +160,16 @@
+ 
+ 
+ 
+-Refer to section F for example of mission tasks and scoring.
++One of the tasks may also involve hazard detection and identification. Here are examples
++of hazard symbols that may be included in the scenes:
++
++
++
++
++They could be pasted on the wall, a cabinet-prop, or an object such as a container or a bottle.
++The objective is to detect and identify these hazard(s) and report them.
++
++Refer to section F for more examples of mission tasks and scoring.
+ 
+ 
+ 
+@@ -560,7 +571,7 @@
+                                                              +10
+  arena run up to launch
+  Drone bullseye / special target region (TBC)                +20
+- Major collision                                             −10
++ Each manual recovery or major collision                     −10
+ * Completion refers to reaching the final cell of the Ground Robot Arena (which is also the
+ Drone Launch Area), BEFORE launching the drone towards the distant target.
+ 

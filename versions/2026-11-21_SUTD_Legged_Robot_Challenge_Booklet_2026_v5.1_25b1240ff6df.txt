@@ -1,0 +1,626 @@
+Intelligent Robotics                              ROS2 with Mobile Robots (2)
+
+
+
+
+                       Legged Robot
+                       Challenge
+                       Post-Earthquake Search &
+                       Rescue
+
+                       Competition Challenge Booklet
+                       SUTD | EPD
+                       2026
+
+
+
+
+                       Contents
+                       A.   Challenge Introduction .......................................... 2
+                       B.   Challenge Objectives ............................................ 2
+                       C.   Mission and Competition Arena ............................ 3
+                       D.   Organisation and Sequence .................................. 4
+                       E.   Challenge Components ......................................... 4
+                       F.   Task Reporting Interface and Scoring ................... 9
+                       G.   Challenge Guidelines .......................................... 15
+                       H.   Evaluation and Scoring (TBC) ............................. 16
+                       I.   Competition Schedule ......................................... 17
+                       J.   Practical Design Considerations ......................... 17
+                       K.   Other Information to be Confirmed ...................... 17
+
+
+
+
+                             Page 1
+   Intelligent Robotics                                      ROS2 with Mobile Robots (2)
+
+                        Singapore University of Technology & Design
+                             Engineering Product Development
+                                  Robotics Intelligence
+
+A. Challenge Introduction
+A major earthquake has struck a building, leaving parts of the interior damaged and difficult
+to access. A rescue team must assess the environment, locate survivors, identify hazards, and
+deliver supplies to an isolated area. Your task is to develop an autonomous legged-robot
+system that can assist with this response.
+
+The ground robot begins at a designated Start Area. It must explore the unfamiliar
+environment, interpret visual and spatial cues, navigate obstructed passages and three-
+dimensional terrain, complete mission tasks, and reach the Drone Launch Area. The overall
+challenge also envisions aerial delivery beyond terrain unsuitable for ground robots.
+
+
+B. Challenge Objectives
+The challenges include to:
+   • Develop autonomous exploration and navigation without relying on a pre-built arena
+       map.
+   • Navigate uneven terrain and stairs using a legged robot
+   • Apply perception and scene understanding to identify rooms, objects, hazards, and
+       mission-relevant locations.
+   • Integrate sensing, decision-making, and robot actions through a robust ROS 2-based
+       system, as well as to demonstrate coordinated ground and aerial robotic capabilities
+
+
+
+
+                                            Page 2
+   Intelligent Robotics                                         ROS2 with Mobile Robots (2)
+
+
+C. Mission and Competition Arena
+The arena represents a damaged indoor environment (a shopping mall) with rooms, corridors,
+obstacles, survivors, terrain sections, stairs and an exit leading to a drone launch zone. Objects
+may be represented using miniature or toy props, printed graphics, or simulated features.
+Interpret them as the corresponding real-world objects or locations for the mission. The
+competition will be held in SUTD Campus Centre, including an allocated area (Preparation
+Area) for student groups to develop their robots in preparation for the competition will be
+available for use throughout the competition week (23-27 November 2026). A Pre-Competition
+Practice Setup will also be available in the Ground Robot Arena and an Aerial target for groups
+to test their algorithms for both the legged robot and drone respectively. Figure 1 shows the
+competition layout, as well as an example illustration for the Ground Robot Arena.
+
+
+
+
+Figure 1. Competition layout in SUTD Campus Centre and an illustrative ground robot arena
+                 layout (expect changes for the final competition layout).
+
+The actual competition will be held on 27 November 2026. On the morning of the
+Competition Day, the Ground Robot Arena will be modified with a new layout to ensure that
+teams cannot rely on pre-defined sequences for their autonomous robot run.
+
+
+
+
+                                              Page 3
+    Intelligent Robotics                                      ROS2 with Mobile Robots (2)
+
+
+D. Organisation and Sequence
+•   All teams to use preparation area for robot development and while waiting for their run
+•   Two arenas (mirror of each other), two teams will have their run concurrently, one in
+    each arena
+•   Two teams that will go next will be on standby in standby area next to each arena. Once
+    the previous teams have completed their run, next two teams go in, subsequent team to
+    prepare in standby area.
+•   Each team will have 6 mins (tentative) for each arena run, including drone launching.
+    allowed to restart if they wish to, but timer continues to run.
+
+
+E. Challenge Components
+The following describes key components of the challenge.
+
+    1. Autonomous Exploration and Navigation
+    The robot should build an understanding of its surroundings while moving through the
+    environment and select appropriate paths towards mission objectives. Teams are
+    encouraged to integrate localization, mapping, planning and obstacle avoidance, and to
+    adapt standard navigation stacks where required.
+
+    2. Uneven Terrain
+    Traverse designated disaster or rubble-like cells. These sections test stability, terrain
+    handling, and the ability to integrate locomotion with navigation. A successful traversal
+    should be controlled and avoid substantial contact with barriers or props.
+
+
+
+
+                                             Page 4
+Intelligent Robotics                                      ROS2 with Mobile Robots (2)
+
+3. Stairs
+Locate the staircase and negotiate it as part of the route. The challenge aims to extend
+beyond conventional flat-floor, two-dimensional navigation. Teams may need to modify
+navigation behaviour, change locomotion modes, or add custom logic suited to a legged
+platform.
+
+
+
+
+4. Movable Obstacles
+The environment may contain hanging, movable obstacles such as curtains. These are
+typically perceived as standard obstacles that cause standard 2D navigation to fail. Teams
+will have to develop intelligent perception and navigation strategies to differentiate
+between rigid and traversable obstacles, enabling the robot to push through passable
+barriers.
+
+Overhead obstacles such as curtains will be mounted higher than the robot (about 1m) so
+that the robot will not collide with the mounting interface.
+
+
+
+
+                                        Page 5
+Intelligent Robotics                                         ROS2 with Mobile Robots (2)
+
+5. Scene Understanding
+The robot is required to perform various scene understanding tasks, such as to infer the
+type of scene, detect the type of terrain, or look for object(s) of interest relevant to the
+given mission tasks.
+
+
+
+
+One of the tasks may also involve hazard detection and identification. Here are examples
+of hazard symbols that may be included in the scenes:
+
+
+
+
+They could be pasted on the wall, a cabinet-prop, or an object such as a container or a bottle.
+The objective is to detect and identify these hazard(s) and report them.
+
+Refer to section F for more examples of mission tasks and scoring.
+
+
+
+
+                                          Page 6
+Intelligent Robotics                                        ROS2 with Mobile Robots (2)
+
+6. Survivor Search and Localization
+Find survivors using the supplied cues and information observed during exploration. The
+concept may include a survivor interaction that yields a cue (QR code) and other
+survivors that do not provide cues. A cue may refer to the type of room containing other
+survivor(s) rather than its coordinates. All survivor tasks require reporting their location.
+
+
+
+
+QR Code Placement and Size
+QR codes may be placed on the left or right walls of rooms that contain survivor(s),
+simulating clues given by survivors. They will not be placed along generic walls (e.g.,
+normal corridors).
+
+QR codes will be approximately 10 × 10 cm to 15 × 15 cm in size.
+
+
+
+
+7. Drone Mounting
+
+Teams are allowed to remove the drone during the ground arena run and remount it on the
+robot at the final cell before launching.
+
+However, teams that successfully keep their drone securely mounted on the robot
+throughout the entire ground arena run, until drone launch, will receive bonus points.
+
+You may also attempt the ground arena with the drone mounted initially. If it becomes
+detached or falls off during the run, you may remove it and continue the ground task
+normally, but you will forgo the bonus points.
+
+
+
+
+                                          Page 7
+Intelligent Robotics                                        ROS2 with Mobile Robots (2)
+
+8. Exit and Drone Launch Area
+The final cell of the ground robot arena also functions as the Drone Launch Area. Teams
+must launch a drone towards a distant target to supply materials across a zone inaccessible
+or unstable for ground robots.
+
+There will be an opening where the robot has line-of-sight with the target that the drone
+should be launched towards (essentially the wall facing/nearest to the target will not be
+installed). Your autonomous exploration algorithm may attempt to navigate through this
+opening to explore beyond the arena.
+
+For scoring purposes, the ground arena run is officially completed once your robot reaches
+the final cell. We will record your total time taken at this point.
+
+Your robot can then reposition itself within the final cell to prepare for launching the drone
+towards the distant target. Teams get bonus points if the robot can autonomously position
+and orientate itself towards the goal before launching, after receiving the message that it
+has reached this last cell. (Drone launching must be manually triggered in case 2 teams
+reach the end point at a similar time and launching autonomously at the same time may
+result in a drone collision)
+
+9. Drone Launching
+
+TBC
+
+
+
+
+                                          Page 8
+      Intelligent Robotics                                      ROS2 with Mobile Robots (2)
+
+
+F. Task Reporting Interface and Scoring
+Teams are required to submit their mission results to the competition scoring server using
+HTTP POST requests with a standardized JSON format.
+
+The scoring server will receive and validate submissions, associate them with the
+corresponding group and task, and record the results for automated scoring.
+
+Teams should submit a result when a mission task has been completed or when an existing
+result needs to be updated. Only the latest valid submission for each task will be considered
+for scoring.
+
+      •   Each group must select a unique group identifier in the format group##_XXXX,
+          where ## is the group number and XXXX is a four-character alphanumeric code (e.g.,
+          group01_A7K2).
+      •   The same identifier must be used for all requests to the AI scene-understanding server
+          and for submitting competition task results to the scoring server. Groups should
+          register their chosen identifier with the organizers and keep it unchanged throughout
+          the competition.
+      •   The group identifier allows the servers to associate requests and task submissions with
+          the correct team. As introduced in the scene-understanding lab, the AI server also uses
+          this identifier to manage requests from different groups.
+
+Where appropriate, we will provide a predefined list of possible categories or answers (e.g.,
+task types and scene types) so that your results can be evaluated objectively.
+
+Competition task reporting interface
+ Server address                                   http://192.168.10.141
+ API endpoint                                     /task_report
+ HTTP method                                      POST
+ Request format                                   JSON (application/json)
+ Group identification                             group##_XXXX (same as the scene-
+                                                  understanding server)
+    Submission                                    One HTTP request per task result
+    Server response                               JSON acknowledgement indicating
+                                                  acceptance or rejection
+
+Example; URL for task reporting:
+http://192.168.10.141:8001/task_report
+
+JSON Message Structure
+{
+     "group_id": "group01_A7K2",
+     "task_id": "M01",
+     "task_type": "object",
+     "scene_type": "clinic",
+     "label": "medical_kit",
+     "pos": [3.06, 2.04],
+     "message": ""
+}
+
+                                              Page 9
+      Intelligent Robotics                                     ROS2 with Mobile Robots (2)
+
+
+Field Definitions
+ Key                     Data type               Description
+ group_id                string                  Team ID and pin (group##_XXXX)
+ task_id                 string                  Predefined mission identifier
+ task_type               string                  object, hazard, survivor, qr
+ scene_type              string                  Identified scene category
+ label                   string                  Object or hazard identifier, if
+                                                 applicable
+ pos                     array [x, y] or         Estimated centre position of the
+                         null                    relevant room/arena cell
+ message                 string                  Decoded QR message, if applicable
+* For unused fields, use "" for strings and null for pos.
+
+
+HTTP response format
+* Note that it is intentional for group_id in the response to exclude the four-character
+alphanumeric PIN
+
+For a successful request
+
+{
+    "status": "accepted",
+    "group_id": "group01",
+    "task_id": "M01",
+    "message": "Submission recorded"
+}
+
+
+For an unsuccessful request
+
+{
+    "status": "rejected",
+    "group_id": "group01",
+    "task_id": "M01",
+    "reason": "Invalid scene_type"
+}
+
+
+
+
+                                             Page 10
+  Intelligent Robotics                               ROS2 with Mobile Robots (2)
+
+Keys with fixed vocabulary (TAKE NOTE OF THE EVALUATED FIELDS FOR EACH
+task_type)
+Key             Values          Evaluated fields
+group_id        group##_xxxx    -
+task_type       object          label, scene_type, pos
+                hazard          label, scene_type, pos
+                survivor        scene_type, pos
+                qr              message
+scene_type      kitchen         -
+                market
+                workshop
+                clinic
+                cleaning_room
+label           medical_kit     -
+                hand_tools
+                food
+                water
+                utensils
+                high_voltage
+                radioactive
+                chemical
+                biological
+                flammable
+
+
+
+
+                                      Page 11
+   Intelligent Robotics                                             ROS2 with Mobile Robots (2)
+
+Example JSON by mission (carefully note all relevant keys for each mission)
+
+ task_id   Illustrative Mission Tasks             Result Message
+                                                  {
+                                                  "group_id": "group01_A7K2",
+           The rescue team needs medical          "task_id": "M01",
+           supplies to treat injured survivors.   "task_type": "object",
+   M01                                            "scene_type": "clinic",
+           Find a location where medical
+                                                  "label": "medical_kit",
+           equipment may be available             "pos": [3.06, 2.04],
+                                                  "message": ""
+                                                  }
+                                                  {
+                                                  "group_id": "group01_A7K2",
+           A damaged electrical installation      "task_id": "M02",
+           has been reported. Find the            "task_type": "hazard",
+   M02                                            "scene_type": "kitchen",
+           affected area and identify the
+                                                  "label": "high_voltage",
+           warning sign displayed nearby          "pos": [4.08, 2.04],
+                                                  "message": ""
+                                                  }
+                                                  {
+           A survivor is believed to be in the    "group_id": "group01_A7K2",
+           right side of the room for food        "task_id": "M03",
+           preparation. Locate the room, find     "task_type": "survivor",
+   M03                                            "scene_type": "kitchen",
+           the survivor, and report the
+                                                  "label": "",
+           survivor’s location. Find all other    "pos": [2.04, 3.06],
+           survivors                              "message": ""
+                                                  }
+                                                  {
+                                                  "group_id": "group01_A7K2",
+                                                  "task_id": "M04",
+           The first survivor may be able to      "task_type": "qr",
+   M04     share useful information. Gather       "scene_type": "kitchen",
+           and report this information            "label": "",
+                                                  "pos": null,
+                                                  "message": "My friend is in the market."
+                                                  }
+                                                  {
+                                                  "group_id": "group01_A7K2",
+                                                  "task_id": "M05",
+           Locate and report the location of      "task_type": "survivor",
+   M05                                            "scene_type": "market",
+           another survivor
+                                                  "label": "",
+                                                  "pos": [3.06, 3.06],
+                                                  "message": ""
+                                                  }
+
+
+
+
+                                                   Page 12
+   Intelligent Robotics                                      ROS2 with Mobile Robots (2)
+
+Scene understanding scoring rules
+
+   •   Mission types and task_id are fixed to standardise scoring.
+   •   For M01, M02, M03 and M05, up to 10 points may be awarded per task:
+           o 5 points: Correct identification of the relevant object/hazard (label) and
+                scene_type for M01/M02, or correct scene_type for M03/M05 (survivors).
+           o 5 points: Correct localization (pos), provided the relevant object/hazard or
+                scene type is correctly identified.
+   •   M04 is evaluated independently based on the decoded QR message.
+   •   All reported coordinates must follow the organizer-defined arena coordinate system.
+       Localization will be evaluated at room/cell level using organizer-defined acceptance
+       criteria.
+   •   A location is considered correct if its reported coordinates fall within 0.5 m of the
+       ground-truth cell centre along both the X and Y axes.
+   •   Teams may submit multiple results for the same task (task_id) during their run.
+       Only the latest valid submission for each task will be evaluated for scoring,
+       replacing any previous submission for that task. Submissions received after the
+       competition run ends will not be considered.
+   •   A valid submission refers to a correctly formatted message with permitted field
+       values, regardless of whether the reported result is correct.
+
+Localization Reference Frame
+
+   •   For localization tasks, all reported positions must use a common arena-relative
+       coordinate system.
+           o The origin (0, 0) is defined at the centre of the robot's starting cell.
+           o The positive X-axis points in the robot's designated initial forward direction.
+           o The positive Y-axis points to the robot's left at the start.
+           o Adjacent maze cell centres are separated by approximately 1.02 m, accounting
+               for the 1.00 m wall sections and 0.02 m posts.
+           o The reported pos: [x, y] should represent the estimated centre of the cell
+               containing the relevant scene, object, hazard or survivor.
+   •   Both competition arenas will follow the same starting-pose convention, although their
+       layouts are mirrored. Teams should initialize their robot's localization system using
+       the marked starting position and orientation.
+   •   Localization scores will be evaluated against the ground-truth cell positions for the
+       respective arena, using the specified localization acceptance criteria.
+
+
+
+
+                                           Page 13
+   Intelligent Robotics                         ROS2 with Mobile Robots (2)
+
+Example arena coordinate convention
+
+
+
+
+                                      Page 14
+   Intelligent Robotics                                      ROS2 with Mobile Robots (2)
+
+
+G. Challenge Guidelines
+Ground Robot Mission Rules and Guidelines
+
+General
+   1. Each team must assign a team Captain who makes final decisions for the team and
+      communicate with the marshal. Key decisions include whether to return to manual
+      mode for manual teleoperation past an obstacle.
+   2. Each team must assign a robot operator who will be allowed to handle the robot’s
+      controller and be ready to press the STOP button if the robot goes out of control.
+   3. If the robot fails to autonomously overcome an obstacle, the team is allowed to switch
+      to manual teleoperation to move past the obstacle, but no points will be award for
+      clearing that obstacle. Only the team Captain can make this decision and must involve
+      the Marshal before switching, as well as when the robot is returning to autonomous
+      mode.
+   4. Teams are encouraged to be familiar with quickly switching their robot between manual
+      and autonomous modes.
+
+Mapping, Autonomy and Mission Tasks
+
+   5. The robot starts from a defined Start Area and must autonomously explore to discover
+      routes and targets.
+   6. Pre-mapping the competition environment is not allowed; autonomous exploration
+      during the attempt is compulsory.
+   7. Some regions contain uneven terrain representing earthquake damage; stair obstacles
+      require three-dimensional mobility.
+   8. Mission tasks (relevant to scene understanding) will be provided before the start of the
+      competition. They may specify a room or describe objects rather than providing explicit
+      coordinates.
+
+Navigation and Safety
+
+   9. Keep the robot within the designated arena and avoid striking walls, obstacles, props,
+       spectators or other equipment.
+   10. Major collisions are intended to incur a penalty; judging thresholds will be defined in
+       the final rules.
+   11. Use safe gait selection, obstacle handling and appropriate stop/recovery behaviour on
+       difficult terrain.
+   12. Stop immediately and follow the marshals’ instructions if the robot behaves unsafely.
+
+Perception Tasks
+
+   13. Only report a detected room, object, survivor or hazard when supported by sensor
+       observations.
+   14. Design the robot to recover gracefully if the scene-understanding service is delayed or
+       returns an unusable response.
+
+
+
+
+                                           Page 15
+   Intelligent Robotics                                        ROS2 with Mobile Robots (2)
+
+Drone Mission Rules and Guidelines
+
+   1. Rule 1
+   2. Rule 2
+
+H. Evaluation and Scoring (TBC)
+Task Completion
+
+
+ Task                                                  Points/task    Task Occurrence Subtotal
+ Autonomously navigate past each uneven-terrain cell   5              4               20
+ Autonomously cross the stairs                         20             1               20
+ Autonomously pass through movable obstacle            15             1               15
+ M01 — Identify the correct object and its location    10             1               10
+ M02 — Identify the correct hazard and location        10             1               10
+ M03 — Report first survivor's location                10             1               10
+ M04 — Decode and report QR code                       5              1               5
+ M05 — Report second survivor's location               10             1               10
+ Autonomously stop within the final cell               10             1               10
+ Drone component (accuracy criterion TBC)              50             1               50
+                                                                      Total           160
+
+Bonuses and Penalties
+
+ Item                                                        Points
+ Fastest completion* time                                    +20
+ Second-fastest completion* time                             +10
+ Third-fastest completion* time                              +5
+ Autonomous re-positioning and orientation with successful
+                                                             +10
+ drone launch
+ Drone kept securely mounted onto robot throughout ground
+                                                             +10
+ arena run up to launch
+ Drone bullseye / special target region (TBC)                +20
+ Each manual recovery or major collision                     −10
+* Completion refers to reaching the final cell of the Ground Robot Arena (which is also the
+Drone Launch Area), BEFORE launching the drone towards the distant target.
+
+
+
+
+                                             Page 16
+   Intelligent Robotics                                      ROS2 with Mobile Robots (2)
+
+
+I. Competition Schedule
+ Date / time                                    Activity
+                                                Student testing, modification and
+ 23–26 Nov 2026
+                                                preparation using practice arena
+ 27 Nov, 09:00–11:30                            Preliminary rounds for all teams
+                                                Final round for the top four teams
+ 27 Nov, 13:00–14:00
+                                                (tentative)
+                                                TL@SUTD programme, including VIP
+ 27 Nov, 14:00 onwards
+                                                segment (tentative)
+
+The event concept includes a preparation area, ground robot arena and drone flight path. Final
+allocation of spaces, reporting times and competition order will be communicated separately.
+
+
+J. Practical Design Considerations
+   1. Plan how the robot decides when to stop and interpret a scene, and when to continue
+      exploring. Design a trigger (based on sensor data) to query scene understanding upon
+      interesting observations, rather than continuously querying every camera frame.
+   2. Treat scene understanding query outputs as uncertain predictions and check them
+      against other evidence where possible.
+   3. Be aware that some actions may be slow or unreliable: ROS 2 nodes can operate
+      asynchronously, navigation can recover from local failures, and cloud-based scene
+      analysis may require retries or timeouts.
+
+
+K. Other Information to be Confirmed
+   1.   Final cut-off time for teams to work on robot (e.g. up to 26 Nov 2359, or 27 Nov 0700)
+   2.   Network (RI_network, required for scene understanding and scoring)
+   3.   Final arena dimensions
+   4.   Competition slots
+   5.   Attempt duration, restart rules
+   6.   Allowed human intervention
+   7.   Tie-breakers
+
+
+
+
+                                           Page 17
+
