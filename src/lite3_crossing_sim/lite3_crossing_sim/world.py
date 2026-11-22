@@ -100,6 +100,11 @@ class World:
                 vv[m] = sg * lim
             v = vv
         val = func(u, v)
+        lift = getattr(self, 'lift', 0.0)
+        if lift:
+            # a terrain tile on an OSB box this high (real test mazes, caven 2026-11-22: the
+            # tiles are a ~20 cm step up from the floor): everything in it stands on the box
+            val = val + lift
         self.h = np.where(np.isnan(val), self.h, np.maximum(self.h, val)).astype(np.float32)
 
     def add_stairs(self, fx, fy, yaw, width=0.80, base=0.0):

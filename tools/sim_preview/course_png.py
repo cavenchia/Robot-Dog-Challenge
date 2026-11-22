@@ -17,11 +17,25 @@ from matplotlib.patches import Polygon  # noqa: E402
 
 def cell_of(o):
     t = compose.thing(o)
-    if t == 'curtain':
-        return int(o['x']), int(o['y'])
-    d = 0.25 if t == 'stairs' else 0.5
+    d = 0.25 if t in ('stairs', 'curtain') else 0.5
     y = math.radians(o['yaw_deg'])
     return int(o['x'] + d * math.cos(y)), int(o['y'] + d * math.sin(y))
+
+
+def on_edge(o):
+    """A curtain hung on a cell edge (real_course.py), not across a cell's middle."""
+    if compose.thing(o) != 'curtain':
+        return False
+    return any(abs(v - round(v)) < 0.02 for v in (o['x'], o['y']))
+
+
+def edge_front(o):
+    y = math.radians(o['yaw_deg'])
+    return int(o['x'] - 0.25 * math.cos(y)), int(o['y'] - 0.25 * math.sin(y))
+
+
+def start_cell(sc):
+    return int(sc['start'][0]), int(sc['start'][1])
 
 
 def check(sc):
@@ -41,18 +55,23 @@ def check(sc):
                    min(w['x1'], w['x2']) <= c[0] + 0.05 and
                    max(w['x1'], w['x2']) >= c[0] + 0.95 for w in walls)
     things = {cell_of(o): compose.thing(o) for o in sc['world']
-              if o['type'] not in ('wall', 'floor_platform')}
+              if o['type'] not in ('wall', 'floor_platform') and not on_edge(o)}
+    # a curtain on a cell edge (real_course.py) blocks that edge, not a cell
+    cur_edges = {frozenset((cell_of(o), edge_front(o))) for o in sc['world']
+                 if compose.thing(o) == 'curtain' and on_edge(o)}
     ex = (int(info['exit'][0]), rows - 1)
+    s0 = start_cell(sc)
 
     def path(skip):
-        prev = {(0, 0): None}
-        todo = [(0, 0)]
+        prev = {s0: None}
+        todo = [s0]
         while todo:
             c = todo.pop(0)
             for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 n = (c[0] + d[0], c[1] + d[1])
                 if 0 <= n[0] < cols and 0 <= n[1] < rows and n not in prev and \
-                        things.get(n) not in skip and not walled(c, d):
+                        things.get(n) not in skip and not walled(c, d) and \
+                        not ('curtain' in skip and frozenset((c, n)) in cur_edges):
                     prev[n] = c
                     todo.append(n)
         if ex not in prev:
@@ -112,7 +131,13 @@ def draw(ax, sc, title):
             continue
         x, y = cell_of(o)
         big = t in ('stairs', 'curtain')
-        ax.text(x + 0.5, y + 0.82, t.upper() if big else t.replace('terrain_', ''),
+        lab = t.upper() if big else t.replace('terrain_', '')
+        if o.get('lift'):
+            lab += ' (box)'
+        ty = y + 0.82
+        if t == 'curtain' and on_edge(o):
+            ty = y + 0.62               # under the tile's own label
+        ax.text(x + 0.5, ty, lab,
                 ha='center', fontsize=8 if big else 6, weight='bold', zorder=6, color='#222',
                 bbox=dict(fc='white', ec='none', alpha=0.75, pad=0.5))
     draw_rooms(ax, sc)
@@ -124,7 +149,8 @@ def draw(ax, sc, title):
         ax.plot(o['x'] + 0.07 * math.cos(fy), o['y'] + 0.07 * math.sin(fy),
                 marker='s' if o['type'] == 'qr_code' else '*',
                 color='#6a1b9a' if o['type'] == 'qr_code' else '#c62828', ms=6, zorder=7)
-    ax.text(0.5, 0.15, 'START', ha='center', fontsize=8, weight='bold', color='#1b5e20', zorder=7)
+    s0 = start_cell(sc)
+    ax.text(s0[0] + 0.5, s0[1] + 0.15, 'START', ha='center', fontsize=8, weight='bold', color='#1b5e20', zorder=7)
     ax.text(sc['arena_info']['exit'][0], H + 0.75, 'EXIT', ha='center', fontsize=9,
             weight='bold', color='#1b5e20')
     pl = f'{len(lng)}/{n} ({100 * len(lng) / n:.0f}%)' if lng else 'none'

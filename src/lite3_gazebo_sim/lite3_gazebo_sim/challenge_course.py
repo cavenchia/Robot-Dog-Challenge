@@ -291,10 +291,23 @@ def main(argv=None):
                          'cell, scanned for room points; QR codes and survivors hang on their '
                          'side walls (caven 2026-11-13, default 4-6; 0 = the courses before the '
                          'rooms)')
+    ap.add_argument('--real', action='store_true',
+                    help='a course like the real test mazes (caven 2026-11-22, real_course.py): '
+                         '3x5, exit in the far wall, tiles a 20 cm step up, the pipe, a tile '
+                         'behind the curtain')
+    ap.add_argument('--trial', type=int, default=None,
+                    help='with --real: test maze 1 or 2, drawn from the photos')
     a = ap.parse_args(argv)
     seed = a.seed if a.seed is not None else random.randrange(100000)
     n = a.obstacles if a.obstacles is not None else round(a.cols * a.rows * 2 / 3)
-    if a.shortcut:
+    if a.real:
+        from .real_course import real_course, trial_course
+        if a.trial:
+            seed = 900 + a.trial
+            sc = trial_course(a.trial)
+        else:
+            sc = real_course(seed)
+    elif a.shortcut:
         from .shortcut_course import shortcut_course
         sc = shortcut_course(seed, cols=a.cols, rows=a.rows,
                              n_obstacles=a.obstacles if a.obstacles is not None else 17,

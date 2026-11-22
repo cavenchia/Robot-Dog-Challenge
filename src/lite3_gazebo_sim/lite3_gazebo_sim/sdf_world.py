@@ -328,8 +328,13 @@ def obstacle_model(i, o):
         for name in SIDE_PARTS[side]:
             parts = re.sub(rf'<visual name="{name}">.*?</visual>(<collision name="{name}_c">'
                            r'.*?</collision>)?', '', parts)
+    lift = o.get('lift', 0.0)
+    if lift:
+        # the tile's OSB box (real test mazes, caven 2026-11-22): the model stands on it
+        depth, width = o.get('depth', 1.1), o.get('width', 1.1)
+        parts += _box('lift_box', (depth, width, lift), (depth / 2, 0, -lift / 2, 0, 0, 0), OSB)
     yaw = math.radians(o.get('yaw_deg', 0.0))
-    return (f'<model name="{kind}_{i}"><static>true</static><pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}'
+    return (f'<model name="{kind}_{i}"><static>true</static><pose>{_f(o["x"], o["y"], lift, 0, 0, yaw)}'
             f'</pose><link name="link">{parts}</link></model>')
 
 

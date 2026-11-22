@@ -88,6 +88,7 @@ def build_world(spec):
         yaw = math.radians(args.pop('yaw_deg', 0.0))
         sides = args.pop('open_sides', None)
         w.open_sides = (args.get('width', 1.1), [OPEN_SIGN[x] for x in sides]) if sides else None
+        w.lift = args.pop('lift', 0.0)
         if kind == 'stairs':
             w.add_stairs(args['x'], args['y'], yaw, base=args.get('base', 0.0))
         elif kind == 'terrain_triangles':
@@ -116,6 +117,7 @@ def build_world(spec):
         else:
             raise ValueError(kind)
     w.open_sides = None
+    w.lift = 0.0
     return w
 
 
