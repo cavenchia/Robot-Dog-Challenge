@@ -430,6 +430,13 @@ class Tracker:
                     # one stairs vote in 17 looks typed the troughs stairs; the dog spent its
                     # last 100 s on them (4x6c round 122 seed 518)
                     named.pop('stairs', None)
+                if best.max_height < 0.40 and \
+                        named.get('stairs', 0) < 0.25 * sum(best.type_votes.values()):
+                    # no rail-high side and a stairs minority: a plain box, not the stairs. E
+                    # real_718c: the 20 cm box by the start {stairs 36, unknown 206, triangles 7},
+                    # h 0.20, held as stairs 250 frames and never walked onto. Real stairs read
+                    # h 0.55-0.82 (rails)
+                    named.pop('stairs', None)
                 best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
                 if best.type == 'terrain_triangles' and \
                         named.get('stairs', 0) >= 0.8 * named['terrain_triangles']:
