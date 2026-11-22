@@ -4106,6 +4106,29 @@ class MissionRunner(Node):
             per = max(1.0, float(self.get_parameter('cell_new_s').value) -
                       float(self.get_parameter('cell_stop_s').value or 0.0))
             walk = max(walk, math.ceil(L / cells.cell) * per)
+        if BOX_TILES and self.obstacles is not None:
+            # box tiles on the way out cost a step-up crossing each (real climbs 11-46 s, 22
+            # Nov), not a walk: D 714c / 710d / 712d crossed the real stairs and timed out on
+            # the exit wall short of the final cell, "18 s left, 36 s needed". 15 s per tile
+            # near the route (the plan, else the straight line), at most 3
+            if lens:
+                pts = [(q[0], q[1]) for q in plans[lens.index(min(lens))]]
+            else:
+                ex, ey = min(near, key=lambda e: math.hypot(e[0] - here[0], e[1] - here[1]))
+                pts = [(here[0] + k / 10.0 * (ex - here[0]), here[1] + k / 10.0 * (ey - here[1]))
+                       for k in range(11)]
+            tiles = set()
+            mids = []
+            for t in self.obstacles.obstacles:
+                if str(t.type).startswith('terrain') or t.type == 'course_step':
+                    tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+                    h = max(t.depth, 0.3) / 2
+                    mids.append((t.id, tx + h * math.cos(tyaw), ty + h * math.sin(tyaw)))
+            for x, y in pts[::4] + pts[-1:]:
+                for tid, mx, my in mids:
+                    if math.hypot(mx - x, my - y) < 0.6:
+                        tiles.add(tid)
+            walk += 15.0 * min(len(tiles), 3)
         state['reserve'] = walk + self.get_parameter('exit_margin').value
         state['reserve_planned'] = bool(lens)
         state['reserve_t'] = now
