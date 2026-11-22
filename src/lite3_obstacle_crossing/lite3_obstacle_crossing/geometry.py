@@ -43,12 +43,14 @@ class DetectorParams:
     min_bin_points: int = 3            # bins with fewer points are "unknown"
     edge_percentile: float = 90.0      # percentile of heights in a bin used as the edge height
     min_entry_width: float = 0.50      # dog is 0.37 m wide; this includes margin (m)
-    max_entry_step: float = 0.16       # highest edge the dog can step onto (m)
+    # 0.24, was 0.16 (caven 2026-11-22, real test mazes): most tiles stand on ~20 cm boxes,
+    # stepped up onto from the floor
+    max_entry_step: float = 0.24       # highest edge the dog can step onto (m)
     # ... except an uneven edge (a block field's front row: the tallest of 3-4 blocks across
     # the entry), tried only when no entry under max_entry_step exists. OFF (= max_entry_step)
     # until tried on the real block field: 0.22 lets most block fields in, but in Gazebo it also
     # made the ramp-and-ledge box, seen from some angles, a 20 cm "block field".
-    max_rough_entry_step: float = 0.16
+    max_rough_entry_step: float = 0.24
     rough_entry_min: float = 0.025     # edge_roughness (p90 - p10 across the entry) that counts as uneven
     min_face_support: float = 0.5      # fraction of a side's bins that must have data
     floor_bin: float = 0.02

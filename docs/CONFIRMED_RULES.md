@@ -91,6 +91,18 @@ Last updated 2026-11-22.
     failed from: one more go from each other side. No curtain or stairs "suspect" tries.
     (21 Nov)
 
+12. Real test mazes (caven 22 Nov): 3 × 5 cells of 1.02 m, cells on the hall floor, most terrain
+    tiles on ~20 cm boxes stepped up onto from the floor (triangles, troughs, blocks, and a
+    22 cm barrier with a free-spinning pipe). Tiles up to 25 cm are crossable (detector
+    `max_entry_step` 0.24, `terrain_triangles` takes a box tile, unknown up to 25 cm stepped up
+    onto). Step-up gait: `LITE3_STEPUP_GAIT` (default `rug_h_step`; other teams step up in rugged
+    General: switchable until tried on the dog). Over 10 cm never in General. (22 Nov)
+13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
+    The curtain is crossed with the cloth and the step-up in one committed move in the walking
+    gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
+14. Rooms can open off a terrain tile (test maze 1: two rooms off the triangles tile): room
+    photos may be taken from a tile. (22 Nov)
+
 ## D. Rooms, scans and reports
 
 1. Rooms open off the main corridor. Floor height is not a room cue. Detect rooms with the
@@ -136,6 +148,8 @@ Last updated 2026-11-22.
     ~~45 s per must-do~~ (now 30 s). (21 Nov)
 12. The real competition layout changes on the morning of 27 Nov and can't be pre-mapped: no
     rule may depend on one fixed course.
+13. ~~The cell behind the curtain is flat floor~~ / ~~the curtain hangs mid-cell~~. It hangs on a
+    cell edge and a raised tile can be right behind it. (22 Nov)
 
 ## F. Proposed, waiting for caven
 

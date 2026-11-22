@@ -4868,7 +4868,10 @@ class MissionRunner(Node):
             step_speed = getattr(segs[0], 'speed', None) if segs else None
             hi = max(float(getattr(into, 'entry_step_height', 0.0) or 0.0),
                      float(getattr(into, 'max_height', 0.0) or 0.0))
-            if gait == 'rug_general' and hi > 0.10:
+            stepup = float(getattr(into, 'entry_step_height', 0.0) or 0.0) > 0.15 and \
+                os.environ.get('LITE3_STEPUP_GAIT', '') == 'rug_general'
+            if gait == 'rug_general' and hi > 0.10 and not stepup:
+                # (a box tile stepped up onto in General by choice: LITE3_STEPUP_GAIT)
                 # the General gait only on a cell measured low enough for it: sim r625 550
                 # walked a terrain_blocks cell typed terrain_cell in General and fell at a 15 cm
                 # edge (limit 12 cm); r625 549 a course_step at 14 cm. Any type taller than

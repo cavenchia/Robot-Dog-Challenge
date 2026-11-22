@@ -137,7 +137,7 @@ class Config:
             gait = None
             for max_step, g in self.generic_by_step:
                 if entry_step_height <= max_step:
-                    gait = g
+                    gait = step_up_gait(g, entry_step_height)
                     break
             if gait is None:
                 return []
@@ -148,8 +148,23 @@ class Config:
         for s in t.segments:
             d = start_offset + depth + self.robot_length / 2 + t.exit_margin if s.auto \
                 else s.distance
-            out.append(Segment(s.gait, d, s.speed))
+            out.append(Segment(step_up_gait(s.gait, entry_step_height, type_name), d, s.speed))
         return out
+
+
+def step_up_gait(gait, step, type_name=''):
+    """The gait for an entry `step` m up. General is rated for 12 cm: over 10 cm, H-Step (sim
+    r625 falls at 14-15 cm edges in General). A ~20 cm box tile (over 15 cm, caven 2026-11-22)
+    in LITE3_STEPUP_GAIT, default rug_h_step (other teams step up in rugged General: switchable
+    until it is tried on the dog). The stairs and the curtain keep their own."""
+    if type_name in ('stairs', 'curtain'):
+        return gait
+    step = float(step or 0.0)
+    if step > 0.15:
+        return os.environ.get('LITE3_STEPUP_GAIT', '') or 'rug_h_step'
+    if step > 0.10 and gait in ('rug_general', 'flat_slow'):
+        return 'rug_h_step'
+    return gait
 
 
 def cap_plan(plan, max_total):
