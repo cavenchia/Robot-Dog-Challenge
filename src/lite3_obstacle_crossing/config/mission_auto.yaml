@@ -12,6 +12,8 @@
 # time_limit: the run's 5 minutes, counted from the operator's g. Turns on everything that runs
 #   on the clock, as in the sim training: the exit reserve and endgame (stairs first only with
 #   more than 45 s left), scans only with time to spare, the 40 s cap per room.
+# The explorer is the grid planner with the curtain first (mission_runner defaults explore_mode
+#   plan, curtain_policy first since 2026-11-21, as tuned in sim; LITE3_EXPLORE_MODE overrides).
 # depth_first (explore): the must-dos first (curtain, then stairs), cell-by-cell depth-first
 #   exploration with backtracking to the last junction (caven 2026-11-14).
 # cell: the course's cell size in metres: 1.02 m between cell centres (booklet v5, 1.00 m walls

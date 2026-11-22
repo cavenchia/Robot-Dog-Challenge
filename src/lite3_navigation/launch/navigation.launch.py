@@ -50,6 +50,8 @@ GATED = '/lite3_nav/gated/'
 RELAY = '/lite3_nav/relay/'
 RAW_CMD = '/lite3_nav/cmd_vel_raw'
 SMOOTH_CMD = '/lite3_nav/cmd_vel_smoothed'
+# lite:=true leaves these out: nothing calls them (the BT has no SmoothPath, no one follows waypoints)
+LITE_DROP = ('smoother_server', 'waypoint_follower')
 NAV2_NODES = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server',
               'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor']
 
@@ -79,8 +81,12 @@ def setup(context):
     use_cm = lc('collision_monitor').lower() == 'true'
     crop = use_cm and lc('body_crop').lower() == 'true'
     lidar_in = gated[lidar_feed] if gated else lidar_feed
+    # lite:=true: config/nav2_lite.yaml over nav2_params.yaml (RPP, slower costmaps), the
+    # 3 s replanning BT, and no smoother_server / waypoint_follower (docs/ROBOT_BRINGUP.md)
+    lite = lc('lite').lower() == 'true'
     rewrite(params_in, params, floor_z, base_h, sim, lc('cmd_vel_out'), topic_map,
-            {lidar_in: CM_LIDAR} if crop else None)
+            {lidar_in: CM_LIDAR} if crop else None,
+            overlay=os.path.join(share, 'config', 'nav2_lite.yaml') if lite else None)
     if not use_cam:
         # 2026-11-20: no depth-camera subscribers (costmaps, collision monitor). Test whether the
         # depth cloud copies from the NUC starve FAST-LIO's IMU on the shared link.
@@ -95,6 +101,8 @@ def setup(context):
         with open(params, 'w') as f:
             yaml.safe_dump(pr, f, sort_keys=False)
     nav2_nodes = [n for n in NAV2_NODES if use_cm or n != 'collision_monitor']
+    if lite:
+        nav2_nodes = [n for n in nav2_nodes if n not in LITE_DROP]
     zmin, zmax = scan_slice(floor_z)
     common = {'use_sim_time': sim}
     remap_cmd = [('cmd_vel', RAW_CMD)]
@@ -159,8 +167,6 @@ def setup(context):
         actions += [
             Node(package='nav2_controller', executable='controller_server', respawn=True, respawn_delay=2.0, output='screen',
                  parameters=[params], remappings=remap_cmd, arguments=args),
-            Node(package='nav2_smoother', executable='smoother_server', respawn=True, respawn_delay=2.0, name='smoother_server',
-                 output='screen', parameters=[params], arguments=args),
             Node(package='nav2_planner', executable='planner_server', respawn=True, respawn_delay=2.0, name='planner_server',
                  output='screen', parameters=[params], arguments=args),
             Node(package='nav2_behaviors', executable='behavior_server', respawn=True, respawn_delay=2.0, name='behavior_server',
@@ -168,9 +174,19 @@ def setup(context):
             # no Spin recovery, no global costmap wipe (behavior_trees/navigate_no_spin.xml)
             Node(package='nav2_bt_navigator', executable='bt_navigator', respawn=True, respawn_delay=2.0, name='bt_navigator',
                  output='screen', parameters=[params, {'default_nav_to_pose_bt_xml': os.path.join(
-                     share, 'behavior_trees', 'navigate_no_spin.xml')}], arguments=args),
-            Node(package='nav2_waypoint_follower', executable='waypoint_follower', respawn=True, respawn_delay=2.0,
-                 name='waypoint_follower', output='screen', parameters=[params], arguments=args),
+                     share, 'behavior_trees',
+                     'navigate_lite.xml' if lite else 'navigate_no_spin.xml')}], arguments=args),
+        ]
+        if not lite:
+            actions += [
+                Node(package='nav2_smoother', executable='smoother_server', respawn=True,
+                     respawn_delay=2.0, name='smoother_server', output='screen',
+                     parameters=[params], arguments=args),
+                Node(package='nav2_waypoint_follower', executable='waypoint_follower',
+                     respawn=True, respawn_delay=2.0, name='waypoint_follower', output='screen',
+                     parameters=[params], arguments=args),
+            ]
+        actions += [
             Node(package='nav2_velocity_smoother', executable='velocity_smoother', respawn=True, respawn_delay=2.0,
                  name='velocity_smoother', output='screen', parameters=[params], arguments=args,
                  remappings=[('cmd_vel', RAW_CMD), ('cmd_vel_smoothed',
@@ -233,6 +249,8 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_max_range', default_value='3.0'),
         DeclareLaunchArgument('camera_rate', default_value='5.0',
                               description='Hz of the relayed depth cloud'),
+        DeclareLaunchArgument('lite', default_value='false',
+                              description='true: slower, stiffer, cheaper Nav2 (config/nav2_lite.yaml)'),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])

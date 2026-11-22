@@ -1,0 +1,82 @@
+# lite:=true overlay on nav2_params.yaml (2026-11-20): a slower, stiffer, cheaper Nav2 for the
+# real dog. Merged key by key into nav2_params.yaml by lite3_navigation.params.apply_overlay; a
+# dict with "_replace: true" replaces the whole entry instead of merging into it.
+#
+#   ros2 launch lite3_navigation robot.launch.py lite:=true ...
+#
+# What changes and why (docs/ROBOT_BRINGUP.md, "Lite mode"):
+# - Regulated Pure Pursuit instead of MPPI: turn on the spot to the path, then follow it at a
+#   fixed 0.30 m/s, never reverse. MPPI rolled 1000 x 56-step trajectories 20 times a second and
+#   wanders a little around the path; RPP is a few lines of geometry per cycle and its motion is
+#   predictable (turn, walk, stop). No sideways walking.
+# - Controller at 10 Hz, costmaps smaller and slower (local 3 x 3 m at 3 Hz, global 1 Hz),
+#   published less often (RViz on the laptop pulls them over the network).
+# - Velocity smoother capped to the same 0.30 m/s, 0.6 rad/s, no strafing.
+# The BT (behavior_trees/navigate_lite.xml: replan every 3 s) and the dropped nodes
+# (smoother_server, waypoint_follower: nothing calls them) are set in navigation.launch.py.
+
+controller_server:
+  ros__parameters:
+    controller_frequency: 10.0
+    min_y_velocity_threshold: 0.5       # RPP never strafes: drop stray vy
+    FollowPath:
+      _replace: true
+      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+      # 0.30 m/s, 0.6 rad/s. 0.40 / 0.8 (Gazebo L3, r551-r560) cut the still time but the dog hit
+      # walls far more (up to 8-14 contacts a run near the start corner and the curtain, against
+      # ~1.7 in L2) and passed less: back to 0.30 for the real dog
+      desired_linear_vel: 0.30
+      lookahead_dist: 0.6
+      min_lookahead_dist: 0.4
+      max_lookahead_dist: 0.9
+      lookahead_time: 1.5
+      use_velocity_scaled_lookahead_dist: false
+      rotate_to_heading_angular_vel: 0.6
+      transform_tolerance: 1.5
+      min_approach_linear_velocity: 0.05
+      approach_velocity_scaling_dist: 0.5
+      # off (Gazebo L1, r531-r532): Humble RPP also refuses when the footprint ALREADY touches a
+      # lethal cell, so with the back legs near a wall (line-up spots 0.85 m from an entry, the
+      # start corner) it stopped every command: 5-61 "detected collision ahead" a run, curtain
+      # pre-stage unreachable, 540 never left its start cell twice. The collision monitor still
+      # checks every command (as with MPPI in full mode, which has no hard stop either).
+      use_collision_detection: false
+      max_allowed_time_to_collision_up_to_carrot: 1.0
+      use_regulated_linear_velocity_scaling: true
+      use_cost_regulated_linear_velocity_scaling: false
+      regulated_linear_scaling_min_radius: 0.9
+      regulated_linear_scaling_min_speed: 0.15
+      # turn on the spot first when the path leaves at more than ~35 deg: the "stiff" look.
+      # Never reverse: same reason as MPPI's vx_min 0 (low obstacles behind exist only in the
+      # detector's layer; the Lite3 turns instead)
+      use_rotate_to_heading: true
+      rotate_to_heading_min_angle: 0.6
+      allow_reversing: false
+      max_angular_accel: 1.2
+      max_robot_pose_search_dist: 3.0
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      update_frequency: 3.0
+      publish_frequency: 1.0
+      width: 3
+      height: 3
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      update_frequency: 1.0
+      publish_frequency: 0.5
+
+planner_server:
+  ros__parameters:
+    expected_planner_frequency: 1.0
+
+velocity_smoother:
+  ros__parameters:
+    smoothing_frequency: 10.0
+    max_velocity: [0.30, 0.0, 0.6]
+    min_velocity: [0.0, 0.0, -0.6]
+    max_accel: [0.5, 0.0, 1.0]
+    max_decel: [-0.8, 0.0, -1.5]

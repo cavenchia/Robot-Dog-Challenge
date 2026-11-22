@@ -66,7 +66,7 @@ def setup(context):
         launch_arguments={k: lc(k) for k in (
             'start_slam', 'start_nav2', 'lidar_topic', 'odom_floor_z', 'base_height',
             'cmd_vel_out', 'terrain_gate', 'collision_monitor', 'body_crop', 'camera', 'relay',
-            'camera_stride', 'camera_max_range', 'camera_rate', 'log_level')}.items())]
+            'camera_stride', 'camera_max_range', 'camera_rate', 'lite', 'log_level')}.items())]
     scene = lc('scene').lower() == 'true'
     mock = lc('mock_ai').lower() == 'true'
     if scene or mock:
@@ -76,11 +76,17 @@ def setup(context):
             PythonLaunchDescriptionSource(os.path.join(cross_share, 'launch', 'scene.launch.py')),
             launch_arguments={'spotter': str(scene).lower(), 'mock_ai': str(mock).lower(),
                               'image_topic': lc('scene_image_topic'),
-                              'room_model': lc('room_model')}.items()))
+                              'room_model': lc('room_model'),
+                              # scene_depth:=false: no depth image (~150 Mbit/s from the NUC).
+                              # QR codes and hazard signs still range from their size, but the
+                              # live survivor spotting needs depth and stops
+                              **({} if lc('scene_depth').lower() == 'true' else
+                                 {'depth_topic': ''})}.items()))
     if lc('crossing').lower() == 'true':
         cross_share = get_package_share_directory('lite3_obstacle_crossing')
         args = {'dry_run': lc('dry_run'), 'mission': lc('mission'),
-                'cmd_vel_topic': lc('cmd_vel_out'), 'stairs_ai': lc('stairs_ai')}
+                'cmd_vel_topic': lc('cmd_vel_out'), 'stairs_ai': lc('stairs_ai'),
+                'blind_cross': lc('blind_cross')}
         if lc('relay').lower() == 'true':
             # the detector reads the relayed clouds too (one copy of each over the NUC link)
             cam = ['/lite3_nav/relay/camera'] if lc('camera').lower() == 'true' else []
@@ -165,6 +171,16 @@ def generate_launch_description():
                               description='override the task report URL'),
         DeclareLaunchArgument('stairs_ai', default_value='true',
                               description='STAIRS in the AI gait (default); false = REG/RUG'),
+        DeclareLaunchArgument('lite', default_value='false',
+                              description='true: slower, stiffer, cheaper Nav2 (RPP, 0.30 m/s, '
+                                          'replan every 3 s) and the scene spotter without depth '
+                                          '(docs/ROBOT_BRINGUP.md, "Lite mode")'),
+        DeclareLaunchArgument('scene_depth', default_value='true',
+                              description='false: scene spotter without the depth image '
+                                          '(-150 Mbit/s; no live survivor spotting)'),
+        DeclareLaunchArgument('blind_cross', default_value='false',
+                              description='true: crossings measured on leg odometry, then a '
+                                          'still stand and a FAST-LIO check (ROBOT_BRINGUP.md)'),
         DeclareLaunchArgument('log_level', default_value='info'),
         OpaqueFunction(function=setup),
     ])

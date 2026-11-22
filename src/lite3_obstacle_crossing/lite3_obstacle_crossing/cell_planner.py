@@ -32,10 +32,13 @@ def heading_of(c, n):
     return DIRS.index(d) if d in DIRS else None
 
 
-def times_from(ni, nj, start, start_dir, edge_cost, through_only=lambda c: False):
+def times_from(ni, nj, start, start_dir, edge_cost, through_only=lambda c: False,
+               turn_extra=None):
     """Dijkstra over (cell, heading): the least time to reach each cell and the path there.
     edge_cost(c, n) -> seconds, or None when there is no way from c into n. A cell where
-    through_only(c) is true (an obstacle in it) is left in the heading it was entered with.
+    through_only(c) is true (an obstacle in it) is left in the heading it was entered with,
+    unless turn_extra(c) gives seconds (a terrain cell in a corner, turned in small steps with
+    a pause between: caven 2026-11-21); None there keeps it straight-through.
     Returns {cell: (seconds, [start, ..., cell])}."""
     best = {}
     out = {start: (0.0, [start])}
@@ -49,12 +52,16 @@ def times_from(ni, nj, start, start_dir, edge_cost, through_only=lambda c: False
             n = (c[0] + di, c[1] + dj)
             if not (0 <= n[0] < ni and 0 <= n[1] < nj) or n in path:
                 continue
+            extra = 0.0
             if c != start and through_only(c) and h is not None and d != h:
-                continue
+                extra = turn_extra(c) if turn_extra is not None else None
+                if extra is None:
+                    continue
+                extra *= 2.0 if DIRS[d][0] == -DIRS[h][0] and DIRS[d][1] == -DIRS[h][1] else 1.0
             e = edge_cost(c, n)
             if e is None:
                 continue
-            tn = t + turn_cost(h, d) + e
+            tn = t + turn_cost(h, d) + extra + e
             if tn < best.get((n, d), 1e18):
                 best[(n, d)] = tn
                 p = path + (n,)
@@ -66,12 +73,12 @@ def times_from(ni, nj, start, start_dir, edge_cost, through_only=lambda c: False
 
 
 def plan_route(ni, nj, start, start_dir, edge_cost, value, through_only=lambda c: False,
-               keep=None, keep_bonus=15.0, tie=None):
+               keep=None, keep_bonus=15.0, tie=None, turn_extra=None):
     """The best goal cell and the route there: the least (time - value) over cells of value
     > 0, the goal kept last time (keep) counted keep_bonus seconds better so a route is not
     dropped for a near tie; an exact tie goes to the least tie(n) (when given), then the lower
     index. Returns (goal, path, seconds, score) or None."""
-    reach = times_from(ni, nj, start, start_dir, edge_cost, through_only)
+    reach = times_from(ni, nj, start, start_dir, edge_cost, through_only, turn_extra)
     best = None
     for n, (t, path) in reach.items():
         if n == start:

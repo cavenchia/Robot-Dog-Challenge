@@ -105,10 +105,30 @@ def cm_topic(params, source):
     return params['collision_monitor']['ros__parameters'][source]['topic']
 
 
+def apply_overlay(params, overlay):
+    """Merge overlay into params (in place) key by key; returns params.
+
+    A dict in the overlay with `_replace: true` replaces the entry instead of merging into it
+    (nav2_lite.yaml swaps MPPI's FollowPath for Regulated Pure Pursuit: none of MPPI's keys may
+    survive)."""
+    for k, v in (overlay or {}).items():
+        if isinstance(v, dict) and v.get('_replace'):
+            params[k] = {kk: copy.deepcopy(vv) for kk, vv in v.items() if kk != '_replace'}
+        elif isinstance(v, dict) and isinstance(params.get(k), dict):
+            apply_overlay(params[k], v)
+        else:
+            params[k] = copy.deepcopy(v)
+    return params
+
+
 def rewrite(path_in, path_out, odom_floor_z=0.0, base_height=0.30, use_sim_time=False,
-            cmd_vel_out=None, cloud_topics=None, cm_topics=None):
+            cmd_vel_out=None, cloud_topics=None, cm_topics=None, overlay=None):
+    """overlay: a second YAML (nav2_lite.yaml) merged over path_in before anything else."""
     with open(path_in) as f:
         params = yaml.safe_load(f)
+    if overlay:
+        with open(overlay) as f:
+            apply_overlay(params, yaml.safe_load(f))
     params = set_use_sim_time(shift_heights(params, odom_floor_z, base_height), use_sim_time)
     params = set_cmd_vel_out(params, cmd_vel_out)
     params = set_cloud_topics(params, cloud_topics)

@@ -156,7 +156,15 @@ class CrossingManager(Node):
         P('square_max_vy', 0.10)
         P('square_max_wz', 0.35)
         P('approach_speed', 0.10)
-        P('settle_time', 1.0)
+        # 2.0 (was 1.0): caven 2026-11-21, the real dog flipped going from a terrain cell to
+        # lab-floor height and back without time to stabilise
+        P('settle_time', 2.0)
+        # on a terrain cell or the stairs, a turn on the spot goes in steps of at most this
+        # much with a stand between (caven 2026-11-21: "only turn in small bouts so the dog can
+        # stabilise"; the mission's own turns already do). 558 r613 B: an 83 deg turn on the
+        # spot on terrain_blocks before a crossing, "fall: 35 deg slope in gait rug_h_step"
+        P('terrain_turn_max_deg', 30.0)
+        P('terrain_turn_pause', 1.2)
         P('look_time', 3.0)             # stand still after every crossing (state LOOK)
         P('gait_switch_wait', 1.5)
         P('cmd_rate', 20.0)
@@ -202,6 +210,13 @@ class CrossingManager(Node):
         # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans
         # draw false walls and shift the map. '' disables. Skipped quietly without slam_toolbox.
         P('slam_pause_service', '/slam_toolbox/pause_new_measurements')
+        # blind_cross (blind_cross.py, 2026-11-20): CROSS segments measured on leg odometry, then
+        # a still stand and a FAST-LIO vs legs check; a mismatch goes out on /localization/jump
+        P('blind_cross', False)
+        P('leg_odom_topic', '/leg_odom2')
+        P('blind_settle', 2.0)          # s standing still after the crossing, before the check
+        P('blind_tol_dist', 0.25)       # m FAST-LIO and the legs may disagree over a crossing
+        P('blind_tol_deg', 10.0)
         # Optionally clear Nav2's local costmap after each crossing (ghosts the camera marks while
         # the body pitches). Off: in Gazebo a clear also wiped the detector's known_layer for
         # 10-20 s, and the stairs just crossed were missing from the local costmap.
@@ -288,6 +303,17 @@ class CrossingManager(Node):
                 self._clear_req = ClearEntireCostmap.Request
             except ImportError:
                 pass
+        self.legs = None
+        self.blind_start = None         # (odom pose, leg pose) when the SLAM hold began
+        if self.p['blind_cross']:
+            from nav_msgs.msg import Odometry
+            from .blind_cross import LegOdometry
+            self.legs = LegOdometry()
+            self.create_subscription(Odometry, self.p['leg_odom_topic'], self.on_leg_odom, 50,
+                                     callback_group=self.cb)
+            self.jump_pub = self.create_publisher(String, '/localization/jump', 10)
+            self.get_logger().info(f'blind_cross: crossings on {self.p["leg_odom_topic"]}, '
+                                   'FAST-LIO checked after each')
         self.gait_by_code = {c: n for n, c in self.config.gaits.items()}
         # track gait changes made by anyone (mission gait steps, the teleop)
         self.create_subscription(MotionSimpleCMD, '/simple_cmd', self.on_simple_cmd, 10,
@@ -312,6 +338,42 @@ class CrossingManager(Node):
     def on_imu(self, msg):
         q = msg.orientation
         self.tilt = quat_to_roll_pitch(q.x, q.y, q.z, q.w)
+
+    def on_leg_odom(self, msg):
+        t = msg.twist.twist
+        self.legs.update(time.monotonic(), t.linear.x, t.linear.y, t.angular.z)
+
+    def leg_pose(self):
+        """The legs' integrated pose, or None without a fresh /leg_odom2."""
+        if self.legs is None or self.legs.age(time.monotonic()) > 0.5:
+            return None
+        return self.legs.pose()
+
+    def blind_finish(self, gh):
+        """blind_cross: stand still, then compare FAST-LIO's and the legs' motion since the SLAM
+        hold began (blind_cross.py). Call on flat floor, before slam_pause(False)."""
+        start, self.blind_start = self.blind_start, None
+        if not self.p['blind_cross'] or start is None:
+            return
+        self.set_state('SETTLE', gh)
+        self.hold(self.p['blind_settle'], gh)
+        odom, legs = self.robot(self.p['odom_frame']), self.leg_pose()
+        if None in (start[0], start[1], odom, legs):
+            self.get_logger().warn('blind_cross: no FAST-LIO or leg pose, check skipped')
+            return
+        from .blind_cross import cross_check
+        r = cross_check(start[0], odom, start[1], legs, self.p['blind_tol_dist'],
+                        self.p['blind_tol_deg'])
+        line = (f'FAST-LIO {r["odom"]} vs legs {r["legs"]} (fwd m, left m, yaw deg): '
+                f'off by {r["diff_dist"]:.2f} m, {r["diff_deg"]:.0f} deg')
+        if r['ok']:
+            self.get_logger().info('blind_cross: ' + line)
+            return
+        self.get_logger().error('blind_cross: FAST-LIO JUMPED over the crossing: ' + line)
+        import json
+        self.jump_pub.publish(String(data=json.dumps({
+            'source': 'fastlio_cross', 't': time.time(), 'dist': r['diff_dist'],
+            'dyaw_deg': r['diff_deg'], 'odom': r['odom'], 'legs': r['legs']})))
 
     def on_goal(self, _):
         if self.override.engaged:
@@ -638,13 +700,60 @@ class CrossingManager(Node):
         x, y, yaw = pose_xyyaw(o.entry_pose)
         return x - standoff * math.cos(yaw), y - standoff * math.sin(yaw), yaw
 
+    def standing_on(self, robot):
+        """A confirmed, uncrossed-or-crossed terrain cell or stairs track whose footprint the
+        dog's centre is on (half a body length of margin in front), else None."""
+        if self.obstacles is None or robot is None:
+            return None
+        for t in self.obstacles.obstacles:
+            if not t.confirmed or not (t.type.startswith('terrain') or t.type == 'stairs'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            ct, st = math.cos(tyaw), math.sin(tyaw)
+            ty_ = self.config.type_by_name(t.type)
+            depth = ty_.extent(t.depth) if ty_ is not None else t.depth
+            a = ct * (robot[0] - tx) + st * (robot[1] - ty)
+            b = -st * (robot[0] - tx) + ct * (robot[1] - ty)
+            if -self.config.robot_length / 2 < a < depth and abs(b) < t.face_width / 2:
+                return t
+        return None
+
     def turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
-        """Turn on the spot to a map heading, the short way."""
+        """Turn on the spot to a map heading, the short way. On a terrain cell or the stairs,
+        in steps of terrain_turn_max_deg with terrain_turn_pause stands between."""
+        step = math.radians(self.p['terrain_turn_max_deg'])
+        r = self.robot(self.p['global_frame'])
+        t = self.standing_on(r) if r is not None else None
+        if t is not None and abs(wrap_angle(yaw - r[2])) > step + tol:
+            self.get_logger().info(f'turn on the spot on {t.type} {t.id}: '
+                                   f'{math.degrees(wrap_angle(yaw - r[2])):.0f} deg in '
+                                   f'{self.p["terrain_turn_max_deg"]:.0f} deg steps')
+            for _ in range(12):
+                r = self.robot(self.p['global_frame'])
+                if r is None:
+                    break
+                err = wrap_angle(yaw - r[2])
+                if abs(err) <= step + tol:
+                    break
+                self._turn_to(wrap_angle(r[2] + math.copysign(step, err)), gh, speed, tol)
+                self.send_vel()
+                end = time.monotonic() + self.p['terrain_turn_pause']
+                while time.monotonic() < end:
+                    self.check_cancel(gh)
+                    time.sleep(0.05)
+        self._turn_to(yaw, gh, speed, tol)
+
+    def _turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
         period = 1.0 / self.p['cmd_rate']
         end = time.monotonic() + 20.0
-        # not turning (a foot against a wall): step back once, then give up. 548 r233 E sent
-        # angular z -0.4 for 60 s against the start cell's wall, yaw unchanged
-        mark_t, mark_yaw, backed = time.monotonic(), None, False
+        # not turning (a foot against a wall): step away and try again, then give up. 548 r233
+        # E sent angular z -0.4 for 60 s against the start cell's wall, yaw unchanged. Back
+        # first, then forward, then to either side: in 540's start corner (lite, no Nav2
+        # sidesteps) the back step alone left the turn blocked in 10 of 22 runs (L1-L3, J), and
+        # the run was lost there every time
+        mark_t, mark_yaw = time.monotonic(), None
+        escapes = [(-0.1, 0.0, 'back'), (0.1, 0.0, 'forward'), (0.0, 0.1, 'left'),
+                   (0.0, -0.1, 'right')]
         while time.monotonic() < end:
             self.check_cancel(gh)
             r = self.robot(self.p['global_frame'])
@@ -658,18 +767,21 @@ class CrossingManager(Node):
                 mark_yaw = r[2]
             elif time.monotonic() - mark_t > 4.0:
                 if abs(wrap_angle(r[2] - mark_yaw)) < math.radians(3):
-                    if backed:
+                    if not escapes:
                         self.get_logger().warn('turn on the spot: not turning; giving up the turn')
                         break
+                    vx, vy, way = escapes.pop(0)
                     self.get_logger().warn('turn on the spot: not turning (against something?); '
-                                           'stepping back 0.12 m')
+                                           f'stepping {way} 0.12 m')
                     t_b = time.monotonic() + 1.2
                     while time.monotonic() < t_b:
                         self.check_cancel(gh)
-                        self.send_vel(-0.1, 0.0, 0.0)
+                        self.send_vel(vx, vy, 0.0)
                         time.sleep(period)
                     self.send_vel()
-                    backed = True
+                    # time to try the turn again after each step: the 20 s ran out after the
+                    # back and forward steps and the sideways ones never came (558 r572 B)
+                    end = max(end, time.monotonic() + 6.0)
                 mark_t, mark_yaw = time.monotonic(), None
                 continue
             self.send_vel(0.0, 0.0, math.copysign(max(0.15, min(speed, 1.2 * abs(err))), err))
@@ -847,6 +959,14 @@ class CrossingManager(Node):
         # arriving side-on: square-up turns the dog there. Not where it has no room to turn:
         # it ended sideways against the wall by the stairs, hit it on the turn and stayed
         # stuck (4x6b round 90 seeds 501, 502 and 503; round 84 seed 506)
+        if back and free < d + half + 0.05 and d <= 0.25:
+            # nearly there: back up only what fits and line up from here. 549 L4 r568 J gave
+            # up its stairs on "wall 0.53 m behind, 0.17 m to go", 0.04 m short of room
+            d = max(0.0, free - half - 0.05)
+            self.get_logger().info(f'pre-stage pose nearly reached: backing only {d:.2f} m '
+                                   f'(wall {free:.2f} m behind)')
+            if d < 0.05:
+                return True
         if back and free < d + half + 0.05:
             # backing blind: none of the 10 cm overlap allowed going forward. A 0.15 m back-up
             # into the wall behind wedged the dog for the rest of the run, 5 hits (4x6c round
@@ -1152,7 +1272,10 @@ class CrossingManager(Node):
         period = 1.0 / p['cmd_rate']
         sign = -1.0 if reverse else 1.0
         self.last_along = 0.0
-        start_pose = self.robot(p['odom_frame'])
+        # blind_cross: on the obstacle, measure on the legs, which slip but never jump
+        legs = p['blind_cross'] and state.startswith('CROSS') and self.leg_pose() is not None
+        pose_now = self.leg_pose if legs else (lambda: self.robot(p['odom_frame']))
+        start_pose = pose_now()
         if start_pose is None:
             raise Aborted(f'no TF {p["odom_frame"]} -> {p["robot_frame"]}')
         x0, y0, yaw0 = start_pose
@@ -1167,12 +1290,12 @@ class CrossingManager(Node):
         max_tilt = math.radians(p['max_tilt_deg'])
         while True:
             self.check_cancel(gh)
-            r = self.robot(p['odom_frame'])
+            r = pose_now()
             now = time.monotonic()
             if r is None:
                 self.send_vel()
                 if now - t0 > timeout:
-                    raise Aborted(f'{state}: lost odometry TF')
+                    raise Aborted(f'{state}: lost odometry {"(legs)" if legs else "TF"}')
                 time.sleep(period)
                 continue
             dx, dy = r[0] - x0, r[1] - y0
@@ -1292,6 +1415,8 @@ class CrossingManager(Node):
         not hold map -> odom still through the curtain (30 of 42 jumps came while "paused")."""
         if pause != getattr(self, 'slam_held', False):
             self.slam_held = pause
+            if pause and self.p['blind_cross']:
+                self.blind_start = (self.robot(self.p['odom_frame']), self.leg_pose())
             self.hold_pub.publish(Bool(data=bool(pause)))
         if self.slam_client is None or pause == self.slam_paused:
             return
@@ -1737,6 +1862,7 @@ class CrossingManager(Node):
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         self.to_flat(gh)
+        self.blind_finish(gh)
         self.slam_pause(False)
         self.clear_local_costmap()
         return o
@@ -1835,6 +1961,7 @@ class CrossingManager(Node):
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         self.to_flat(gh)
+        self.blind_finish(gh)
         self.slam_pause(False)
         self.clear_local_costmap()
         return o
