@@ -208,7 +208,8 @@ def score_arena(sc, report):
     for d in report.get('detections', {}).values():
         if not d['confirmed'] or d['type'] in ('unknown', 'blocked'):
             continue
-        kind = arena_mod.near_obstacle(sc, d['x'], d['y'])
+        kind = arena_mod.near_obstacle(sc, d['x'], d['y'],
+                                       prefer=lambda k, t=d['type']: right_type(k, t))
         if kind is None:
             false.append(d)
         elif not right_type(kind, d['type']):

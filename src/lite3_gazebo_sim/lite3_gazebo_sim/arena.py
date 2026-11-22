@@ -254,8 +254,12 @@ def gt_obstacles(sc):
     return out
 
 
-def near_obstacle(sc, x, y, margin=0.6):
-    """Is (x, y) on or next to one of the scored obstacles? (for false detections)"""
+def near_obstacle(sc, x, y, margin=0.6, prefer=None):
+    """Is (x, y) on or next to one of the scored obstacles? (for false detections)
+
+    prefer(kind) -> bool: when several obstacles are that close (a curtain on a tile's cell
+    edge), return one it accepts if there is one, else the first found."""
+    found = []
     for i, kind, ents in gt_obstacles(sc):
         (fx, fy, yaw), (bx, by, _) = ents
         o = sc['world'][i]
@@ -264,8 +268,10 @@ def near_obstacle(sc, x, y, margin=0.6):
         dx, dy = x - fx, y - fy
         a, b = ux * dx + uy * dy, -uy * dx + ux * dy
         if -margin <= a <= DEPTH[kind] + margin and abs(b) <= half_w + margin:
-            return kind
-    return None
+            if prefer is None or prefer(kind):
+                return kind
+            found.append(kind)
+    return found[0] if found else None
 
 
 def main(argv=None):
