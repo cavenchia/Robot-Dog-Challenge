@@ -1822,6 +1822,12 @@ class CrossingManager(Node):
             if math.hypot(sx - robot[0], sy - robot[1]) < 0.8 and \
                     self.direct_approach(o, gh, first):
                 ok = True
+        if not ok and BOX_TILES and self.on_box():
+            # on a box tile: Nav2 sets off at a slant and turns as it goes, off a 20 cm edge
+            # (3x5_real A tr16 t1, every trial-1 fall at (1.56,2.16): just up on terrain_cell 1,
+            # the Nav2 leg to triangles 6's pre-stage pose fell at 38 deg). Back to the mission,
+            # which walks off square first
+            raise Retryable('on a box tile: no Nav2 leg to the pre-stage pose from here', 0.0)
         tried_direct = False
         must = o.type in ('stairs', 'curtain')
         for i in range(0 if ok else p['nav_retries'] + 1):

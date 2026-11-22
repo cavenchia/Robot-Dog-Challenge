@@ -2433,12 +2433,33 @@ class MissionRunner(Node):
         # triangles 14, nose at the wall, every move refused
         deg = 14.0 if under is not None and under[0].type.startswith('terrain') else 10.0
         if not self.leaning_steep(deg):
+            if why == 'goto' and robot is not None and self.raised():
+                # up on a box, level: walk off it straight first where the way on is clear,
+                # not a Nav2 leg off its edge at a slant (3x5_real A tr16 t1: up on
+                # terrain_cell 1, a Nav2 leg off it fell at 38 deg)
+                self._leveling = True
+                try:
+                    self.step_off_terrain(robot)
+                finally:
+                    self._leveling = False
             return True
         self._leveling = True
         try:
-            self.log(f'{why}: leaning {deg:.0f}+ deg: walking 0.4 m straight on first')
-            self.walk_straight(0.4, self.get_parameter('explore_walk_gait').value,
-                               speed=STEPUP_SPEED, stall_s=12.0)
+            d = 0.4
+            if robot is not None and self.map is not None:
+                # only as far as the map is clear: walked into the wall in front 9 times a
+                # run otherwise (3x5_real A tr16 t2, 19 collisions)
+                half = self.config.robot_length / 2
+                free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
+                                     skip=0.2, max_range=1.0, half_width=0.2)
+                d = min(d, free - half - 0.08)
+            if d >= 0.1:
+                self.log(f'{why}: leaning {deg:.0f}+ deg: walking {d:.2f} m straight on first')
+                self.walk_straight(d, self.get_parameter('explore_walk_gait').value,
+                                   speed=STEPUP_SPEED, stall_s=12.0)
+            else:
+                self.log(f'{why}: leaning {deg:.0f}+ deg, a wall {max(d, 0.0) + 0.08:.2f} m '
+                         'off the nose: no walk on')
         finally:
             self._leveling = False
         if self.leaning_steep(deg):
