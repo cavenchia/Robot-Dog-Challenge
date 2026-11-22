@@ -137,6 +137,14 @@ kill_leftovers() {
   # this user's processes from our workspace, Nav2, SLAM and FAST-LIO. A new launch's lifecycle
   # manager would otherwise talk to the old, already configured Nav2 servers (22 Nov).
   local pat="\$WS/install/|/opt/ros/\$ROS_DISTRO/lib/(nav2_|slam_toolbox|twist_mux)|fastlio_mapping|lite3_launcher/lib/"
+  # the launches themselves first: a launch that survived its tmux session keeps respawning
+  # its Nav2 nodes (five robot.launch.py were running at once on 22 Nov)
+  local lpat="ros2 launch (lite3_navigation|lite3_obstacle_crossing|lite3_launcher) "
+  if pgrep -u "\$USER" -f "\$lpat" >/dev/null; then
+    pkill -INT -u "\$USER" -f "\$lpat" || true; sleep 5
+    pkill -KILL -u "\$USER" -f "\$lpat" || true
+    echo "    stopped leftover launches"
+  fi
   if pgrep -u "\$USER" -f "\$pat" >/dev/null; then
     pkill -INT -u "\$USER" -f "\$pat" || true; sleep 3
     pkill -KILL -u "\$USER" -f "\$pat" || true
