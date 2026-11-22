@@ -82,10 +82,11 @@ Last updated 2026-11-22.
 8. With the AI stairs gait on there is no H-Step stairs crossing and none of its stall or
    wait-for-a-person conditions. (21 Nov)
 9. No run-wide turn budget on terrain. Minimal turning when stepping up onto terrain. (21 Nov)
-10. Terrain cells are a label, not a crossing (`terrain_cells`, on by default; an A/B decides
-    whether it stays, and caven is told if it loses): walk centre to centre, settle before,
-    the cell's gait, one straight committed move to its middle, settle after, turn there in
-    ≤ 30° bouts only if the route turns. Any side may be entered. Never for the stairs. (21 Nov)
+10. ~~Terrain cells are a label, not a crossing~~: `terrain_cells` is OFF by default since 22 Nov
+    (caven, after 3 sim A/Bs: on 11/66 vs off 16/65, off more points and fewer collisions each
+    time). Terrain is crossed by the crossing manager (square-up, one committed move).
+    `LITE3_TERRAIN_CELLS=true` brings the terrain step back: walk centre to centre, settle,
+    the cell's gait, one straight move to its middle, settle, ≤ 30° bouts. (21, 22 Nov)
 11. Give-ups: `not_cells` (a misread wall foot is never walked onto) and `no_guard` (walks
     don't brake again for a ruled-out obstacle) stay. `gave_up` holds only from the cells it
     failed from: one more go from each other side. No curtain or stairs "suspect" tries.
