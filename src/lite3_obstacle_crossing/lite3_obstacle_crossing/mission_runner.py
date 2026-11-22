@@ -5323,7 +5323,11 @@ class MissionRunner(Node):
                 return 'acted'
             # else straight at it in the walking gait, over whatever low terrain is there
             hit = self.__dict__.setdefault('cw_wall_hit', set())
-            if BOX_TILES and tgt not in hit and self.leaning_steep(10.0):
+            leans = self.__dict__.setdefault('cw_lean_waits', {})
+            if BOX_TILES and tgt not in hit and self.leaning_steep(10.0) and \
+                    leans.get(tgt, 0) < 10:
+                # (at most 10 times per cell: 3x5_real A tr27 t1 logged this 1373 times)
+                leans[tgt] = leans.get(tgt, 0) + 1
                 # leaning on a tile is no failed way in: level off first and pick again. Marked
                 # "hit", every cell round it was dropped and explore ended with no frontier
                 # left (3x5_real local trial 1 on ef47ccc: tilt 22.6 at (1.49,1.44), "no

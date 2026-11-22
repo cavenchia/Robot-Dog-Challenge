@@ -418,7 +418,10 @@ class Tracker:
                     # most of the run lining up on it (4x6c round 125 seed 518, lower curtain)
                     named.pop('curtain', None)
                 if (named.get('stairs', 0) < 3 and best.type_votes.get('unknown', 0) >= 10) or \
-                        best.type_votes.get('unknown', 0) >= 4 * named.get('stairs', 0):
+                        (best.type_votes.get('unknown', 0) >= 4 * named.get('stairs', 0) and
+                         named.get('stairs', 0) < 30):
+                    # (not 30+ stairs votes: 3x5_real A tr27 t1's real stairs, {unknown 451,
+                    # stairs 111} over 573 looks, lost their stairs type and were never tried)
                     # and {unknown 42, stairs 8}: a block field crossed as stairs, stalled, needed
                     # a person (4x6c round 126 seed 510). Real stairs read {stairs 2, unknown 5}
                     # one stairs vote in 17 looks typed the troughs stairs; the dog spent its
