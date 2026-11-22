@@ -139,3 +139,14 @@ def test_frozen_back_off_refuses_unseen_floor_behind():
     robot = (0.0, 0.0, 0.0)
     scan(m, plane(0.0, 1.0, -0.5, 0.5, 0.20), robot)       # only the floor ahead seen
     assert 'never seen' in edge_check_back(grid_of(m, robot), robot, 0.305, 0.25, 0.15)
+
+
+def test_frozen_back_off_with_an_edge_marked_024_beside():
+    # local trial 1 on 432c81e: "a step edge in the way back (-0.24 along, -0.26 beside)" with
+    # the padded 0.25 half width; the body's own 0.20 lets it back off
+    m = EdgeMap(-12, -12)
+    box_scene(m, side_y=0.40)
+    robot = (0.0, 0.0, 0.0)
+    g = grid_of(m, robot)
+    assert edge_check_back(g, robot, 0.305, 0.25, 0.15) is not None
+    assert edge_check_back(g, robot, 0.305, 0.20, 0.15) is None
