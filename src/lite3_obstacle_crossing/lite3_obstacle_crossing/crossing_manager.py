@@ -1894,7 +1894,10 @@ class CrossingManager(Node):
                                     f'{free - half:.2f} m ahead: not walking in blind')
         if approach > 0.01:
             v = min(p['approach_speed'], STEPUP_SPEED) if self.stepup else p['approach_speed']
-            self.drive_straight(approach, v, gh, 'APPROACH', approach / v * 3 + 5, False)
+            # (+30 s for a box: the climb can start in the approach. 3x5_real E tr15 t1 timed
+            # out "after 0.00 of 0.06 m" twice at the start box and never left the start cell)
+            self.drive_straight(approach, v, gh, 'APPROACH',
+                                approach / v * 3 + 5 + (30.0 if self.stepup else 0.0), False)
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         plan = self.cap_at_wall(o, plan)
