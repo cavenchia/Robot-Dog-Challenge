@@ -131,6 +131,10 @@ def score_arena(sc, report):
                             'not at any obstacle')
             continue
         details['stagings'].append(best)
+        if best['obstacle'] in crossed:
+            # a later crossing whose nearest line-up spot is an obstacle already crossed (e.g. the
+            # far side of the stairs, then a box tile next to them in rugged General): not a re-cross
+            continue
         crossed.add(best['obstacle'])
         tol = ARENA_TOL.get(best['type'], TOL)
         if abs(best['lateral']) > tol['lateral'] or abs(best['along']) > tol['along'] \
