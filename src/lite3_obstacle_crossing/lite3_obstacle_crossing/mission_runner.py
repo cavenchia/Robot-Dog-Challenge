@@ -9776,7 +9776,9 @@ class MissionRunner(Node):
                                  'the exit wall with no way out seen beside it: exploring again')
                         d = None
                     skips = getattr(self, 'exit_wall_stop_skips', 0)
+                    skipped_stop = False
                     if d is not None and (self.time_left() or 0.0) > 60.0 and skips < 3:
+                        skipped_stop = True
                         # minutes left: not the stop yet. B tr34 t2 stopped with 300 s left at
                         # (0.4,4.5), the scorer had it 2 cm short of the final cell; local t2 on
                         # 5b33de6 with 255 s left. Explore again (at most 3 times), stop later
@@ -9799,7 +9801,11 @@ class MissionRunner(Node):
                             (self.time_left() or 0.0) > 20.0:
                         self.far_swept = True
                         self.far_row_sweep()        # raises LastStop in the final cell
-                    if exit_walked and self.get_parameter('plan_commit').value:
+                    if exit_walked and self.get_parameter('plan_commit').value and \
+                            not skipped_stop:
+                        # (not after skipping the exit-wall stop: that is for exploring again.
+                        # Local t2 on 3d94480 spent all 3 skips in 30 s on straight exit retries
+                        # from the same frozen spot, then stopped 0.3 m short)
                         # committed to the exit: the way out again, not more exploring
                         self.log(f'exit failed with {self.time_left():.0f} s left after '
                                  'walking out: committed, trying the exit again')
