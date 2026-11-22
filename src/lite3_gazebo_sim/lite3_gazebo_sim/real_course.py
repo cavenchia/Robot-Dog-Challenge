@@ -266,6 +266,11 @@ def real_course(seed, cols=3, rows=5, rooms=(3, 4), tries=50):
             t = rng.choice(BEHIND_CURTAIN)
             kinds[cur] = t
             terrain.remove(t)
+            # caven 2026-11-22: the curtain can hang between two tiles, box on both sides
+            if rng.random() < 0.5 and front in free:
+                kinds[front] = next(x for x in terrain if x != 'terrain_triangles')
+                terrain.remove(kinds[front])
+                free.remove(front)
         if len(free) < len(terrain):
             continue
         for c, t in zip(free, terrain):
