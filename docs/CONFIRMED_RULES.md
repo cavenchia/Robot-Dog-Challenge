@@ -22,9 +22,10 @@ Last updated 2026-11-22.
 4. No exit gap seen and stairs never seen → keep exploring, whatever the time. Don't head for
    the exit with no exit gap seen and the stairs unseen. (12 Nov)
 5. Time limit 300 s from pressing g in teleop_override (`wait_for_start: true`). (14 Nov)
-6. Exit reserve = walk to the nearest seen exit ÷ walk-out speed + 20 s (0 while no exit is
-   seen). The walk-out speed follows the walking speed (`walk_speed` × 0.5), so a faster dog
-   gets a smaller reserve. (21 Nov)
+6. Exit reserve = max(walk to the nearest seen exit ÷ walk-out speed, cells on that walk × 8 s)
+   + 20 s (0 while no exit is seen). The walk-out speed follows the walking speed
+   (`walk_speed` × 0.5); 8 s is the planner's visited-cell cost (centre to centre, a turn per
+   cell). `exit_by_cells`, on by default; measure the real dog's s per cell next week. (21, 22 Nov)
 7. Spare time for a scan: time left > reserve + 30 s × (stairs and curtain still to do). (21 Nov)
 
 ## B. Exploration and backtracking

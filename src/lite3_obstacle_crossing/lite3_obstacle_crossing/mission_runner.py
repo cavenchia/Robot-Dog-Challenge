@@ -278,7 +278,7 @@ class MissionRunner(Node):
         self.declare_parameter('exit_far_wall',
                                os.environ.get('LITE3_EXIT_FAR_WALL', 'false').lower() == 'true')
         self.declare_parameter('exit_by_cells',
-                               os.environ.get('LITE3_EXIT_BY_CELLS', 'false').lower() == 'true')
+                               os.environ.get('LITE3_EXIT_BY_CELLS', 'true').lower() == 'true')
         self.declare_parameter('exit_margin', 20.0)         # s kept back on top of the walk (caven 2026-11-21: 20, was 60)
         self.declare_parameter('clock_cross_max', 60.0)     # s per crossing on the clock (a good one takes 25-45 s; round 6 seed 9 lost 2 x 90 s)
         self.declare_parameter('look_spare', 40.0)          # s spare needed for wall looks
@@ -3323,7 +3323,7 @@ class MissionRunner(Node):
         walk = L / speed
         cells = getattr(self, 'cells', None)
         if self.get_parameter('exit_by_cells').value and cells is not None:
-            # opt-in (sim A/B, waiting for caven): the walk out priced per cell as the planner
+            # on by default (caven 2026-11-22): the walk out priced per cell as the planner
             # prices a visited cell, when that is slower than the walk speed says. Centre to
             # centre with a turn per cell, sets r641-642 headed out with "29 s left, 31 s
             # needed" and timed out on 14-cell exits
