@@ -1092,6 +1092,8 @@ class MissionRunner(Node):
         # Nav2 off a box tile: never in H-Step (it fell stepping off a 16 cm box edge in
         # rug_h_step, 3x5_real trial 2): the step-up gait, switched standing still
         self.box_gait_if_raised('goto')
+        if not self.level_first('goto'):
+            return False
         g = NavigateToPose.Goal()
         g.pose = make_pose_stamped(self.frame, self.get_clock().now().to_msg(), x, y,
                                    math.radians(yaw_deg))
@@ -2416,6 +2418,26 @@ class MissionRunner(Node):
         self.stop()
         self.sleep(1.0)
         return best
+
+    def level_first(self, why):
+        """Under LITE3_BOX_TILES: leaning 10+ deg (on a box edge), one committed straight walk
+        on before any goal or turn. 3x5_real trial 2 on b24b971: "raised: z +0.100, tilt
+        25.0", then the exit goal, then a fall at 38 deg. Never a back-off there (caven
+        2026-11-22). False if still leaning after it."""
+        if not BOX_TILES or getattr(self, '_leveling', False) or not self.leaning_steep(10.0):
+            return True
+        self._leveling = True
+        try:
+            self.log(f'{why}: leaning 10+ deg: walking 0.4 m straight on first')
+            self.walk_straight(0.4, self.get_parameter('explore_walk_gait').value,
+                               speed=STEPUP_SPEED, stall_s=12.0)
+        finally:
+            self._leveling = False
+        if self.leaning_steep(10.0):
+            self.log(f'{why}: still leaning 10+ deg: not setting off from here')
+            self.sleep(1.0)
+            return False
+        return True
 
     def leaning_steep(self, deg=12.0):
         zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
@@ -8096,6 +8118,7 @@ class MissionRunner(Node):
         # an exit is good when the plan to it leaves the arena through a gap the dog has seen
         # (explore.crosses_through_gap); shortest first. Others only if none passes.
         # on the way out: only an item right here, and only with time to spare
+        self.level_first('exit')
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         left = self.time_left()
         for _ in range(2):
