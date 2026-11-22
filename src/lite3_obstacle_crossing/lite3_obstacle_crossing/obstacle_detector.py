@@ -22,6 +22,7 @@ Publishes
 """
 
 import copy
+import os
 import dataclasses
 import json
 import math
@@ -46,6 +47,8 @@ from .obstacle_types import Tracker, load_config
 from .ros_utils import cloud_to_xyz, make_pose, pose_xyyaw, transform_points
 from .unexplored import UnexploredTracker
 from .rooms import RoomParams, find_rooms
+from .tall_sheet import find_tall_sheets
+from .geometry import Candidate, Rect
 
 
 
@@ -74,6 +77,10 @@ class ObstacleDetector(Node):
         # (a 2 s stop gives 2-3 depth clouds against ~10 LiDAR clouds a second while walking)
         self.declare_parameter('snapshot_topic', '')
         self.declare_parameter('snapshot_trigger', '/lite3_nav/depth_snapshot')
+        # the curtain as the one thin sheet taller than the walls (caven 2026-11-22: between
+        # two box tiles the hanging-panel test can miss it). Opt-in until the sim A/B
+        self.declare_parameter('tall_curtain', os.environ.get('LITE3_TALL_CURTAIN', '').lower()
+                               in ('1', 'true', 'on'))
         self.declare_parameter('snapshot_max_clouds', 3)
         self.declare_parameter('snapshot_vote_weight', 3)
         # secondary-cloud candidates inside this part of the primary camera's view are dropped:
@@ -177,6 +184,9 @@ class ObstacleDetector(Node):
         self.snap_used = 0
         self.snap_count = 0
         self.snap_typed = []
+        self.tall_curtain = bool(gp('tall_curtain').value)
+        self.ground_z = None            # the hall floor: the lowest floor seen (not a box top)
+        self.sheets_logged = []
         if self.snapshot_topic:
             self.create_subscription(Float32, gp('snapshot_trigger').value, self.on_snapshot, 10)
             self.create_timer(0.2, self.end_snapshot)
@@ -417,6 +427,11 @@ class ObstacleDetector(Node):
             fz, cands = detect_obstacles(pts, sensor_xy, params, rejected)
             if primary:
                 floor = fz
+            if not math.isnan(fz):
+                self.ground_z = fz if self.ground_z is None else min(self.ground_z, fz)
+            if self.tall_curtain and not snap and 'depth' not in topic and \
+                    'camera' not in topic and self.ground_z is not None:
+                self.add_tall_sheets(pts, robot_xy, now)
             self.unexplored.update(rejected, now, 0.0 if primary else 0.30)
             if primary:
                 dists = [float(np.hypot(*(cd.entry_xy - sensor_xy))) for cd in cands]
@@ -448,6 +463,29 @@ class ObstacleDetector(Node):
                     f'{topic} {t}: entry ({cnd.entry_xy[0]:.2f},{cnd.entry_xy[1]:.2f}) '
                     f'yaw {math.degrees(cnd.yaw):.0f} step {cnd.entry_step_height:.3f} '
                     f'width {cnd.face_width:.2f} depth {cnd.depth:.2f} maxh {cnd.max_height:.2f}')
+
+    def add_tall_sheets(self, pts, robot_xy, now):
+        """Curtain candidates from thin sheets standing above the walls (tall_sheet.py)."""
+        cands = []
+        for sh in find_tall_sheets(pts, self.ground_z, robot_xy):
+            nrm = np.array([-sh.along[1], sh.along[0]])
+            if float(nrm @ (sh.centre - np.asarray(robot_xy))) < 0:
+                nrm = -nrm                  # into the curtain, away from the dog
+            cands.append(Candidate(
+                entry_xy=np.asarray(sh.centre, float), direction=nrm, entry_width=sh.length,
+                entry_step_height=0.0, face_width=sh.length, depth=0.05, max_height=sh.top,
+                footprint=Rect(center=np.asarray(sh.centre, float),
+                               axes=np.array([nrm, sh.along]),
+                               half=np.array([0.025, sh.length / 2])),
+                num_points=sh.num_points, clearance=0.3))
+            if not any(math.hypot(sh.centre[0] - a, sh.centre[1] - b) < 0.5
+                       for a, b in self.sheets_logged):
+                self.sheets_logged.append((float(sh.centre[0]), float(sh.centre[1])))
+                self.get_logger().info(f'tall sheet (curtain) at ({sh.centre[0]:.2f},'
+                                       f'{sh.centre[1]:.2f}), {sh.length:.2f} m, top '
+                                       f'{sh.top:.2f} m above the hall floor')
+        if cands:
+            self.tracker.update(cands, ['curtain'] * len(cands), now)
 
     def in_primary_view(self, xy, robot_xy, robot_yaw):
         """Is xy where the primary (forward depth camera) sees well?"""
