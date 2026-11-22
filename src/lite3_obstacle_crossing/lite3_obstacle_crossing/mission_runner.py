@@ -4835,20 +4835,6 @@ class MissionRunner(Node):
             # from on top of stairs 21, the dog never moving)
             failed.add((cur, tgt))
             return None
-        # never start from a tilted body: stand until level (r637 E 608 fell, "38 deg slope",
-        # on a step onto triangles started at 27.5 deg tilt on a raised cell)
-        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-        if zt is not None and zt[1] > math.radians(15.0):
-            self.stop()
-            t_end = time.monotonic() + 4.0
-            while zt is not None and zt[1] > math.radians(10.0) and time.monotonic() < t_end:
-                self.sleep(0.5)
-                zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-            if zt is not None and zt[1] > math.radians(15.0):
-                failed.add((cur, tgt))
-                self.log(f'walk: terrain step {cur} -> {tgt}: body tilted '
-                         f'{math.degrees(zt[1]):.0f} deg, not stepping from here')
-                return None
         (fx, fy), _ = cell_centre(cells, cur)
         (tx, ty), _ = cell_centre(cells, tgt)
         yaw = math.atan2(ty - fy, tx - fx)
