@@ -1,0 +1,139 @@
+"""Step edges measured from the LiDAR, remembered on a fixed map grid (caven 2026-11-22).
+
+On the real course most terrain tiles sit on ~20 cm boxes, and a back-off or a side step over a
+box edge drops a leg off it (box_one test: "backing off 0.30 m" took the dog backwards off the
+box). FAST-LIO z barely shows the box (+0.019 m on top of it) and a tile's label can be wrong,
+so the guard is measured: an edge is two flat patches 5-15 cm apart in one scan whose heights
+differ by 12 cm or more. Heights are compared only within one scan, so odom z drift between
+scans doesn't make or hide an edge; only the edge's xy is remembered.
+
+The Mid-360 can't see low things within ~0.8 m of the dog, so what is behind and beside it comes
+from earlier scans, and space never seen counts as a possible edge (the mission refuses there).
+
+Published as an OccupancyGrid in the map frame (EDGE 100, SEEN 0, unknown -1).
+No ROS imports here (test/test_step_edges.py).
+"""
+
+import math
+
+import numpy as np
+
+EDGE, SEEN, UNKNOWN = 100, 0, -1
+
+
+class EdgeMap:
+    def __init__(self, x0, y0, size=24.0, res=0.05, step=0.12, reach=0.15, flat=0.05,
+                 min_pts=2, radius=3.0):
+        self.res, self.step, self.flat, self.min_pts, self.radius = res, step, flat, min_pts, radius
+        self.x0, self.y0 = x0, y0
+        n = int(round(size / res))
+        self.n = n
+        self.seen = np.zeros((n, n), np.uint8)
+        self.edge = np.zeros((n, n), np.uint8)
+        r = int(math.ceil(reach / res))
+        self.offsets = [(i, j) for i in range(0, r + 1) for j in range(-r, r + 1)
+                        if (i > 0 or j > 0) and math.hypot(i, j) * res <= reach + 1e-6]
+
+    def update(self, pts, robot_xy):
+        """pts: (N, 3) map-frame points of one scan (the dog's own body already cropped)."""
+        if pts is None or len(pts) == 0:
+            return
+        k = np.hypot(pts[:, 0] - robot_xy[0], pts[:, 1] - robot_xy[1]) < self.radius
+        k &= np.isfinite(pts).all(axis=1)
+        p = pts[k]
+        if len(p) == 0:
+            return
+        ix = np.floor((p[:, 0] - self.x0) / self.res).astype(int)
+        iy = np.floor((p[:, 1] - self.y0) / self.res).astype(int)
+        ok = (ix >= 0) & (ix < self.n) & (iy >= 0) & (iy < self.n)
+        ix, iy, z = ix[ok], iy[ok], p[ok, 2]
+        if len(z) == 0:
+            return
+        # a window round the scan's points
+        ax, ay = ix.min(), iy.min()
+        w, h = ix.max() - ax + 1, iy.max() - ay + 1
+        lx, ly = ix - ax, iy - ay
+        zmin = np.full((w, h), np.inf)
+        zmax = np.full((w, h), -np.inf)
+        cnt = np.zeros((w, h), np.int32)
+        np.minimum.at(zmin, (lx, ly), z)
+        np.maximum.at(zmax, (lx, ly), z)
+        np.add.at(cnt, (lx, ly), 1)
+        seen = self.seen[ax:ax + w, ay:ay + h]
+        seen[...] = np.minimum(seen.astype(np.int16) + (cnt > 0), 255)
+        # flat patches only: a wall, a box side, the curtain cloth or a leg spans more than
+        # `flat` in height within one cell and is never one side of an edge
+        surf = np.where((cnt >= self.min_pts) & (zmax - zmin <= self.flat), zmin, np.nan)
+        mark = np.zeros((w, h), bool)
+        for di, dj in self.offsets:
+            ia0, ia1 = max(0, -di), w - max(0, di)
+            ja0, ja1 = max(0, -dj), h - max(0, dj)
+            if ia1 <= ia0 or ja1 <= ja0:
+                continue
+            a = surf[ia0:ia1, ja0:ja1]
+            b = surf[ia0 + di:ia1 + di, ja0 + dj:ja1 + dj]
+            with np.errstate(invalid='ignore'):
+                d = np.abs(a - b) >= self.step
+            mark[ia0:ia1, ja0:ja1] |= d
+            mark[ia0 + di:ia1 + di, ja0 + dj:ja1 + dj] |= d
+        edge = self.edge[ax:ax + w, ay:ay + h]
+        edge[...] = np.minimum(edge.astype(np.int16) + mark, 255)
+
+    def window(self, robot_xy, half=2.5, min_hits=2):
+        """(x0, y0, w, h, int8 data row-major as OccupancyGrid wants: index = y * w + x)."""
+        i0 = max(0, int((robot_xy[0] - half - self.x0) / self.res))
+        j0 = max(0, int((robot_xy[1] - half - self.y0) / self.res))
+        i1 = min(self.n, int((robot_xy[0] + half - self.x0) / self.res) + 1)
+        j1 = min(self.n, int((robot_xy[1] + half - self.y0) / self.res) + 1)
+        if i1 <= i0 or j1 <= j0:
+            return None
+        s = self.seen[i0:i1, j0:j1]
+        e = self.edge[i0:i1, j0:j1]
+        out = np.where(e >= min_hits, EDGE, np.where(s > 0, SEEN, UNKNOWN)).astype(np.int8)
+        return (self.x0 + i0 * self.res, self.y0 + j0 * self.res, i1 - i0, j1 - j0,
+                out.T.ravel())
+
+
+def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_max=0.3):
+    """Is a move of the dog safe from box edges? grid = (x0, y0, res, w, h, data int8 array
+    row-major); robot (x, y, yaw); direction 'back' or +1/-1 (side step left/right).
+    Returns None if clear, else a reason string. An edge anywhere under the body (but its
+    nose), behind it or beside it within `reach` refuses; so does more than `unknown_max` of
+    the floor never seen in the strip the move goes into."""
+    x0, y0, res, w, h, data = grid
+    data = np.asarray(data, dtype=np.int16).reshape(h, w)
+    c, s = math.cos(robot[2]), math.sin(robot[2])
+    # cell centres in a box round the dog
+    r = half_len + reach + 0.1
+    i0 = max(0, int((robot[0] - r - x0) / res))
+    i1 = min(w, int((robot[0] + r - x0) / res) + 1)
+    j0 = max(0, int((robot[1] - r - y0) / res))
+    j1 = min(h, int((robot[1] + r - y0) / res) + 1)
+    if i1 <= i0 or j1 <= j0:
+        return 'no step-edge map here'
+    xs = x0 + (np.arange(i0, i1) + 0.5) * res
+    ys = y0 + (np.arange(j0, j1) + 0.5) * res
+    X, Y = np.meshgrid(xs, ys)                  # (rows j, cols i)
+    D = data[j0:j1, i0:i1]
+    u = c * (X - robot[0]) + s * (Y - robot[1])
+    v = -s * (X - robot[0]) + c * (Y - robot[1])
+    near = (u >= -(half_len + reach)) & (u <= half_len - 0.10) & (np.abs(v) <= half_wid + reach)
+    hit = near & (D == EDGE)
+    if hit.any():
+        k = np.argmax(np.where(hit, -np.hypot(u, v), -np.inf))
+        return f'a step edge {math.hypot(u.flat[k], v.flat[k]):.2f} m off ' \
+               f'({u.flat[k]:+.2f} along, {v.flat[k]:+.2f} beside)'
+    if direction == 'back':
+        strip = (u >= -(half_len + reach)) & (u <= -half_len) & (np.abs(v) <= half_wid)
+        where = 'behind'
+    else:
+        sv = v * (1 if direction > 0 else -1)
+        strip = (sv >= half_wid) & (sv <= half_wid + reach) & (np.abs(u) <= half_len)
+        where = 'left' if direction > 0 else 'right'
+    total = np.count_nonzero(strip)
+    if total == 0:
+        return None
+    unk = np.count_nonzero(strip & (D == UNKNOWN)) / total
+    if unk > unknown_max:
+        return f'{100 * unk:.0f}% of the floor {where} never seen'
+    return None

@@ -115,6 +115,14 @@ Last updated 2026-11-22.
     General) at 0.10 m/s, because in sim H-Step fell at the edge of the pipe box behind the cloth.
 14. Rooms can open off a terrain tile (test maze 1: two rooms off the triangles tile): room
     photos may be taken from a tile. (22 Nov)
+15. Never back off or side-step while raised, or with a step edge within ~0.5 m behind, beside or
+    under the body (box_one test on the dog, 22 Nov: a 0.30 m back-off took it backwards off the
+    box). Measured, never keyed off a tile's label ("what if it's labelled incorrectly") or odom z
+    alone (z read +0.019 m on top of a 20 cm box): the detector remembers step edges the LiDAR
+    measured (`/lite3_nav/step_edges`), and floor never seen that way counts as a possible edge,
+    because the Mid-360 can't see low things near the dog. `LITE3_EDGE_GUARD=false` turns it off.
+    No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
+    as on any tile. (22 Nov)
 
 ## D. Rooms, scans and reports
 
@@ -163,6 +171,8 @@ Last updated 2026-11-22.
     rule may depend on one fixed course.
 13. ~~The cell behind the curtain is flat floor~~ / ~~the curtain hangs mid-cell~~. It hangs on a
     cell edge and a raised tile can be right behind it. (22 Nov)
+14. ~~Moving out of a touch is always allowed~~: no back-off or side step near a box edge (C15).
+    Frontiers outside the explore bounds never trigger a revisit. (22 Nov)
 
 ## F. Proposed, waiting for caven
 

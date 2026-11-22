@@ -89,6 +89,7 @@ from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dea
                       unseen_barriers, open_run_across)
 from .obstacle_types import BOX_STEP, BOX_TILES, STEPUP_SPEED, is_step_up, load_config, step_up_gait
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
+from .step_edges import edge_check
 from .ros_utils import lookup_xyyaw, lookup_z_tilt, lookup_side_lean, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
 
 ON_FAIL = ('operator', 'skip', 'stop')
@@ -409,6 +410,14 @@ class MissionRunner(Node):
         self.lidar_rooms = []
         self.declare_parameter('room_photos', os.environ.get('LITE3_ROOM_PHOTOS', 'true'))
         self.create_subscription(String, '/lite3_nav/rooms', self.on_lidar_rooms, 10,
+                                 callback_group=cb)
+        # measured step edges round the dog (obstacle_detector, step_edges.py): no back-off or
+        # side step near one (caven 2026-11-22, box_one test). LITE3_EDGE_GUARD=false: off
+        self.step_edges = None
+        self.step_edges_t = 0.0
+        self.edge_guard_on = os.environ.get('LITE3_EDGE_GUARD', 'true').lower() not in \
+            ('0', 'false', 'no', 'off')
+        self.create_subscription(OccupancyGrid, '/lite3_nav/step_edges', self.on_step_edges, 10,
                                  callback_group=cb)
         self.scan_pub = self.create_publisher(String, '/mission/scan', 10)
         self.report_pub = self.create_publisher(String, '/mission/location_report', 10)
@@ -2437,6 +2446,29 @@ class MissionRunner(Node):
         self.sleep(1.5)
         return True
 
+    def on_step_edges(self, m):
+        self.step_edges = m
+        self.step_edges_t = time.monotonic()
+
+    def edge_guard(self, robot, direction):
+        """None if a back-off ('back') or side step (+1 left, -1 right) is safe from box edges,
+        else why not (caven 2026-11-22, real box_one test: "backing off 0.30 m" took the dog
+        backwards off the box, then "side-stepping 0.30 m right"). Measured, never from a
+        tile's label (it can be wrong) or odom z alone (+0.019 m read on top of a 20 cm box):
+        raised, a step edge the LiDAR measured within 0.5 m behind, beside or under the body,
+        or the floor that way never seen (the Mid-360 is blind to low things near the dog)."""
+        if not self.edge_guard_on:
+            return None
+        if self.raised():
+            return 'raised (maybe on a box tile)'
+        m = self.step_edges
+        if m is None or time.monotonic() - self.step_edges_t > 5.0:
+            return 'no step-edge map from the detector'
+        info = m.info
+        grid = (info.origin.position.x, info.origin.position.y, info.resolution,
+                info.width, info.height, np.asarray(m.data, dtype=np.int8))
+        return edge_check(grid, robot, self.config.robot_length / 2, 0.25, direction)
+
     def back_off(self, dist, speed=0.1):
         """Step straight back dist m if the SLAM map is clear behind: pressed against a wall
         the dog can neither turn nor walk on (round 5 seed 3: pinned 0.3 m from the top wall,
@@ -2455,6 +2487,10 @@ class MissionRunner(Node):
         if dist < 0.08:
             self.log(f'no room to back off ({dist:.2f} m behind): side-stepping instead')
             self.side_step(robot, 0.15, speed)     # (not while leaning 12+ deg)
+            return
+        why = self.edge_guard(robot, 'back')
+        if why is not None:
+            self.log(f'not backing off: {why}')
             return
         # (3x5_real trial 1 on e507619: backed off the troughs box in rug_h_step and fell at
         # its 20 cm edge)
@@ -2497,6 +2533,10 @@ class MissionRunner(Node):
             # dog over even in rug_general (3x5_real tr9 T2: 18 deg on the stairs, "side-stepping
             # 0.30 m to the right", fell at a 38 deg slope). Straight back only
             self.log('leaning 12+ deg: no side step here (maybe the stairs)')
+            return
+        why = self.edge_guard(robot, sgn)
+        if why is not None:
+            self.log(f'not side-stepping {"left" if sgn > 0 else "right"}: {why}')
             return
         self.box_gait_if_raised('side step')
         speed = min(speed, STEPUP_SPEED) if BOX_TILES else speed
@@ -3960,6 +4000,19 @@ class MissionRunner(Node):
                     if not bounds.inside(*f.centroid, -0.3) and \
                             not near_any(f.goal, self.exits, 0.5):
                         self.exits.append(f.goal)
+                    continue
+                cells = getattr(self, 'cells', None)
+                if not bounds.inside(*f.goal, 0.1) or \
+                        (cells is not None and cells.of(*f.centroid) in cells.last and
+                         not bounds.inside(*f.centroid, 0.35)):
+                    # open space outside the outline, or at its edge in a cell already walked,
+                    # is no reason to go back (caven 2026-11-22, real box_one test: "frontier
+                    # into cell (0,0), revisit; frontier at (-0.7,-0.6)", behind the start)
+                    u, v = bounds.local(*f.centroid)
+                    self.get_logger().info(
+                        f'explore: frontier at ({f.centroid[0]:.1f},{f.centroid[1]:.1f}) '
+                        f'(start frame {u:+.2f},{v:+.2f}) at or past the outline: not a target',
+                        throttle_duration_sec=10.0)
                     continue
                 if near_any(f.goal, state['failed_goals'], 0.5) or \
                         near_any(f.goal, state.get('dead_goals', ()), 0.8) or \
@@ -6037,6 +6090,13 @@ class MissionRunner(Node):
             spots = state.setdefault('look_spots', [])
             if left is not None and sum(near_any(robot[:2], [p], 0.6) for p in spots) >= 3:
                 spare = False
+            cells = getattr(self, 'cells', None)
+            if spec.get('stop_when_all_visited') and cells is not None and \
+                    len(cells.first) >= cells.ni * cells.nj:
+                # test courses (box_one.yaml): done once the dog has stood in every cell
+                self.log(f'exploration done in {time.monotonic() - start:.0f} s: all '
+                         f'{cells.ni * cells.nj} cells visited (stop_when_all_visited)')
+                return True
             targets = self.explore_targets(bounds, spec, robot, state)
             if not targets and spare and (self.look_at_walls(bounds, robot, state)
                                           or self.look_at_blocked(bounds, robot, state)):
