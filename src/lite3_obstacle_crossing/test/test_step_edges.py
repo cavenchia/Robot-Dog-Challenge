@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 
-from lite3_obstacle_crossing.step_edges import EdgeMap, edge_check
+from lite3_obstacle_crossing.step_edges import EdgeMap, edge_check, edge_check_back
 
 
 def plane(x0, x1, y0, y1, z, step=0.02, noise=0.0, rng=None):
@@ -104,3 +104,38 @@ def test_floor_outside_the_outline_is_not_seen_clear():
     assert edge_check(g, robot, 0.305, 0.2, 'back') is None
     why = edge_check(g, robot, 0.305, 0.2, 'back', inside=lambda X, Y: X > -0.4)
     assert why is not None and 'never seen' in why
+
+
+def box_scene(m, side_y=0.55):
+    """A 20 cm box top x -1..1, y -side_y..0.5; the dog on it facing +x at the origin. Its long
+    edge on the left at y = side_y (beside the dog), back edge 1 m behind."""
+    floor = plane(-3, 3, -2, 2, 0.0)
+    on = (floor[:, 0] >= -1) & (floor[:, 0] < 1) & (floor[:, 1] > -0.5) & (floor[:, 1] < side_y)
+    pts = np.vstack([floor[~on], plane(-1, 1, -0.5, side_y, 0.20)])
+    scan(m, pts, (0.0, 0.0, 0.0))
+
+
+def test_frozen_back_off_with_an_edge_beside_is_allowed():
+    # local trial 1 on f7d37b2: "a step edge 0.29 m off (-0.02 along, +0.29 beside)" x73
+    # (an edge is marked on the flat cells up to 0.15 m either side of the step: the nearest
+    # marked cell 0.29 m off is a step about 0.45 m to the side)
+    m = EdgeMap(-12, -12)
+    box_scene(m, side_y=0.45)
+    robot = (0.0, 0.0, 0.0)
+    g = grid_of(m, robot)
+    assert edge_check(g, robot, 0.305, 0.25, 'back') is not None      # C15 as before
+    assert edge_check_back(g, robot, 0.305, 0.25, 0.15) is None        # the one exception
+
+
+def test_frozen_back_off_never_towards_an_edge_behind():
+    m = EdgeMap(-12, -12)
+    box_scene(m)
+    robot = (-0.40, 0.0, 0.0)          # tail 0.29 m from the back edge at x -1
+    assert edge_check_back(grid_of(m, robot), robot, 0.305, 0.25, 0.15) is not None
+
+
+def test_frozen_back_off_refuses_unseen_floor_behind():
+    m = EdgeMap(-12, -12)
+    robot = (0.0, 0.0, 0.0)
+    scan(m, plane(0.0, 1.0, -0.5, 0.5, 0.20), robot)       # only the floor ahead seen
+    assert 'never seen' in edge_check_back(grid_of(m, robot), robot, 0.305, 0.25, 0.15)
