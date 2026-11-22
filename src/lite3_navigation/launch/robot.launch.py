@@ -133,7 +133,8 @@ def setup(context):
             launch_arguments=args.items()))
     if lc('drone').lower() == 'true':
         # docs/DRONE_LAUNCH.md: aim at the drone target in the final cell, launch via the RPi
-        from launch_ros.actions import Node
+        # (Node is imported at the top: a local import here made it local to the whole function,
+        # and fastlio_imu:=body then failed with "local variable 'Node' referenced before assignment")
         drone = {'cmd_vel_topic': lc('cmd_vel_out'), 'target_finder': lc('drone_finder'),
                  'trigger': lc('drone_trigger'), 'confirm': lc('drone_confirm').lower() == 'true'}
         if lc('drone_image_topic'):
