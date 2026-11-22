@@ -110,7 +110,7 @@ def setup(context):
             'start_slam', 'start_nav2', 'lidar_topic', 'odom_floor_z', 'base_height',
             'cmd_vel_out', 'terrain_gate', 'collision_monitor', 'body_crop', 'camera', 'relay',
             'camera_stride', 'camera_max_range', 'camera_rate', 'depth_snapshot',
-            'log_level')}.items())]
+            'depth_source', 'depth_image_topic', 'log_level')}.items())]
     scene = lc('scene').lower() == 'true'
     mock = lc('mock_ai').lower() == 'true'
     if scene or mock:
@@ -220,6 +220,11 @@ def generate_launch_description():
         DeclareLaunchArgument('depth_snapshot', default_value='false',
                               description='depth cloud only during the ~2 s cell stops (the relay '
                                           'pulls it on demand; for stairs typing). Opt-in'),
+        DeclareLaunchArgument('depth_source', default_value='points',
+                              description='with depth_snapshot:=true: points (the depth cloud) '
+                                          'or image (/camera/depth/image_raw, 0.6 MB, projected '
+                                          'on the VC with camera_info). Opt-in fallback'),
+        DeclareLaunchArgument('depth_image_topic', default_value='/camera/depth/image_raw'),
         DeclareLaunchArgument('imu_gate', default_value='true',
                               description='wait for /livox/imu at full rate before starting the lab '
                                           'base (FAST-LIO); false: start at once'),
