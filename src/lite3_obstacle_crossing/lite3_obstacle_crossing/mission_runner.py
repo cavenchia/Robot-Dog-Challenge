@@ -2905,6 +2905,35 @@ class MissionRunner(Node):
             return False
         return True
 
+    def stairs_free_behind(self, robot, dist):
+        """How far (up to dist) the dog can back up before its tail reaches a stairs track.
+        The platform counts as at least 0.5 m deep from its entry (tracks read 0.3 m)."""
+        if self.obstacles is None:
+            return dist
+        half = self.config.robot_length / 2
+        bx, by = -math.cos(robot[2]), -math.sin(robot[2])
+        best = dist
+        for t in self.obstacles.obstacles:
+            if t.type != 'stairs':
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            deep = max(t.depth, 0.5)      # the platform is 0.50 m deep (sdf_world)
+            wide = max(t.face_width, t.entry_width) / 2 + 0.15
+
+            def inside(d):
+                px, py = robot[0] + bx * (d + half), robot[1] + by * (d + half)
+                along = c * (px - tx) + s_ * (py - ty)
+                lat = -s_ * (px - tx) + c * (py - ty)
+                return -0.10 < along < deep + 0.10 and abs(lat) < wide
+            if inside(0.0):
+                continue        # the tail is on it already: not this check's business
+            d = 0.0
+            while d + 0.05 <= best and not inside(d + 0.05):
+                d += 0.05
+            best = min(best, d)
+        return best
+
     def back_off(self, dist, speed=0.1):
         """Step straight back dist m if the SLAM map is clear behind: pressed against a wall
         the dog can neither turn nor walk on (round 5 seed 3: pinned 0.3 m from the top wall,
@@ -2920,6 +2949,16 @@ class MissionRunner(Node):
                                    robot[2] + math.pi, skip=half,
                                    max_range=dist + half + 0.1, half_width=0.15)
             dist = min(dist, behind - half - 0.03)
+        stairs_d = self.stairs_free_behind(robot, dist)
+        if stairs_d < dist:
+            # never backwards onto the stairs: local trial 2 on 5b33de6 backed 0.40 m off the
+            # final cell's wall onto the foot of the stairs it had come down (tracked 0.30 m
+            # deep, the platform 0.5 m), tilt 25, frozen there for the last 255 s
+            if stairs_d < 0.08:
+                self.log('not backing off: the stairs behind')
+                return
+            self.log(f'backing off only {stairs_d:.2f} m: the stairs behind')
+            dist = stairs_d
         if dist < 0.08:
             self.log(f'no room to back off ({dist:.2f} m behind): side-stepping instead')
             self.side_step(robot, 0.15, speed)     # (not while leaning 12+ deg)
