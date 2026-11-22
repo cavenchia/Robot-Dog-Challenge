@@ -430,8 +430,10 @@ class Tracker:
                     # one stairs vote in 17 looks typed the troughs stairs; the dog spent its
                     # last 100 s on them (4x6c round 122 seed 518)
                     named.pop('stairs', None)
-                if best.max_height < 0.30 and \
-                        named.get('stairs', 0) < 0.25 * sum(best.type_votes.values()):
+                if best.max_height < 0.23 or (best.max_height < 0.30 and
+                        named.get('stairs', 0) < 0.25 * sum(best.type_votes.values())):
+                    # (under 0.23 m whatever the share: the platform top alone is 0.25. E
+                    # real_716d: the pipe tile {stairs 86, unknown 100}, h 0.20)
                     # no rail-high side and a stairs minority: a plain box, not the stairs. E
                     # real_718c: the 20 cm box by the start {stairs 36, unknown 206, triangles 7},
                     # h 0.20, held as stairs 250 frames and never walked onto. Real stairs read
