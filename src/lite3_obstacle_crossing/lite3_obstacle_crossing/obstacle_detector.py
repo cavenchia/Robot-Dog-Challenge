@@ -401,6 +401,20 @@ class ObstacleDetector(Node):
         the entry jump about by 10 cm in the Gazebo runs."""
         now = time.monotonic()
         if self.paused:
+            # paused while crossing, but the floor under the feet is still floor the dog stood
+            # on (C15 "walked floor counts as seen"): sp1 E s_718, up on the tile it had just
+            # crossed onto, the one slow back-off refused for "48% of the floor behind never
+            # seen", the floor it walked over during the crossing, ~50 s pinned
+            if self.edges is not None:
+                try:
+                    rtf = self.tf_buffer.lookup_transform(self.global_frame, self.robot_frame,
+                                                          Time())
+                    q = rtf.transform.rotation
+                    self.edges.mark_walked((rtf.transform.translation.x,
+                                            rtf.transform.translation.y,
+                                            quat_to_yaw(q.x, q.y, q.z, q.w)))
+                except Exception:       # noqa: BLE001
+                    pass
             return
         fresh = [(t, m) for t, (rt, m) in self.latest.items() if now - rt < self.cloud_max_age]
         if not fresh:
