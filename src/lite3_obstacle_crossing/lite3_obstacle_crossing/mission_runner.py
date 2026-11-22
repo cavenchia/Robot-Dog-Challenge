@@ -1179,6 +1179,14 @@ class MissionRunner(Node):
                 # Resuming Nav2 rolled the dog 38 deg (3x5_real D tr11 t1, tilt 24 deg after the
                 # settle). Never backwards off a box edge (caven 2026-11-22, box_one test):
                 # straight on, slowly, in one committed move; the mission picks again
+                side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+                if side is not None and side > math.radians(12.0):
+                    # rolled to the side: walking on along the edge tipped it (A real_716, D
+                    # real_702). Stay; the mission's level-off decides
+                    self.log(f'goto: still leaning 12+ deg after settling, rolled '
+                             f'{math.degrees(side):.0f} deg to the side: no walk on, no more '
+                             'Nav2 on this goal')
+                    return False
                 self.log('goto: still leaning 12+ deg on a box edge after settling: walking '
                          'straight on 0.4 m, no more Nav2 on this goal')
                 self.walk_straight(0.4, self.get_parameter('explore_walk_gait').value,
@@ -2466,7 +2474,21 @@ class MissionRunner(Node):
                 free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
                                      skip=0.2, max_range=1.0, half_width=0.2)
                 d = min(d, free - half - 0.08)
-            if d >= 0.1:
+            side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+            if d >= 0.1 and side is not None and side > math.radians(12.0):
+                # rolled sideways 12+ deg: a foot off the side of a box, and walking on along
+                # that edge tipped it over (3x5_real D real_702 on 30a4bc7: tilt 22.5 after a
+                # stepped turn on triangles 27, "walking 0.40 m straight on first", a fall at 31
+                # deg 2 s later; tr19 t1 the same). The one slow back-off if it is clear, else
+                # stay put
+                self.log(f'{why}: rolled {math.degrees(side):.0f} deg to the side: no walk on '
+                         'along the edge')
+                if robot is not None and self.frozen_on_tile(robot):
+                    self.back_off(0.15)
+                d = None
+            if d is None:
+                pass                # rolled: no walk on, no turn
+            elif d >= 0.1:
                 self.log(f'{why}: leaning {deg:.0f}+ deg: walking {d:.2f} m straight on first')
                 self.walk_straight(d, self.get_parameter('explore_walk_gait').value,
                                    speed=STEPUP_SPEED, stall_s=12.0)
@@ -5323,7 +5345,11 @@ class MissionRunner(Node):
                 return 'acted'
             # else straight at it in the walking gait, over whatever low terrain is there
             hit = self.__dict__.setdefault('cw_wall_hit', set())
-            if BOX_TILES and tgt not in hit and self.leaning_steep(10.0):
+            leans = self.__dict__.setdefault('cw_lean_waits', {})
+            if BOX_TILES and tgt not in hit and self.leaning_steep(10.0) and \
+                    leans.get(tgt, 0) < 10:
+                # (at most 10 times per cell: 3x5_real A tr27 t1 logged this 1373 times)
+                leans[tgt] = leans.get(tgt, 0) + 1
                 # leaning on a tile is no failed way in: level off first and pick again. Marked
                 # "hit", every cell round it was dropped and explore ended with no frontier
                 # left (3x5_real local trial 1 on ef47ccc: tilt 22.6 at (1.49,1.44), "no

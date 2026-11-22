@@ -208,3 +208,9 @@ def test_rail_high_face_behind_a_confirmed_curtain_is_not_the_stairs(monkeypatch
         tile.face_width = 0.94
         tr.update([tile], ['unknown'], 0.1 * k)
     assert tr.tracks[0].type == 'stairs'
+
+
+def test_a_hundred_stairs_votes_keep_the_stairs_among_many_unknown():
+    # 3x5_real A tr27 t1: the real stairs {unknown 451, stairs 111}, h 0.63, never tried
+    votes = (['unknown'] * 4 + ['stairs']) * 111 + ['unknown'] * 7
+    assert run(votes, maxh=0.63, step=0.11, depth=0.18) == 'stairs'

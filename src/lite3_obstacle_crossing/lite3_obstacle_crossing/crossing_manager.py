@@ -32,10 +32,12 @@ Failure recovery (one crossing goal makes up to cross_attempts attempts):
 """
 
 import copy
+import collections
 import math
 import threading
 import time
 
+import numpy as np
 import rclpy
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -1478,8 +1480,15 @@ class CrossingManager(Node):
             return True
         zt = lookup_z_tilt(self.tf_buffer, self.p['global_frame'], self.p['robot_frame'])
         if zt is not None:
-            low = getattr(self, 'floor_z', None)
-            self.floor_z = zt[0] if low is None else min(low, zt[0])
+            # a low percentile of the heights seen, not the lowest ever: one dip (a trough, a
+            # FAST-LIO sink) read every later spot "6+ cm up" and refused its Nav2 legs ("on a
+            # box tile: no Nav2 leg" 1.5 -> 4.75 per run in the 3x5_real D runs)
+            now = time.monotonic()
+            hist = self.__dict__.setdefault('z_hist', collections.deque(maxlen=600))
+            if not hist or now - getattr(self, 'z_hist_t', 0.0) > 0.5:
+                hist.append(zt[0])
+                self.z_hist_t = now
+            self.floor_z = float(np.percentile(hist, 10))
             if zt[0] - self.floor_z > 0.06:
                 return True
         # the body's centre on a terrain track's own footprint, not on_terrain()'s body length
