@@ -38,3 +38,13 @@ def test_sim_triangles_sides_do_not():
 
 def test_no_stairs_vote_at_all_does_not():
     assert run([v for v in REAL if v != 'stairs']) != 'stairs'
+
+
+def test_tile_wide_rail_high_track_does_not():
+    # a triangles tile on a box, side walls read rail-high, 1.05 m between its walls (E tr12)
+    tr = Tracker()
+    for k, v in enumerate(REAL):
+        c = cand()
+        c.face_width = 1.05
+        tr.update([c], [v], 0.1 * k)
+    assert tr.tracks[0].type != 'stairs'
