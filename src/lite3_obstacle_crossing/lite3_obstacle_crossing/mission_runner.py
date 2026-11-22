@@ -186,7 +186,10 @@ class MissionRunner(Node):
         # the nearest one in this gait, over whatever low terrain is in the way (the SLAM map
         # only has walls). In a tight grid the way on is often a cell the detector never typed,
         # which Nav2 treats as a wall (Gazebo, tight grid rounds 2-6). '' turns it off.
-        self.declare_parameter('explore_walk_gait', 'rug_h_step')
+        # (LITE3_BOX_TILES: the step-up gait, rugged General; every H-Step walk on the 3x5_real
+        # trials risked a 19-20 cm box edge)
+        self.declare_parameter('explore_walk_gait', step_up_gait('rug_h_step', BOX_STEP, 'terrain')
+                               if BOX_TILES else 'rug_h_step')
         self.declare_parameter('explore_walk_speed',
                                float(os.environ.get('LITE3_EXPLORE_WALK_SPEED', '0.10')))
         self.declare_parameter('explore_walk_max', 6)        # walks per explore step
