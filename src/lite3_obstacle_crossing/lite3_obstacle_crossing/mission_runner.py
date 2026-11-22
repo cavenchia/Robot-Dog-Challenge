@@ -6899,6 +6899,9 @@ class MissionRunner(Node):
                     if now is not None and now.crossed:
                         ok, msg = True, 'crossed (timed out in the look round after it)'
                 self.log(f'explore: cross {o.type} {o.id}: {ok} {msg}')
+                if not ok:
+                    spent = self.__dict__.setdefault('cross_spent', {})
+                    spent[o.id] = spent.get(o.id, 0.0) + time.monotonic() - t_cross
                 if ok:
                     self.prestage_fails = []
                     # /obstacles says so only on its next message: don't go back for it
@@ -7460,6 +7463,14 @@ class MissionRunner(Node):
                 continue
             del gave_as[o.id]
             if getattr(self, 'gave_up_total', {}).get(o.id, 0) > 1:
+                continue
+            spent = getattr(self, 'cross_spent', {}).get(o.id, 0.0)
+            if spent >= 100.0:
+                # failed tries on that spot already cost 100+ s: not again under a new name.
+                # 3x5_real D real_706b: the blocks tile, 3 tries as triangles (38-188 s), then
+                # retyped stairs and tried again 223-315 s, ~240 of 360 s on one tile
+                self.log(f'explore: {o.type} {o.id} was given up on as {was} after {spent:.0f} '
+                         f's of tries: not again as {o.type}')
                 continue
             self.log(f'explore: {o.type} {o.id} was given up on as {was}: one more go as '
                      f'{o.type}')
