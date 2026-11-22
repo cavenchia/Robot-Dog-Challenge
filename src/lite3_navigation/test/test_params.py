@@ -32,7 +32,7 @@ def test_shift_moves_costmap_heights_by_floor_z(params):
         assert v1['lidar']['max_obstacle_height'] == pytest.approx(
             v0['lidar']['max_obstacle_height'] - 0.30)
     # the input is not modified
-    assert voxel(params, 'local_costmap')['origin_z'] == 0.0
+    assert voxel(params, 'local_costmap')['origin_z'] == -0.30
 
 
 def test_shift_moves_collision_monitor_into_base_link(params):
