@@ -2928,10 +2928,14 @@ class MissionRunner(Node):
                 return -0.10 < along < deep + 0.10 and abs(lat) < wide
             if inside(0.0):
                 continue        # the tail is on it already: not this check's business
-            d = 0.0
-            while d + 0.05 <= best and not inside(d + 0.05):
-                d += 0.05
-            best = min(best, d)
+            # the first 5 cm step that reaches it, if any within best (a float sum short of
+            # best by 1e-17 read every stairs track as "behind": E real_719c, 2 m away)
+            k = 1
+            while k * 0.05 <= best + 1e-6:
+                if inside(k * 0.05):
+                    best = min(best, (k - 1) * 0.05)
+                    break
+                k += 1
         return best
 
     def back_off(self, dist, speed=0.1):
