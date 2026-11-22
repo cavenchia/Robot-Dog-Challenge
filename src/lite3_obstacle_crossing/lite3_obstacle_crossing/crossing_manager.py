@@ -1213,7 +1213,11 @@ class CrossingManager(Node):
                     ex, ey, eyaw = to_robot_frame(robot, self.staging_pose(o, self.standoff))
                     # 6 deg, not 12: +10 deg over a 1.24 m crossing drifted 0.2 m into the
                     # side wall, 5 collisions (4x6b round 68 seed 507)
-                    if abs(ex) < 0.15 and abs(ey) < 0.2 and abs(eyaw) < math.radians(6.0):
+                    # (10 deg at a curtain: 0.94 m between its posts for a 0.37 m dog, 1.16 m
+                    # across, and 0.20 m of drift there is still inside. D real_705 on 34a75cb:
+                    # curtain 17 held at x -0.10 y -0.05 yaw +7.1 three tries, never crossed)
+                    yaw_ok = 10.0 if o.type == 'curtain' else 6.0
+                    if abs(ex) < 0.15 and abs(ey) < 0.2 and abs(eyaw) < math.radians(yaw_ok):
                         self.send_vel()
                         self.get_logger().warn(
                             f'square-up timed out {ey:+.2f} m to the side, '
