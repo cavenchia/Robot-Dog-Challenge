@@ -2771,6 +2771,28 @@ class MissionRunner(Node):
                     continue
                 (x, y), _ = cell_centre(cells, (i, j))
                 options.append((math.hypot(x - robot[0], y - robot[1]), x, y, (i, j)))
+        if BOX_TILES:
+            # never let Nav2 pick the way into a cell nobody has typed: it may be a ~20 cm box,
+            # and a Nav2 path onto its edge at a slant rolled the dog 34 deg (3x5_real B tr6 t2).
+            # From the middle of a visited neighbour open to it, square on, straight in, slowly
+            gait = self.get_parameter('explore_walk_gait').value
+            for _, x, y, n in sorted(options)[:4]:
+                for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
+                    if nb not in cells.first or not self.cell_open_to(nb, n):
+                        continue
+                    (bx, by), _ = cell_centre(cells, nb)
+                    if self.plan_path(bx, by) is None:
+                        continue
+                    self.log(f'explore: nothing left on the map, the stairs not found: into '
+                             f'unvisited cell {n} square on from {nb} (maybe a box tile)')
+                    yaw = math.degrees(math.atan2(y - by, x - bx))
+                    if math.hypot(robot[0] - bx, robot[1] - by) > 0.25:
+                        self.goto(bx, by, yaw, timeout=30.0)
+                    self.face(x, y, min_deg=5.0, dwell=0.5)
+                    now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                    self.walk_straight(math.hypot(x - now[0], y - now[1]), gait,
+                                       speed=STEPUP_SPEED, stall_s=12.0)
+                    return True
         for _, x, y, n in sorted(options)[:4]:
             if self.plan_path(x, y):
                 self.log(f'explore: nothing left on the map, the stairs not found: walking to '
