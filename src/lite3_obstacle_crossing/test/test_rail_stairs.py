@@ -112,3 +112,23 @@ def test_stairs_with_a_high_first_step_read_as_triangles(monkeypatch):
     assert typed(0.70) == 'stairs'
     assert typed(0.61) != 'stairs'            # a triangles tile's side walls
     assert typed(0.70, w=1.02) != 'stairs'    # tile-wide
+
+
+def test_diagonal_rail_high_face_is_not_stairs(monkeypatch):
+    # 3x5_real trial 1 (c0b6a8e): false stairs 6 at yaw 142 deg, rail-high from a handrail
+    # behind a wall
+    import math
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    votes = ['unknown'] * 13 + ['terrain_triangles'] * 6
+
+    def typed(yaw_deg):
+        tr = Tracker()
+        for k, v in enumerate(votes):
+            c = cand(step=0.20, maxh=0.71, depth=0.21)
+            c.face_width = 0.80
+            c.yaw = math.radians(yaw_deg)
+            tr.update([c], [v], 0.1 * k)
+        return tr.tracks[0].type
+    assert typed(142.0) != 'stairs'
+    assert typed(92.0) == 'stairs'
