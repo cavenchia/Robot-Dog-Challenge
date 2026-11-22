@@ -461,7 +461,13 @@ class Tracker:
             # stairs' handrail past a wall, and its line-up spot in a corner, 3 attempts)
             off = abs((best.yaw - self.axis_yaw + math.pi / 4) % (math.pi / 2) - math.pi / 4)
             on_axis = not BOX_TILES or off <= math.radians(25.0)
-            if on_axis and \
+            # a blocks field is never the stairs: the 3x5_real D real_706 blocks tile (curtain
+            # post beside it read rail-high) typed stairs by the rules below with no stairs vote,
+            # {unknown 109, terrain_cell 29, terrain_blocks 23} by the end, two failed stairs
+            # tries and ~150 s lost. Real stairs never drew a blocks vote (course_1239 replay,
+            # tr14, tr17)
+            blocks = best.type_votes.get('terrain_blocks', 0) >= 3
+            if on_axis and not blocks and \
                     best.type in ('unknown', 'terrain_cell', 'course_step', 'terrain_triangles') and \
                     best.max_height >= self.rail_height and best.face_width <= STAIRS_MAX_WIDTH and \
                     0.09 <= best.entry_step_height <= (0.15 if BOX_TILES else 0.17) and \
@@ -475,7 +481,7 @@ class Tracker:
                 best.type = 'stairs'
             # (terrain_cell too: the 3x5_real tr17 t2 stairs read terrain_cell on 1 vote of 36,
             # w 0.79, h 0.82, step 0.11, and were walked onto untyped)
-            if BOX_TILES and on_axis and \
+            if BOX_TILES and on_axis and not blocks and \
                     best.type in ('unknown', 'course_step', 'terrain_triangles', 'terrain_cell') and \
                     best.max_height >= self.rail_height + \
                     (0.04 if best.type == 'terrain_triangles' else 0.0) and \

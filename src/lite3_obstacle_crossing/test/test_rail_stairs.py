@@ -147,3 +147,17 @@ def test_stairs_read_terrain_cell_on_one_vote(monkeypatch):
         c.face_width = 0.79
         tr.update([c], [v], 0.1 * k)
     assert tr.tracks[0].type == 'stairs'
+
+
+def test_blocks_votes_keep_a_rail_high_face_off_the_stairs(monkeypatch):
+    # 3x5_real D real_706: the blocks tile beside the curtain post, w 0.80-0.87 h 0.90-0.95,
+    # no stairs vote, {unknown 109, terrain_cell 29, terrain_blocks 23} by the end
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    votes = ['terrain_cell', 'terrain_blocks'] * 4 + ['unknown'] * 30
+    tr = Tracker()
+    for k, v in enumerate(votes):
+        c = cand(step=0.12, maxh=0.90, depth=0.21)
+        c.face_width = 0.85
+        tr.update([c], [v], 0.1 * k)
+    assert tr.tracks[0].type != 'stairs'
