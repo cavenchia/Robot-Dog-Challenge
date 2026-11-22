@@ -120,7 +120,8 @@ Last updated 2026-11-22.
     box). Measured, never keyed off a tile's label ("what if it's labelled incorrectly") or odom z
     alone (z read +0.019 m on top of a 20 cm box): the detector remembers step edges the LiDAR
     measured (`/lite3_nav/step_edges`), and floor never seen that way counts as a possible edge,
-    because the Mid-360 can't see low things near the dog. `LITE3_EDGE_GUARD=false` turns it off.
+    because the Mid-360 can't see low things near the dog (floor the dog itself stood on counts
+    as seen). `LITE3_EDGE_GUARD=false` turns it off.
     No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
     as on any tile. (22 Nov)
     One exception (caven 22 Nov, "one slow back-off"): frozen on a tile or leaning 10+ deg

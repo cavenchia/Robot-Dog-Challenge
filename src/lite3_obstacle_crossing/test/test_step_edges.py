@@ -163,3 +163,14 @@ def test_frozen_back_off_away_from_a_step_under_the_front():
     g = grid_of(m, robot)
     assert edge_check(g, robot, 0.305, 0.25, 'back') is not None
     assert edge_check_back(g, robot, 0.305, 0.20, 0.15) is None
+
+
+def test_walked_floor_counts_as_seen_behind():
+    # 3x5_real E tr28 t1: "100% of the floor behind never seen" on the floor just walked over
+    m = EdgeMap(-12, -12)
+    robot = (0.0, 0.0, 0.0)
+    scan(m, plane(0.0, 1.0, -0.5, 0.5, 0.20), robot)       # only the floor ahead seen
+    assert 'never seen' in edge_check_back(grid_of(m, robot), robot, 0.305, 0.20, 0.15)
+    for x in np.arange(-0.6, 0.01, 0.05):                  # it walked here from 0.6 m back
+        m.mark_walked((x, 0.0, 0.0))
+    assert edge_check_back(grid_of(m, robot), robot, 0.305, 0.20, 0.15) is None

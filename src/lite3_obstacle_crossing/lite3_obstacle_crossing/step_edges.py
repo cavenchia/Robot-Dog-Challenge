@@ -79,6 +79,23 @@ class EdgeMap:
         edge = self.edge[ax:ax + w, ay:ay + h]
         edge[...] = np.minimum(edge.astype(np.int16) + mark, 255)
 
+    def mark_walked(self, robot, half_len=0.30, half_wid=0.18):
+        """The dog's own footprint at robot (x, y, yaw) is floor it stood on: seen, whatever
+        the LiDAR (blind within ~0.8 m) saw of it. 3x5_real E tr28 t1: on the stairs, every
+        back-off refused for "100% of the floor behind never seen", the floor it had just
+        walked over. Edges stay as measured."""
+        c, s = math.cos(robot[2]), math.sin(robot[2])
+        us = np.arange(-half_len, half_len + 1e-6, self.res / 2)
+        vs = np.arange(-half_wid, half_wid + 1e-6, self.res / 2)
+        U, V = np.meshgrid(us, vs)
+        X = robot[0] + c * U - s * V
+        Y = robot[1] + s * U + c * V
+        ix = np.floor((X.ravel() - self.x0) / self.res).astype(int)
+        iy = np.floor((Y.ravel() - self.y0) / self.res).astype(int)
+        ok = (ix >= 0) & (ix < self.n) & (iy >= 0) & (iy < self.n)
+        ix, iy = ix[ok], iy[ok]
+        self.seen[ix, iy] = np.maximum(self.seen[ix, iy], 1)
+
     def window(self, robot_xy, half=2.5, min_hits=2):
         """(x0, y0, w, h, int8 data row-major as OccupancyGrid wants: index = y * w + x)."""
         i0 = max(0, int((robot_xy[0] - half - self.x0) / self.res))
