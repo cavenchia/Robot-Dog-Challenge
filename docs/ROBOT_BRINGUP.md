@@ -172,6 +172,13 @@ only during the mission's ~2 s cell stops. The mission publishes `/lite3_nav/dep
 terrain cell). Costmaps stay LiDAR-only. Check on the dog: `ros2 topic info /camera/depth/points`
 shows 0 subscribers while walking, 1 during a stop; the detector logs `depth snapshot N: k clouds`.
 
+`depth_source:=image` (with `depth_snapshot:=true`, opt-in, 2026-11-22): if the 3.8 MB depth cloud
+still drags the IMU/LiDAR rates down, the relay pulls `/camera/depth/image_raw` (0.6 MB, 16UC1 mm
+or 32FC1 m) during the stop instead, reads the intrinsics once from the sibling `camera_info`, and
+projects it on the VC into `/lite3_nav/relay/camera` (optical frame, same stride/range/rate). Check:
+`ros2 topic info /camera/depth/image_raw` shows 1 subscriber only during a stop. Default
+`depth_source:=points`.
+
 ## IMU gate (since 2026-11-21)
 
 `robot.launch.py` starts nothing (not even the lab base / FAST-LIO) until `/livox/imu` has
