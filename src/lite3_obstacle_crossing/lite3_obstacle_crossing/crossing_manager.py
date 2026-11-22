@@ -1781,6 +1781,11 @@ class CrossingManager(Node):
         self.planned_gaits = {getattr(seg, 'gait', '') for seg in plan}
         if attempt >= 2 and o.type != 'curtain':
             plan = self.vary_retry(o, plan, attempt, gh)
+        if self.stepup and plan and plan[0].gait != self.current_gait:
+            # a box tile (or a curtain with one behind it): in the step-up gait standing still,
+            # before the approach. The approach ran in the H-Step of SWITCH_GAIT and fell at
+            # the pipe box's edge behind the cloth (3x5_real trial 2 on acf0ea8)
+            self.switch_gait(plan[0].gait, gh)
 
         # 3. Straight in to the crossing start.
         approach = self.standoff - p['cross_standoff']
@@ -1797,8 +1802,8 @@ class CrossingManager(Node):
                     raise Retryable(f'{o.type} {o.id} not in view and a wall '
                                     f'{free - half:.2f} m ahead: not walking in blind')
         if approach > 0.01:
-            self.drive_straight(approach, p['approach_speed'], gh, 'APPROACH',
-                                approach / p['approach_speed'] * 3 + 5, False)
+            v = min(p['approach_speed'], STEPUP_SPEED) if self.stepup else p['approach_speed']
+            self.drive_straight(approach, v, gh, 'APPROACH', approach / v * 3 + 5, False)
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         plan = self.cap_at_wall(o, plan)
