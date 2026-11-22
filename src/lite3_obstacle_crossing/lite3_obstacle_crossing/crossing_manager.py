@@ -1330,6 +1330,12 @@ class CrossingManager(Node):
 
     @property
     def walk_gait(self):
+        if BOX_TILES:
+            # every walk in the step-up gait: on the real course any floor cell may border a
+            # ~20 cm box, and in all 8 3x5_real trial rounds the main loss was an H-Step fall at
+            # a 19-20 cm edge (pre-stage drives, step-arounds, back-offs). Rugged General is
+            # safe on the floor
+            return step_up_gait('rug_h_step', BOX_STEP, 'terrain')
         return self.p['walk_gait'] or self.config.flat_gait
 
     def on_box(self):

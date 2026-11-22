@@ -105,6 +105,9 @@ Last updated 2026-11-22.
     entry step is not trusted, because a troughs box read 5 cm from the floor and the dog fell at
     its 20 cm edge in sim. A terrain tile is never walked over with Nav2 at walk speed. It is
     crossed in the step-up gait at 0.10 m/s. (22 Nov, from caven's "many tiles are 20 cm step ups")
+    Under the same switch the walking gait is rugged General as well, in both the mission and the
+    crossing manager (instead of H-Step). Every H-Step fall in the sim trials of the real mazes
+    was at a 19-20 cm box edge. (22 Nov)
 13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
     The curtain is crossed with the cloth and the step-up in one committed move in the walking
     gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
