@@ -479,6 +479,12 @@ class Tracker:
             # typed the tile behind the curtain stairs with no stairs vote (3x5_real D
             # real_706 blocks tile h 0.90-0.95, real_708 pipe tile h 1.01-1.12 {unknown 54})
             not_rails = not_rails or best.max_height > RAIL_MAX
+            # nor a confident triangles tile: E real_717c's pipe tile {triangles 61, unknown 30,
+            # stairs 2}, step 0.19-0.21, w 0.94, h 0.68-0.90 met the rail rules, was crossed as
+            # stairs in H-Step and fell at its 20 cm edge. Real stairs that drew triangles
+            # votes stayed near a tie ({triangles 27, stairs 22}): the tie rule above types them
+            tri = best.type_votes.get('terrain_triangles', 0)
+            not_rails = not_rails or (tri >= 20 and tri >= 10 * best.type_votes.get('stairs', 0))
             # nor a face right behind a confirmed curtain: its posts and bar are the "rails"
             # there, and a tile behind the curtain is on the real course (both test mazes).
             # 3x5_real D real_708b: the pipe tile 0.57 m from curtain 1, h averaged 0.87,
