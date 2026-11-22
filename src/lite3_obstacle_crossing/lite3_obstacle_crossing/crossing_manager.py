@@ -62,7 +62,8 @@ from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, fit_standoff, free_distance, free_standoff
 from .obstacle_types import (BOX_STEP, BOX_TILES, STEPUP_SPEED, Segment, cap_plan, is_step_up,
                              load_config, step_up_gait)
-from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, make_pose_stamped,
+from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, lookup_z_tilt,
+                        make_pose_stamped,
                         pose_xyyaw, to_robot_frame, velocity_qos, simple_cmd_qos)
 
 
@@ -938,9 +939,9 @@ class CrossingManager(Node):
                                'pre-stage pose straight')
         self.set_state('DIRECT', gh)
         self.turn_to(heading + math.pi if back else heading, gh)
+        v = min(self.p['approach_speed'], self.box_prep(gh, 'direct drive') or 9.0)
         try:
-            self.drive_straight(d, self.p['approach_speed'], gh, 'DIRECT',
-                                d / self.p['approach_speed'] * 3 + 5, not back, reverse=back)
+            self.drive_straight(d, v, gh, 'DIRECT', d / v * 3 + 5, not back, reverse=back)
         except Retryable:
             self.direct_failed(o.id, robot)
             return False
@@ -1331,9 +1332,40 @@ class CrossingManager(Node):
     def walk_gait(self):
         return self.p['walk_gait'] or self.config.flat_gait
 
+    def on_box(self):
+        """Under LITE3_BOX_TILES: is the dog on a box tile (on a track's footprint, tilted 6+ deg,
+        or 6+ cm above the lowest base_link height seen)?"""
+        if not BOX_TILES:
+            return False
+        if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(6.0):
+            return True
+        zt = lookup_z_tilt(self.tf_buffer, self.p['global_frame'], self.p['robot_frame'])
+        if zt is not None:
+            low = getattr(self, 'floor_z', None)
+            self.floor_z = zt[0] if low is None else min(low, zt[0])
+            if zt[0] - self.floor_z > 0.06:
+                return True
+        return self.on_terrain() is not None
+
+    def box_prep(self, gh, why):
+        """On a box tile: the step-up gait, switched standing still, and its speed cap. Returns
+        the speed cap (None when not on a box). 3x5_real B tr4 t2: on a box, to_flat() switched
+        to rug_h_step and the 0.61 m DIRECT drive to the pre-stage pose fell off its 20 cm
+        edge."""
+        if not self.on_box():
+            return None
+        box_gait = step_up_gait('rug_h_step', BOX_STEP, 'terrain')
+        if self.current_gait != box_gait and box_gait in self.config.gaits:
+            self.get_logger().info(f'{why}: on a box tile: {box_gait} first')
+            self.switch_gait(box_gait, gh)
+        return STEPUP_SPEED
+
     def to_flat(self, gh):
         """Back to the walking gait, but not onto the flat gait while on terrain: its 4 cm step
-        limit is how the dog fell after backing out onto a cell (Gazebo, tight grid round 1)."""
+        limit is how the dog fell after backing out onto a cell (Gazebo, tight grid round 1).
+        On a box tile (LITE3_BOX_TILES): the step-up gait instead."""
+        if self.box_prep(gh, 'to walk gait') is not None:
+            return
         walk = self.walk_gait
         if self.current_gait == walk:
             return
@@ -1698,8 +1730,8 @@ class CrossingManager(Node):
                     try:
                         if go is None:
                             raise Retryable('no turn')
-                        self.drive_straight(go, p['approach_speed'], gh, 'DIRECT',
-                                            go / p['approach_speed'] * 3 + 5, False)
+                        v = min(p['approach_speed'], self.box_prep(gh, 'line-up walk') or 9.0)
+                        self.drive_straight(go, v, gh, 'DIRECT', go / v * 3 + 5, False)
                         ok = True
                     except Retryable as e:
                         self.get_logger().warn(f'walk to the line-up spot stopped: {e}')
