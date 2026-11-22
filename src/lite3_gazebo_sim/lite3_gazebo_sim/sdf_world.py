@@ -58,7 +58,8 @@ def stairs_parts(width=0.80, base=0.0):
     i = 0
     for pu in (0.18, 0.30):
         for pv in (width / 2 + 0.03, -width / 2 - 0.03):
-            p.append(_box(f'post{i}', (0.03, 0.03, 1.0), (pu + 0.015, pv, b + 0.5, 0, 0, 0), ALU))
+            # 80 cm uprights: the real handrails read 0.70-0.84 m (22 Nov)
+            p.append(_box(f'post{i}', (0.03, 0.03, 0.80), (pu + 0.015, pv, b + 0.40, 0, 0, 0), ALU))
             i += 1
     return ''.join(p)
 

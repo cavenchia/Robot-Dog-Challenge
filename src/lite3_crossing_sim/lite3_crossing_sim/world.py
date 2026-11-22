@@ -120,7 +120,7 @@ class World:
             for pu in (0.18, 0.30):
                 for pv in (width / 2 + 0.03, -width / 2 - 0.03):
                     post = (np.abs(u - pu - 0.015) < 0.015) & (np.abs(v - pv) < 0.015)
-                    out[post] = 1.0 + base
+                    out[post] = 0.80 + base     # real handrails read 0.70-0.84 (22 Nov)
             return out
         self.add_field(fx, fy, yaw, f)
         self.obstacles.append(('stairs', fx, fy, yaw))
