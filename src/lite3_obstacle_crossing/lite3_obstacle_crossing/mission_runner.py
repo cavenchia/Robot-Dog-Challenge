@@ -4869,7 +4869,7 @@ class MissionRunner(Node):
             hi = max(float(getattr(into, 'entry_step_height', 0.0) or 0.0),
                      float(getattr(into, 'max_height', 0.0) or 0.0))
             stepup = float(getattr(into, 'entry_step_height', 0.0) or 0.0) > 0.15 and \
-                os.environ.get('LITE3_STEPUP_GAIT', '') == 'rug_general'
+                (os.environ.get('LITE3_STEPUP_GAIT', '') or 'rug_general') == 'rug_general'
             if gait == 'rug_general' and hi > 0.10 and not stepup:
                 # (a box tile stepped up onto in General by choice: LITE3_STEPUP_GAIT)
                 # the General gait only on a cell measured low enough for it: sim r625 550
@@ -4910,8 +4910,10 @@ class MissionRunner(Node):
         # the climb gets the crossing's patience: 8 s for 2 cm of progress, at the type's own
         # segment speed (sim r629-631: 12 of 13 steps "stalled" at 0.00-0.09 m on the 3.5 s
         # floor-walk check while the H-Step gait worked its way up the edge)
+        # a ~20 cm box tile: 20 s (caven 2026-11-22: slowly, try longer than expected)
+        up = into is not None and float(getattr(into, 'entry_step_height', 0.0) or 0.0) > 0.15
         self.walk_straight(dist, gait, ignore=ign, speed=step_speed,
-                           stall_s=8.0)                # one committed move, heading held
+                           stall_s=20.0 if up else 8.0)  # one committed move, heading held
         self.stop()
         self.sleep(settle)                     # and still after it
         p1 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or p0
