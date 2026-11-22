@@ -5229,6 +5229,15 @@ class MissionRunner(Node):
                 return 'acted'
             # else straight at it in the walking gait, over whatever low terrain is there
             hit = self.__dict__.setdefault('cw_wall_hit', set())
+            if BOX_TILES and tgt not in hit and self.leaning_steep(10.0):
+                # leaning on a tile is no failed way in: level off first and pick again. Marked
+                # "hit", every cell round it was dropped and explore ended with no frontier
+                # left (3x5_real local trial 1 on ef47ccc: tilt 22.6 at (1.49,1.44), "no
+                # square-on walk into" 4 cells, "exploration done", exit failed 6 times, stop)
+                self.log(f'walk: into cell {tgt}: leaning 10+ deg, levelling off first')
+                self.level_first('walk')
+                self.cw_pick_t = time.monotonic()
+                return 'acted'
             if BOX_TILES and tgt not in hit:
                 # under LITE3_BOX_TILES never from wherever the dog stands, at a slant: square
                 # on from a visited neighbour's middle (3x5_real trial 1 on 03e5e3f: "walking
@@ -6436,6 +6445,20 @@ class MissionRunner(Node):
                     self.lead_budget_over_logged = True
                     self.log('explore: lead look budget used, but nothing else left and the '
                              'stairs not crossed: the leads again')
+            if not targets and BOX_TILES and self.leaning_steep(10.0) and \
+                    state.get('lean_waits', 0) < 6 and (left is None or left > 30.0):
+                # leaning on a tile, where every way on is refused: not "done", level off and
+                # look again (3x5_real local trial 1 on ef47ccc ended explore that way at 277 s
+                # with 240 s left, then the exit failed and the mission stopped)
+                state['lean_waits'] = state.get('lean_waits', 0) + 1
+                self.log('explore: nothing left from here while leaning 10+ deg: levelling off '
+                         'and looking again')
+                self.level_first('explore')
+                self.sleep(1.0)
+                state['no_plan'].clear()
+                state['failed_goals'].clear()
+                self.__dict__.pop('cw_wall_hit', None)
+                continue
             if not targets:
                 self.log(f'exploration done in {time.monotonic() - start:.0f} s: no frontier, '
                          f'obstacle or unknown left inside the bounds; exits seen: '
@@ -9235,7 +9258,10 @@ class MissionRunner(Node):
                 quick = False
                 # Down to 10 s, 6 times: 548 stopped itself at 32 s left past its stairs (r217),
                 # and runs have walked out through the gap while exploring
-                while not ok and kind == 'exit' and explore_spec is not None and again < 6 and \
+                # more than 6 with a minute or more left: 3x5_real local trial 1 on ef47ccc
+                # stopped the mission after its 6th failed exit with 240 s left
+                while not ok and kind == 'exit' and explore_spec is not None and \
+                        (again < 6 or (self.time_left() or 0.0) > 60.0) and again < 30 and \
                         (self.time_left() or 0.0) > 10.0:
                     again += 1
                     robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
