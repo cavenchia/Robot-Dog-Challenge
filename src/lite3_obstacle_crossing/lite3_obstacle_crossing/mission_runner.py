@@ -3025,6 +3025,14 @@ class MissionRunner(Node):
             if here is None or self.cells.of(here[0], here[1]) != n:
                 self.__dict__.setdefault('new_cell_failed', set()).add(n)
             return True
+        if BOX_TILES and self.leaning_steep(10.0):
+            # leaning on a box: no Nav2 leg into a new cell from here either. 3x5_real A
+            # real_716: "no square-on walk into (0, 2)" (leaning 18 deg), then this Nav2 leg,
+            # then "still leaning 12+ deg on a box edge", a walk on, a fall at 32 deg
+            self.log(f'explore: stuck here twice, leaning 10+ deg: levelling off, not a Nav2 '
+                     f'leg into cell {n}')
+            self.level_first('stuck')
+            return True
         self.log(f'explore: stuck here twice: walking to {"cell" if new else "new cell"} {n} '
                  f'at ({x:.1f},{y:.1f})')
         if not self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
