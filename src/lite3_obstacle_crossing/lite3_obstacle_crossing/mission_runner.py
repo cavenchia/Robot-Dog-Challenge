@@ -1189,6 +1189,12 @@ class MissionRunner(Node):
                              f'{math.degrees(side):.0f} deg to the side: no walk on, no more '
                              'Nav2 on this goal')
                     return False
+                zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                if zt0 is not None and zt0[1] >= math.radians(18.0):
+                    # steeper than a ramp face: half over the edge, no walk on (see level_first)
+                    self.log(f'goto: still leaning {math.degrees(zt0[1]):.0f} deg after '
+                             'settling: no walk on, no more Nav2 on this goal')
+                    return False
                 self.log('goto: still leaning 12+ deg on a box edge after settling: walking '
                          'straight on 0.4 m, no more Nav2 on this goal')
                 self.walk_straight(0.4, self.get_parameter('explore_walk_gait').value,
@@ -2535,7 +2541,19 @@ class MissionRunner(Node):
                                      skip=0.2, max_range=1.0, half_width=0.2)
                 d = min(d, free - half - 0.08)
             side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
-            if d >= 0.1 and side is not None and side > math.radians(12.0):
+            zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if d >= 0.1 and zt0 is not None and zt0[1] >= math.radians(18.0) and \
+                    (side is None or side <= math.radians(12.0)):
+                # steeper than any ramp face (triangles 15 deg): half over a box edge. A walk
+                # on from 21 deg fell at 38 deg 7 s later (local trial 1 on e83c3a8, "stuck:
+                # leaning 10+ deg: walking 0.40 m straight on first"). The one slow back-off if
+                # it is clear, else stay put
+                self.log(f'{why}: tilt {math.degrees(zt0[1]):.0f} deg, steeper than a ramp '
+                         'face: no walk on')
+                if robot is not None and self.frozen_on_tile(robot):
+                    self.back_off(0.15)
+                d = None
+            elif d >= 0.1 and side is not None and side > math.radians(12.0):
                 # rolled sideways 12+ deg: a foot off the side of a box, and walking on along
                 # that edge tipped it over (3x5_real D real_702 on 30a4bc7: tilt 22.5 after a
                 # stepped turn on triangles 27, "walking 0.40 m straight on first", a fall at 31
@@ -2708,6 +2726,44 @@ class MissionRunner(Node):
         if n == here:
             return True         # levelling off already took it there
         return self.enter_cell_square(n, robot, f'off the box towards {o.type} {o.id}')
+
+    def align_on_box(self, o):
+        """The curtain's line-up spot is on the box tile the dog already stands on (the
+        crossing manager refuses a Nav2 leg from a box, and off_box_towards has no cell to walk
+        to): get onto its axis on the box top in stepped 30 deg turns and a short square walk,
+        then face it, so the next try is "already in line, no Nav2". E real_714: the curtain at
+        the far edge of the troughs box by the start, "on a box tile: no Nav2 leg" then "Nav2
+        could not reach the pre-stage pose" x7, ~300 s lost. Twice per track."""
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        tries = self.__dict__.setdefault('align_box_tries', {})
+        gait = self.get_parameter('explore_walk_gait').value
+        if o.type != 'curtain' or robot is None or not gait or tries.get(o.id, 0) >= 2:
+            return False
+        ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+        c, s_ = math.cos(eyaw), math.sin(eyaw)
+        along = c * (ex - robot[0]) + s_ * (ey - robot[1])
+        lat = -s_ * (ex - robot[0]) + c * (ey - robot[1])
+        if not 0.15 <= along <= 1.4 or abs(lat) > 0.6:
+            return False
+        tries[o.id] = tries.get(o.id, 0) + 1
+        if self.leaning_steep(10.0) and not self.level_first(f'line-up on the box for {o.id}'):
+            return False
+        step = math.radians(30.0)
+        self.log(f'curtain {o.id}: line-up spot on this box tile ({along:.2f} m out, '
+                 f'{lat:+.2f} m off its axis): onto the axis on the box top, stepped turns')
+        if abs(lat) > 0.2:
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            head = eyaw + math.copysign(math.pi / 2, lat)
+            err = math.atan2(math.sin(head - robot[2]), math.cos(head - robot[2]))
+            if not self.stepped_turn(robot, err, step, 5.0):
+                return False
+            self.walk_straight(abs(lat), gait, speed=STEPUP_SPEED, stall_s=12.0,
+                               ignore={o.id})
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        err = math.atan2(math.sin(eyaw - robot[2]), math.cos(eyaw - robot[2]))
+        self.stepped_turn(robot, err, step, 5.0)
+        self.stop()
+        return True
 
     def on_box_tile(self):
         """raised(), or on a tracked tile's footprint: a flat-topped box with odom z sunk reads
@@ -5038,6 +5094,18 @@ class MissionRunner(Node):
         tgt = getattr(self, 'cw_target', None)
         if tgt is not None and (tgt == cur or (tgt in cells.first and tgt != lineup_cell)):
             self.log(f'walk: in cell {tgt}')
+            if tgt != cur:
+                # picked again and again from the same cell without moving: tr30 B t1, "cell
+                # (3, 2) -> cell (3, 1)" / "in cell (3, 1)" 63 times in ~15 s each loop, up on a
+                # box (no Nav2, no square-on way), to the end of the run
+                now = time.monotonic()
+                rep = [t for t in self.__dict__.get('cw_in_repeats', {}).get((cur, tgt), [])
+                       if now - t < 30.0] + [now]
+                self.__dict__.setdefault('cw_in_repeats', {})[(cur, tgt)] = rep
+                if len(rep) >= 5:
+                    self.log(f'walk: cell {tgt} picked {len(rep)} times in 30 s from {cur} '
+                             'without moving: blocked that way')
+                    blocked.add((cur, tgt))
             tgt = None
         # (the walk to the curtain's line-up cell counts its own tries: r315 I blocked it in
         # 0.1 s as a stale pick of the same cell)
@@ -7169,7 +7237,8 @@ class MissionRunner(Node):
                     spent = self.__dict__.setdefault('cross_spent', {})
                     spent[o.id] = spent.get(o.id, 0.0) + time.monotonic() - t_cross
                 if not ok and 'on a box tile: no Nav2 leg' in msg:
-                    self.off_box_towards(o)
+                    if not self.off_box_towards(o):
+                        self.align_on_box(o)
                 if ok:
                     self.prestage_fails = []
                     # /obstacles says so only on its next message: don't go back for it
@@ -8177,7 +8246,9 @@ class MissionRunner(Node):
                     here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
                     free = free_distance(Grid.from_msg(self.map), here[0], here[1], here[2],
                                          skip=0.35, max_range=1.0, half_width=0.2)
-                    d = min(0.3, free - self.config.robot_length / 2 - 0.1)
+                    # 0.5 m when the map allows: local trial 2 (e83c) odom said (0.5,4.6) in
+                    # the cell, the truth was (0.35,4.31), 0.3 m behind after box step-downs
+                    d = min(0.5, free - self.config.robot_length / 2 - 0.1)
                     if d > 0.1:
                         self.log(f'exit: {d:.2f} m on towards the gap before the stop')
                         self.walk_straight(d, gait)

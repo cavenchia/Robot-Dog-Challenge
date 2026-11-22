@@ -470,6 +470,23 @@ class ObstacleDetector(Node):
                 near = (uk > 0.0) & (uk < 1.5) & (np.abs(vk) < params.floor_near_halfwidth)
                 low = float(np.percentile(pts[near, 2], 5)) \
                     if np.count_nonzero(near) >= params.floor_near_min_points else float('nan')
+                # a floor at the body's own height is a wall's foot, not the floor: in a dead end
+                # the Mid-360 sees only the walls from z 0.24 up (bag t1 e83c, 2026-11-23), and a
+                # fit there made stand_height ~0 and the walls into low steps
+                def stand_ok(f):
+                    return math.isnan(f) or 0.18 <= robot_z - f <= 0.55
+                if not (stand_ok(fz_near) and stand_ok(low)):
+                    now = time.monotonic()
+                    if now - getattr(self, 'floor_bad_logged', 0.0) > 5.0:
+                        self.floor_bad_logged = now
+                        bad = fz_near if not stand_ok(fz_near) else low
+                        self.get_logger().info(
+                            f'floor fit {bad:.2f} at the body\'s height (base {robot_z:.2f}): '
+                            f'a wall\'s foot, not the floor; keeping the stand height')
+                    if not stand_ok(fz_near):
+                        fz_near = float('nan')
+                    if not stand_ok(low):
+                        low = float('nan')
                 if not math.isnan(fz_near) and not math.isnan(low) and fz_near - low < 0.03:
                     # one flat floor ahead: the one under the feet. Remember how high the body
                     # stands above it, for views that show no floor near the feet
