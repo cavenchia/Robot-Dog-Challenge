@@ -4948,7 +4948,12 @@ class MissionRunner(Node):
             pf = self.__dict__.setdefault('plan_force_t', {})
             need = lc is not None and cur0 is not None and lc != cur0 and \
                 (self.plan_path(lx, ly) is None or state['cross_fail'].get(o.id, 0) > 0)
-            if need and self.get_parameter('explore_mode').value == 'plan' and \
+            # "no route" for this line-up cell in the last 30 s: not forced again yet. The
+            # planner recorded it and nothing read it: local trial 1 on 5b33de6 forced (3, 1)
+            # and got "no route" 56 times in 33 s, every 0.35 s
+            none_t = getattr(self, 'plan_force_none', {}).get(lc)
+            recent_none = none_t is not None and time.monotonic() - none_t < 30.0
+            if need and not recent_none and self.get_parameter('explore_mode').value == 'plan' and \
                     abs(lc[0] - cur0[0]) + abs(lc[1] - cur0[1]) > 1 and \
                     time.monotonic() - pf.setdefault(o.id, time.monotonic()) < 40.0:
                 if getattr(self, 'plan_force_goal', None) != lc:
