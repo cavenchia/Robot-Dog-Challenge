@@ -461,6 +461,16 @@ class Tracker:
                 # step 2, stairs 1}: step 0.11, inner 0.14, depth 0.19, rails read 0.55-0.70
                 # (median 0.67). Box tiles stay under ~0.46, walls 0.55, sim triangles' sides 0.60
                 best.type = 'stairs'
+            if BOX_TILES and best.type in ('unknown', 'course_step') and \
+                    best.max_height >= self.rail_height and \
+                    0.70 <= best.face_width <= 0.95 and \
+                    0.05 <= best.entry_step_height <= 0.15 and best.clearance <= 0.0 and \
+                    best.depth <= 0.6 and best.observations >= 10:
+                # a stairs-wide low face with the handrails above it, even with no stairs vote:
+                # the trial-2 stairs read only as 0.79-wide course_step faces, step 0.06-0.09,
+                # {unknown 30, course_step 6} (3x5_real D tr14 t2), crossed without credit. Box
+                # tiles are 1.0+ wide and under ~0.46 high
+                best.type = 'stairs'
             if best.inherited and best.crossed and distinct_as(best) is not None and \
                     not self.in_crossed_region(best.x, best.y, types=(distinct_as(best),)):
                 # a curtain or the stairs is its own cell, not the far side of the terrain cell

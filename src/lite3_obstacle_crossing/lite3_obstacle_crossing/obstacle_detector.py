@@ -536,7 +536,7 @@ class ObstacleDetector(Node):
                     f'{o.id}:{o.type}{"" if o.confirmed else "?"}{" crossed" if o.crossed else ""} '
                     f'({o.entry_pose.position.x:.2f},{o.entry_pose.position.y:.2f}) '
                     f'step {o.entry_step_height:.2f} w {o.face_width:.2f} d {o.depth:.2f} '
-                    f'in {extra[o.id][0]:.2f} cl {extra[o.id][1]:.2f} yaw '
+                    f'h {o.max_height:.2f} in {extra[o.id][0]:.2f} cl {extra[o.id][1]:.2f} yaw '
                     f'{math.degrees(pose_xyyaw(o.entry_pose)[2]):.0f} '
                     f'x{o.observations} {extra[o.id][2]}' for o in out.obstacles),
                 throttle_duration_sec=3.0)

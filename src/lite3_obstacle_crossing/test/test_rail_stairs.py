@@ -61,3 +61,21 @@ def test_box_like_step_without_rails_is_not_stairs(monkeypatch):
     assert cfg.classify(box) != 'stairs'
     box.max_height = 0.72          # handrails in view
     assert cfg.classify(box) == 'stairs'
+
+
+def test_stairs_wide_low_face_under_rails_without_a_vote(monkeypatch):
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    votes = ['unknown'] * 30 + ['course_step'] * 6
+    tr = Tracker()
+    for k, v in enumerate(votes):
+        c = cand(step=0.07, maxh=0.72, depth=0.17)
+        c.face_width = 0.79
+        tr.update([c], [v], 0.1 * k)
+    assert tr.tracks[0].type == 'stairs'
+    tr = Tracker()
+    for k, v in enumerate(votes):
+        c = cand(step=0.07, maxh=0.45, depth=0.17)
+        c.face_width = 0.79
+        tr.update([c], [v], 0.1 * k)
+    assert tr.tracks[0].type != 'stairs'
