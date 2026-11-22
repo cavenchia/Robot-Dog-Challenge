@@ -1094,6 +1094,8 @@ class MissionRunner(Node):
         self.box_gait_if_raised('goto')
         if not self.level_first('goto'):
             return False
+        if BOX_TILES and self.up_on_box():
+            return self.box_goto(x, y)
         g = NavigateToPose.Goal()
         g.pose = make_pose_stamped(self.frame, self.get_clock().now().to_msg(), x, y,
                                    math.radians(yaw_deg))
@@ -2567,6 +2569,41 @@ class MissionRunner(Node):
     def leaning_steep(self, deg=12.0):
         zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         return zt is not None and zt[1] > math.radians(deg)
+
+    def up_on_box(self, min_dz=0.08):
+        """Measured up on something: the body min_dz or more over the start floor (a 20 cm box
+        reads +0.15-0.20 in the sim; the real FAST-LIO z often less, so this only adds)."""
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if zt is None or getattr(self, 'floor_z', None) is None:
+            return False
+        return zt[0] - self.floor_z >= min_dz
+
+    def box_goto(self, x, y):
+        """goto while measured up on a box (C12: a tile is never walked over with Nav2): into
+        an adjacent cell by a square-on walk in the step-up gait, nothing else. 3x5_real B
+        real_719: past the curtain onto the box behind it (z +0.17, tilt 7), a Nav2 frontier
+        goal took the box edge at a slant ("a height change: settling", still leaning 12+), the
+        walk on after it fell at 32 deg. False if it didn't get into the goal's cell."""
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        cells = getattr(self, 'cells', None)
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        dz = zt[0] - self.floor_z if zt is not None else float('nan')
+        if robot is None or cells is None or getattr(self, 'in_box_goto', False):
+            self.log(f'goto: up on a box (z {dz:+.2f} m): no Nav2 leg from here')
+            return False
+        here, n = cells.of(robot[0], robot[1]), cells.of(x, y)
+        if n == here or abs(n[0] - here[0]) + abs(n[1] - here[1]) != 1:
+            self.log(f'goto: up on a box (z {dz:+.2f} m): no Nav2 leg from here to '
+                     f'({x:.1f},{y:.1f}); only a square-on walk into a cell next to it')
+            return False
+        self.log(f'goto: up on a box (z {dz:+.2f} m): a square-on walk into cell {n}, not Nav2')
+        self.in_box_goto = True
+        try:
+            self.enter_cell_square(n, robot, 'goto up on a box')
+        finally:
+            self.in_box_goto = False
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        return now is not None and cells.of(now[0], now[1]) == n
 
     def on_box_tile(self):
         """raised(), or on a tracked tile's footprint: a flat-topped box with odom z sunk reads
