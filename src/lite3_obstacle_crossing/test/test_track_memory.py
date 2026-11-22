@@ -9,6 +9,7 @@ def test_dropped_track_found_by_id():
     cm = SimpleNamespace(type_override={})
     cm.as_asked = lambda o: CrossingManager.as_asked(cm, o)
     cm.square_to_grid = lambda o: CrossingManager.square_to_grid(cm, o)
+    cm.box_face_to_dog = lambda o: CrossingManager.box_face_to_dog(cm, o)
     cm.grid = None
     cm.curtain_on_cell_line = lambda o: CrossingManager.curtain_on_cell_line(cm, o)
     cm.remembered = lambda i, max_age=240.0: CrossingManager.remembered(cm, i, max_age)

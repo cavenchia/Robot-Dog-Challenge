@@ -539,7 +539,51 @@ class CrossingManager(Node):
         if want is not None and o.type != want:
             o = copy.deepcopy(o)
             o.type = want
-        return self.curtain_on_cell_line(self.square_to_grid(o))
+        return self.curtain_on_cell_line(self.box_face_to_dog(self.square_to_grid(o)))
+
+    def box_face_to_dog(self, o):
+        """Under LITE3_BOX_TILES, with the course grid known: a terrain track in the cell next to
+        the dog's (4-neighbour) is crossed through the edge the two cells share, at its middle,
+        square to the grid, whatever face the detector fitted. On the real dog (box_1341-1358,
+        22 Nov) the pipe tile in front of a square-on dog was tracked by a side face (yaw +81,
+        face 0.60) and the pre-stage walk strafed sideways until stopped."""
+        if not BOX_TILES or o is None or self.grid is None or \
+                not str(o.type).startswith('terrain'):
+            return o
+        r = self.robot(self.p['global_frame'])
+        if r is None:
+            return o
+        (sx, sy, syaw), (xmin, xmax, ymin, ymax), cell = self.grid
+        if cell <= 0.0:
+            return o
+        co, si = math.cos(syaw), math.sin(syaw)
+
+        def ij(x, y):
+            u, v = co * (x - sx) + si * (y - sy), -si * (x - sx) + co * (y - sy)
+            return int(math.floor((u - xmin) / cell)), int(math.floor((v - ymin) / cell))
+
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        t = ij(x + 0.15 * math.cos(yaw), y + 0.15 * math.sin(yaw))
+        d = ij(r[0], r[1])
+        di, dj = t[0] - d[0], t[1] - d[1]
+        if abs(di) + abs(dj) != 1:
+            return o
+        # the shared edge's middle, in the grid frame, then the map
+        u = xmin + (d[0] + 0.5 + 0.5 * di) * cell
+        v = ymin + (d[1] + 0.5 + 0.5 * dj) * cell
+        ex, ey = sx + co * u - si * v, sy + si * u + co * v
+        nyaw = syaw + math.atan2(dj, di)
+        if math.hypot(ex - x, ey - y) < 0.15 and abs(wrap_angle(nyaw - yaw)) < math.radians(10):
+            return o
+        self.get_logger().info(f'{o.type} {o.id}: crossed through the edge facing the dog, '
+                               f'({ex:.2f},{ey:.2f}) yaw {math.degrees(nyaw):.0f} (tracked '
+                               f'({x:.2f},{y:.2f}) yaw {math.degrees(yaw):.0f})')
+        o = copy.deepcopy(o)
+        o.entry_pose.position.x, o.entry_pose.position.y = ex, ey
+        o.entry_pose.orientation.x = o.entry_pose.orientation.y = 0.0
+        o.entry_pose.orientation.z = math.sin(nyaw / 2)
+        o.entry_pose.orientation.w = math.cos(nyaw / 2)
+        return o
 
     def on_grid(self, msg):
         try:
