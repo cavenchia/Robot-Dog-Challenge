@@ -44,7 +44,7 @@ import tf2_ros
 from lite3_obstacle_msgs.msg import Obstacle, ObstacleArray, ObstacleHint
 
 from .geometry import DetectorParams, detect_obstacles, estimate_floor_near, quat_to_yaw
-from .obstacle_types import Tracker, load_config
+from .obstacle_types import BOX_TILES, Tracker, load_config
 from .ros_utils import cloud_to_xyz, make_pose, pose_xyyaw, transform_points
 from .unexplored import UnexploredTracker
 from .rooms import RoomParams, find_rooms
@@ -582,6 +582,9 @@ class ObstacleDetector(Node):
         drove over); tracks of their far side seen afterwards are left out."""
         rects = []          # (x, y, yaw, depth, width) from the entry face
         skip = set(self.get_parameter('footprint_skip_types').value) - {''}
+        if BOX_TILES and os.environ.get('LITE3_GATE_TILES', 'false').lower() not in \
+                ('1', 'true', 'yes', 'on'):
+            skip = set()        # box tiles are never Nav2-passable (terrain_gate.py)
         for o in obstacles:
             if not o.confirmed or o.crossed or o.type in skip:
                 continue
