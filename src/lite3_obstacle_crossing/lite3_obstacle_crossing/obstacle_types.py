@@ -24,6 +24,7 @@ def _range(v, default=(0.0, float('inf'))):
 DISTINCT_TYPES = ('curtain', 'stairs')
 # the real stairs' first step reads 0.13-0.16 m averaged over a track (4x6b rounds 60-64)
 STAIRS_MIN_STEP = 0.115
+STAIRS_MAX_WIDTH = 1.0      # the stairs read 0.78 (sim), 0.87 and 0.96 (real dog); a tile 1.05 (sim)
 
 @dataclass
 class Segment:
@@ -118,7 +119,12 @@ class Config:
                     other = self.type_by_name('terrain_triangles' if t.name == 'stairs'
                                               else 'stairs')
                     if other is not None and other.matches(c):
+                        # and narrower than a tile between its walls: a triangles tile on a box
+                        # read rail-high (side walls 0.60 + noise) at w 1.05 and became a false
+                        # stairs {stairs 29, triangles 21} (3x5_real E tr12 t1); the stairs read
+                        # 0.78 (sim), 0.87 and 0.96 (real dog) wide
                         t = self.type_by_name('stairs' if c.max_height >= self.stairs_rail_height
+                                              and c.face_width <= STAIRS_MAX_WIDTH
                                               else 'terrain_triangles')
                 return t.name if dist <= t.classify_range else None
         # a hanging thing we don't know is never "unknown" (which may be stepped over by height)
@@ -438,7 +444,7 @@ class Tracker:
                     # curtain try in r415/r425/r431 (notes/sim_worker/curtain_typing_558.md)
                     best.type = 'curtain'
             if best.type in ('unknown', 'terrain_cell', 'course_step', 'terrain_triangles') and \
-                    best.max_height >= self.rail_height and \
+                    best.max_height >= self.rail_height and best.face_width <= STAIRS_MAX_WIDTH and \
                     0.09 <= best.entry_step_height <= 0.17 and best.clearance <= 0.0 and \
                     best.depth <= 0.6 and best.type_votes.get('stairs', 0) >= 1 and \
                     best.observations >= 10:
