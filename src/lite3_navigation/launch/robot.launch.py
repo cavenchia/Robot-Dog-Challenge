@@ -96,7 +96,8 @@ def setup(context):
         launch_arguments={k: lc(k) for k in (
             'start_slam', 'start_nav2', 'lidar_topic', 'odom_floor_z', 'base_height',
             'cmd_vel_out', 'terrain_gate', 'collision_monitor', 'body_crop', 'camera', 'relay',
-            'camera_stride', 'camera_max_range', 'camera_rate', 'log_level')}.items())]
+            'camera_stride', 'camera_max_range', 'camera_rate', 'depth_snapshot',
+            'log_level')}.items())]
     scene = lc('scene').lower() == 'true'
     mock = lc('mock_ai').lower() == 'true'
     if scene or mock:
@@ -116,6 +117,8 @@ def setup(context):
             cam = ['/lite3_nav/relay/camera'] if lc('camera').lower() == 'true' else []
             clouds = cam + ['/lite3_nav/relay/livox']
             args['cloud_topics'] = ','.join(clouds)
+            if not cam and lc('depth_snapshot').lower() == 'true':
+                args['snapshot_topic'] = '/lite3_nav/relay/camera'
         if scene:
             args.update(scene_reader='dog', scene_image_topic=lc('scene_image_topic'))
         if mock:        # the mission talks to the mock servers on this host
@@ -200,6 +203,9 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_stride', default_value='4'),
         DeclareLaunchArgument('camera_max_range', default_value='3.0'),
         DeclareLaunchArgument('camera_rate', default_value='5.0'),
+        DeclareLaunchArgument('depth_snapshot', default_value='false',
+                              description='depth cloud only during the ~2 s cell stops (the relay '
+                                          'pulls it on demand; for stairs typing). Opt-in'),
         DeclareLaunchArgument('imu_gate', default_value='true',
                               description='wait for /livox/imu at full rate before starting the lab '
                                           'base (FAST-LIO); false: start at once'),

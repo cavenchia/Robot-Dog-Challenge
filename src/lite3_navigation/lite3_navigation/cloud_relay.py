@@ -25,6 +25,11 @@ A pass-through input (stride 1, max_range 0) republishes the message as received
   inputs  (param)  e.g. ['/livox/points', '/camera/depth/points']
   outputs (param)  e.g. ['/lite3_nav/relay/livox', '/lite3_nav/relay/camera']
   strides, max_ranges, max_rates  one per input
+  on_demand  one bool per input (default all false). An on-demand input is NOT subscribed
+             until a Float32 arrives on trigger_topic: then it is pulled for that many seconds
+             and unsubscribed again (the depth snapshot mode, caven 2026-11-22: the depth cloud
+             crosses the NUC link only during the ~2 s cell stops)
+  trigger_topic  '/lite3_nav/depth_snapshot'
 """
 
 import numpy as np
@@ -66,6 +71,8 @@ def main():
             self.declare_parameter('strides', [1])
             self.declare_parameter('max_ranges', [0.0])
             self.declare_parameter('max_rates', [0.0])
+            self.declare_parameter('on_demand', [False])
+            self.declare_parameter('trigger_topic', '/lite3_nav/depth_snapshot')
             gp = lambda n: list(self.get_parameter(n).value)  # noqa: E731
             ins, outs = gp('inputs'), gp('outputs')
             n = len(ins)
@@ -77,6 +84,8 @@ def main():
             strides = per_input('strides', 1)
             ranges = per_input('max_ranges', 0.0)
             rates = per_input('max_rates', 0.0)
+            demand = [bool(v) for v in per_input('on_demand', False)]
+            self.demand = []
             assert len(outs) == n, 'one output per input'
             self.counts = {}
             for i, (src, dst) in enumerate(zip(ins, outs)):
@@ -85,12 +94,40 @@ def main():
                        'period': 1.0 / float(rates[i]) if float(rates[i]) > 0 else 0.0,
                        'last': None, 'src': src}
                 self.counts[src] = [0, 0]
-                self.create_subscription(PointCloud2, src, lambda m, c=cfg: self.cb(m, c),
-                                         qos_profile_sensor_data)
+                if demand[i]:
+                    cfg.update(sub=None, until=0.0)
+                    self.demand.append(cfg)
+                else:
+                    self.create_subscription(PointCloud2, src, lambda m, c=cfg: self.cb(m, c),
+                                             qos_profile_sensor_data)
                 self.get_logger().info(
                     f'{src} -> {dst} (stride {cfg["stride"]}, max_range {cfg["range"]} m, '
-                    f'max_rate {rates[i]} Hz)')
+                    f'max_rate {rates[i]} Hz{", on demand" if demand[i] else ""})')
+            if self.demand:
+                from std_msgs.msg import Float32
+                self.create_subscription(Float32, self.get_parameter('trigger_topic').value,
+                                         self.on_trigger, 10)
+                self.create_timer(0.1, self.expire)
             self.create_timer(30.0, self.report)
+
+        def mono(self):
+            return self.get_clock().now().nanoseconds * 1e-9
+
+        def on_trigger(self, msg):
+            until = self.mono() + max(0.3, min(5.0, float(msg.data)))
+            for c in self.demand:
+                c['until'] = until
+                if c['sub'] is None:
+                    c['sub'] = self.create_subscription(
+                        PointCloud2, c['src'], lambda m, c=c: self.cb(m, c),
+                        qos_profile_sensor_data)
+
+        def expire(self):
+            now = self.mono()
+            for c in self.demand:
+                if c['sub'] is not None and now > c['until']:
+                    self.destroy_subscription(c['sub'])
+                    c['sub'] = None
 
         def cb(self, msg, c):
             self.counts[c['src']][0] += 1

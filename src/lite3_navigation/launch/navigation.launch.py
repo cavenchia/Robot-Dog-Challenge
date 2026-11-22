@@ -11,9 +11,9 @@ Starts:
   terrain_gate             /livox/points, /camera/depth/points without the confirmed low terrain
                            cells -> /lite3_nav/gated/*, what the costmaps and collision monitor read
   slam_toolbox             online async mapping on base_flat: /map + a level TF map -> odom
-  Nav2                     planner (Smac 2D), controller (MPPI omni), smoother, behaviors,
+  Nav2                     planner (Smac 2D), controller (MPPI omni), behaviors,
                            bt_navigator (navigate_to_pose, used by crossing_manager and
-                           mission_runner), waypoint_follower, velocity_smoother, collision_monitor
+                           mission_runner), velocity_smoother, collision_monitor
 
 Run this instead of the course's lite3_launcher Nav2, not next to it (two map -> odom publishers
 and two Nav2 stacks fight). The robot drivers (odom -> base_link TF, /leg_odom2, the clouds) must
@@ -50,8 +50,10 @@ GATED = '/lite3_nav/gated/'
 RELAY = '/lite3_nav/relay/'
 RAW_CMD = '/lite3_nav/cmd_vel_raw'
 SMOOTH_CMD = '/lite3_nav/cmd_vel_smoothed'
-NAV2_NODES = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server',
-              'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor']
+# no smoother_server or waypoint_follower (caven 2026-11-22): the mission only sends
+# navigate_to_pose and navigate_no_spin.xml never smooths a path, so both sat idle
+NAV2_NODES = ['controller_server', 'planner_server', 'behavior_server',
+              'bt_navigator', 'velocity_smoother', 'collision_monitor']
 
 
 def setup(context):
@@ -103,17 +105,22 @@ def setup(context):
     if relay and (lc('start_slam').lower() == 'true' or lc('start_nav2').lower() == 'true'):
         ins, outs = [lidar_src], [lidar_feed]
         strides, ranges, rates = [1], [0.0], [0.0]          # LiDAR: pass-through, one copy
-        if use_cam:
+        demand = [False]
+        # depth_snapshot:=true without camera:=true: the relay pulls the depth cloud only at the
+        # mission's cell stops (/lite3_nav/depth_snapshot), for the detector alone
+        snap = not use_cam and lc('depth_snapshot').lower() == 'true'
+        if use_cam or snap:
             ins.append(cam)
             outs.append(cam_feed)
             strides.append(int(lc('camera_stride')))
             ranges.append(float(lc('camera_max_range')))
             rates.append(float(lc('camera_rate')))
+            demand.append(snap)
         actions.append(Node(
             package='lite3_navigation', executable='cloud_relay', name='cloud_relay',
             output='screen', parameters=[{**common, 'inputs': ins, 'outputs': outs,
                                           'strides': strides, 'max_ranges': ranges,
-                                          'max_rates': rates}]))
+                                          'max_rates': rates, 'on_demand': demand}]))
     if lc('start_slam').lower() == 'true':
         actions += [
             Node(package='lite3_navigation', executable='flat_base', name='flat_base',
@@ -159,8 +166,6 @@ def setup(context):
         actions += [
             Node(package='nav2_controller', executable='controller_server', respawn=True, respawn_delay=2.0, output='screen',
                  parameters=[params], remappings=remap_cmd, arguments=args),
-            Node(package='nav2_smoother', executable='smoother_server', respawn=True, respawn_delay=2.0, name='smoother_server',
-                 output='screen', parameters=[params], arguments=args),
             Node(package='nav2_planner', executable='planner_server', respawn=True, respawn_delay=2.0, name='planner_server',
                  output='screen', parameters=[params], arguments=args),
             Node(package='nav2_behaviors', executable='behavior_server', respawn=True, respawn_delay=2.0, name='behavior_server',
@@ -169,8 +174,6 @@ def setup(context):
             Node(package='nav2_bt_navigator', executable='bt_navigator', respawn=True, respawn_delay=2.0, name='bt_navigator',
                  output='screen', parameters=[params, {'default_nav_to_pose_bt_xml': os.path.join(
                      share, 'behavior_trees', 'navigate_no_spin.xml')}], arguments=args),
-            Node(package='nav2_waypoint_follower', executable='waypoint_follower', respawn=True, respawn_delay=2.0,
-                 name='waypoint_follower', output='screen', parameters=[params], arguments=args),
             Node(package='nav2_velocity_smoother', executable='velocity_smoother', respawn=True, respawn_delay=2.0,
                  name='velocity_smoother', output='screen', parameters=[params], arguments=args,
                  remappings=[('cmd_vel', RAW_CMD), ('cmd_vel_smoothed',
@@ -226,6 +229,9 @@ def generate_launch_description():
         DeclareLaunchArgument('camera', default_value='true',
                               description='false: costmaps and collision monitor use the LiDAR only '
                                           '(the depth cloud is 440 Mbit/s from the NUC per copy)'),
+        DeclareLaunchArgument('depth_snapshot', default_value='false',
+                              description='with relay:=true camera:=false: depth cloud only at '
+                                          'the cell stops (the detector\'s snapshot mode)'),
         DeclareLaunchArgument('relay', default_value='false',
                               description='true: pull each NUC cloud once (cloud_relay) and share it'),
         DeclareLaunchArgument('camera_stride', default_value='4',

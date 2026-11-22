@@ -87,3 +87,24 @@ def test_curtain_voted_track_not_inherited_crossed():
                                        type_votes={'terrain_cell': 35, 'curtain': 10})) == 'curtain'
     assert distinct_as(SimpleNamespace(type='terrain_cell', type_votes={'terrain_cell': 35})) is None
     assert distinct_as(SimpleNamespace(type='stairs', type_votes={})) == 'stairs'
+
+
+def test_depth_snapshot_votes_weigh_more():
+    # depth snapshot mode: 3 depth clouds at a cell stop against 12 LiDAR terrain_cell votes
+    tr = Tracker()
+    for k in range(12):
+        tr.update([cand(0.14, 0.30)], ['terrain_cell'], 0.1 * k)
+    assert tr.tracks[0].type == 'terrain_cell'
+    for k in range(3):
+        tr.update([cand(0.14, 0.30)], ["stairs"], 2.0 + 0.1 * k, weight=3, snap=True)
+    assert tr.tracks[0].type_votes['stairs'] == 9
+    assert tr.tracks[0].type == 'stairs'
+    assert tr.tracks[0].observations == 15
+
+
+def test_one_snapshot_vote_does_not_decide():
+    tr = Tracker()
+    for k in range(12):
+        tr.update([cand(0.14, 0.30)], ['terrain_cell'], 0.1 * k)
+    tr.update([cand(0.14, 0.30)], ['stairs'], 2.0, snap=True)
+    assert tr.tracks[0].type == 'terrain_cell'

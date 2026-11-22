@@ -164,6 +164,14 @@ behaviour), `dds_profile:=true` (Fast DDS with 4 MB socket buffers and 8 MB shar
 process this launch starts, `config/fastdds_large_buffers.xml`; untested on the dog, so opt in and
 watch the checks below).
 
+`depth_snapshot:=true` (opt-in, 2026-11-22; needs `camera:=false`, `relay:=true`): the depth cloud
+only during the mission's ~2 s cell stops. The mission publishes `/lite3_nav/depth_snapshot`
+(Float32, seconds) at each stop; cloud_relay subscribes to `/camera/depth/points` for that long
+(stride/range/rate as above) and unsubscribes again, and the detector types obstacles from those
+2-3 still frames (2 snapshot votes on a track set its type alone, mainly to tell stairs from a
+terrain cell). Costmaps stay LiDAR-only. Check on the dog: `ros2 topic info /camera/depth/points`
+shows 0 subscribers while walking, 1 during a stop; the detector logs `depth snapshot N: k clouds`.
+
 ## IMU gate (since 2026-11-21)
 
 `robot.launch.py` starts nothing (not even the lab base / FAST-LIO) until `/livox/imu` has

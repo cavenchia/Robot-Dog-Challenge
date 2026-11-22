@@ -65,7 +65,7 @@ from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
-from std_msgs.msg import String, UInt32
+from std_msgs.msg import Float32, String, UInt32
 import tf2_ros
 
 from nav2_msgs.action import NavigateToPose
@@ -359,6 +359,8 @@ class MissionRunner(Node):
         self.create_subscription(MotionSimpleCMD, '/simple_cmd', self.on_simple_seen,
                                  simple_cmd_qos())
         self.state_pub = self.create_publisher(String, MISSION_STATE_TOPIC, latched_qos())
+        # depth snapshot mode (obstacle_detector snapshot_topic): one depth look per cell stop
+        self.snapshot_pub = self.create_publisher(Float32, '/lite3_nav/depth_snapshot', 10)
         # the course grid for the crossing manager (curtain entries onto their cell's middle)
         self.grid_pub = self.create_publisher(String, '/mission/grid', latched_qos())
         self.obstacles = None
@@ -811,6 +813,12 @@ class MissionRunner(Node):
         self.log(f'goto: new cell {c}: standing {stop_s:.1f} s')
         return True
 
+    def cell_stand(self, stop_s):
+        """The cell stop itself: stand still stop_s and ask the detector for a depth snapshot
+        meanwhile (ignored unless the detector runs with snapshot_topic set)."""
+        self.snapshot_pub.publish(Float32(data=float(max(0.5, stop_s - 0.2))))
+        self.sleep(stop_s)
+
     # ---------------------------------------------------------------- motion helpers
     def check_pause(self):
         if self.override.engaged:
@@ -1133,7 +1141,7 @@ class MissionRunner(Node):
             if stand[0] and not settle[0]:
                 # the cell stop: stand, then on with the same goal
                 self.stop()
-                self.sleep(float(self.get_parameter('cell_stop_s').value))
+                self.cell_stand(float(self.get_parameter('cell_stop_s').value))
                 if time.monotonic() > end - 3.0:
                     break
                 g.pose.header.stamp = self.get_clock().now().to_msg()
@@ -5649,7 +5657,7 @@ class MissionRunner(Node):
                     stood.add(c_here)
                     self.stop()
                     self.log(f'explore: new cell {c_here}: standing {stop_s:.1f} s')
-                    self.sleep(stop_s)
+                    self.cell_stand(stop_s)
             if self.get_parameter('room_photos').value in (True, 'true'):
                 if left is not None and left <= reserve + 20.0:
                     if not getattr(self, 'room_time_logged', False):

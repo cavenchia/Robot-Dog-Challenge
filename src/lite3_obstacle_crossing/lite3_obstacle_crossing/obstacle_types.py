@@ -243,6 +243,7 @@ class Track:
     crossed: bool = False
     inherited: bool = False         # crossed only because it was born in a crossed region
     type_votes: dict = field(default_factory=dict)
+    snap_votes: dict = field(default_factory=dict)  # from depth snapshots (unweighted)
     recent: list = field(default_factory=list)      # the last RECENT type names voted
     inner_height: float = 0.0
     clearance: float = 0.0
@@ -280,9 +281,12 @@ class Tracker:
     def confirmed(self, t: Track):
         return t.observations >= self.confirm_by_type.get(t.type, self.confirm_count)
 
-    def update(self, candidates, types, now):
+    def update(self, candidates, types, now, weight=1, snap=False):
         """candidates: list of Candidate; types: list of type names (same order). A type of
-        None updates the position only (seen too far away to trust the classification)."""
+        None updates the position only (seen too far away to trust the classification).
+        weight: type votes per candidate (a depth snapshot cloud's count more).
+        snap: from a depth snapshot. Once a track has 2 snapshot votes, they alone set its
+        type (the depth camera sees step edges sharply, the LiDAR's 1 deg rings don't)."""
         for c, tname in zip(candidates, types):
             best, best_d = None, None
             for t in self.tracks:
@@ -294,7 +298,8 @@ class Tracker:
                 t = Track(self._next_id, tname or 'unknown', float(c.entry_xy[0]),
                           float(c.entry_xy[1]), c.yaw, c.entry_width, c.entry_step_height,
                           c.face_width, c.depth, c.max_height, last_seen=now, first_seen=now,
-                          type_votes={tname: 1} if tname else {},
+                          type_votes={tname: weight} if tname else {},
+                          snap_votes={tname: 1} if tname and snap else {},
                           inner_height=c.inner_height, clearance=c.clearance)
                 t.crossed = t.inherited = self.in_crossed_region(t.x, t.y)
                 self._next_id += 1
@@ -310,71 +315,82 @@ class Tracker:
             best.observations += 1
             best.last_seen = now
             if tname:
-                best.type_votes[tname] = best.type_votes.get(tname, 0) + 1
+                best.type_votes[tname] = best.type_votes.get(tname, 0) + weight
+                if snap:
+                    best.snap_votes[tname] = best.snap_votes.get(tname, 0) + 1
                 best.recent = (best.recent + [tname])[-RECENT:]
-            # the most-voted real type wins; 'unknown' only if nothing else was ever seen
-            named = {k: v for k, v in best.type_votes.items() if k != 'unknown'}
-            others = sum(v for k, v in named.items() if k != 'stairs')
-            # or a stairs-high top behind it: 540's real stairs {unknown 10, stairs 7}, step
-            # 0.06-0.08 averaged but inner 0.29-0.31 (a terrain cell reads 0.09-0.20, 542's
-            # platform-edge false stairs 0.19-0.22), stayed "unknown" next to the dog (r357 A,
-            # r359 A: "stairs not found" with it 0.4 m ahead)
-            # 0.27, not 0.24: 546's blocks (0.15 on a 0.1 base, inner 0.25) kept their stairs
-            # votes as a confident false stairs at (2.8,0.5) in 3 runs (r366-r370 I)
-            tall = best.inner_height >= 0.27 and named.get('stairs', 0) >= 5 and \
-                named.get('stairs', 0) >= others
-            if best.entry_step_height < STAIRS_MIN_STEP and not tall and \
-                    not (named.get('stairs', 0) >= 8 and named.get('stairs', 0) >= 3 * others):
-                # (not a strong stairs majority: 542 r245 B's real stairs {stairs 12, cell 1,
-                # triangles 1} flipped to terrain_cell when the averaged step dipped)
-                # stairs votes on a track whose averaged first step is a terrain cell's: a
-                # few frames at 13 cm out of many at 8-12 (4x6b r73 seed 500, r74 seed 504: 60-140
-                # s and 2-4 collisions on a "stairs" that was a platform cell)
-                named.pop('stairs', None)
-            if named.get('curtain', 0) < 2 and best.observations >= 10:
-                # one curtain vote in 20 looks typed the hurdles a curtain; the dog spent
-                # most of the run lining up on it (4x6c round 125 seed 518, lower curtain)
-                named.pop('curtain', None)
-            if (named.get('stairs', 0) < 3 and best.type_votes.get('unknown', 0) >= 10) or \
-                    best.type_votes.get('unknown', 0) >= 4 * named.get('stairs', 0):
-                # and {unknown 42, stairs 8}: a block field crossed as stairs, stalled, needed
-                # a person (4x6c round 126 seed 510). Real stairs read {stairs 2, unknown 5}
-                # one stairs vote in 17 looks typed the troughs stairs; the dog spent its
-                # last 100 s on them (4x6c round 122 seed 518)
-                named.pop('stairs', None)
-            best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
-            if best.type == 'terrain_triangles' and \
-                    named.get('stairs', 0) >= 0.8 * named['terrain_triangles']:
-                # near a tie the stairs win: the stairs are a must-do and the triangles are not,
-                # and the real stairs went untried as triangles {triangles 27, stairs 22} and
-                # {stairs 23, triangles 22} (4x6c round 117 seed 510, fresh check seed 536)
-                best.type = 'stairs'
-            if best.type in ('terrain_cell', 'course_step') and \
-                    named.get('stairs', 0) >= 6 and best.inner_height >= 0.27 and \
-                    named['stairs'] >= 0.8 * named[best.type]:
-                # (with a stairs-high top only: a platform edge by 549's curtain and 549's
-                # blocks came out confident stairs in r386 H, r389 I)
-                # the same near-tie rule for a terrain cell or a course step: real stairs
-                # stayed terrain_cell 0.15 m from the dog for 86 s (542 r383 B), and 546's
-                # stairs read terrain_cell or course_step from the east (set 23)
-                best.type = 'stairs'
-            if best.type in ('terrain_cell', 'course_step') and \
-                    named.get('curtain', 0) >= 6 and \
-                    named['curtain'] >= 0.6 * named[best.type]:
-                # near a tie the curtain wins too (a must-do; the camera check still asks): 548
-                # r375 I's real curtain {terrain_cell 11, curtain 9, course_step 4} turned
-                # terrain_cell during its look, was never picked again and never crossed
-                best.type = 'curtain'
-            if best.type in ('terrain_cell', 'course_step') and \
-                    named.get('curtain', 0) >= 8 and \
-                    best.recent.count('curtain') >= 0.6 * max(best.recent.count(best.type), 1):
-                # (8, not 10: 558 r495 F b's curtain track froze at {cell 26, curtain 9} by
-                # 29 s, its last looks the cloth, and stayed terrain_cell to 283 s)
-                # or near a tie over the last RECENT looks: 558's curtain stands on a
-                # platform, its track saw the platform edge (terrain_cell) for the first 30-50
-                # looks and the cloth after, {cell 49, curtain 20} and {cell 50, curtain 13}, no
-                # curtain try in r415/r425/r431 (notes/sim_worker/curtain_typing_558.md)
-                best.type = 'curtain'
+            snap_named = {k: v for k, v in best.snap_votes.items() if k != 'unknown'}
+            if sum(best.snap_votes.values()) >= 2 and snap_named:
+                # depth snapshots (2+ from a standing dog) set the type alone: each frame was
+                # already typed on the camera's sharp step edges, so none of the rules for
+                # many noisy LiDAR votes below apply. The stairs win a tie (a must-do)
+                top = max(snap_named.values())
+                best.type = 'stairs' if snap_named.get('stairs', 0) == top else \
+                    max(snap_named.items(), key=lambda kv: kv[1])[0]
+            else:
+                # the most-voted real type wins; 'unknown' only if nothing else was ever seen
+                named = {k: v for k, v in best.type_votes.items() if k != 'unknown'}
+                others = sum(v for k, v in named.items() if k != 'stairs')
+                # or a stairs-high top behind it: 540's real stairs {unknown 10, stairs 7}, step
+                # 0.06-0.08 averaged but inner 0.29-0.31 (a terrain cell reads 0.09-0.20, 542's
+                # platform-edge false stairs 0.19-0.22), stayed "unknown" next to the dog (r357 A,
+                # r359 A: "stairs not found" with it 0.4 m ahead)
+                # 0.27, not 0.24: 546's blocks (0.15 on a 0.1 base, inner 0.25) kept their stairs
+                # votes as a confident false stairs at (2.8,0.5) in 3 runs (r366-r370 I)
+                tall = best.inner_height >= 0.27 and named.get('stairs', 0) >= 5 and \
+                    named.get('stairs', 0) >= others
+                if best.entry_step_height < STAIRS_MIN_STEP and not tall and \
+                        not (named.get('stairs', 0) >= 8 and named.get('stairs', 0) >= 3 * others):
+                    # (not a strong stairs majority: 542 r245 B's real stairs {stairs 12, cell 1,
+                    # triangles 1} flipped to terrain_cell when the averaged step dipped)
+                    # stairs votes on a track whose averaged first step is a terrain cell's: a
+                    # few frames at 13 cm out of many at 8-12 (4x6b r73 seed 500, r74 seed 504: 60-140
+                    # s and 2-4 collisions on a "stairs" that was a platform cell)
+                    named.pop('stairs', None)
+                if named.get('curtain', 0) < 2 and best.observations >= 10:
+                    # one curtain vote in 20 looks typed the hurdles a curtain; the dog spent
+                    # most of the run lining up on it (4x6c round 125 seed 518, lower curtain)
+                    named.pop('curtain', None)
+                if (named.get('stairs', 0) < 3 and best.type_votes.get('unknown', 0) >= 10) or \
+                        best.type_votes.get('unknown', 0) >= 4 * named.get('stairs', 0):
+                    # and {unknown 42, stairs 8}: a block field crossed as stairs, stalled, needed
+                    # a person (4x6c round 126 seed 510). Real stairs read {stairs 2, unknown 5}
+                    # one stairs vote in 17 looks typed the troughs stairs; the dog spent its
+                    # last 100 s on them (4x6c round 122 seed 518)
+                    named.pop('stairs', None)
+                best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
+                if best.type == 'terrain_triangles' and \
+                        named.get('stairs', 0) >= 0.8 * named['terrain_triangles']:
+                    # near a tie the stairs win: the stairs are a must-do and the triangles are not,
+                    # and the real stairs went untried as triangles {triangles 27, stairs 22} and
+                    # {stairs 23, triangles 22} (4x6c round 117 seed 510, fresh check seed 536)
+                    best.type = 'stairs'
+                if best.type in ('terrain_cell', 'course_step') and \
+                        named.get('stairs', 0) >= 6 and best.inner_height >= 0.27 and \
+                        named['stairs'] >= 0.8 * named[best.type]:
+                    # (with a stairs-high top only: a platform edge by 549's curtain and 549's
+                    # blocks came out confident stairs in r386 H, r389 I)
+                    # the same near-tie rule for a terrain cell or a course step: real stairs
+                    # stayed terrain_cell 0.15 m from the dog for 86 s (542 r383 B), and 546's
+                    # stairs read terrain_cell or course_step from the east (set 23)
+                    best.type = 'stairs'
+                if best.type in ('terrain_cell', 'course_step') and \
+                        named.get('curtain', 0) >= 6 and \
+                        named['curtain'] >= 0.6 * named[best.type]:
+                    # near a tie the curtain wins too (a must-do; the camera check still asks): 548
+                    # r375 I's real curtain {terrain_cell 11, curtain 9, course_step 4} turned
+                    # terrain_cell during its look, was never picked again and never crossed
+                    best.type = 'curtain'
+                if best.type in ('terrain_cell', 'course_step') and \
+                        named.get('curtain', 0) >= 8 and \
+                        best.recent.count('curtain') >= 0.6 * max(best.recent.count(best.type), 1):
+                    # (8, not 10: 558 r495 F b's curtain track froze at {cell 26, curtain 9} by
+                    # 29 s, its last looks the cloth, and stayed terrain_cell to 283 s)
+                    # or near a tie over the last RECENT looks: 558's curtain stands on a
+                    # platform, its track saw the platform edge (terrain_cell) for the first 30-50
+                    # looks and the cloth after, {cell 49, curtain 20} and {cell 50, curtain 13}, no
+                    # curtain try in r415/r425/r431 (notes/sim_worker/curtain_typing_558.md)
+                    best.type = 'curtain'
             if best.inherited and best.crossed and distinct_as(best) is not None and \
                     not self.in_crossed_region(best.x, best.y, types=(distinct_as(best),)):
                 # a curtain or the stairs is its own cell, not the far side of the terrain cell

@@ -10,6 +10,9 @@ Subscribes
   /obstacle_hints (ObstacleHint)          optional camera/YOLO labels
   /obstacle_crossed (std_msgs/UInt32)     crossing_manager marks a track as crossed
   /crossing_manager/state (String)        detection pauses while a crossing is under way
+  /lite3_nav/depth_snapshot (Float32)     depth snapshot mode (snapshot_topic set): listen to the
+                                          depth cloud for this many seconds (the mission sends it
+                                          at each cell stop). See on_snapshot().
 Publishes
   /obstacles (ObstacleArray)              tracked obstacles in global_frame, 2 Hz
   /obstacles/markers (MarkerArray)        for RViz
@@ -32,7 +35,7 @@ from rclpy.time import Time
 from rclpy.duration import Duration
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
-from std_msgs.msg import String, UInt32
+from std_msgs.msg import Float32, String, UInt32
 from visualization_msgs.msg import Marker, MarkerArray
 import tf2_ros
 
@@ -64,6 +67,15 @@ class ObstacleDetector(Node):
         # several clouds: e.g. ['/camera/depth/points', '/livox/points']. Empty = [cloud_topic].
         self.declare_parameter('cloud_topics', [''])
         self.declare_parameter('cloud_max_age', 0.5)      # s; older clouds are skipped
+        # depth snapshot mode (caven 2026-11-22, opt-in): the depth cloud only while the dog
+        # stands still at a cell stop. '' = off. When set, this topic is subscribed only for the
+        # seconds asked on snapshot_trigger, at most snapshot_max_clouds clouds are used, and
+        # each is a primary cloud (types and entries), its type votes worth snapshot_vote_weight
+        # (a 2 s stop gives 2-3 depth clouds against ~10 LiDAR clouds a second while walking)
+        self.declare_parameter('snapshot_topic', '')
+        self.declare_parameter('snapshot_trigger', '/lite3_nav/depth_snapshot')
+        self.declare_parameter('snapshot_max_clouds', 3)
+        self.declare_parameter('snapshot_vote_weight', 3)
         # secondary-cloud candidates inside this part of the primary camera's view are dropped:
         # [range m, half angle deg] around the robot's heading
         self.declare_parameter('primary_view', [3.0, 40.0])
@@ -142,6 +154,9 @@ class ObstacleDetector(Node):
         self.tf_waits = 0                # clouds held back a tick for their TF
         topics = [t for t in gp('cloud_topics').value if t] or [gp('cloud_topic').value]
         self.cloud_topics = list(dict.fromkeys(topics))
+        self.snapshot_topic = gp('snapshot_topic').value.strip()
+        if self.snapshot_topic in self.cloud_topics and len(self.cloud_topics) > 1:
+            self.cloud_topics.remove(self.snapshot_topic)     # snapshot only, not all the time
         self.cloud_max_age = gp('cloud_max_age').value
         self.self_box = [float(v) for v in gp('self_filter_box').value]
         self.primary_view = [float(v) for v in gp('primary_view').value]
@@ -155,6 +170,16 @@ class ObstacleDetector(Node):
                                      lambda msg, t=topic: self.on_cloud(t, msg),
                                      qos_profile_sensor_data)
         self.create_timer(self.min_period, self.process)
+        self.snap_max = max(1, int(gp('snapshot_max_clouds').value))
+        self.snap_weight = max(1, int(gp('snapshot_vote_weight').value))
+        self.snap_sub = None
+        self.snap_until = 0.0
+        self.snap_used = 0
+        self.snap_count = 0
+        self.snap_typed = []
+        if self.snapshot_topic:
+            self.create_subscription(Float32, gp('snapshot_trigger').value, self.on_snapshot, 10)
+            self.create_timer(0.2, self.end_snapshot)
         self.create_subscription(ObstacleHint, '/obstacle_hints', self.on_hint, 10)
         self.create_subscription(UInt32, '/obstacle_crossed', self.on_crossed, 10)
         # don't update tracks while the dog is on or right at an obstacle (tilted, too close)
@@ -180,7 +205,9 @@ class ObstacleDetector(Node):
         self.room_pub = self.create_publisher(String, '/lite3_nav/rooms', 10)
         self.create_timer(2.0, self.publish_rooms)
         self.get_logger().info(
-            f'listening on {self.cloud_topics}, tracking in {self.global_frame}, '
+            f'listening on {self.cloud_topics}'
+            f'{f" (+ {self.snapshot_topic} at cell stops)" if self.snapshot_topic else ""}, '
+            f'tracking in {self.global_frame}, '
             f'types: {[t.name for t in self.config.types]}')
 
     def on_hint(self, msg):
@@ -216,6 +243,32 @@ class ObstacleDetector(Node):
 
     def on_cloud(self, topic, msg):
         self.latest[topic] = (time.monotonic(), msg)
+
+    def on_snapshot(self, msg):
+        """Depth snapshot: subscribe to the depth cloud for msg.data seconds (one cell stop).
+        On the dog the relay pulls the depth cloud from the NUC only while it is asked for
+        (cloud_relay on_demand), so the link carries it ~2 s per cell, not all the time."""
+        secs = max(0.3, min(5.0, float(msg.data)))
+        self.snap_until = time.monotonic() + secs
+        self.snap_used = 0
+        self.snap_count += 1
+        self.snap_typed = []
+        if self.snap_sub is None:
+            self.snap_sub = self.create_subscription(
+                PointCloud2, self.snapshot_topic, self.on_snapshot_cloud, qos_profile_sensor_data)
+
+    def on_snapshot_cloud(self, msg):
+        if time.monotonic() < self.snap_until and self.snap_used < self.snap_max:
+            self.latest[self.snapshot_topic] = (time.monotonic(), msg)
+
+    def end_snapshot(self):
+        if self.snap_sub is None or time.monotonic() < self.snap_until + 0.3:
+            return
+        self.destroy_subscription(self.snap_sub)
+        self.snap_sub = None
+        typed = ', '.join(self.snap_typed) or 'nothing typed'
+        self.get_logger().info(f'depth snapshot {self.snap_count}: {self.snap_used} clouds, '
+                               f'{typed}')
 
     def cloud_in_global(self, msg):
         """(points (N,3) in global_frame, sensor xy, robot xy, robot yaw) for one cloud, all at the
@@ -311,10 +364,13 @@ class ObstacleDetector(Node):
         received = {t: rt for t, (rt, _m) in self.latest.items()}
         self.latest = {}                 # each cloud is used once
         self.last_proc = now
-        fresh.sort(key=lambda tm: self.cloud_topics.index(tm[0]))
+        # a depth snapshot first, then the primary, then the rest
+        fresh.sort(key=lambda tm: -1 if tm[0] == self.snapshot_topic
+                   else self.cloud_topics.index(tm[0]))
         floor = float('nan')
         for topic, msg in fresh:
-            primary = topic == self.cloud_topics[0]
+            snap = topic == self.snapshot_topic
+            primary = snap or topic == self.cloud_topics[0]
             r = self.cloud_in_global(msg)
             if r is None:
                 # TF for its stamp not in yet: try again next tick (until cloud_max_age), unless
@@ -330,7 +386,7 @@ class ObstacleDetector(Node):
             bx0, bx1, by0, by1 = self.self_box
             keep &= ~((u > bx0) & (u < bx1) & (v > by0) & (v < by1))
             pts = pts[keep]
-            if 'depth' not in topic and self.stand_height is not None:
+            if not snap and 'depth' not in topic and self.stand_height is not None:
                 self.add_room_points(pts, robot_z - self.stand_height, robot_xy)
             params = self.params
             if primary and math.isnan(params.fixed_floor_z):
@@ -380,7 +436,12 @@ class ObstacleDetector(Node):
                 types = [self.config.classify(cd, self.hint_for(cd.entry_xy, None),
                                               float(np.hypot(*(cd.entry_xy - sensor_xy))))
                          if h else None for cd, h in zip(cands, hang)]
-            self.tracker.update(cands, types, now)
+            if snap:
+                self.snap_used += 1
+                self.snap_typed += [f'{t} ({cd.entry_xy[0]:.1f},{cd.entry_xy[1]:.1f})'
+                                    for cd, t in zip(cands, types) if t]
+            self.tracker.update(cands, types, now, weight=self.snap_weight if snap else 1,
+                                snap=snap)
             self.clouds_processed += 1
             for cnd, t in zip(cands, types):
                 self.get_logger().debug(
