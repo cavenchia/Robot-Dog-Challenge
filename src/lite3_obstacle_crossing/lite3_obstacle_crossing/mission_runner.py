@@ -203,10 +203,11 @@ class MissionRunner(Node):
         # terrain_cells: a terrain cell is a label, not a crossing (caven 2026-11-21): in plan
         # mode the dog walks centre to centre, stops on the flat before it, switches to the
         # cell's gait, walks straight to its middle in one committed move, settles, and turns
-        # there in 30 deg bouts only if the route turns. No line-up, no side-entry rule. On by
-        # default; LITE3_TERRAIN_CELLS=false for the old crossings (sim A/B)
+        # there in 30 deg bouts only if the route turns. No line-up, no side-entry rule.
+        # OFF by default since 2026-11-22 (caven, after 3 sim A/Bs: on 11/66 vs off 16/65, off
+        # more points and fewer collisions every time); LITE3_TERRAIN_CELLS=true turns it on
         self.declare_parameter('terrain_cells',
-                               os.environ.get('LITE3_TERRAIN_CELLS', 'true').lower() == 'true')
+                               os.environ.get('LITE3_TERRAIN_CELLS', 'false').lower() == 'true')
         self.declare_parameter('terrain_cell_settle', 1.5)   # s standing before and after
         # planner cell costs as walking time (caven 2026-11-21): a new cell with its cell stop,
         # a visited one the same less the stop, a terrain cell (settle, walk, settle)
