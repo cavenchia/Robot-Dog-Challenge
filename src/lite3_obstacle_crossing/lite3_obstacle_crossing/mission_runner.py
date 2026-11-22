@@ -8390,6 +8390,12 @@ class MissionRunner(Node):
             if (self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout,
                           stop_if=at_target) or at_target()) and self.out_of_bounds():
                 return True
+            # one try only: a gap it walked out by while exploring need not be the exit.
+            # 3x5_real E tr29 t2: "walked out at (0.9,5.1)" failed 4 times from 447 s, the real
+            # gap at (-1.5,4.6) only at 578 s, the final cell 3 s late
+            self.log(f'exit: the walked-out gap at ({gx:.1f},{gy:.1f}) did not get it out: '
+                     'not again, the gaps on the map now')
+            self.walked_gap = None
         self.unseen_exit_ok = False
         for attempt in range(3):
             self.unseen_rejected = 0
