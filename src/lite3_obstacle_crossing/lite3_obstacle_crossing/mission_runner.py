@@ -1189,6 +1189,12 @@ class MissionRunner(Node):
                              f'{math.degrees(side):.0f} deg to the side: no walk on, no more '
                              'Nav2 on this goal')
                     return False
+                zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                if zt0 is not None and zt0[1] >= math.radians(18.0):
+                    # steeper than a ramp face: half over the edge, no walk on (see level_first)
+                    self.log(f'goto: still leaning {math.degrees(zt0[1]):.0f} deg after '
+                             'settling: no walk on, no more Nav2 on this goal')
+                    return False
                 self.log('goto: still leaning 12+ deg on a box edge after settling: walking '
                          'straight on 0.4 m, no more Nav2 on this goal')
                 self.walk_straight(0.4, self.get_parameter('explore_walk_gait').value,
@@ -2535,7 +2541,19 @@ class MissionRunner(Node):
                                      skip=0.2, max_range=1.0, half_width=0.2)
                 d = min(d, free - half - 0.08)
             side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
-            if d >= 0.1 and side is not None and side > math.radians(12.0):
+            zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if d >= 0.1 and zt0 is not None and zt0[1] >= math.radians(18.0) and \
+                    (side is None or side <= math.radians(12.0)):
+                # steeper than any ramp face (triangles 15 deg): half over a box edge. A walk
+                # on from 21 deg fell at 38 deg 7 s later (local trial 1 on e83c3a8, "stuck:
+                # leaning 10+ deg: walking 0.40 m straight on first"). The one slow back-off if
+                # it is clear, else stay put
+                self.log(f'{why}: tilt {math.degrees(zt0[1]):.0f} deg, steeper than a ramp '
+                         'face: no walk on')
+                if robot is not None and self.frozen_on_tile(robot):
+                    self.back_off(0.15)
+                d = None
+            elif d >= 0.1 and side is not None and side > math.radians(12.0):
                 # rolled sideways 12+ deg: a foot off the side of a box, and walking on along
                 # that edge tipped it over (3x5_real D real_702 on 30a4bc7: tilt 22.5 after a
                 # stepped turn on triangles 27, "walking 0.40 m straight on first", a fall at 31
@@ -5038,6 +5056,18 @@ class MissionRunner(Node):
         tgt = getattr(self, 'cw_target', None)
         if tgt is not None and (tgt == cur or (tgt in cells.first and tgt != lineup_cell)):
             self.log(f'walk: in cell {tgt}')
+            if tgt != cur:
+                # picked again and again from the same cell without moving: tr30 B t1, "cell
+                # (3, 2) -> cell (3, 1)" / "in cell (3, 1)" 63 times in ~15 s each loop, up on a
+                # box (no Nav2, no square-on way), to the end of the run
+                now = time.monotonic()
+                rep = [t for t in self.__dict__.get('cw_in_repeats', {}).get((cur, tgt), [])
+                       if now - t < 30.0] + [now]
+                self.__dict__.setdefault('cw_in_repeats', {})[(cur, tgt)] = rep
+                if len(rep) >= 5:
+                    self.log(f'walk: cell {tgt} picked {len(rep)} times in 30 s from {cur} '
+                             'without moving: blocked that way')
+                    blocked.add((cur, tgt))
             tgt = None
         # (the walk to the curtain's line-up cell counts its own tries: r315 I blocked it in
         # 0.1 s as a stale pick of the same cell)
