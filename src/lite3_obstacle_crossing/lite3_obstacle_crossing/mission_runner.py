@@ -1162,6 +1162,14 @@ class MissionRunner(Node):
                      f'{self.get_parameter("settle_after_step").value:.1f} s')
             self.sleep(self.get_parameter('settle_after_step').value)
             zs.clear()
+            if BOX_TILES and self.leaning_steep():
+                # still leaning 12+ deg after the settle: on a box edge Nav2 took at a slant.
+                # Resuming Nav2 rolled the dog 38 deg (3x5_real D tr11 t1, tilt 24 deg after the
+                # settle). Straight back off the way it came, slowly; the mission picks again
+                self.log('goto: still leaning 12+ deg on a box edge after settling: backing '
+                         'straight off, no more Nav2 on this goal')
+                self.back_off(0.4)
+                return False
             if time.monotonic() > end - 3.0:
                 break
             g.pose.header.stamp = self.get_clock().now().to_msg()
