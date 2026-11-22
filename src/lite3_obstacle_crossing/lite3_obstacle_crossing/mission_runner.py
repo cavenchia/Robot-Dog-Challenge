@@ -1382,12 +1382,14 @@ class MissionRunner(Node):
                     else:
                         self.side_step(robot, 0.15)
                 return
-        if stuck_on and self.leaning_steep():
+        if stuck_on and self.leaning_steep(10.0):
+            # (10, not 12: B real_709c, z +0.05 tilt 11.8 just off a box, "turning -113 deg in
+            # 30 deg steps", fell at 38 deg; half on a tile edge, not a level box top)
             # leaning 12+ deg on a cell: likely stairs the detector never typed. Turning there
             # rolled the dog over (3x5_real trial 2 on e507619: leaning 17 deg on the untyped
             # stairs, "turning -90 deg in 30 deg steps", fell at a 34 deg slope). caven
             # 2026-11-21: no turning on the stairs
-            self.get_logger().info(f'on a cell leaning 12+ deg: not turning '
+            self.get_logger().info(f'on a cell leaning 10+ deg: not turning '
                                    f'{math.degrees(err):.0f} deg here (maybe the stairs)',
                                    throttle_duration_sec=5.0)
             return
