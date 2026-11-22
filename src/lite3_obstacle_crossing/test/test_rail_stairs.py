@@ -94,3 +94,21 @@ def test_wide_low_face_gets_no_stairs_vote(monkeypatch):
                                clearance=0.0)
     assert ot.Config.classify(me, cand(1.23)) == 'unknown'
     assert ot.Config.classify(me, cand(0.90)) == 'stairs'
+
+
+def test_stairs_with_a_high_first_step_read_as_triangles(monkeypatch):
+    # 4x5 sim stairs: terrain_triangles, step 0.20, w 0.78, h 0.70, {unknown 13, triangles 1}
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    votes = ['unknown'] * 13 + ['terrain_triangles'] * 6
+
+    def typed(maxh, w=0.78):
+        tr = Tracker()
+        for k, v in enumerate(votes):
+            c = cand(step=0.20, maxh=maxh, depth=0.21)
+            c.face_width = w
+            tr.update([c], [v], 0.1 * k)
+        return tr.tracks[0].type
+    assert typed(0.70) == 'stairs'
+    assert typed(0.61) != 'stairs'            # a triangles tile's side walls
+    assert typed(0.70, w=1.02) != 'stairs'    # tile-wide

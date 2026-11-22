@@ -466,11 +466,16 @@ class Tracker:
                 # step 2, stairs 1}: step 0.11, inner 0.14, depth 0.19, rails read 0.55-0.70
                 # (median 0.67). Box tiles stay under ~0.46, walls 0.55, sim triangles' sides 0.60
                 best.type = 'stairs'
-            if BOX_TILES and best.type in ('unknown', 'course_step') and \
-                    best.max_height >= self.rail_height and \
+            if BOX_TILES and best.type in ('unknown', 'course_step', 'terrain_triangles') and \
+                    best.max_height >= self.rail_height + \
+                    (0.04 if best.type == 'terrain_triangles' else 0.0) and \
                     0.70 <= best.face_width <= 0.95 and \
-                    0.05 <= best.entry_step_height <= 0.15 and best.clearance <= 0.0 and \
+                    0.05 <= best.entry_step_height <= 0.22 and best.clearance <= 0.0 and \
                     best.depth <= 0.6 and best.observations >= 10:
+                # (step up to 0.22 and triangles too: the 4x5 sim stairs read terrain_triangles,
+                # step 0.20, w 0.78, h 0.70, {unknown 13, triangles 1}; a first step beside a box
+                # or on a floor estimate gone off reads that high. Triangles need 4 cm over the
+                # rail height: a triangles tile's side walls read up to 0.60)
                 # a stairs-wide low face with the handrails above it, even with no stairs vote:
                 # the trial-2 stairs read only as 0.79-wide course_step faces, step 0.06-0.09,
                 # {unknown 30, course_step 6} (3x5_real D tr14 t2), crossed without credit. Box
