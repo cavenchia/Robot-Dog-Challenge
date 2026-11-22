@@ -804,7 +804,8 @@ class MissionRunner(Node):
         left = self.time_left()
         if left is not None and left < 45.0:
             return False
-        if self.raised() or self.track_under(robot) is not None:
+        under = self.track_under(robot)
+        if self.raised() or (under is not None and under[0].type != 'curtain'):
             return False
         stood.add(c)
         self.log(f'goto: new cell {c}: standing {stop_s:.1f} s')
@@ -4249,6 +4250,23 @@ class MissionRunner(Node):
                     self.decision('walk', f'stairs {st[0][2][0].id}', 'stairs next, cross now')
                 self.get_logger().info(f'walk: stairs {st[0][2][0].id}: stairs next',
                                        throttle_duration_sec=20.0)
+                # line up from the middle of the cell in front of the stairs, facing them
+                # (caven 2026-11-22): the crossing then finds the dog "already in line" and
+                # needs no Nav2 goal to its pre-stage spot 0.45-0.85 m off the first step,
+                # which Nav2 often refused in a tight cell (1-4 times a run in r640-641)
+                o_ = st[0][2][0]
+                ex_, ey_, eyaw_ = pose_xyyaw(o_.entry_pose)
+                fc = cells.of(ex_ - 0.5 * math.cos(eyaw_), ey_ - 0.5 * math.sin(eyaw_))
+                tried = self.__dict__.setdefault('stairs_centre_tried', set())
+                if fc is not None and o_.id not in tried and len(robot) > 2:
+                    (fx_, fy_), _ = cell_centre(cells, fc)
+                    off_ = abs(math.atan2(math.sin(eyaw_ - robot[2]), math.cos(eyaw_ - robot[2])))
+                    if math.hypot(fx_ - robot[0], fy_ - robot[1]) > 0.3 or \
+                            off_ > math.radians(15):
+                        tried.add(o_.id)
+                        self.log(f'walk: stairs {o_.id}: to the middle of cell {fc} in front of '
+                                 'them, facing them, before the crossing')
+                        self.goto(fx_, fy_, math.degrees(eyaw_), timeout=25.0)
                 self.cw_target = None
                 return st[0]
             # a "stairs?" glimpse close by: one look at it (540 r315 A stood by its stairs? 14
@@ -5622,9 +5640,13 @@ class MissionRunner(Node):
             c_here = self.cells.of(robot[0], robot[1]) if stop_s > 0.0 else None
             stood = self.__dict__.setdefault('cell_stood', set())
             if c_here is not None and c_here not in stood:
-                stood.add(c_here)
+                # (marked stood only once it stands: right after the curtain the dog's body is
+                # still on the curtain's footprint, and the far-side cell was marked and never
+                # stood in, the cell where it then stalled, r640 D 604. The curtain is floor)
+                under_ = self.track_under(robot)
                 if (left is None or left > reserve + 15.0) and not self.raised() and \
-                        self.track_under(robot) is None:
+                        (under_ is None or under_[0].type == 'curtain'):
+                    stood.add(c_here)
                     self.stop()
                     self.log(f'explore: new cell {c_here}: standing {stop_s:.1f} s')
                     self.sleep(stop_s)
