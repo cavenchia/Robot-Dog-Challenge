@@ -2656,6 +2656,32 @@ class MissionRunner(Node):
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         return now is not None and cells.of(now[0], now[1]) == n
 
+    def off_box_towards(self, o):
+        """The crossing manager refused a Nav2 leg to o's pre-stage pose from a box tile
+        (it hands that back to the mission): walk off the box square, one cell towards the
+        pre-stage spot, in the step-up gait (enter_cell_square). Before, nothing did, and the
+        same refusal came again: sp1 s_719 gave up the curtain 9 times, 8 of them "on a box
+        tile", -110 pts; D real_704 lost its typed real stairs the same way. Twice per track."""
+        cells = getattr(self, 'cells', None)
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        tries = self.__dict__.setdefault('off_box_tries', {})
+        if cells is None or robot is None or tries.get(o.id, 0) >= 2:
+            return False
+        tries[o.id] = tries.get(o.id, 0) + 1
+        ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+        px, py = ex - 0.6 * math.cos(eyaw), ey - 0.6 * math.sin(eyaw)
+        here, goal = cells.of(robot[0], robot[1]), cells.of(px, py)
+        di, dj = goal[0] - here[0], goal[1] - here[1]
+        if (di, dj) == (0, 0):
+            return False
+        if abs(di) >= abs(dj):
+            n = (here[0] + (1 if di > 0 else -1), here[1])
+        else:
+            n = (here[0], here[1] + (1 if dj > 0 else -1))
+        self.log(f'{o.type} {o.id}: no Nav2 leg off the box: a square-on walk into cell {n}, '
+                 f'towards its pre-stage spot ({px:.1f},{py:.1f})')
+        return self.enter_cell_square(n, robot, f'off the box towards {o.type} {o.id}')
+
     def on_box_tile(self):
         """raised(), or on a tracked tile's footprint: a flat-topped box with odom z sunk reads
         level and not raised (3x5_real trial 1, every run: backed off the triangles box in
@@ -7115,6 +7141,8 @@ class MissionRunner(Node):
                 if not ok:
                     spent = self.__dict__.setdefault('cross_spent', {})
                     spent[o.id] = spent.get(o.id, 0.0) + time.monotonic() - t_cross
+                if not ok and 'on a box tile: no Nav2 leg' in msg:
+                    self.off_box_towards(o)
                 if ok:
                     self.prestage_fails = []
                     # /obstacles says so only on its next message: don't go back for it

@@ -227,6 +227,9 @@ def convex_hull(pts):
     return np.array(lower[:-1] + upper[:-1])
 
 
+SPLITS = [0]   # extra parts made by _split_long so far (the detector logs it)
+
+
 def _split_long(xy, idx, p):
     """[idx] or idx cut into equal parts along the long side of its min-area rectangle."""
     if len(idx) < 2 * p.min_cluster_cells:
@@ -629,7 +632,9 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
         sel = np.nonzero(kind == k)[0]
         groups = [sel[members] for members in cluster_cells(ij[sel])]
         if k == 0 and p.split_cell > 0:
+            n0 = len(groups)
             groups = [g for grp in groups for g in _split_long(pts[grp, :2], grp, p)]
+            SPLITS[0] += len(groups) - n0
         for idx in groups:
             if len(np.unique(ij[idx], axis=0)) < p.min_cluster_cells:
                 continue

@@ -44,6 +44,7 @@ import tf2_ros
 
 from lite3_obstacle_msgs.msg import Obstacle, ObstacleArray, ObstacleHint
 
+from . import geometry
 from .geometry import DetectorParams, detect_obstacles, estimate_floor_near, quat_to_yaw
 from .obstacle_types import BOX_TILES, Tracker, load_config
 from .ros_utils import cloud_to_xyz, make_pose, pose_xyyaw, transform_points
@@ -148,6 +149,11 @@ class ObstacleDetector(Node):
         self.params = DetectorParams(**{
             name: gp(name).value for name in DetectorParams.__dataclass_fields__
             if name not in ('floor_bin', 'floor_min_fraction')})
+        # said once at start-up, so a run's log shows which opt-ins reached the node
+        self.get_logger().info(
+            f'detector: split_cell {self.params.split_cell:.2f} '
+            f'(LITE3_SPLIT_CLUSTERS={os.environ.get("LITE3_SPLIT_CLUSTERS", "")!r}), '
+            f'drop_seen_through {self.params.drop_seen_through}')
         cfg_path = gp('config_file').value
         if not cfg_path:
             raise RuntimeError('config_file parameter (obstacles.yaml) is required')
@@ -479,6 +485,10 @@ class ObstacleDetector(Node):
                 params = dataclasses.replace(params, fixed_floor_z=floor)
             rejected = []
             fz, cands = detect_obstacles(pts, sensor_xy, params, rejected, sensor_z=sensor_z)
+            if geometry.SPLITS[0] != getattr(self, 'splits_logged', 0):
+                self.splits_logged = geometry.SPLITS[0]
+                self.get_logger().info(f'split long low clusters: {geometry.SPLITS[0]} extra '
+                                       'parts so far', throttle_duration_sec=10.0)
             if primary:
                 floor = fz
             if not math.isnan(fz):
