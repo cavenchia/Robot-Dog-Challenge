@@ -5923,7 +5923,17 @@ class MissionRunner(Node):
                     self.lead_budget_logged = True
                     self.log(f'explore: {getattr(self, "lead_look_spent", 0.0):.0f} s of lead '
                              'looks past the curtain: no more looks, walking unvisited cells')
-                targets = [t for t in targets if not self.is_lead_look(t)]
+                rest = [t for t in targets if not self.is_lead_look(t)]
+                if rest or self.done_type('stairs'):
+                    targets = rest
+                elif not getattr(self, 'lead_budget_over_logged', False):
+                    # nothing but leads left and the stairs not crossed: the leads again, not
+                    # "exploration done". t2 A x_600 (d11c976) ended explore at 211 s with its
+                    # real stairs a "stairs?" lead, then failed the exit 6 times (no way out
+                    # without the stairs) to the end
+                    self.lead_budget_over_logged = True
+                    self.log('explore: lead look budget used, but nothing else left and the '
+                             'stairs not crossed: the leads again')
             if not targets:
                 self.log(f'exploration done in {time.monotonic() - start:.0f} s: no frontier, '
                          f'obstacle or unknown left inside the bounds; exits seen: '
