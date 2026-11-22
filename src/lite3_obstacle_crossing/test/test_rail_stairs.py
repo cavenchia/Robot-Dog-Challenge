@@ -79,3 +79,18 @@ def test_stairs_wide_low_face_under_rails_without_a_vote(monkeypatch):
         c.face_width = 0.79
         tr.update([c], [v], 0.1 * k)
     assert tr.tracks[0].type != 'stairs'
+
+
+def test_wide_low_face_gets_no_stairs_vote(monkeypatch):
+    # 3x5_real trial 1 (6ffe946): stairs 21 at w 1.23, h 0.23, step 0.11
+    from types import SimpleNamespace
+    import lite3_obstacle_crossing.obstacle_types as ot
+    monkeypatch.setattr(ot, 'BOX_TILES', True)
+    stairs = SimpleNamespace(name='stairs', matches=lambda c: True, classify_range=9.0)
+    me = SimpleNamespace(types=[stairs], stairs_rail_height=0.64, type_by_name=lambda n: None)
+
+    def cand(w):
+        return SimpleNamespace(entry_step_height=0.11, max_height=0.23, face_width=w,
+                               clearance=0.0)
+    assert ot.Config.classify(me, cand(1.23)) == 'unknown'
+    assert ot.Config.classify(me, cand(0.90)) == 'stairs'
