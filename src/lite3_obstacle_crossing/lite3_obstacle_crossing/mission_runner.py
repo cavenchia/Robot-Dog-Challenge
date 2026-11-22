@@ -5254,6 +5254,24 @@ class MissionRunner(Node):
             ex, ey, eyaw = pose_xyyaw(o.entry_pose)
             if cells.of(ex + 0.5 * math.cos(eyaw), ey + 0.5 * math.sin(eyaw)) == tgt:
                 return None             # something to cross in it: the crossing code's job
+        risky = self.stairs_like_in(tgt)
+        if risky is None and tgt in getattr(self, 'cw_lead_cells', set()):
+            risky = SimpleNamespace(type='a stairs lead', id='')
+        if risky is not None:
+            # maybe the stairs, untyped: never a blind straight walk in (3x5_real trial 2 on
+            # 6ffe946: "plan step (4, 1) -> (4, 2)" walked over the stairs lead in rug_general).
+            # One look from here so the detector can type it, then Nav2 (it doesn't plan over
+            # the steps) or the crossing code once it is typed
+            looked = self.__dict__.setdefault('square_looked', set())
+            if tgt in looked:
+                return None
+            looked.add(tgt)
+            (lx, ly), _ = cell_centre(cells, tgt)
+            self.log(f'walk: plan step {cur} -> {tgt}: {risky.type} {risky.id} there '
+                     f'(stairs-like): a look first, no straight walk in')
+            self.face(lx, ly, min_deg=5.0, dwell=3.0)
+            self.cw_pick_t = time.monotonic()
+            return 'acted'
         (fx, fy), _ = cell_centre(cells, cur)
         ax, ay = tx - fx, ty - fy
         al = math.hypot(ax, ay)

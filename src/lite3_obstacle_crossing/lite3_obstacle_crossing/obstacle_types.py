@@ -122,6 +122,11 @@ class Config:
                     # is not the stairs (the stairs read 0.11-0.13 in sim and on the dog;
                     # 3x5_real D tr14 t1: false stairs on the blocks and triangles boxes)
                     continue
+                if BOX_TILES and t.name == 'stairs' and c.face_width > STAIRS_MAX_WIDTH + 0.10:
+                    # wider than any stairs read (0.78-0.96 m between their walls): a low wide
+                    # face is a tile or the floor's edge. 3x5_real trial 1 on 6ffe946: false
+                    # stairs 21 at w 1.23, h 0.23, {unknown 319, stairs 198}
+                    continue
                 if t.name in ('stairs', 'terrain_triangles'):
                     other = self.type_by_name('terrain_triangles' if t.name == 'stairs'
                                               else 'stairs')
