@@ -463,6 +463,7 @@ class MissionRunner(Node):
         p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if p is None:
             return
+        self.track_walk_out(p)
         cells = getattr(self, 'cells', None)
         if cells is not None and not getattr(self, 'crossing', False):
             # a plain walk through the curtain's cloth counts too: 540 r492 E walked through
@@ -2445,6 +2446,39 @@ class MissionRunner(Node):
         self.last_gait_code = code
         self.sleep(1.5)
         return True
+
+    def track_walk_out(self, p):
+        """Remember where the dog itself walked out of the outline: a gap it walked through
+        is the exit for sure, whatever the map says. 3x5_real tr13 B t2: out through the
+        final cell's gap while exploring, then round the outside of the left wall (truth x
+        -1.0), and the exit step rejected every way out as "wall missing from the map", its
+        own pose being outside."""
+        b = getattr(self, 'bounds', None)
+        if b is None:
+            return
+        if b.inside(p[0], p[1], 0.2):
+            self.last_inside_xy = (p[0], p[1])
+            return
+        last = getattr(self, 'last_inside_xy', None)
+        if last is None or b.inside(p[0], p[1], -0.3):
+            return
+        self.last_inside_xy = None
+        if math.hypot(p[0] - last[0], p[1] - last[1]) > 1.5:
+            return                      # a pose jump, not a walk
+        n = b.outward(p[0], p[1])
+        # the outline point between the last pose inside and this one, on the side it left by
+        u0, v0 = b.local(*last)
+        sx, sy, syaw = b.start
+        co, si = math.cos(syaw), math.sin(syaw)
+        lu, lv = co * n[0] + si * n[1], -si * n[0] + co * n[1]
+        if abs(lu) >= abs(lv):
+            u0 = b.xmax if lu > 0 else b.xmin
+        else:
+            v0 = b.ymax if lv > 0 else b.ymin
+        g = (sx + co * u0 - si * v0, sy + si * u0 + co * v0, n[0], n[1])
+        self.walked_gap = g
+        self.log(f'walked out of the arena at ({g[0]:.2f},{g[1]:.2f}), out ({n[0]:.1f},'
+                 f'{n[1]:.1f}): that gap is a way out')
 
     def on_step_edges(self, m):
         self.step_edges = m
@@ -5890,6 +5924,19 @@ class MissionRunner(Node):
                     throttle_duration_sec=10.0)
                 self.sleep(0.5)
                 continue
+            g = getattr(self, 'walked_gap', None)
+            if g is not None and not bounds.inside(robot[0], robot[1], -0.3) and \
+                    state.setdefault('walk_back_in', 0) < 3:
+                # out of the arena while exploring (the exit found by walking through it):
+                # back in through that gap, to the middle of its cell. tr13 B t2 walked on
+                # round the outside of the left wall for 300 s
+                state['walk_back_in'] += 1
+                bx, by = self.final_target(g[0], g[1], g[2], g[3])
+                self.log(f'explore: outside the arena at ({robot[0]:.1f},{robot[1]:.1f}): back '
+                         f'in through the gap at ({g[0]:.1f},{g[1]:.1f}) to ({bx:.1f},{by:.1f})')
+                self.set_state('EXPLORE:BACK_IN')
+                self.goto(bx, by, math.degrees(math.atan2(-g[3], -g[2])), timeout=40.0)
+                continue
             left = self.time_left()
             reserve = self.exit_reserve(state) if left is not None else 0.0
             if left is not None and self.done_type('stairs') and self.done_curtain() and \
@@ -7994,6 +8041,29 @@ class MissionRunner(Node):
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             left = self.time_left()
         grid = Grid.from_msg(self.map) if self.map is not None else None
+        g = getattr(self, 'walked_gap', None)
+        if g is not None:
+            # the gap the dog has walked through itself: no map check can beat that
+            gx, gy, ox, oy = g
+            tx, ty = gx + 1.2 * ox, gy + 1.2 * oy
+            if self.final_mode():
+                tx, ty = self.final_target(gx, gy, ox, oy)
+                self.final_xy = (tx, ty)
+            self.exit_choice = (gx, gy, ox, oy)
+            self.decision('exit', f'({tx:.1f},{ty:.1f})', f'walked out at ({gx:.1f},{gy:.1f})')
+            self.log(f'exit: through the gap at ({gx:.1f},{gy:.1f}) the dog walked out by '
+                     f'before, to ({tx:.1f},{ty:.1f})')
+            self.set_state('EXIT')
+
+            def at_target(tx=tx, ty=ty):
+                p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                if self.final_mode() and p is not None and \
+                        math.hypot(p[0] - tx, p[1] - ty) < 0.15:
+                    return 'in the final cell'
+                return None
+            if (self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout,
+                          stop_if=at_target) or at_target()) and self.out_of_bounds():
+                return True
         self.unseen_exit_ok = False
         for attempt in range(3):
             self.unseen_rejected = 0
