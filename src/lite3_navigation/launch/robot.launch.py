@@ -81,14 +81,27 @@ def setup(context):
             Node(package='fast_lio', executable='fastlio_mapping', name='laser_mapping',
                  output='screen', parameters=[cfg, {'use_sim_time': False}],
                  remappings=[('/Odometry', '/fastlio/odometry')]),
-            # FAST-LIO now reports base_link itself: the relay's mount is the identity
-            Node(package='lite3_launcher', executable='odom_relay.py', name='odom_relay',
-                 output='screen', parameters=[{
-                     'input_topic': '/fastlio/odometry', 'output_topic': '/odom',
-                     'odom_frame': 'odom', 'base_frame': 'base_link',
-                     'lidar_frame': 'base_link', 'lidar_init_frame': 'lidar_init',
-                     'publish_tf': True}]),
         ]
+        if lc('floor_level').lower() == 'true':
+            # our relay instead of the lab's, with z held on the hall floor from the LiDAR
+            # (odom_level.py: FAST-LIO z sank 5-15 cm per box step-down on the real dog)
+            cloud = '/lite3_nav/relay/livox' if lc('relay').lower() == 'true' \
+                else lc('lidar_topic')
+            actions.append(Node(
+                package='lite3_navigation', executable='odom_level', name='odom_level',
+                output='screen', parameters=[{
+                    'input_topic': '/fastlio/odometry', 'output_topic': '/odom',
+                    'odom_frame': 'odom', 'base_frame': 'base_link', 'cloud_topic': cloud,
+                    'odom_floor_z': float(lc('odom_floor_z'))}]))
+        else:
+            # FAST-LIO now reports base_link itself: the relay's mount is the identity
+            actions.append(Node(
+                package='lite3_launcher', executable='odom_relay.py', name='odom_relay',
+                output='screen', parameters=[{
+                    'input_topic': '/fastlio/odometry', 'output_topic': '/odom',
+                    'odom_frame': 'odom', 'base_frame': 'base_link',
+                    'lidar_frame': 'base_link', 'lidar_init_frame': 'lidar_init',
+                    'publish_tf': True}]))
 
     nav_share = get_package_share_directory('lite3_navigation')
     ours = [IncludeLaunchDescription(
@@ -212,6 +225,8 @@ def generate_launch_description():
                                           'base (FAST-LIO); false: start at once'),
         DeclareLaunchArgument('imu_gate_topic', default_value='',
                               description="'' = the IMU FAST-LIO uses (/livox/imu or /imu/data)"),
+        # with fastlio_imu:=body: odom z held on the hall floor from the LiDAR (odom_level.py)
+        DeclareLaunchArgument('floor_level', default_value='false'),
         DeclareLaunchArgument('fastlio_imu', default_value='livox',
                               description="'body': run our FAST-LIO on the dog's body IMU "
                                           '(/imu/data, re-timed) instead of the lab one on /livox/imu'),
