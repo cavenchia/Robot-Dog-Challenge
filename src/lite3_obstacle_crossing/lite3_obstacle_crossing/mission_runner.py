@@ -2989,15 +2989,45 @@ class MissionRunner(Node):
         # its 20 cm edge)
         self.box_gait_if_raised('back off')
         speed = min(speed, STEPUP_SPEED) if BOX_TILES else speed
+        heading = robot[2] + math.pi
+        if self.move_blocked(robot, heading):
+            self.log('not backing off: a back-off from here went nowhere before')
+            return
         self.log(f'backing off {dist:.2f} m from what stopped the walk')
         t = Twist()
         t.linear.x = -speed
+        self.timed_move(t, dist, speed, robot, heading)
+
+    def move_blocked(self, robot, heading):
+        """A blind back-off or side step this way from within 0.3 m went nowhere in the last
+        120 s (a wall the map does not show)."""
+        now = time.monotonic()
+        self.blind_blocked = [b for b in getattr(self, 'blind_blocked', []) if now - b[0] < 120.0]
+        return any(math.hypot(b[1] - robot[0], b[2] - robot[1]) < 0.3 and
+                   abs(math.atan2(math.sin(b[3] - heading), math.cos(b[3] - heading))) <
+                   math.radians(45) for b in self.blind_blocked)
+
+    def timed_move(self, t, dist, speed, robot, heading):
+        """Publish t for dist / speed s, but stop once 2 s pass with under 3 cm of progress
+        (pushing a wall: E tr35 t1, 8 of 17 collisions on blind back-offs and side steps
+        into walls the map did not show), and remember that way as blocked here."""
         t_end = time.monotonic() + dist / speed
+        t0 = time.monotonic()
+        moved = 0.0
         while time.monotonic() < t_end:
             self.check_pause()
             self.cmd_pub.publish(t)
             time.sleep(0.05)
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if now is not None:
+                moved = math.hypot(now[0] - robot[0], now[1] - robot[1])
+            if time.monotonic() - t0 > 2.0 and moved < 0.03:
+                break
         self.stop()
+        if moved < 0.4 * dist:
+            self.blind_blocked = getattr(self, 'blind_blocked', []) + \
+                [(time.monotonic(), robot[0], robot[1], heading)]
+            self.log(f'blind move went {moved:.2f} of {dist:.2f} m: not that way from here again')
         self.sleep(0.5)
 
     def side_step(self, robot, dist, speed=0.1):
@@ -3033,16 +3063,15 @@ class MissionRunner(Node):
             return
         self.box_gait_if_raised('side step')
         speed = min(speed, STEPUP_SPEED) if BOX_TILES else speed
+        heading = robot[2] + sgn * math.pi / 2
+        if self.move_blocked(robot, heading):
+            self.log(f'not side-stepping {"left" if sgn > 0 else "right"}: a step that way '
+                     'from here went nowhere before')
+            return
         self.log(f'side-stepping {d:.2f} m to the {"left" if sgn > 0 else "right"}')
         t = Twist()
         t.linear.y = sgn * speed
-        t_end = time.monotonic() + d / speed
-        while time.monotonic() < t_end:
-            self.check_pause()
-            self.cmd_pub.publish(t)
-            time.sleep(0.05)
-        self.stop()
-        self.sleep(0.5)
+        self.timed_move(t, d, speed, robot, heading)
 
     def typed_ahead(self, robot, ignore):
         """A confirmed, typed, uncrossed track with its entry within guard_ahead in front, as
