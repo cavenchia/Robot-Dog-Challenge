@@ -143,7 +143,9 @@ class World:
             ramp = 0.10 + t * np.minimum(u - rim, depth - rim - u)
             out[left] = ramp[left]
             walls = inside & (np.abs(v) > width / 2 - wall)
-            out[walls] = 0.60
+            # the side walls stay 60 cm above the floor on a box tile (lift): 70 cm read as a
+            # stairs handrail (rail height 0.64, 22 Nov)
+            out[walls] = 0.60 - getattr(self, 'lift', 0.0)
             return out
         self.add_field(fx, fy, yaw, f)
         self.obstacles.append(('terrain_triangles', fx, fy, yaw))

@@ -63,7 +63,7 @@ def stairs_parts(width=0.80, base=0.0):
     return ''.join(p)
 
 
-def terrain_triangles_parts(width=1.6, depth=1.1, ramp_deg=15.0):
+def terrain_triangles_parts(width=1.6, depth=1.1, ramp_deg=15.0, wall_h=0.60):
     """OSB box: 10 cm base/rim (3 cm deep), right half a 20 cm ledge, left half a ramp up from rim
     height to the middle and back down, 60 cm side walls. Matches World.add_terrain_triangles."""
     rim, wall = 0.03, 0.03
@@ -84,7 +84,7 @@ def terrain_triangles_parts(width=1.6, depth=1.1, ramp_deg=15.0):
         cx, cz = u_mid - nx * thick / 2, z_top - nz * thick / 2
         p.append(_box(name, (length, core_w, thick), (cx, core_w / 2, cz, 0, -sign * t, 0), OSB))
     for name, sign in (('wall_left', 1.0), ('wall_right', -1.0)):
-        p.append(_box(name, (depth, wall, 0.60), (depth / 2, sign * (width / 2 - wall / 2), 0.30,
+        p.append(_box(name, (depth, wall, wall_h), (depth / 2, sign * (width / 2 - wall / 2), wall_h / 2,
                                                    0, 0, 0), OSB))
     return ''.join(p)
 
@@ -320,7 +320,9 @@ def obstacle_model(i, o):
     elif kind == 'floor_platform':
         parts = platform_parts(o.get('size', 1.0), o.get('height', 0.10))
     elif kind == 'terrain_triangles':
-        parts = terrain_triangles_parts(o.get('width', 1.6), o.get('depth', 1.1))
+        # side walls 60 cm above the floor on a box tile too (lift)
+        parts = terrain_triangles_parts(o.get('width', 1.6), o.get('depth', 1.1),
+                                        wall_h=0.60 - o.get('lift', 0.0))
     else:
         parts = stairs_parts(base=o.get('base', 0.0))
     for side in o.get('open_sides', ()):

@@ -28,7 +28,7 @@ REAL_TERRAIN = ('terrain_triangles', 'terrain_troughs', 'terrain_blocks', 'terra
 # box height under each tile model, so its top is a ~20 cm step from the floor (caven
 # 2026-11-22). The triangles model already has a 10 cm base and a 20 cm ledge
 LIFT = {'terrain_troughs': 0.10, 'terrain_blocks': 0.05, 'terrain_pipe': 0.05,
-        'terrain_triangles': 0.0}
+        'terrain_triangles': 0.10}   # triangles on a box too (caven 22 Nov: 20 cm step up)
 BLOCK_HEIGHTS = [0.10, 0.15]          # on the 5 cm box: block tops 15-20 cm up
 BEHIND_CURTAIN = ('terrain_blocks', 'terrain_pipe')
 D4 = S.D4
