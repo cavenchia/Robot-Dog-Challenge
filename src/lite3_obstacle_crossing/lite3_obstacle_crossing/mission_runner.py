@@ -87,7 +87,7 @@ from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dea
                       fit_standoff, free_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers, open_run_across)
-from .obstacle_types import load_config
+from .obstacle_types import is_step_up, load_config
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .ros_utils import lookup_xyyaw, lookup_z_tilt, lookup_side_lean, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
 
@@ -1694,7 +1694,12 @@ class MissionRunner(Node):
         return None if best is None else best[1]
 
     def walkable(self, o):
-        """A confirmed track Nav2 walks over by itself (nav_through_types)."""
+        """A confirmed track Nav2 walks over by itself (nav_through_types). Not a step up (a
+        ~20 cm box tile): the crossing manager crosses it in the step-up gait at STEPUP_SPEED.
+        The walk-over went on in explore_walk_gait at walk speed and fell at the 19-20 cm edge
+        of the first box tile in both 3x5_real trials (285bbf4, t1b/t2b)."""
+        if is_step_up(getattr(o, 'entry_step_height', 0.0), o.type):
+            return False
         return o.confirmed and o.type in self.nav_through
 
     def free_over_terrain(self, g, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15):
