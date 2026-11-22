@@ -433,6 +433,7 @@ class ObstacleDetector(Node):
                 if self.edges is None:
                     self.edges = EdgeMap(robot_xy[0] - 12.0, robot_xy[1] - 12.0)
                 self.edges.update(pts, robot_xy)
+                self.edges.mark_walked((robot_xy[0], robot_xy[1], robot_yaw))
                 self.edge_robot = robot_xy
             params = self.params
             if primary and math.isnan(params.fixed_floor_z):
