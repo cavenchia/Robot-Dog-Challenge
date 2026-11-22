@@ -141,6 +141,7 @@ class ObstacleDetector(Node):
         self.declare_parameter('min_cluster_cells', d.min_cluster_cells)
         self.declare_parameter('min_bin_points', d.min_bin_points)
         self.declare_parameter('floor_near_min_points', d.floor_near_min_points)
+        self.declare_parameter('drop_seen_through', bool(d.drop_seen_through))
         self.stand_height = None        # base above the floor, learnt on flat floor
 
         gp = self.get_parameter
@@ -318,7 +319,8 @@ class ObstacleDetector(Node):
         return (transform_points(pts, tf),
                 np.array([tf.transform.translation.x, tf.transform.translation.y]),
                 np.array([rtf.transform.translation.x, rtf.transform.translation.y]),
-                quat_to_yaw(q.x, q.y, q.z, q.w), rtf.transform.translation.z)
+                quat_to_yaw(q.x, q.y, q.z, q.w), rtf.transform.translation.z,
+                tf.transform.translation.z)
 
     def add_room_points(self, pts, floor_z, robot_xy):
         p = self.room_p
@@ -420,7 +422,7 @@ class ObstacleDetector(Node):
                 self.latest.setdefault(topic, (received[topic], msg))
                 self.tf_waits += 1
                 continue
-            pts, sensor_xy, robot_xy, robot_yaw, robot_z = r
+            pts, sensor_xy, robot_xy, robot_yaw, robot_z, sensor_z = r
             dx, dy = pts[:, 0] - robot_xy[0], pts[:, 1] - robot_xy[1]
             keep = np.hypot(dx, dy) < (self.max_range if primary else self.secondary_max_range)
             c, s = math.cos(robot_yaw), math.sin(robot_yaw)
@@ -462,7 +464,7 @@ class ObstacleDetector(Node):
                 # the Mid-360 hardly sees the floor near the dog: use the camera's floor height
                 params = dataclasses.replace(params, fixed_floor_z=floor)
             rejected = []
-            fz, cands = detect_obstacles(pts, sensor_xy, params, rejected)
+            fz, cands = detect_obstacles(pts, sensor_xy, params, rejected, sensor_z=sensor_z)
             if primary:
                 floor = fz
             if not math.isnan(fz):
