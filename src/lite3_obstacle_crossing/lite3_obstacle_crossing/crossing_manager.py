@@ -60,7 +60,7 @@ LEDGE_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
 from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, fit_standoff, free_distance, free_standoff
-from .obstacle_types import Segment, cap_plan, is_step_up, load_config
+from .obstacle_types import Segment, cap_plan, is_step_up, load_config, step_up_gait
 from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, make_pose_stamped,
                         pose_xyyaw, to_robot_frame, velocity_qos, simple_cmd_qos)
 
@@ -1495,6 +1495,11 @@ class CrossingManager(Node):
         t = self.config.type_by_name(o.type)
         gait = self.p['multi_cell_gait']
         tight = self.p['walk_gait'] == gait
+        if is_step_up(o.entry_step_height, o.type):
+            # a box tile: the whole crossing stays in the step-up gait at its speed. "cells back
+            # to back, crossing all in rug_h_step" fell at the troughs box's 20 cm edge 0.4 s in
+            # (3x5_real trial 1 on 57e2be8)
+            return plan
         if t is not None and t.push_through:
             if not tight or all(seg.gait == gait for seg in plan):
                 return plan
@@ -1549,8 +1554,9 @@ class CrossingManager(Node):
                 (ty.exit_margin if ty is not None else 0.3) - done
             plan = self.config.plan(t.type, t.depth, t.entry_step_height, 0.0)
             gait = plan[0].gait if plan else self.p['multi_cell_gait']
-            if gait == self.config.flat_gait or not plan or \
-                    self.p['walk_gait'] == self.p['multi_cell_gait']:
+            if (gait == self.config.flat_gait or not plan or
+                    self.p['walk_gait'] == self.p['multi_cell_gait']) and \
+                    not is_step_up(t.entry_step_height, t.type):
                 gait = self.p['multi_cell_gait']
             if more <= 0.05:
                 continue
@@ -2006,6 +2012,8 @@ class CrossingManager(Node):
         highest-step gait at 3/4 speed, and a 10 cm side shift (left on the 2nd attempt, right on
         the 3rd) when the cell is wide enough for the body to stay clear of its side walls."""
         gait = 'rug_h_step'
+        if is_step_up(o.entry_step_height, o.type):
+            gait = step_up_gait(gait, o.entry_step_height, o.type)   # a box tile: its own gait
         out = [Segment(gait, seg.distance, seg.speed * 0.75, seg.auto) for seg in plan]
         shift = 0.10 if attempt % 2 == 0 else -0.10
         room = o.face_width / 2 - 0.20 - 0.08          # body 40 cm wide, 8 cm to spare
