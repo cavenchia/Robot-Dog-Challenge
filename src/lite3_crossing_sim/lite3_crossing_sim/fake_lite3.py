@@ -291,9 +291,11 @@ class FakeLite3(Node):
                 self.climb = None
             return vx
         if self.climb is None:
-            if rise < 0.10:
+            # box edges only (18-22 cm): the 10 cm features inside a tile stay quick, or a
+            # tile was 4 min of climbs (3x5_real tr12 E)
+            if rise < 0.15:
                 return vx
-            self.climb = (time.monotonic(), random.uniform(0.0, 10.0), random.uniform(0.15, 0.5))
+            self.climb = (time.monotonic(), random.uniform(0.0, 10.0), random.uniform(0.12, 0.5))
             self.get_logger().info(f'climbing a {rise * 100:.0f} cm edge: stall '
                                    f'{self.climb[1]:.0f} s, then {self.climb[2] * 100:.0f} % speed')
         if vx <= 0:
