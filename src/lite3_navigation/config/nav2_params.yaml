@@ -207,8 +207,11 @@ local_costmap:
         plugin: "nav2_costmap_2d::VoxelLayer"
         enabled: true
         publish_voxel_map: false
-        origin_z: 0.0                   # floor (shifted by odom_floor_z)
-        z_resolution: 0.05
+        # 0.30 m below the start floor to 0.82 above (16 voxels is the layer's limit): the real
+        # course mixes the hall floor and ~20 cm boxes, and after stepping off a box odom z sat
+        # 0.20-0.25 m below the start, its points "out of map bounds" (dog bags 22 Nov)
+        origin_z: -0.30                 # floor (shifted by odom_floor_z)
+        z_resolution: 0.07
         z_voxels: 16
         max_obstacle_height: 0.80       # above the floor (shifted)
         mark_threshold: 0
@@ -307,8 +310,8 @@ global_costmap:
         plugin: "nav2_costmap_2d::VoxelLayer"
         enabled: true
         publish_voxel_map: false
-        origin_z: 0.0
-        z_resolution: 0.05
+        origin_z: -0.30                 # as the local costmap: boxes and the hall floor
+        z_resolution: 0.07
         z_voxels: 16
         max_obstacle_height: 0.80
         mark_threshold: 0
