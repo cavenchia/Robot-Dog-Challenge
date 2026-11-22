@@ -991,6 +991,8 @@ class CrossingManager(Node):
             g = Grid.from_msg(self.map)
             room = min(free_distance(g, sx, sy, k * math.pi / 6, skip=0.0, max_range=1.0,
                                      half_width=0.05) for k in range(12))
+            if room < half + 0.05 and self.crab_to_prestage(o, robot, sx, sy, oyaw, gh, half):
+                return True
             if room < half + 0.05:
                 self.get_logger().info(f'no direct drive to the pre-stage pose: it would arrive '
                                        f'{math.degrees(abs(wrap_angle(arrive - oyaw))):.0f} deg '
@@ -1007,6 +1009,74 @@ class CrossingManager(Node):
             self.direct_failed(o.id, robot)
             return False
         return True
+
+    def crab_to_prestage(self, o, robot, sx, sy, oyaw, gh, half):
+        """The pre-stage spot has no room to turn on, but the dog has room here: turn here to
+        face the obstacle, then step sideways (and a little on or back) to the spot, arriving
+        square with no turn there. 3x5_real A/D: the curtain on the start cell's edge, "would
+        arrive 93 deg off with 0.35 m of room to turn", Nav2 failed, and in 5 of 6 A runs
+        (real_712-717) the dog never left the start area. True if it got there."""
+        g = Grid.from_msg(self.map)
+        room_here = min(free_distance(g, robot[0], robot[1], robot[2] + k * math.pi / 6,
+                                      skip=0.0, max_range=1.0, half_width=0.05)
+                        for k in range(12))
+        if room_here < half + 0.05:
+            return False
+        c, s = math.cos(oyaw), math.sin(oyaw)
+        dx, dy = sx - robot[0], sy - robot[1]
+        along, lat = c * dx + s * dy, -s * dx + c * dy
+        if abs(along) > 0.5 or abs(lat) > 0.9 or along < -0.35:
+            return False
+        if abs(lat) >= 0.05:
+            # the body swept sideways: clear on the map from nose to tail
+            side = oyaw + math.copysign(math.pi / 2, lat)
+            free = free_distance(g, robot[0], robot[1], side, skip=0.1,
+                                 max_range=abs(lat) + 0.4, half_width=half)
+            if free < abs(lat) + 0.22:
+                self.get_logger().info(f'no sideways step to the pre-stage pose: wall {free:.2f} '
+                                       f'm to the side, {abs(lat):.2f} m to go')
+                return False
+            if self.unseen_on_line(robot[0], robot[1], side, abs(lat)) > 1 or \
+                    self.track_on_line(o, robot[0], robot[1], side, abs(lat)) is not None:
+                self.get_logger().info('no sideways step to the pre-stage pose: unseen floor or '
+                                       'another cell on the way')
+                return False
+        self.get_logger().warn(f'pre-stage spot has no room to turn: turning here to face '
+                               f'{o.type} {o.id}, then {abs(lat):.2f} m sideways and '
+                               f'{along:+.2f} m on to it')
+        self.set_state('DIRECT', gh)
+        self.turn_to(oyaw, gh)
+        v = min(0.10, self.box_prep(gh, 'sideways step') or 9.0)
+        period = 1.0 / self.p['cmd_rate']
+        t0 = time.monotonic()
+        best, best_t = None, t0
+        while True:
+            self.check_cancel(gh)
+            r = self.robot(self.p['global_frame'])
+            if r is None:
+                self.send_vel()
+                return False
+            ex, ey = sx - r[0], sy - r[1]
+            ea, el = math.cos(r[2]) * ex + math.sin(r[2]) * ey, \
+                -math.sin(r[2]) * ex + math.cos(r[2]) * ey
+            err = math.hypot(ea, el)
+            now = time.monotonic()
+            if err < 0.05:
+                self.send_vel()
+                return True
+            if best is None or err < best - 0.02:
+                best, best_t = err, now
+            if now - best_t > self.p['stall_time'] or now - t0 > 30.0:
+                self.send_vel()
+                self.get_logger().warn(f'sideways step to the pre-stage pose stalled '
+                                       f'{err:.2f} m short')
+                self.direct_failed(o.id, robot)
+                return False
+            k = v / max(err, v)
+            self.send_vel(vx=ea * k if err > 0.15 else ea * v / 0.15,
+                          vy=el * k if err > 0.15 else el * v / 0.15,
+                          wz=max(-0.3, min(0.3, 1.5 * wrap_angle(oyaw - r[2]))))
+            time.sleep(period)
 
     def direct_failed(self, oid, robot):
         self.__dict__.setdefault('direct_bad', {}).setdefault(oid, []).append(robot[:2])
