@@ -127,8 +127,14 @@ def score_arena(sc, report):
                                 lateral=-math.sin(syaw) * dx + math.cos(syaw) * dy,
                                 yaw_deg=wrap_deg(st['yaw_deg'] - math.degrees(syaw)))
         if best is None or best['dist'] > 1.0:
-            problems.append(f'crossing started at ({st["x"]:.2f},{st["y"]:.2f}) in {st["gait"]}, '
-                            'not at any obstacle')
+            msg = (f'crossing started at ({st["x"]:.2f},{st["y"]:.2f}) in {st["gait"]}, '
+                   'not at any obstacle')
+            if st['gait'] == 'rug_general':
+                # box tiles: rugged General is also the walking gait, so a crossing of a misread
+                # tile changes nothing on the floor; a note (falls/collisions are scored anyway)
+                details.setdefault('warnings', []).append(msg)
+            else:
+                problems.append(msg)
             continue
         details['stagings'].append(best)
         if best['obstacle'] in crossed:
