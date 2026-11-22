@@ -2304,6 +2304,12 @@ class MissionRunner(Node):
             self.log(f'{label}: leg of {d:.2f} m to ({wx:.1f},{wy:.1f}), {len(route)} left '
                      f'on the route to ({gx:.1f},{gy:.1f})')
             self.set_state('ROUTE')
+            # leaning on a tile: level off first (a straight walk on, or a stepped turn away
+            # from a wall), not a turn refused at 12+ deg every leg. 3x5_real trial 2 on
+            # 6e419b0: "could not turn towards the route here" at (2.4,3.5) to the end
+            if not self.level_first(label):
+                return False
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             now = self.face_to_walk(wx, wy, 8.0, 0.5, force=label == 'exit')
             if now is None:
                 self.log(f'{label}: could not turn towards the route here')
