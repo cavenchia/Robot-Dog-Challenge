@@ -2407,7 +2407,7 @@ class MissionRunner(Node):
             dist = min(dist, behind - half - 0.03)
         if dist < 0.08:
             self.log(f'no room to back off ({dist:.2f} m behind): side-stepping instead')
-            self.side_step(robot, 0.15, speed)
+            self.side_step(robot, 0.15, speed)     # (not while leaning 12+ deg)
             return
         # (3x5_real trial 1 on e507619: backed off the troughs box in rug_h_step and fell at
         # its 20 cm edge)
@@ -2444,6 +2444,12 @@ class MissionRunner(Node):
         self.last_side_step = (robot[0], robot[1], sgn)
         d = min(dist, room[sgn] - 0.17 - 0.05)
         if d < 0.05:
+            return
+        if self.leaning_steep():
+            # leaning 12+ deg (likely the stairs, maybe untyped): a side step there rolled the
+            # dog over even in rug_general (3x5_real tr9 T2: 18 deg on the stairs, "side-stepping
+            # 0.30 m to the right", fell at a 38 deg slope). Straight back only
+            self.log('leaning 12+ deg: no side step here (maybe the stairs)')
             return
         self.box_gait_if_raised('side step')
         speed = min(speed, STEPUP_SPEED) if BOX_TILES else speed
