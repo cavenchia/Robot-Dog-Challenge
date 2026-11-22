@@ -2322,7 +2322,7 @@ class MissionRunner(Node):
         """Drive dist m straight ahead on TF in `gait`, holding the heading. Stops on no
         progress for 6 s, or at a typed obstacle the detector finds just ahead (explore then
         crosses it the proper way)."""
-        if BOX_TILES and gait not in ('stairs', 'ai', 'flat') and self.raised():
+        if BOX_TILES and gait not in ('stairs', 'ai', 'flat') and self.on_box_tile():
             # on a box tile: the walk off it is a step down, in the step-up gait at its speed
             # after a pause. 3x5_real trial 2 (f25cf78): onto the blocks box in rug_general, then
             # the curtain line-up leg went on in rug_h_step and fell stepping off its 16 cm edge
@@ -2389,10 +2389,21 @@ class MissionRunner(Node):
         zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         return zt is not None and zt[1] > math.radians(deg)
 
+    def on_box_tile(self):
+        """raised(), or on a tracked tile's footprint: a flat-topped box with odom z sunk reads
+        level and not raised (3x5_real trial 1, every run: backed off the triangles box in
+        H-Step with no box check)."""
+        if self.raised():
+            return True
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        return robot is not None and self.track_under(robot) is not None
+
     def box_gait_if_raised(self, why):
         """Under LITE3_BOX_TILES, on a box tile: switch to the step-up gait standing still
         before moving (never H-Step off a 20 cm edge). True if it switched."""
-        if not BOX_TILES or not self.raised():
+        if not BOX_TILES:
+            return False
+        if not self.on_box_tile():
             return False
         box_gait = step_up_gait('rug_h_step', BOX_STEP, 'terrain')
         code = self.config.gaits.get(box_gait)
