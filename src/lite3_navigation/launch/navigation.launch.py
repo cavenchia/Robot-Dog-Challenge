@@ -106,11 +106,17 @@ def setup(context):
         ins, outs = [lidar_src], [lidar_feed]
         strides, ranges, rates = [1], [0.0], [0.0]          # LiDAR: pass-through, one copy
         demand = [False]
+        kinds = ['cloud']
         # depth_snapshot:=true without camera:=true: the relay pulls the depth cloud only at the
         # mission's cell stops (/lite3_nav/depth_snapshot), for the detector alone
         snap = not use_cam and lc('depth_snapshot').lower() == 'true'
         if use_cam or snap:
-            ins.append(cam)
+            # depth_source:=image (snapshot mode only): pull the 0.6 MB depth image instead of
+            # the 3.8 MB cloud and project it on the VC (the fallback if the cloud still
+            # overloads the NUC link)
+            img = snap and lc('depth_source').lower() == 'image'
+            ins.append(lc('depth_image_topic') if img else cam)
+            kinds.append('depth_image' if img else 'cloud')
             outs.append(cam_feed)
             strides.append(int(lc('camera_stride')))
             ranges.append(float(lc('camera_max_range')))
@@ -120,7 +126,8 @@ def setup(context):
             package='lite3_navigation', executable='cloud_relay', name='cloud_relay',
             output='screen', parameters=[{**common, 'inputs': ins, 'outputs': outs,
                                           'strides': strides, 'max_ranges': ranges,
-                                          'max_rates': rates, 'on_demand': demand}]))
+                                          'max_rates': rates, 'on_demand': demand,
+                                          'kinds': kinds}]))
     if lc('start_slam').lower() == 'true':
         actions += [
             Node(package='lite3_navigation', executable='flat_base', name='flat_base',
@@ -232,6 +239,10 @@ def generate_launch_description():
         DeclareLaunchArgument('depth_snapshot', default_value='false',
                               description='with relay:=true camera:=false: depth cloud only at '
                                           'the cell stops (the detector\'s snapshot mode)'),
+        DeclareLaunchArgument('depth_source', default_value='points',
+                              description='depth_snapshot source: points (/camera/depth/points) '
+                                          'or image (depth_image_topic, projected on the VC)'),
+        DeclareLaunchArgument('depth_image_topic', default_value='/camera/depth/image_raw'),
         DeclareLaunchArgument('relay', default_value='false',
                               description='true: pull each NUC cloud once (cloud_relay) and share it'),
         DeclareLaunchArgument('camera_stride', default_value='4',

@@ -35,3 +35,24 @@ def test_depth_cloud_shrinks_about_stride_squared():
     rows, xyz = cloud(np.ones((480 * 640, 3)))
     keep = decimate(rows, xyz, width=640, height=480, stride=4)
     assert len(keep) == 120 * 160
+
+
+def test_depth_image_projects_like_bag_replay():
+    from lite3_navigation.cloud_relay import depth_image_xyz
+    K = [500.0, 0, 320.0, 0, 500.0, 240.0, 0, 0, 1]
+    img = np.zeros((480, 640), np.uint16)
+    img[240, 320] = 1500            # centre pixel, 1.5 m straight ahead
+    img[240, 510] = 1000            # u = 510: 1.0 m deep, (510-320)/500 = 0.38 m right
+    img[0, 0] = 5000                # beyond max_range
+    xyz = depth_image_xyz(img.tobytes(), 640, 480, 640 * 2, '16UC1', K, stride=1, max_range=3.0)
+    got = xyz[np.argsort(xyz[:, 0])]
+    assert np.allclose(got, [[0.0, 0.0, 1.5], [0.38, 0.0, 1.0]], atol=1e-5)
+
+
+def test_depth_image_stride_and_float_encoding():
+    from lite3_navigation.cloud_relay import depth_image_xyz
+    K = [500.0, 0, 320.0, 0, 500.0, 240.0, 0, 0, 1]
+    img = np.full((480, 640), 2.0, np.float32)
+    img[0, 0] = np.nan
+    xyz = depth_image_xyz(img.tobytes(), 640, 480, 640 * 4, '32FC1', K, stride=4)
+    assert len(xyz) == 120 * 160 - 1 and xyz.dtype == np.float32

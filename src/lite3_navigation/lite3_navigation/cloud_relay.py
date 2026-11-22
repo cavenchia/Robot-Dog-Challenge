@@ -30,6 +30,12 @@ A pass-through input (stride 1, max_range 0) republishes the message as received
              and unsubscribed again (the depth snapshot mode, caven 2026-11-22: the depth cloud
              crosses the NUC link only during the ~2 s cell stops)
   trigger_topic  '/lite3_nav/depth_snapshot'
+  kinds      one per input: 'cloud' (default, a PointCloud2) or 'depth_image' (a 16UC1 mm or
+             32FC1 m sensor_msgs/Image, e.g. /camera/depth/image_raw, ~0.6 MB instead of the
+             3.8 MB cloud). A depth image is projected to a PointCloud2 on the VC with the
+             intrinsics from its camera_info (the sibling topic, or camera_infos), in the image's
+             own (optical) frame, every stride-th row and column, max_range applied
+  camera_infos  one per input ('' = <image topic's namespace>/camera_info)
 """
 
 import numpy as np
@@ -55,11 +61,36 @@ def decimate(rows, xyz, width, height, stride=1, max_range=0.0):
     return rows
 
 
+def depth_image_xyz(data, width, height, step, encoding, K, stride=1, max_range=0.0):
+    """N x 3 float32 points (optical frame: x right, y down, z forward) from a depth image.
+
+    data: raw bytes, encoding '16UC1'/'mono16' (mm) or '32FC1' (m), step: bytes per row,
+    K: the 3x3 intrinsics row-major (camera_info.k). Zero, NaN and out-of-range pixels are
+    dropped; every stride-th row and column is kept."""
+    stride = max(1, int(stride))
+    enc = encoding.lower()
+    if enc in ('16uc1', 'mono16'):
+        img = np.frombuffer(data, np.uint16, count=height * step // 2).reshape(height, step // 2)
+        z = img[::stride, :width:stride].astype(np.float32) / 1000.0
+    elif enc == '32fc1':
+        img = np.frombuffer(data, np.float32, count=height * step // 4).reshape(height, step // 4)
+        z = img[::stride, :width:stride].astype(np.float32)
+    else:
+        raise ValueError(f'depth encoding {encoding} not supported')
+    fx, cx, fy, cy = float(K[0]), float(K[2]), float(K[4]), float(K[5])
+    v, u = np.mgrid[0:height:stride, 0:width:stride]
+    keep = np.isfinite(z) & (z > 0)
+    if max_range and max_range > 0:
+        keep &= z <= max_range
+    z, u, v = z[keep], u[keep].astype(np.float32), v[keep].astype(np.float32)
+    return np.column_stack([(u - cx) * z / fx, (v - cy) * z / fy, z]).astype(np.float32)
+
+
 def main():
     import rclpy
     from rclpy.node import Node
     from rclpy.qos import qos_profile_sensor_data
-    from sensor_msgs.msg import PointCloud2
+    from sensor_msgs.msg import CameraInfo, Image, PointCloud2, PointField
 
     from lite3_navigation.body_crop import xyz_view
 
@@ -73,6 +104,8 @@ def main():
             self.declare_parameter('max_rates', [0.0])
             self.declare_parameter('on_demand', [False])
             self.declare_parameter('trigger_topic', '/lite3_nav/depth_snapshot')
+            self.declare_parameter('kinds', [''])
+            self.declare_parameter('camera_infos', [''])
             gp = lambda n: list(self.get_parameter(n).value)  # noqa: E731
             ins, outs = gp('inputs'), gp('outputs')
             n = len(ins)
@@ -85,6 +118,8 @@ def main():
             ranges = per_input('max_ranges', 0.0)
             rates = per_input('max_rates', 0.0)
             demand = [bool(v) for v in per_input('on_demand', False)]
+            kinds = [k or 'cloud' for k in per_input('kinds', 'cloud')]
+            infos = per_input('camera_infos', '')
             self.demand = []
             assert len(outs) == n, 'one output per input'
             self.counts = {}
@@ -92,17 +127,28 @@ def main():
                 pub = self.create_publisher(PointCloud2, dst, qos_profile_sensor_data)
                 cfg = {'pub': pub, 'stride': int(strides[i]), 'range': float(ranges[i]),
                        'period': 1.0 / float(rates[i]) if float(rates[i]) > 0 else 0.0,
-                       'last': None, 'src': src}
+                       'last': None, 'src': src, 'kind': kinds[i]}
+                cfg['type'] = Image if cfg['kind'] == 'depth_image' else PointCloud2
+                cfg['cb'] = self.image_cb if cfg['kind'] == 'depth_image' else self.cb
+                if cfg['kind'] == 'depth_image':
+                    # the intrinsics: small, subscribed until the first one arrives
+                    info = infos[i] or src.rsplit('/', 1)[0] + '/camera_info'
+                    cfg['K'] = None
+                    cfg['info_sub'] = self.create_subscription(
+                        CameraInfo, info, lambda m, c=cfg: self.info_cb(m, c),
+                        qos_profile_sensor_data)
                 self.counts[src] = [0, 0]
                 if demand[i]:
                     cfg.update(sub=None, until=0.0)
                     self.demand.append(cfg)
                 else:
-                    self.create_subscription(PointCloud2, src, lambda m, c=cfg: self.cb(m, c),
+                    self.create_subscription(cfg['type'], src,
+                                             lambda m, c=cfg: c['cb'](m, c),
                                              qos_profile_sensor_data)
                 self.get_logger().info(
-                    f'{src} -> {dst} (stride {cfg["stride"]}, max_range {cfg["range"]} m, '
-                    f'max_rate {rates[i]} Hz{", on demand" if demand[i] else ""})')
+                    f'{src} ({cfg["kind"]}) -> {dst} (stride {cfg["stride"]}, max_range '
+                    f'{cfg["range"]} m, max_rate {rates[i]} Hz'
+                    f'{", on demand" if demand[i] else ""})')
             if self.demand:
                 from std_msgs.msg import Float32
                 self.create_subscription(Float32, self.get_parameter('trigger_topic').value,
@@ -119,7 +165,7 @@ def main():
                 c['until'] = until
                 if c['sub'] is None:
                     c['sub'] = self.create_subscription(
-                        PointCloud2, c['src'], lambda m, c=c: self.cb(m, c),
+                        c['type'], c['src'], lambda m, c=c: c['cb'](m, c),
                         qos_profile_sensor_data)
 
         def expire(self):
@@ -152,6 +198,41 @@ def main():
             out.row_step = out.point_step * out.width
             out.is_dense = c['range'] > 0 or msg.is_dense
             out.data = keep.tobytes()
+            c['pub'].publish(out)
+            self.counts[c['src']][1] += 1
+
+        def info_cb(self, msg, c):
+            if c['K'] is None and msg.k[0] > 0:
+                c['K'] = list(msg.k)
+                self.get_logger().info(f'{c["src"]}: intrinsics fx {msg.k[0]:.1f} '
+                                       f'cx {msg.k[2]:.1f} fy {msg.k[4]:.1f} cy {msg.k[5]:.1f}')
+                self.destroy_subscription(c['info_sub'])
+                c['info_sub'] = None
+
+        def image_cb(self, msg, c):
+            self.counts[c['src']][0] += 1
+            if c['K'] is None:
+                return                                  # no intrinsics yet
+            if c['period']:
+                now = self.get_clock().now().nanoseconds * 1e-9
+                if c['last'] is not None and now - c['last'] < c['period'] * 0.95:
+                    return
+                c['last'] = now
+            try:
+                xyz = depth_image_xyz(bytes(msg.data), msg.width, msg.height, msg.step,
+                                      msg.encoding, c['K'], c['stride'], c['range'])
+            except ValueError as e:
+                self.get_logger().warn(str(e), throttle_duration_sec=30.0)
+                return
+            out = PointCloud2()
+            out.header = msg.header
+            out.fields = [PointField(name=n, offset=4 * i, datatype=PointField.FLOAT32, count=1)
+                          for i, n in enumerate('xyz')]
+            out.is_bigendian, out.point_step = False, 12
+            out.height, out.width = 1, int(len(xyz))
+            out.row_step = 12 * out.width
+            out.is_dense = True
+            out.data = xyz.tobytes()
             c['pub'].publish(out)
             self.counts[c['src']][1] += 1
 
