@@ -19,6 +19,9 @@ Last updated 2026-11-22.
 3. Time-short endgame (time left < walk out + 30 s): exit seen and stairs crossed → exit; exit
    and stairs seen with > 45 s left → stairs; ≤ 45 s left or stairs unseen → exit; stairs seen
    and no exit → cross the stairs; nothing seen → explore. The 45 s cut is confirmed. (12, 14 Nov)
+   "Exit seen" = a way out through a gap whose floor the LiDAR has seen (the exit step's own
+   test). Ways out open only where no wall was seen don't count, nor set the reserve when a
+   seen one exists; with none, explore on, out whatever under 20 s. (22 Nov, sim t1 619/603)
 4. No exit gap seen and stairs never seen → keep exploring, whatever the time. Don't head for
    the exit with no exit gap seen and the stairs unseen. (12 Nov)
 5. Time limit 300 s from pressing g in teleop_override (`wait_for_start: true`). (14 Nov)

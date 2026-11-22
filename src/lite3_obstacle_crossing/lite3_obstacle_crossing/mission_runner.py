@@ -3323,7 +3323,16 @@ class MissionRunner(Node):
         # needed" off exits seen early on the far side, headed out with 96 s left and stood in
         # the final cell 9-15 s later, 0/9 objectives
         near = sorted(self.exits, key=lambda e: math.hypot(e[0] - here[0], e[1] - here[1]))[:4]
-        lens = [L for L in (self.plan_length(x, y) for x, y in near) if L is not None]
+        plans = [p for p in (self.plan_path(x, y) for x, y in near) if p is not None]
+        # the ways out through a gap whose floor the LiDAR has seen, when there are any: t1
+        # D 619 and B 603 (d11c976) read "132 s needed" off false ways out by the start (wall
+        # never seen, refused by the exit step), headed out with 44 and 16 s left and walked
+        # away from the real exit, one cell from the dog in 619
+        if plans and self.map is not None and self.bounds is not None:
+            grid = Grid.from_msg(self.map)
+            seen = [p for p in plans if crosses_through_gap(p, self.bounds, grid)]
+            plans = seen or plans
+        lens = [path_length(p) for p in plans]
         speed = self.exit_walk_speed()
         # without a plan: 1.5x the straight line from where the dog is now. From the start it
         # read 86 s for a 20 s walk from row 5 (4x6c round 103 seed 516)
@@ -5780,6 +5789,16 @@ class MissionRunner(Node):
                 self.get_logger().info(
                     f'explore: {left:.0f} s left, but no planned way out through a seen gap '
                     'and the stairs not crossed: exploring on', throttle_duration_sec=20.0)
+            elif left is not None and self.exits and left < reserve + 30.0 and \
+                    left > 20.0 and not self.planned_gap_exit():
+                # no exit seen yet (rules A3: the "exit" is one through a seen gap): the ways
+                # out known are open only where no wall was seen, which the exit step refuses.
+                # Heading for them walked away from the real exit (t1 D 619, B 603): explore
+                # on for it, out whatever under 20 s
+                self.get_logger().info(
+                    f'explore: {left:.0f} s left, {reserve:.0f} s needed, but no way out '
+                    'through a seen gap yet: exploring on for the exit',
+                    throttle_duration_sec=20.0)
             elif left is not None and self.exits and left < reserve + 30.0:
                 self.log(f'explore: {left:.0f} s left, {reserve:.0f} s needed to get out: '
                          f'heading for the exit')
