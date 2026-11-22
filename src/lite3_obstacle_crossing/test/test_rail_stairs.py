@@ -161,3 +161,17 @@ def test_blocks_votes_keep_a_rail_high_face_off_the_stairs(monkeypatch):
         c.face_width = 0.85
         tr.update([c], [v], 0.1 * k)
     assert tr.tracks[0].type != 'stairs'
+
+
+def test_curtain_post_height_is_no_handrail(monkeypatch):
+    # 3x5_real D real_708: the pipe tile behind the curtain, w 0.94 step 0.17 h 1.01-1.12,
+    # {unknown 54}, typed stairs by the stairs-wide rule
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    tr = Tracker()
+    for k in range(54):
+        c = cand(step=0.17, maxh=1.05, depth=0.12)
+        c.face_width = 0.94
+        tr.update([c], ['unknown'], 0.1 * k)
+    assert tr.tracks[0].type != 'stairs'
+    assert run(REAL, maxh=0.95) != 'stairs'
