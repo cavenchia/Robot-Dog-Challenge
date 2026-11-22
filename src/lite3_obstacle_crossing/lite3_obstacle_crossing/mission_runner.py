@@ -1175,10 +1175,12 @@ class MissionRunner(Node):
             if BOX_TILES and self.leaning_steep():
                 # still leaning 12+ deg after the settle: on a box edge Nav2 took at a slant.
                 # Resuming Nav2 rolled the dog 38 deg (3x5_real D tr11 t1, tilt 24 deg after the
-                # settle). Straight back off the way it came, slowly; the mission picks again
-                self.log('goto: still leaning 12+ deg on a box edge after settling: backing '
-                         'straight off, no more Nav2 on this goal')
-                self.back_off(0.4)
+                # settle). Never backwards off a box edge (caven 2026-11-22, box_one test):
+                # straight on, slowly, in one committed move; the mission picks again
+                self.log('goto: still leaning 12+ deg on a box edge after settling: walking '
+                         'straight on 0.4 m, no more Nav2 on this goal')
+                self.walk_straight(0.4, self.get_parameter('explore_walk_gait').value,
+                                   speed=STEPUP_SPEED, stall_s=12.0)
                 return False
             if time.monotonic() > end - 3.0:
                 break
