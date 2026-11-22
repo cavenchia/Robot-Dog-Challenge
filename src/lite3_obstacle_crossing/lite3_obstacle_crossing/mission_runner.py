@@ -2698,6 +2698,15 @@ class MissionRunner(Node):
             n = (here[0], here[1] + (1 if dj > 0 else -1))
         self.log(f'{o.type} {o.id}: no Nav2 leg off the box: a square-on walk into cell {n}, '
                  f'towards its pre-stage spot ({px:.1f},{py:.1f})')
+        # leaning on the box (E real_707: tilt 14, "leaning 10+ deg: no square-on walk", ten
+        # refusals): level off first (straight on where clear, a ramp-face turn, or the one
+        # slow back-off), then the square-on walk from wherever that left it
+        if self.leaning_steep(10.0) and not self.level_first(f'off the box towards {o.type} {o.id}'):
+            return False
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        here = cells.of(robot[0], robot[1])
+        if n == here:
+            return True         # levelling off already took it there
         return self.enter_cell_square(n, robot, f'off the box towards {o.type} {o.id}')
 
     def on_box_tile(self):
