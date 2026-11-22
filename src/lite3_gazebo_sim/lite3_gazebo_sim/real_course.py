@@ -220,8 +220,10 @@ TRIALS = {
         kinds={(1, 1): 'terrain_triangles', (1, 2): 'terrain_troughs',
                (2, 1): 'terrain_blocks', (2, 3): 'terrain_pipe', (1, 4): 'stairs'},
         curtain=((2, 2), (2, 3)),
-        rooms={(1, 0): 'room_workshop', (1, 3): 'room_electrical', (0, 0): 'room_bathroom'},
-        edges=_e(((0, 0), (0, 1)), ((0, 1), (0, 2)), ((0, 2), (0, 3)), ((0, 3), (0, 4)),
+        # (0, 3): a room left of the market stall, open to (0, 2) (caven 2026-11-22)
+        rooms={(1, 0): 'room_workshop', (1, 3): 'room_electrical', (0, 0): 'room_bathroom',
+               (0, 3): 'room_kitchen'},
+        edges=_e(((0, 0), (0, 1)), ((0, 1), (0, 2)), ((0, 2), (0, 3)),
                  ((0, 1), (1, 1)), ((0, 2), (1, 2)), ((0, 4), (1, 4)),
                  ((1, 0), (1, 1)), ((1, 1), (1, 2)), ((1, 2), (1, 3)),
                  ((1, 2), (2, 2)), ((1, 4), (2, 4)),
