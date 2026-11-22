@@ -1075,6 +1075,17 @@ class MissionRunner(Node):
         return r
 
     def goto(self, x, y, yaw_deg, timeout=None, stop_if=None):
+        if BOX_TILES and self.raised():
+            # Nav2 off a box tile: never in H-Step (it fell stepping off a 16 cm box edge in
+            # rug_h_step, 3x5_real trial 2): the step-up gait, switched standing still
+            box_gait = step_up_gait('rug_h_step', BOX_STEP, 'terrain')
+            code = self.config.gaits.get(box_gait)
+            if code is not None and code != getattr(self, 'last_gait_code', None):
+                self.log(f'goto: on a box tile: {box_gait} first')
+                self.stop()
+                self.sleep(self.get_parameter('terrain_turn_pause').value)
+                self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, code))
+                self.sleep(1.5)
         g = NavigateToPose.Goal()
         g.pose = make_pose_stamped(self.frame, self.get_clock().now().to_msg(), x, y,
                                    math.radians(yaw_deg))
@@ -2292,6 +2303,18 @@ class MissionRunner(Node):
         """Drive dist m straight ahead on TF in `gait`, holding the heading. Stops on no
         progress for 6 s, or at a typed obstacle the detector finds just ahead (explore then
         crosses it the proper way)."""
+        if BOX_TILES and gait not in ('stairs', 'ai', 'flat') and self.raised():
+            # on a box tile: the walk off it is a step down, in the step-up gait at its speed
+            # after a pause. 3x5_real trial 2 (f25cf78): onto the blocks box in rug_general, then
+            # the curtain line-up leg went on in rug_h_step and fell stepping off its 16 cm edge
+            box_gait = step_up_gait(gait, BOX_STEP, 'terrain')
+            if box_gait != gait or (speed or 1.0) > STEPUP_SPEED:
+                self.log(f'walk: on a box tile: off it in {box_gait} at {STEPUP_SPEED:.2f} m/s')
+                self.stop()
+                self.sleep(self.get_parameter('terrain_turn_pause').value)
+            gait = box_gait
+            speed = min(speed or STEPUP_SPEED, STEPUP_SPEED)
+            stall_s = max(stall_s or 0.0, 12.0)
         if gait in self.config.gaits and \
                 self.config.gaits[gait] != getattr(self, 'last_gait_code', None):
             # standing still first: 547 r281 and r290 E failed only on "gait switch to
