@@ -171,8 +171,8 @@ def step_up_gait(gait, step, type_name=''):
     if type_name in ('stairs', 'curtain'):
         return gait
     step = float(step or 0.0)
-    if step > 0.15 and type_name != 'terrain_blocks':
-        # (a block field keeps H-Step, its type's gait for the holes between blocks)
+    if step > 0.15:
+        # (blocks too: caven 2026-11-22 "standardize for now")
         return os.environ.get('LITE3_STEPUP_GAIT', '') or 'rug_general'
     if step > 0.10 and gait in ('rug_general', 'flat_slow'):
         return 'rug_h_step'
