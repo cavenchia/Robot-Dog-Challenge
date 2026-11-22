@@ -538,6 +538,12 @@ class CrossingManager(Node):
         curtain: a curtain cell read as a terrain cell with a "wall foot" (the cloth) behind
         its edge was never tried as the curtain (540 r267 A, r258 F)."""
         want = getattr(self, 'type_override', {}).get(o.id)
+        tile = getattr(self, 'tile_asked', {}).get(o.id)
+        if want is None and tile is not None and o.type == 'stairs':
+            # asked as a terrain tile, flipped to stairs mid-crossing: still the tile, in the
+            # box step-up gait. E real_717c: the pipe tile asked as terrain_triangles turned
+            # "stairs" at square-up, went on in H-Step and fell at its 20 cm edge
+            want = tile
         if want is not None and o.type != want:
             o = copy.deepcopy(o)
             o.type = want
@@ -2275,6 +2281,9 @@ class CrossingManager(Node):
             # (and as the stairs: a stairs flight read as a course step, 541 r286-r287)
             self.type_override = {req.obstacle_id: req.obstacle_type} \
                 if req.obstacle_id and req.obstacle_type in ('curtain', 'stairs') else {}
+            self.tile_asked = {req.obstacle_id: req.obstacle_type} \
+                if BOX_TILES and req.obstacle_id and \
+                str(req.obstacle_type).startswith('terrain') else {}
             o = None
             for _ in range(20):          # give /obstacles a moment after start-up
                 o = self.find_track(req.obstacle_id, req.obstacle_type)
