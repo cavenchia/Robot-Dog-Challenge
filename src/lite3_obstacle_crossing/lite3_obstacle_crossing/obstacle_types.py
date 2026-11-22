@@ -97,7 +97,7 @@ class Config:
     # tie-breaker ONLY (caven 2026-11-21): a candidate that matches both the stairs and the
     # triangles cell is the stairs if something stands this tall in it (the handrail uprights:
     # real 0.70-0.84 m; sim triangles' side walls 0.60), else the triangles. Nothing else uses it
-    stairs_rail_height: float = 0.68
+    stairs_rail_height: float = 0.64
 
     def type_by_name(self, name):
         for t in self.types:
@@ -254,7 +254,7 @@ def load_config(path):
     generic = [(float(m), g) for m, g in (raw.get('unknown_obstacles_by_step') or [])]
     return Config(types=types, gaits=gaits, flat_gait=raw.get('flat_gait', 'flat_slow'),
                   robot_length=float(raw.get('robot_length', 0.61)), generic_by_step=generic,
-                  stairs_rail_height=float(raw.get('stairs_rail_height', 0.68)))
+                  stairs_rail_height=float(raw.get('stairs_rail_height', 0.64)))
 
 
 RECENT = 30
@@ -315,6 +315,7 @@ class Tracker:
         self.hold_by_type = {'curtain': 60.0} if hold_by_type is None else hold_by_type
         self.match_yaw = match_yaw
         self.alpha = alpha
+        self.rail_height = 0.64     # the stairs' handrails over this read stairs (set from config)
         self.confirm_count = confirm_count
         self.drop_unconfirmed_after = drop_unconfirmed_after
         self.tracks = []
@@ -436,6 +437,16 @@ class Tracker:
                     # looks and the cloth after, {cell 49, curtain 20} and {cell 50, curtain 13}, no
                     # curtain try in r415/r425/r431 (notes/sim_worker/curtain_typing_558.md)
                     best.type = 'curtain'
+            if best.type in ('unknown', 'terrain_cell', 'course_step', 'terrain_triangles') and \
+                    best.max_height >= self.rail_height and \
+                    0.09 <= best.entry_step_height <= 0.17 and best.clearance <= 0.0 and \
+                    best.depth <= 0.6 and best.type_votes.get('stairs', 0) >= 1 and \
+                    best.observations >= 10:
+                # handrail-high and a stairs-like first step, under any label: the real stairs
+                # (course_1239 replay, 22 Nov) voted {unknown 22, cell 4, curtain 3, triangles 3,
+                # step 2, stairs 1}: step 0.11, inner 0.14, depth 0.19, rails read 0.55-0.70
+                # (median 0.67). Box tiles stay under ~0.46, walls 0.55, sim triangles' sides 0.60
+                best.type = 'stairs'
             if best.inherited and best.crossed and distinct_as(best) is not None and \
                     not self.in_crossed_region(best.x, best.y, types=(distinct_as(best),)):
                 # a curtain or the stairs is its own cell, not the far side of the terrain cell

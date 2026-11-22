@@ -13,7 +13,7 @@ gaits:
   rug_h_step: '0x21010407'
 
 flat_gait: flat_slow        # gait switched back to after every crossing
-stairs_rail_height: 0.68    # stairs vs triangles tie-breaker only: the handrails stand 0.70-0.84
+stairs_rail_height: 0.64    # handrails 0.70-0.84 (21 Nov), read 0.55-0.70 near box tiles (22 Nov); sim triangles sides 0.60
 robot_length: 0.61
 
 # depth ranges use the depth the camera sees from in front (often shorter than the real one).
