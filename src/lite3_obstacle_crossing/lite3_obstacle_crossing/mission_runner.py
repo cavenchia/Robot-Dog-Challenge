@@ -87,7 +87,7 @@ from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dea
                       fit_standoff, free_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers, open_run_across)
-from .obstacle_types import is_step_up, load_config
+from .obstacle_types import STEPUP_SPEED, is_step_up, load_config, step_up_gait
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .ros_utils import lookup_xyyaw, lookup_z_tilt, lookup_side_lean, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
 
@@ -4805,7 +4805,22 @@ class MissionRunner(Node):
                              'straight at it')
                     self.face(tx, ty, min_deg=5.0, dwell=0.5)
                     p0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
-                    self.walk_straight(walk, gait, ignore=None)
+                    into = self.terrain_in_cell(cells, tgt)
+                    up = into is not None and is_step_up(
+                        getattr(into, 'entry_step_height', 0.0), into.type)
+                    if up:
+                        # a box tile (~20 cm up): the step-up gait at STEPUP_SPEED, a long
+                        # stall, a pause on the floor first. In rug_h_step at walk speed 3x5_real
+                        # trial 2 fell at the blocks box's 19 cm edge (8972f2a, worker A)
+                        gait = step_up_gait(gait, into.entry_step_height, into.type)
+                        self.log(f'walk: cell {tgt} is a step up onto {into.type} {into.id} '
+                                 f'({into.entry_step_height:.2f} m): {gait} at '
+                                 f'{STEPUP_SPEED:.2f} m/s')
+                        self.stop()
+                        self.sleep(self.get_parameter('terrain_turn_pause').value)
+                    self.walk_straight(walk, gait, ignore={into.id} if up else None,
+                                       speed=STEPUP_SPEED if up else None,
+                                       stall_s=20.0 if up else None)
                     p1 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or p0
                     if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < min(0.35, 0.6 * walk):
                         # stalled short: a wall the map doesn't show (board joints). r325 F
