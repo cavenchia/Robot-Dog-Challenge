@@ -2494,6 +2494,9 @@ class MissionRunner(Node):
                     self.turn(sg * math.radians(30.0))
                     self.sleep(self.get_parameter('terrain_turn_pause').value)
                     spot[2] += 30.0
+                elif robot is not None and self.frozen_on_tile(robot):
+                    # no walk on and no turn: caven's one slow back-off (C15 exception)
+                    self.back_off(0.15)
         finally:
             self._leveling = False
         if self.leaning_steep(deg):
@@ -2647,20 +2650,26 @@ class MissionRunner(Node):
                           inside=inside)
 
     def frozen_on_tile(self, robot):
-        """Under LITE3_BOX_TILES: on a tracked tile (not the stairs), not leaning 12+ deg, and
-        no 10 deg turn either way clears the walls on the map: the dog can neither walk on nor
-        turn (3x5_real local trial 1 on f7d37b2 and tr21 A t1: nose at a wall on triangles 3
+        """Under LITE3_BOX_TILES: on a tracked tile (not the stairs) or leaning 10+ deg, and
+        no turn allowed (leaning 12+) or none of 10 deg either way clears the walls on the map:
+        the dog can neither walk on nor turn (3x5_real local trial 1 on f7d37b2 and tr21 A t1: nose at a wall on triangles 3
         from ~100 s to the end). At most once per 20 s and 3 times within 0.3 m."""
         if not BOX_TILES or self.map is None:
             return False
         under = self.track_under(robot)
-        if under is None or under[0].type in NO_TURN_TYPES or self.leaning_steep():
+        if under is not None and under[0].type in NO_TURN_TYPES:
+            return False
+        # or leaning 10+ deg anywhere with no way on (local trial 1 on 8d8bd1e: tilt 18.3, z
+        # +0.04 by the real stairs, nose at a wall, "levelling off first" x126 to the end)
+        lean = self.leaning_steep(10.0)
+        if under is None and not lean:
             return False
         g = Grid.from_msg(self.map)
         half = self.config.robot_length / 2
-        if any(turn_sweep_clear(g, robot[0], robot[1], robot[2], sg * math.radians(10.0),
-                                half, 0.19) for sg in (1, -1)):
-            return False
+        if not self.leaning_steep() and \
+                any(turn_sweep_clear(g, robot[0], robot[1], robot[2], sg * math.radians(10.0),
+                                     half, 0.19) for sg in (1, -1)):
+            return False        # (leaning 12+ deg no turn is allowed at all)
         now = time.monotonic()
         hist = [h for h in getattr(self, 'frozen_backs', [])
                 if math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3]

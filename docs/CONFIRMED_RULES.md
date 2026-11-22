@@ -123,10 +123,10 @@ Last updated 2026-11-22.
     because the Mid-360 can't see low things near the dog. `LITE3_EDGE_GUARD=false` turns it off.
     No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
     as on any tile. (22 Nov)
-    One exception (caven 22 Nov, "one slow back-off"): frozen on a tile (blocked ahead by a wall,
-    no turn clears it), one 0.15 m back-off at 0.10 m/s in the step-up gait, raised or not, if
-    no measured edge lies under the body or on its way back to 0.25 m past the tail (within
-    3 cm of the body's sides) and the floor behind is mostly seen. Never towards an edge; an
+    One exception (caven 22 Nov, "one slow back-off"): frozen on a tile or leaning 10+ deg
+    (blocked ahead by a wall, no turn clears it or allowed), one 0.15 m back-off at 0.10 m/s in
+    the step-up gait, raised or not, if no measured edge lies under the rear half of the body or
+    on its way back to 0.25 m past the tail (within 3 cm of the body's sides) and the floor behind is mostly seen. Never towards an edge; an
     edge beside the body is parallel to the move. At most once per 20 s, 3 times per spot.
 16. The curtain is also found as the one thin sheet standing taller than the walls (a thin line
     0.55-1.4 m long, 0.62-1.15 m above the hall floor in the LiDAR), because between two box

@@ -150,3 +150,16 @@ def test_frozen_back_off_with_an_edge_marked_024_beside():
     g = grid_of(m, robot)
     assert edge_check_back(g, robot, 0.305, 0.25, 0.15) is not None
     assert edge_check_back(g, robot, 0.305, 0.20, 0.15) is None
+
+
+def test_frozen_back_off_away_from_a_step_under_the_front():
+    # front feet up on a step (the stairs' first riser 0.15 m ahead of the centre), nose at a
+    # wall: backing off moves away from that edge
+    m = EdgeMap(-12, -12)
+    floor = plane(-3, 0.15, -2, 2, 0.0)
+    step = plane(0.15, 1.0, -0.6, 0.6, 0.15)
+    scan(m, np.vstack([floor, step]), (0.0, 0.0, 0.0))
+    robot = (0.0, 0.0, 0.0)
+    g = grid_of(m, robot)
+    assert edge_check(g, robot, 0.305, 0.25, 'back') is not None
+    assert edge_check_back(g, robot, 0.305, 0.20, 0.15) is None

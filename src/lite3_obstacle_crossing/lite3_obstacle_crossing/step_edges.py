@@ -147,8 +147,8 @@ def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_ma
 def edge_check_back(grid, robot, half_len, half_wid, dist, behind=0.25, side=0.03,
                     unknown_max=0.3, inside=None):
     """The one exception to C15 (caven 2026-11-22, "one slow back-off"): frozen on a tile, a
-    straight back-off of dist is safe if no measured edge lies under the body or its path back
-    plus `behind` past the tail, within half_wid + side of the centre line, and the floor that
+    straight back-off of dist is safe if no measured edge lies under the rear half of the body
+    or its path back plus `behind` past the tail, within half_wid + side of the centre line, and the floor that
     way is mostly seen. An edge beside the body, outside that strip, is parallel to the move
     and never crossed by it. Returns None if clear, else a reason string."""
     x0, y0, res, w, h, data = grid
@@ -165,8 +165,9 @@ def edge_check_back(grid, robot, half_len, half_wid, dist, behind=0.25, side=0.0
     D = data[j0:j1, i0:i1]
     u = c * (X - robot[0]) + s * (Y - robot[1])
     v = -s * (X - robot[0]) + c * (Y - robot[1])
-    path = (u >= -(half_len + dist + behind)) & (u <= half_len - 0.10) & \
-        (np.abs(v) <= half_wid + side)
+    # (from the centre back: an edge under the front half is moved away from, e.g. the front
+    # feet up on a step with the nose at a wall)
+    path = (u >= -(half_len + dist + behind)) & (u <= 0.0) & (np.abs(v) <= half_wid + side)
     hit = path & (D == EDGE)
     if hit.any():
         k = np.argmax(np.where(hit, -np.hypot(u, v), -np.inf))
