@@ -4814,7 +4814,7 @@ class MissionRunner(Node):
                         # trial 2 fell at the blocks box's 19 cm edge (8972f2a, worker A)
                         gait = step_up_gait(gait, into.entry_step_height, into.type)
                         self.log(f'walk: cell {tgt} is a step up onto {into.type} {into.id} '
-                                 f'({into.entry_step_height:.2f} m): {gait} at '
+                                 f'(measured {into.entry_step_height:.2f} m): {gait} at '
                                  f'{STEPUP_SPEED:.2f} m/s')
                         self.stop()
                         self.sleep(self.get_parameter('terrain_turn_pause').value)
@@ -4889,7 +4889,7 @@ class MissionRunner(Node):
             step_speed = getattr(segs[0], 'speed', None) if segs else None
             hi = max(float(getattr(into, 'entry_step_height', 0.0) or 0.0),
                      float(getattr(into, 'max_height', 0.0) or 0.0))
-            stepup = float(getattr(into, 'entry_step_height', 0.0) or 0.0) > 0.15 and \
+            stepup = is_step_up(getattr(into, 'entry_step_height', 0.0), into.type) and \
                 (os.environ.get('LITE3_STEPUP_GAIT', '') or 'rug_general') == 'rug_general'
             if gait == 'rug_general' and hi > 0.10 and not stepup:
                 # (a box tile stepped up onto in General by choice: LITE3_STEPUP_GAIT)
@@ -4932,7 +4932,7 @@ class MissionRunner(Node):
         # segment speed (sim r629-631: 12 of 13 steps "stalled" at 0.00-0.09 m on the 3.5 s
         # floor-walk check while the H-Step gait worked its way up the edge)
         # a ~20 cm box tile: 20 s (caven 2026-11-22: slowly, try longer than expected)
-        up = into is not None and float(getattr(into, 'entry_step_height', 0.0) or 0.0) > 0.15
+        up = into is not None and is_step_up(getattr(into, 'entry_step_height', 0.0), into.type)
         self.walk_straight(dist, gait, ignore=ign, speed=step_speed,
                            stall_s=20.0 if up else 8.0)  # one committed move, heading held
         self.stop()
