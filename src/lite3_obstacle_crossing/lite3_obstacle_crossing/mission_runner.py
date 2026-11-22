@@ -8250,7 +8250,13 @@ class MissionRunner(Node):
             far = math.cos(self.start_pose[2]) * ox + math.sin(self.start_pose[2]) * oy > 0.7
         # (or under a minute left: 540 r265 A refused its real final cell at 37 s left, the
         # far-wall gap read 1.75 m, the stairs never found, and ended with no final cell)
-        if min(ws[1:4]) > 1.4 and \
+        # exit on any wall (far wall off): with the stairs and the curtain done and under 90 s
+        # left, a gap up to 2.5 m (the exit's cell edge and a missing stretch beside it) goes
+        # through too. t3 D n_619 (d11c976): stairs done at 103 s, its real far-wall gap read
+        # 1.9 m and was refused from 68 s left to 25 s, out of time one cell short (x_604 too)
+        late = not self.far_wall_only() and self.done_type('stairs') and \
+            self.done_curtain() and left is not None and left < 90.0 and min(ws[1:4]) <= 2.5
+        if min(ws[1:4]) > 1.4 and not late and \
                 not (far and (self.done_type('stairs') or (left is not None and left < 60.0))) and \
                 not (getattr(self, 'unseen_exit_ok', False) and left is not None and left < 30.0):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
