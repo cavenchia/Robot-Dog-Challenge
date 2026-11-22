@@ -93,3 +93,14 @@ def test_box_edge_beside_refuses_side_step_but_box_ahead_does_not_refuse_back_of
     pts = np.vstack([floor, plane(0.31, 1.3, -2, 2, 0.20)])
     scan(m2, pts, robot)
     assert edge_check(grid_of(m2, robot), robot, 0.305, 0.2, 'back') is None
+
+
+def test_floor_outside_the_outline_is_not_seen_clear():
+    # the dog's back to the outer wall's gap: floor behind seen, but outside the outline
+    m = EdgeMap(-12, -12)
+    robot = (0.0, 0.0, 0.0)
+    scan(m, plane(-2, 3, -1.5, 1.5, 0.0), robot)
+    g = grid_of(m, robot)
+    assert edge_check(g, robot, 0.305, 0.2, 'back') is None
+    why = edge_check(g, robot, 0.305, 0.2, 'back', inside=lambda X, Y: X > -0.4)
+    assert why is not None and 'never seen' in why

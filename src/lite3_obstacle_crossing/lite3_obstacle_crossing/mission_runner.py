@@ -2503,7 +2503,18 @@ class MissionRunner(Node):
         info = m.info
         grid = (info.origin.position.x, info.origin.position.y, info.resolution,
                 info.width, info.height, np.asarray(m.data, dtype=np.int8))
-        return edge_check(grid, robot, self.config.robot_length / 2, 0.25, direction)
+        b = getattr(self, 'bounds', None)
+        inside = None
+        if b is not None:
+            # floor seen through a gap in the outer wall is no floor to step onto (caven
+            # 2026-11-22): outside the outline counts as never seen here, and only here
+            def inside(X, Y, b=b):
+                co, si = math.cos(b.start[2]), math.sin(b.start[2])
+                dx, dy = X - b.start[0], Y - b.start[1]
+                u, v = co * dx + si * dy, -si * dx + co * dy
+                return (u >= b.xmin) & (u <= b.xmax) & (v >= b.ymin) & (v <= b.ymax)
+        return edge_check(grid, robot, self.config.robot_length / 2, 0.25, direction,
+                          inside=inside)
 
     def back_off(self, dist, speed=0.1):
         """Step straight back dist m if the SLAM map is clear behind: pressed against a wall
