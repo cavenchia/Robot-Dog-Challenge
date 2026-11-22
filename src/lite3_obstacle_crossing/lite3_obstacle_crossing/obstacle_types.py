@@ -137,13 +137,14 @@ class Config:
             gait = None
             for max_step, g in self.generic_by_step:
                 if entry_step_height <= max_step:
-                    gait = step_up_gait(g, entry_step_height)
+                    gait = step_up_gait(g, entry_step_height, type_name)
                     break
             if gait is None:
                 return []
             margin = t.exit_margin if t else 0.3
             return [Segment(gait, start_offset + depth + self.robot_length / 2 + margin,
-                            STEPUP_SPEED if is_step_up(entry_step_height) else 0.12)]
+                            STEPUP_SPEED if is_step_up(entry_step_height, type_name)
+                            else 0.12)]
         out = []
         depth = t.extent(depth)
         for s in t.segments:
@@ -158,8 +159,25 @@ class Config:
 STEPUP_SPEED = 0.10     # m/s at most onto a ~20 cm box tile (caven 2026-11-22: slowly)
 
 
+# Every terrain tile is taken as sitting on a ~20 cm box (caven 2026-11-22: many tiles on the
+# real test mazes are a 20 cm step up from the floor). The measured entry step is not trusted
+# for this: on a troughs box (frame and slats to 20 cm, trough bottoms at 10 cm) the detector
+# read 0.05 m from the floor, the walk-over went on in rug_h_step at walk speed and fell at
+# the 20 cm edge (3x5_real smoke on 471e1cb). LITE3_BOX_TILES=false trusts the measurement.
+BOX_TILES = os.environ.get('LITE3_BOX_TILES', 'true').lower() not in ('false', '0', 'no')
+BOX_STEP = 0.20
+
+
+def entry_step(step, type_name=''):
+    """The entry step to plan with: the measured one, or BOX_STEP for a terrain tile."""
+    step = float(step or 0.0)
+    if BOX_TILES and type_name.startswith('terrain'):
+        return max(step, BOX_STEP)
+    return step
+
+
 def is_step_up(step, type_name=''):
-    return type_name not in ('stairs', 'curtain') and float(step or 0.0) > 0.15
+    return type_name not in ('stairs', 'curtain') and entry_step(step, type_name) > 0.15
 
 
 def step_up_gait(gait, step, type_name=''):
@@ -170,7 +188,7 @@ def step_up_gait(gait, step, type_name=''):
     their own."""
     if type_name in ('stairs', 'curtain'):
         return gait
-    step = float(step or 0.0)
+    step = entry_step(step, type_name)
     if step > 0.15:
         # (blocks too: caven 2026-11-22 "standardize for now")
         return os.environ.get('LITE3_STEPUP_GAIT', '') or 'rug_general'

@@ -60,7 +60,7 @@ LEDGE_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
 from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, fit_standoff, free_distance, free_standoff
-from .obstacle_types import Segment, cap_plan, load_config
+from .obstacle_types import Segment, cap_plan, is_step_up, load_config
 from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, make_pose_stamped,
                         pose_xyyaw, to_robot_frame, velocity_qos, simple_cmd_qos)
 
@@ -1593,8 +1593,7 @@ class CrossingManager(Node):
         """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
         p = self.p
         self.cross_type = o.type
-        self.stepup = o.type not in ('stairs', 'curtain') and \
-            float(getattr(o, 'entry_step_height', 0.0) or 0.0) > 0.15
+        self.stepup = is_step_up(getattr(o, 'entry_step_height', 0.0), o.type)
         self.planned_type = o.type
         self.planned_gaits = {'rug_h_step'}
         # 0. A terrain cell whose TERRAIN_START (terrain.py) picks its own start pose (near the
