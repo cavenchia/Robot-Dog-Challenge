@@ -2101,6 +2101,16 @@ class MissionRunner(Node):
         # reads +0.16-0.20 m, the same as the stairs (3x5_real tr1: terrain_cell 1, triangles
         # 5 and curtain 1 onto the pipe box all "climbed ... the stairs are done")
         box_ok = not BOX_TILES or o.type in ('stairs', 'course_step')
+        if BOX_TILES and not box_ok and not other and rise is not None and 0.10 <= rise < 0.17 and \
+                'stairs' not in self.crossed_types and self.stairs_shaped_crossing(o, now):
+            # the real stairs crossed under another label: 3x5_real sp1 D n_711 (triangles 19,
+            # crossed "(course_step)", h 0.63 w 0.82, +0.15 m) and D s_711 (triangles 18, h 0.62
+            # w 0.80, +0.15 m), both "no exit gap seen and the stairs not found: exploring on"
+            # to the end. Stairs read +0.12-0.15 m, a 20 cm box +0.19-0.20, so only a rise
+            # under 0.17 m on a stairs-wide face with handrail-high sides counts
+            self.log(f'{o.type} {o.id}: rose {rise:+.2f} m on a stairs-wide face with '
+                     f'rail-high sides: the stairs are done')
+            self.crossed_types.add('stairs')
         if box_ok and rise is not None and \
                 rise >= (0.13 if other or o.type.startswith('terrain') else STAIRS_CLIMB) and \
                 'stairs' not in self.crossed_types:
@@ -2139,6 +2149,24 @@ class MissionRunner(Node):
                 self.crossed_types.discard('stairs')
         if 'stairs' in self.crossed_types and not hasattr(self, 'stairs_t'):
             self.stairs_t = time.monotonic()
+
+    def stairs_shaped_crossing(self, o, now=None):
+        """A crossed track that looks like the stairs whatever its label: face 0.6-1.0 m wide,
+        sides 0.55 m to handrail height (RAIL_MAX) over the floor, not a blocks field, and no
+        confirmed curtain within 0.75 m (its posts read rail-high too)."""
+        from .obstacle_types import RAIL_MAX
+        h = max(float(getattr(o, 'max_height', 0.0) or 0.0),
+                float(getattr(now, 'max_height', 0.0) or 0.0) if now is not None else 0.0)
+        w = float(getattr(now or o, 'face_width', 0.0) or 0.0)
+        if o.type == 'terrain_blocks' or not (0.55 <= h <= RAIL_MAX) or not (0.6 <= w <= 1.0):
+            return False
+        ox, oy, _ = pose_xyyaw(o.entry_pose)
+        for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
+            if t.type == 'curtain' and t.confirmed and t.id != o.id:
+                cx, cy, _ = pose_xyyaw(t.entry_pose)
+                if math.hypot(cx - ox, cy - oy) < 0.75:
+                    return False
+        return True
 
     def stairs_long_done(self, after=60.0):
         """The stairs crossed over a minute ago: the outline look has had its chance. 540
