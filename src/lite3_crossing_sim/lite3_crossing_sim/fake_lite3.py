@@ -16,6 +16,7 @@ It behaves like the course robot as far as our code can tell:
 
 import json
 import math
+import random
 import time
 
 import numpy as np
@@ -138,6 +139,9 @@ class FakeLite3(Node):
         self.declare_parameter('odom_scale_error', 0.0)       # leg odometry under-reads by this
         self.declare_parameter('stall_crossings', 0)
         self.declare_parameter('stall_distance', 0.3)
+        # box climbs in rugged General take 10-45 s on the real dog, not 5 s (caven's teleop bags
+        # 22 Nov: blocks box 11 s, pipe 11-29 s, troughs box 35-46 s, up to 11 s stalled)
+        self.declare_parameter('climb_delay', True)
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         self.world = build_world(json.loads(gp('world')))
         sx, sy, syaw = gp('start')
@@ -169,6 +173,8 @@ class FakeLite3(Node):
         self.last_step = None
         self.stall_crossings = gp('stall_crossings')
         self.stall_distance = gp('stall_distance')
+        self.climb_delay = gp('climb_delay')
+        self.climb = None       # (started, stall_s, speed_factor) while the front feet are up a box
         self.rough_count = 0          # times switched into a rug_* gait
         self.rough_forward = 0.0      # forward distance walked since then
 
@@ -273,6 +279,29 @@ class FakeLite3(Node):
         hx, hy = float(np.mean(xs[m])) - x, float(np.mean(ys[m])) - y
         return dx * hx + dy * hy < -0.5 * math.hypot(dx, dy) * math.hypot(hx, hy)
 
+    def _climb_slow(self, vx):
+        """Front feet up a box edge (front 10+ cm above the back) in rugged General: forward
+        progress stalls for 0-10 s, then goes at 15-50 % of the commanded speed until the back
+        feet are up too. 0.48 m of body at 0.10 m/s: 10-32 s plus the stall, like the real dog."""
+        fh = self.foot_h
+        rise = (fh[0] + fh[1]) / 2 - (fh[2] + fh[3]) / 2
+        if self.gait != 'rug_general' or rise < 0.05:
+            if self.climb is not None and rise < 0.05:
+                self.get_logger().info(f'climb done in {time.monotonic() - self.climb[0]:.0f} s')
+                self.climb = None
+            return vx
+        if self.climb is None:
+            if rise < 0.10:
+                return vx
+            self.climb = (time.monotonic(), random.uniform(0.0, 10.0), random.uniform(0.15, 0.5))
+            self.get_logger().info(f'climbing a {rise * 100:.0f} cm edge: stall '
+                                   f'{self.climb[1]:.0f} s, then {self.climb[2] * 100:.0f} % speed')
+        if vx <= 0:
+            return vx
+        if time.monotonic() - self.climb[0] < self.climb[1]:
+            return 0.0
+        return vx * self.climb[2]
+
     def step(self):
         now = time.monotonic()
         self.dt = min(0.1, now - self.last_step) if self.last_step else 0.02
@@ -289,6 +318,8 @@ class FakeLite3(Node):
                                                throttle_duration_sec=2.0)
                     vx = 0.0
                 self.rough_forward += vx * self.dt
+        if self.climb_delay and self.foot_h is not None:
+            vx = self._climb_slow(vx)
         if max(abs(vx), abs(vy), abs(wz)) > 1e-3:
             since = time.monotonic() - self.gait_switched_at
             if since < 1.0 and not self.warned_switch:
