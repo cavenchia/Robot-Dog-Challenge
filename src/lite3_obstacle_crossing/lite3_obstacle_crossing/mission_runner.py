@@ -2159,6 +2159,24 @@ class MissionRunner(Node):
                 self.log(f'{o.type} {o.id}: crossed as the stairs but the body rose only '
                          f'{rise:+.2f} m: the stairs are not done')
                 self.crossed_types.discard('stairs')
+        if 'stairs' in self.crossed_types and not hasattr(self, 'stairs_t') and \
+                'stairs' in (o.type, done_as.group(1) if done_as else ''):
+            # a weak stairs track crossed while a much stronger one waits elsewhere: that one
+            # is the stairs. A real_715b on 2ace585: stairs 44 (11 looks, h 0.51, the box tile
+            # behind the curtain) crossed at +0.16 m, "curtain and stairs done", the real
+            # stairs 35 (94 looks, 79 stairs votes) never tried, out of time on the exit
+            ox, oy, _ = pose_xyyaw(o.entry_pose)
+            n_o = max(int(getattr(now or o, 'observations', 0) or 0), 1)
+            strong = [t for t in (self.obstacles.obstacles if self.obstacles else [])
+                      if t.type == 'stairs' and t.id != o.id and not t.crossed and t.confirmed
+                      and int(t.observations) >= max(30, 3 * n_o) and
+                      math.hypot(pose_xyyaw(t.entry_pose)[0] - ox,
+                                 pose_xyyaw(t.entry_pose)[1] - oy) > 1.0]
+            if strong:
+                self.log(f'{o.type} {o.id} crossed ({n_o} looks), but stairs {strong[0].id} '
+                         f'({strong[0].observations} looks) is still to cross: the stairs are '
+                         'not done')
+                self.crossed_types.discard('stairs')
         if 'stairs' in self.crossed_types and not hasattr(self, 'stairs_t'):
             self.stairs_t = time.monotonic()
 
