@@ -161,11 +161,12 @@ def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_ma
     return None
 
 
-def edge_check_back(grid, robot, half_len, half_wid, dist, behind=0.25, side=0.03,
+def edge_check_back(grid, robot, half_len, half_wid, dist, behind=0.10, side=0.03,
                     unknown_max=0.3, inside=None):
     """The one exception to C15 (caven 2026-11-22, "one slow back-off"): frozen on a tile, a
     straight back-off of dist is safe if no measured edge lies under the rear half of the body
-    or its path back plus `behind` past the tail, within half_wid + side of the centre line, and the floor that
+    or its path back plus `behind` past the tail (marked cells are the near side of a step, so the step
+    itself is further), within half_wid + side of the centre line, and the floor that
     way is mostly seen. An edge beside the body, outside that strip, is parallel to the move
     and never crossed by it. Returns None if clear, else a reason string."""
     x0, y0, res, w, h, data = grid

@@ -127,7 +127,7 @@ Last updated 2026-11-22.
     One exception (caven 22 Nov, "one slow back-off"): frozen on a tile or leaning 10+ deg
     (blocked ahead by a wall, no turn clears it or allowed), one 0.15 m back-off at 0.10 m/s in
     the step-up gait, raised or not, if no measured edge lies under the rear half of the body or
-    on its way back to 0.25 m past the tail (the footprint's width, 0.20 m either side with the
+    on its way back to 0.10 m past the tail (the footprint's width, 0.20 m either side with the
     legs) and the floor behind is mostly seen. Never towards an edge; an
     edge beside the body is parallel to the move. At most once per 20 s, 3 times per spot.
 16. The curtain is also found as the one thin sheet standing taller than the walls (a thin line
