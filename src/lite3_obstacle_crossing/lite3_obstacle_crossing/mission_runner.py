@@ -4061,6 +4061,21 @@ class MissionRunner(Node):
                         f'(start frame {u:+.2f},{v:+.2f}) at or past the outline: not a target',
                         throttle_duration_sec=10.0)
                     continue
+                if BOX_TILES and cells is not None:
+                    fc = {cells.of(*f.goal), cells.of(*f.centroid)} - {None}
+                    risky = next((c for c in fc
+                                  if c in getattr(self, 'cw_lead_cells', set()) or
+                                  self.stairs_like_in(c) is not None), None)
+                    if risky is not None:
+                        # maybe the stairs, untyped: Nav2 doesn't block a 15 cm stair and drove
+                        # the dog up them in rugged General (3x5_real trial 2 on 05bbede,
+                        # "frontier at (1.5,4.6)" in the stairs cell, 4 times). Only the
+                        # crossing code enters such a cell, once the track is typed
+                        self.get_logger().info(
+                            f'explore: frontier at ({f.centroid[0]:.1f},{f.centroid[1]:.1f}) '
+                            f'in cell {risky} (a stairs lead): not a Nav2 target',
+                            throttle_duration_sec=10.0)
+                        continue
                 if near_any(f.goal, state['failed_goals'], 0.5) or \
                         near_any(f.goal, state.get('dead_goals', ()), 0.8) or \
                         sum(near_any(f.goal, [p], 0.5) for p in state['no_plan']) >= 3 or \
@@ -4080,6 +4095,21 @@ class MissionRunner(Node):
                     # round 99), then took an edge frontier 4.4 m away on the far side (r100)
                     edge = 1.5
                 out.append((d - 0.5 * min(f.size, 2.0) - edge, 'frontier', f))
+        cells = getattr(self, 'cells', None)
+        if BOX_TILES and cells is not None:
+            # a look spot inside a stairs-lead cell: looked at from where the dog is instead
+            # (Nav2 drove onto the untyped stairs, 3x5_real trial 2 on 05bbede)
+            leads = getattr(self, 'cw_lead_cells', set())
+            for k, (cost, kind, data) in enumerate(out):
+                if kind != 'inspect':
+                    continue
+                o, vx, vy, fy = data
+                c = cells.of(vx, vy)
+                if c is not None and c != cells.of(robot[0], robot[1]) and \
+                        (c in leads or self.stairs_like_in(c) is not None):
+                    ox_, oy_ = pose_xyyaw(o.entry_pose)[:2]
+                    out[k] = (cost, kind, (o, robot[0], robot[1],
+                                           math.atan2(oy_ - robot[1], ox_ - robot[0])))
         return sorted(self.cell_costs(out), key=lambda t: t[0])
 
     def target_cell(self, kind, data):
