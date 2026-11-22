@@ -25,6 +25,7 @@ DISTINCT_TYPES = ('curtain', 'stairs')
 # the real stairs' first step reads 0.13-0.16 m averaged over a track (4x6b rounds 60-64)
 STAIRS_MIN_STEP = 0.115
 STAIRS_MAX_WIDTH = 1.0      # the stairs read 0.78 (sim), 0.87 and 0.96 (real dog); a tile 1.05 (sim)
+RAIL_MAX = 0.88        # max_height over this is a curtain post or bar, not a handrail
 
 @dataclass
 class Segment:
@@ -466,8 +467,13 @@ class Tracker:
             # {unknown 109, terrain_cell 29, terrain_blocks 23} by the end, two failed stairs
             # tries and ~150 s lost. Real stairs never drew a blocks vote (course_1239 replay,
             # tr14, tr17)
-            blocks = best.type_votes.get('terrain_blocks', 0) >= 3
-            if on_axis and not blocks and \
+            not_rails = best.type_votes.get('terrain_blocks', 0) >= 3
+            # and nothing taller than a handrail: the real rails are 0.70-0.84 (read 0.55-0.70
+            # near box tiles, sim stairs 0.67-0.82), a curtain's posts and bar read 0.90+ and
+            # typed the tile behind the curtain stairs with no stairs vote (3x5_real D
+            # real_706 blocks tile h 0.90-0.95, real_708 pipe tile h 1.01-1.12 {unknown 54})
+            not_rails = not_rails or best.max_height > RAIL_MAX
+            if on_axis and not not_rails and \
                     best.type in ('unknown', 'terrain_cell', 'course_step', 'terrain_triangles') and \
                     best.max_height >= self.rail_height and best.face_width <= STAIRS_MAX_WIDTH and \
                     0.09 <= best.entry_step_height <= (0.15 if BOX_TILES else 0.17) and \
@@ -481,7 +487,7 @@ class Tracker:
                 best.type = 'stairs'
             # (terrain_cell too: the 3x5_real tr17 t2 stairs read terrain_cell on 1 vote of 36,
             # w 0.79, h 0.82, step 0.11, and were walked onto untyped)
-            if BOX_TILES and on_axis and not blocks and \
+            if BOX_TILES and on_axis and not not_rails and \
                     best.type in ('unknown', 'course_step', 'terrain_triangles', 'terrain_cell') and \
                     best.max_height >= self.rail_height + \
                     (0.04 if best.type == 'terrain_triangles' else 0.0) and \
