@@ -2540,7 +2540,18 @@ class MissionRunner(Node):
                 spot = getattr(self, 'lean_turn_spot', None)
                 if spot is None or math.hypot(robot[0] - spot[0], robot[1] - spot[1]) > 0.3:
                     spot = self.lean_turn_spot = [robot[0], robot[1], 0.0]
-                if deg > 10.0 and self.map is not None and spot[2] < 180.0:
+                zt_l = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                tilt_l = math.degrees(zt_l[1]) if zt_l is not None else 90.0
+                side_l = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+                # only at a ramp face's own tilt (triangles: 15 deg), never rolled to the side:
+                # sp1 D s_714 turned 30 deg here at tilt 29.7 (z +0.13, half off the tile at a
+                # wall) and fell at 40 deg
+                ramp_only = tilt_l < 18.0 and side_l is not None and side_l < math.radians(12.0)
+                if not ramp_only:
+                    self.log(f'{why}: tilt {tilt_l:.0f} deg'
+                             f'{"" if side_l is None else f", rolled {math.degrees(side_l):.0f}"}'
+                             ': steeper than a ramp face, no turn here')
+                if ramp_only and deg > 10.0 and self.map is not None and spot[2] < 180.0:
                     # on a tracked tile, nose at a wall: one 30 deg turn away from it, with the
                     # settle pause (stepped turns stay allowed on box tiles, caven 2026-11-22),
                     # then the level walk again. 3x5_real tr17 t2 on 5949b65 sat here 270 s,
