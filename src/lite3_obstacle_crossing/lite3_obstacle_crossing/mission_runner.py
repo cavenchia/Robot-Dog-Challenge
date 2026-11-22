@@ -2424,17 +2424,25 @@ class MissionRunner(Node):
         on before any goal or turn. 3x5_real trial 2 on b24b971: "raised: z +0.100, tilt
         25.0", then the exit goal, then a fall at 38 deg. Never a back-off there (caven
         2026-11-22). False if still leaning after it."""
-        if not BOX_TILES or getattr(self, '_leveling', False) or not self.leaning_steep(10.0):
+        if not BOX_TILES or getattr(self, '_leveling', False):
+            return True
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        under = self.track_under(robot) if robot is not None else None
+        # standing on a tracked tile's ramp (triangles: 15 deg faces) is not leaning on an
+        # edge: 14 deg there. 3x5_real trial 1 on b6aa46f sat 250 s at 11.8 deg on
+        # triangles 14, nose at the wall, every move refused
+        deg = 14.0 if under is not None and under[0].type.startswith('terrain') else 10.0
+        if not self.leaning_steep(deg):
             return True
         self._leveling = True
         try:
-            self.log(f'{why}: leaning 10+ deg: walking 0.4 m straight on first')
+            self.log(f'{why}: leaning {deg:.0f}+ deg: walking 0.4 m straight on first')
             self.walk_straight(0.4, self.get_parameter('explore_walk_gait').value,
                                speed=STEPUP_SPEED, stall_s=12.0)
         finally:
             self._leveling = False
-        if self.leaning_steep(10.0):
-            self.log(f'{why}: still leaning 10+ deg: not setting off from here')
+        if self.leaning_steep(deg):
+            self.log(f'{why}: still leaning {deg:.0f}+ deg: not setting off from here')
             self.sleep(1.0)
             return False
         return True
