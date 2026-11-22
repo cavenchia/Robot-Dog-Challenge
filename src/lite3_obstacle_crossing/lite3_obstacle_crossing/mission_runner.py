@@ -8965,8 +8965,15 @@ class MissionRunner(Node):
             self.sleep(float(arg))
             return True
         if kind == 'gait':
+            if BOX_TILES and arg == 'rug_h_step':
+                # under LITE3_BOX_TILES the walking gait is the step-up gait (rugged General):
+                # mission_auto.yaml's "gait: rug_h_step" walked real seed 701 onto a box edge in
+                # H-Step at 43 s (20 cm edge, limit 16)
+                arg = step_up_gait(arg, BOX_STEP, 'terrain')
+                self.log(f'gait step: {arg} under LITE3_BOX_TILES (not rug_h_step)')
             cmds.wait_for_subscriber(self.simple_pub, 5.0, self.get_logger(), self)
             self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, self.config.gaits[arg]))
+            self.last_gait_code = self.config.gaits[arg]
             time.sleep(1.5)
             return True
         if kind == 'auto_mode':
