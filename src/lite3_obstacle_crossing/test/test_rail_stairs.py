@@ -1,0 +1,40 @@
+"""Handrail-high track with a stairs-like first step reads stairs under any label (real dog
+replay course_1239, 22 Nov: {unknown 22, cell 4, curtain 3, triangles 3, step 2, stairs 1})."""
+from types import SimpleNamespace
+
+import numpy as np
+
+from lite3_obstacle_crossing.obstacle_types import Tracker
+
+
+def cand(step=0.114, maxh=0.67, depth=0.19, clearance=0.0):
+    return SimpleNamespace(entry_xy=np.array([2.5, 3.3]), yaw=0.0, entry_width=0.8,
+                           entry_step_height=step, face_width=0.87, depth=depth, max_height=maxh,
+                           inner_height=0.136, clearance=clearance)
+
+
+def run(votes, **kw):
+    tr = Tracker()
+    for k, v in enumerate(votes):
+        tr.update([cand(**kw)], [v], 0.1 * k)
+    return tr.tracks[0].type
+
+
+REAL = ['unknown'] * 22 + ['terrain_cell'] * 4 + ['curtain'] * 3 + ['terrain_triangles'] * 3 + \
+    ['course_step'] * 2 + ['stairs']
+
+
+def test_real_stairs_votes_read_stairs():
+    assert run(REAL) == 'stairs'
+
+
+def test_box_tile_height_does_not():
+    assert run(REAL, maxh=0.46) != 'stairs'
+
+
+def test_sim_triangles_sides_do_not():
+    assert run(REAL, maxh=0.60) != 'stairs'
+
+
+def test_no_stairs_vote_at_all_does_not():
+    assert run([v for v in REAL if v != 'stairs']) != 'stairs'

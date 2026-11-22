@@ -154,6 +154,7 @@ class ObstacleDetector(Node):
         self.hint_timeout = gp('hint_timeout').value
         self.tracker = Tracker(alpha=gp('track_alpha').value,
                                confirm_count=gp('confirm_count').value)
+        self.tracker.rail_height = self.config.stairs_rail_height
         self.unexplored = UnexploredTracker()
         self.hints = []
         self.last_proc = 0.0
