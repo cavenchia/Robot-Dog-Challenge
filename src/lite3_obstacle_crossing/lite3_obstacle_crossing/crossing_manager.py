@@ -599,8 +599,10 @@ class CrossingManager(Node):
         the curtain hangs in the middle of its cell. 552 r439 H b: the real curtain at x 3.57
         tracked at x 3.3, the push hit the cell's edge ("did not give way"); every first-time
         crossing in r431-r437 I started on the column (notes/sim_worker/curtain_lineup_552.md)"""
-        if o is None or o.type != 'curtain' or self.grid is None:
+        if o is None or self.grid is None or \
+                not (o.type == 'curtain' or (BOX_TILES and o.type == 'stairs')):
             return o
+        # (the stairs too under LITE3_BOX_TILES: ~0.8-0.96 m wide, they fill their cell)
         (sx, sy, syaw), (xmin, xmax, ymin, ymax), cell = self.grid
         if cell <= 0.0:
             return o
@@ -628,12 +630,26 @@ class CrossingManager(Node):
         heading's). 550's blocks east of the start read as yaw -22 to -37 from the corner,
         "its far side is outside the course", two 60 s timeouts and two 47-70 s crossings in
         r421-r425 (notes/sim_worker/start_step_550.md); tracks at yaw 2-10 went fine."""
-        if o.type in ('stairs', 'curtain', 'unknown'):
+        if o.type == 'unknown' or getattr(o, 'entry_pose', None) is None:
+            return o
+        snap = BOX_TILES and o.type in ('stairs', 'curtain')
+        if o.type in ('stairs', 'curtain') and not snap:
             return o
         yaw = pose_xyyaw(o.entry_pose)[2]
-        ax = round(yaw / (math.pi / 2)) * (math.pi / 2)
+        # the grid's axes (the start heading's) when the mission sent them, else the map's
+        a0 = self.grid[0][2] if getattr(self, 'grid', None) is not None else 0.0
+        ax = a0 + round((yaw - a0) / (math.pi / 2)) * (math.pi / 2)
         off = abs(math.atan2(math.sin(yaw - ax), math.cos(yaw - ax)))
-        if off < math.radians(15) or off > math.radians(40):
+        if snap:
+            # under LITE3_BOX_TILES the stairs and the curtain are crossed square to the grid
+            # too, whatever yaw the track fitted: every face on the real course is on a cell
+            # edge, and an off-axis line-up put the pre-stage pose in a corner ("Nav2 could not
+            # reach the pre-stage pose" 4-11 times a run, 3x5_real set 3 on 0ff2f7b)
+            if off < math.radians(3):
+                return o
+            self.get_logger().info(f'{o.type} {o.id}: crossed square to the grid, yaw '
+                                   f'{math.degrees(ax):.0f} (tracked {math.degrees(yaw):.0f})')
+        elif off < math.radians(15) or off > math.radians(40):
             return o
         # turned about its entry, which stays put, and the depth what the track covers along
         # the axis: turned about the middle, 550's 1.6-2.0 m merged block tracks put the entry,
@@ -641,7 +657,8 @@ class CrossingManager(Node):
         # every crossing "Nav2 could not reach the pre-stage pose" within 4 s, the dog in the
         # start cell all run)
         o = copy.deepcopy(o)
-        o.depth = float(o.depth) * math.cos(off)
+        if not snap:
+            o.depth = float(o.depth) * math.cos(off)
         o.entry_pose.orientation.x = 0.0
         o.entry_pose.orientation.y = 0.0
         o.entry_pose.orientation.z = math.sin(ax / 2)
