@@ -5161,8 +5161,21 @@ class MissionRunner(Node):
                 self.cw_pick_t = time.monotonic()   # a look is not a failed try
                 return 'acted'
             # else straight at it in the walking gait, over whatever low terrain is there
+            hit = self.__dict__.setdefault('cw_wall_hit', set())
+            if BOX_TILES and tgt not in hit:
+                # under LITE3_BOX_TILES never from wherever the dog stands, at a slant: square
+                # on from a visited neighbour's middle (3x5_real trial 1 on 03e5e3f: "walking
+                # 0.48 m straight at it", a step up onto triangles 12 at a slant, fell at 38 deg)
+                if self.enter_cell_square(tgt, robot, 'no Nav2 way in'):
+                    self.cw_pick_t = time.monotonic()
+                    return 'acted'
+                hit.add(tgt)
+                self.log(f'walk: no Nav2 way into cell {tgt} and no square-on way: not walking '
+                         'at it')
+                tries[tgt] = max(tries.get(tgt, 0), 1)
+                return 'acted'
             gait = self.get_parameter('explore_walk_gait').value
-            if gait and self.map is not None:
+            if gait and self.map is not None and not BOX_TILES:
                 yaw = math.atan2(ty - robot[1], tx - robot[0])
                 free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], yaw,
                                      skip=0.35, max_range=d + 0.3, half_width=0.22)
