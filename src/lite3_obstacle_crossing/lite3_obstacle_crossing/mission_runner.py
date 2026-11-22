@@ -86,7 +86,7 @@ from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dea
                       gap_centre, gap_stretch, grid_route, seen_exit_gap, outward_sides,
                       fit_standoff, free_standoff,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
-                      unseen_barriers, open_run_across)
+                      unseen_barriers, open_run_across, turn_sweep_clear)
 from .obstacle_types import BOX_STEP, BOX_TILES, STEPUP_SPEED, is_step_up, load_config, step_up_gait
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .step_edges import edge_check
@@ -1318,6 +1318,9 @@ class MissionRunner(Node):
                                    robot[2] + k * math.pi / 6, skip=0.0, max_range=1.0,
                                    half_width=0.05) for k in range(12)]
             room = min(dists)
+            if room < self.config.robot_length / 2 + 0.03 and BOX_TILES and \
+                    self.tile_turn_step(robot, err, step):
+                return
             if room < self.config.robot_length / 2 + 0.03:
                 self.get_logger().info(f'on a terrain cell with a wall {room:.2f} m off: not '
                                        'turning here', throttle_duration_sec=10.0)
@@ -2493,6 +2496,43 @@ class MissionRunner(Node):
             self.log(f'{why}: still leaning {deg:.0f}+ deg: not setting off from here')
             self.sleep(1.0)
             return False
+        return True
+
+    def tile_turn_step(self, robot, err, step):
+        """Under LITE3_BOX_TILES, on a tracked tile (not the stairs) with a wall inside the
+        coarse turning circle: one stepped turn (30, else 20 or 10 deg) towards err, with the settle
+        pauses, if the body's swept rectangle stays off the map's walls all the way round. On a box the back-off and side step that used to move it off the wall
+        are refused (C15), so without this it froze: 3x5_real local trial on f8d7cd9 ended on
+        terrain_triangles 6, "with a wall N m off: not turning here" x5, "not backing off: a
+        step edge" x24, "not side-stepping: a step edge" 6/6. At most 270 deg at one spot.
+        True if it turned."""
+        under = self.track_under(robot)
+        if under is None or under[0].type in NO_TURN_TYPES or self.leaning_steep():
+            return False
+        spot = getattr(self, 'tile_turn_spot', None)
+        if spot is None or math.hypot(robot[0] - spot[0], robot[1] - spot[1]) > 0.3:
+            spot = self.tile_turn_spot = [robot[0], robot[1], 0.0]
+        if spot[2] >= 270.0:
+            return False
+        g = Grid.from_msg(self.map)
+        half = self.config.robot_length / 2
+        # 30 deg, else a smaller step that clears (a corner swings out less: 0.32 m to the side
+        # at 30 deg, 0.28 at 20, 0.24 at 10)
+        sg = 1.0 if err >= 0 else -1.0
+        for deg in (math.degrees(step), 20.0, 10.0):
+            part = sg * min(math.radians(deg), abs(err))
+            if turn_sweep_clear(g, robot[0], robot[1], robot[2], part, half, 0.19):
+                break
+        else:
+            return False
+        self.box_gait_if_raised('tile turn')
+        self.stop()
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        self.log(f'on {under[0].type} {under[0].id} by a wall: a {math.degrees(part):.0f} deg '
+                 'stepped turn, clear of the walls on the map')
+        self.turn(part)
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        spot[2] += abs(math.degrees(part))
         return True
 
     def leaning_steep(self, deg=12.0):
