@@ -241,7 +241,10 @@ def real_course(seed, cols=3, rows=5, rooms=(3, 4), tries=50):
     for _ in range(tries):
         start = (rng.randrange(cols), 0)
         try:
-            L = S.layout(rng, cols, rows, dead_ends=n_rooms, start=start)
+            # the curtain deeper in than the start row's next cell (row 3 in both test mazes),
+            # and the ways out a little freer than the 4x6 shares, or 3x5 gives one shape only
+            L = S.layout(rng, cols, rows, long_share=(0.5, 0.85), short_share=(0.3, 0.6),
+                         dead_ends=n_rooms, start=start, curtain_from=3)
         except RuntimeError:
             continue
         adj, cur, stairs, short, long_ = L['adj'], L['curtain'], L['stairs'], L['short'], L['long']

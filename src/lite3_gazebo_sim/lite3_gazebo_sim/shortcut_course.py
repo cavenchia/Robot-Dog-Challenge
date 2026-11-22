@@ -173,7 +173,7 @@ def _room_panels(sc, rng, room_at, cell, n_qr=3, n_surv=3, qr_with_survivor=Fals
 
 
 def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), tries=200000,
-           dead_ends=0, start=(0, 0)):
+           dead_ends=0, start=(0, 0), curtain_from=2):
     """Maze edges with the curtain cell joined in, plus the two ways out. Returns a dict or
     raises. dead_ends > 0: also that many cells for scene rooms ('dead_ends' in the dict), each
     joined to the maze as a leaf (one open side). dead_ends=0 gives the same layouts as before."""
@@ -218,7 +218,7 @@ def layout(rng, cols=4, rows=6, long_share=(0.6, 0.8), short_share=(0.3, 0.5), t
         short = _bfs(adj, start, exit_cell)
         if cur not in short or not (lo_l <= len(long_) <= hi_l and lo_s <= len(short) <= hi_s):
             continue
-        if short.index(cur) < 2:              # the dog sees the cloth from a cell away first
+        if short.index(cur) < curtain_from:   # the dog sees the cloth from a cell away first
             continue
         for k in (3, 4):                      # stairs, a flat cell (or two), the exit cell
             s = long_[-k]
