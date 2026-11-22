@@ -2781,12 +2781,33 @@ class MissionRunner(Node):
             self.back_over_last(here)
         return True
 
+    def stairs_like_in(self, n):
+        """An uncrossed track in or entering cell n that may be the stairs (typed stairs or
+        course_step, rail-high, or stairs-shaped), or None."""
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            if o.crossed:
+                continue
+            ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+            if self.cells.of(ex, ey) != n and \
+                    self.cells.of(ex + 0.3 * math.cos(eyaw), ey + 0.3 * math.sin(eyaw)) != n:
+                continue
+            if o.type in ('stairs', 'course_step') or \
+                    float(getattr(o, 'max_height', 0.0)) >= 0.5 or \
+                    (o.type == 'unknown' and self.stairs_shaped(o)):
+                return o
+        return None
+
     def enter_cell_square(self, n, robot, why):
         """Under LITE3_BOX_TILES: into cell n from the middle of a visited neighbour open to it,
         square on, straight in at STEPUP_SPEED (it may be a ~20 cm box). True if it went."""
         cells = self.cells
         (x, y), _ = cell_centre(cells, n)
         gait = self.get_parameter('explore_walk_gait').value
+        risky = self.stairs_like_in(n)
+        looked = self.__dict__.setdefault('square_looked', set())
+        if risky is not None and n in looked:
+            # looked at once and still not typed: not walked blind (it may be the stairs)
+            return False
         for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
             if nb not in cells.first or not self.cell_open_to(nb, n):
                 continue
@@ -2794,8 +2815,20 @@ class MissionRunner(Node):
             near = math.hypot(robot[0] - bx, robot[1] - by) <= 0.25
             if not near and self.plan_path(bx, by) is None:
                 continue
-            self.log(f'explore: {why}: into cell {n} square on from {nb} (maybe a box tile)')
             yaw = math.degrees(math.atan2(y - by, x - bx))
+            if risky is not None:
+                # a stairs-like or rail-high track there: a blind square-on walk into the
+                # stairs from the side rolled the dog 38 deg (3x5_real E tr15 t2, "maybe a box
+                # tile" into the untyped stairs cell). Look from the neighbour so the detector
+                # can type it; never walk in blind
+                looked.add(n)
+                self.log(f'explore: {why}: cell {n} has {risky.type} {risky.id} (stairs-like): '
+                         f'a look from {nb}, not walking in blind')
+                if not near:
+                    self.goto(bx, by, yaw, timeout=30.0)
+                self.face(x, y, min_deg=5.0, dwell=3.0)
+                return True
+            self.log(f'explore: {why}: into cell {n} square on from {nb} (maybe a box tile)')
             if not near and not self.goto(bx, by, yaw, timeout=30.0):
                 return True             # it moved (or backed off a box edge): pick again
             self.face(x, y, min_deg=5.0, dwell=0.5)
