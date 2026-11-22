@@ -1539,7 +1539,10 @@ class MissionRunner(Node):
             # 547 held 20-40 s on "raised and leaning 12-13 deg" just past the curtain in 5 of 6
             # runs (r472-r474 F, G), the ramp cell in line with the way on
             side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
-            pitch_only = zt is not None and zt[1] < math.radians(16) and \
+            # (under LITE3_BOX_TILES under 10 deg: z +0.05 at tilt 11.8 is half over a box
+            # edge, not a ramp; the 0.40 m walk on fell at 32-38 deg twice, A real_700c and
+            # D tr19 t1, falls_outside_crossing.md 3 and 16)
+            pitch_only = zt is not None and zt[1] < math.radians(10 if BOX_TILES else 16) and \
                 side is not None and side < math.radians(4)
             if zt is not None and zt[1] > math.radians(7) and not pitch_only:
                 # leaning: on a ramp or ridge, where walking on blind went over the side (4x6b
