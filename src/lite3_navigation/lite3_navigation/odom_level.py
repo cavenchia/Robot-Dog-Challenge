@@ -128,6 +128,9 @@ def main():
             self.filter = DriftFilter()
             self.pose = None                    # (R, t) of the latest odometry, uncorrected
             self.tfb = tf2_ros.TransformBroadcaster(self)
+            self.tf_buf = tf2_ros.Buffer()
+            self.tf_l = tf2_ros.TransformListener(self.tf_buf, self)
+            self.mounts = {}                    # cloud frame -> (R, T) into base_link, static
             self.pub = self.create_publisher(Odometry, gp('output_topic'), 10)
             self.drift_pub = self.create_publisher(Float32, '/lite3_nav/odom_z_drift', 10)
             self.create_subscription(Odometry, gp('input_topic'), self.on_odom, 50)
@@ -159,8 +162,29 @@ def main():
             t.transform.rotation = q
             self.tfb.sendTransform(t)
 
+        def mount(self, frame):
+            """The cloud frame in base_link from /tf (static), looked up once; the FAST-LIO
+            extrinsic for livox_frame until /tf has it."""
+            if frame == self.base_frame:
+                return np.eye(3), np.zeros(3)
+            if frame not in self.mounts:
+                from rclpy.time import Time
+                try:
+                    tr = self.tf_buf.lookup_transform(self.base_frame, frame, Time()).transform
+                except Exception:  # noqa: BLE001 (tf2 raises several types)
+                    return (MOUNT_R, MOUNT_T) if frame == 'livox_frame' else None
+                q, v = tr.rotation, tr.translation
+                self.mounts[frame] = (quat_matrix(q.x, q.y, q.z, q.w),
+                                      np.array([v.x, v.y, v.z]))
+                self.get_logger().info(f'cloud frame {frame} in {self.base_frame}: '
+                                       f'{self.mounts[frame][1].round(3).tolist()}')
+            return self.mounts[frame]
+
         def on_cloud(self, msg):
             if self.pose is None:
+                return
+            m = self.mount(msg.header.frame_id)
+            if m is None:
                 return
             R, t = self.pose
             if tilt_of(R) > math.radians(5.0):
@@ -168,7 +192,7 @@ def main():
             xyz = xyz_of(msg)
             if xyz is None:
                 return
-            world = (xyz @ MOUNT_R.T + MOUNT_T) @ R.T + t
+            world = (xyz @ m[0].T + m[1]) @ R.T + t
             floor = floor_height(world, t)
             if floor is None:
                 return
