@@ -4435,6 +4435,14 @@ class MissionRunner(Node):
                     # the curtain first (caven 2026-11-14): stairs seen before it wait, unless
                     # time is short
                     must, later = 0.0, 3.0
+                if o.type == 'stairs' and any(
+                        t2.type == 'stairs' and t2.id != o.id and not t2.crossed and
+                        t2.observations >= max(2 * o.observations, 15)
+                        for t2 in (self.obstacles.obstacles if self.obstacles else [])):
+                    # a much better-seen stairs track elsewhere: that one first. Local trial 1
+                    # on 5b33de6 tried phantom stairs 23 (x9, 3 stairs votes, h 0.43) before
+                    # the real stairs 8 (x26, 23 stairs votes)
+                    must, later = 0.0, later + 4.0
                 if must and self.track_in_between(robot, sx, sy, o.id):
                     # something to cross first: no jumping the queue (3x6 seed 104, round 15:
                     # the curtain behind the washboard, two 60 s tries from the start cell)
