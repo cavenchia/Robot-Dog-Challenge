@@ -36,7 +36,10 @@ def test_sim_triangles_sides_do_not():
     assert run(REAL, maxh=0.60) != 'stairs'
 
 
-def test_no_stairs_vote_at_all_does_not():
+def test_no_stairs_vote_at_all_does_not(monkeypatch):
+    # (the rail + vote rule alone; under BOX_TILES the stairs-wide rule types it with no vote)
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', False)
     assert run([v for v in REAL if v != 'stairs']) != 'stairs'
 
 
@@ -132,3 +135,15 @@ def test_diagonal_rail_high_face_is_not_stairs(monkeypatch):
         return tr.tracks[0].type
     assert typed(142.0) != 'stairs'
     assert typed(92.0) == 'stairs'
+
+
+def test_stairs_read_terrain_cell_on_one_vote(monkeypatch):
+    # 3x5_real tr17 t2: 24 terrain_cell w 0.79 h 0.82 step 0.11 {terrain_cell 1, unknown 35}
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    tr = Tracker()
+    for k, v in enumerate(['terrain_cell'] + ['unknown'] * 35):
+        c = cand(step=0.11, maxh=0.82, depth=0.19)
+        c.face_width = 0.79
+        tr.update([c], [v], 0.1 * k)
+    assert tr.tracks[0].type == 'stairs'

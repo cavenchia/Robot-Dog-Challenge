@@ -473,8 +473,10 @@ class Tracker:
                 # step 2, stairs 1}: step 0.11, inner 0.14, depth 0.19, rails read 0.55-0.70
                 # (median 0.67). Box tiles stay under ~0.46, walls 0.55, sim triangles' sides 0.60
                 best.type = 'stairs'
+            # (terrain_cell too: the 3x5_real tr17 t2 stairs read terrain_cell on 1 vote of 36,
+            # w 0.79, h 0.82, step 0.11, and were walked onto untyped)
             if BOX_TILES and on_axis and \
-                    best.type in ('unknown', 'course_step', 'terrain_triangles') and \
+                    best.type in ('unknown', 'course_step', 'terrain_triangles', 'terrain_cell') and \
                     best.max_height >= self.rail_height + \
                     (0.04 if best.type == 'terrain_triangles' else 0.0) and \
                     0.70 <= best.face_width <= 0.95 and \
