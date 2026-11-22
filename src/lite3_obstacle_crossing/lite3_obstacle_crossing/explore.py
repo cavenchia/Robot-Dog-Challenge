@@ -443,6 +443,32 @@ def free_distance(g: Grid, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15)
     return max_range
 
 
+def turn_sweep_clear(g: Grid, x, y, yaw, dyaw, half_len, half_wid, margin=0.03, step_deg=5.0):
+    """Does the body rectangle (half_len x half_wid + margin), turning on the spot at (x, y)
+    from yaw by dyaw, stay off every occupied map cell all the way round? Unknown counts as
+    clear, as in free_distance."""
+    r = math.hypot(half_len, half_wid) + margin + g.res
+    H, W = g.data.shape
+    i0, j0 = g.cell(x - r, y - r)
+    i1, j1 = g.cell(x + r, y + r)
+    i0, j0, i1, j1 = max(0, i0), max(0, j0), min(H - 1, i1), min(W - 1, j1)
+    if i1 < i0 or j1 < j0:
+        return True
+    rows, cols = np.nonzero(g.data[i0:i1 + 1, j0:j1 + 1] >= OCC_MIN)
+    if len(rows) == 0:
+        return True
+    px, py = g.xy(rows + i0, cols + j0)
+    dx, dy = px - x, py - y
+    n = max(1, int(math.ceil(abs(math.degrees(dyaw)) / step_deg)))
+    for k in range(n + 1):
+        a = yaw + dyaw * k / n
+        c, s = math.cos(a), math.sin(a)
+        u, v = c * dx + s * dy, -s * dx + c * dy
+        if np.any((np.abs(u) <= half_len + margin) & (np.abs(v) <= half_wid + margin)):
+            return False
+    return True
+
+
 def open_run_across(g: Grid, x, y, ox, oy, span=1.0, reach=1.3, step=0.05):
     """Standing at (x, y) facing out (ox, oy): the open run of the wall ahead, found on the map
     itself rather than at the outline (which drifts from the map). At offsets t along the wall
