@@ -2888,6 +2888,12 @@ class MissionRunner(Node):
         """Under LITE3_BOX_TILES: into cell n from the middle of a visited neighbour open to it,
         square on, straight in at STEPUP_SPEED (it may be a ~20 cm box). True if it went."""
         cells = self.cells
+        if self.leaning_steep(10.0):
+            # raised and tilted on a box: a square-on walk from there fell at 32 deg
+            # (3x5_real trial 1 on e31bed8, "raised: z +0.125, tilt 12.4" just before). The
+            # walk off / level-out comes first
+            self.log(f'explore: {why}: leaning 10+ deg: no square-on walk into {n} from here')
+            return False
         (x, y), _ = cell_centre(cells, n)
         gait = self.get_parameter('explore_walk_gait').value
         risky = self.stairs_like_in(n)
@@ -4063,9 +4069,9 @@ class MissionRunner(Node):
                     continue
                 if BOX_TILES and cells is not None:
                     fc = {cells.of(*f.goal), cells.of(*f.centroid)} - {None}
-                    risky = next((c for c in fc
-                                  if c in getattr(self, 'cw_lead_cells', set()) or
-                                  self.stairs_like_in(c) is not None), None)
+                    # (a stairs-like track there, not any lead: plain unknown? leads fenced off
+                    # the middle of the course and the stairs were never reached, e31bed8)
+                    risky = next((c for c in fc if self.stairs_like_in(c) is not None), None)
                     if risky is not None:
                         # maybe the stairs, untyped: Nav2 doesn't block a 15 cm stair and drove
                         # the dog up them in rugged General (3x5_real trial 2 on 05bbede,
@@ -4073,7 +4079,7 @@ class MissionRunner(Node):
                         # crossing code enters such a cell, once the track is typed
                         self.get_logger().info(
                             f'explore: frontier at ({f.centroid[0]:.1f},{f.centroid[1]:.1f}) '
-                            f'in cell {risky} (a stairs lead): not a Nav2 target',
+                            f'in cell {risky} (a stairs-like track): not a Nav2 target',
                             throttle_duration_sec=10.0)
                         continue
                 if near_any(f.goal, state['failed_goals'], 0.5) or \
@@ -4099,14 +4105,13 @@ class MissionRunner(Node):
         if BOX_TILES and cells is not None:
             # a look spot inside a stairs-lead cell: looked at from where the dog is instead
             # (Nav2 drove onto the untyped stairs, 3x5_real trial 2 on 05bbede)
-            leads = getattr(self, 'cw_lead_cells', set())
             for k, (cost, kind, data) in enumerate(out):
                 if kind != 'inspect':
                     continue
                 o, vx, vy, fy = data
                 c = cells.of(vx, vy)
                 if c is not None and c != cells.of(robot[0], robot[1]) and \
-                        (c in leads or self.stairs_like_in(c) is not None):
+                        self.stairs_like_in(c) is not None:
                     ox_, oy_ = pose_xyyaw(o.entry_pose)[:2]
                     out[k] = (cost, kind, (o, robot[0], robot[1],
                                            math.atan2(oy_ - robot[1], ox_ - robot[0])))
