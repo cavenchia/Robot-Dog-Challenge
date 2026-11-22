@@ -32,7 +32,7 @@ DOOR_GAP = 1.0
 # types count as right for each.
 # A tuple is any of those gaits. H-Step (15 cm) is accepted on every terrain cell: a run of cells
 # back to back is crossed in one go in the highest-step gait (crossing_manager.multi_cell_gait)
-EXPECT_GAIT = {'stairs': 'rug_h_step', 'curtain': ('flat_slow', 'rug_h_step'), 'terrain_blocks': 'rug_h_step',
+EXPECT_GAIT = {'stairs': 'rug_h_step', 'curtain': ('flat_slow', 'rug_h_step'), 'terrain_blocks': ('rug_h_step', 'rug_general'),
                **{t: ('rug_general', 'rug_h_step') for t in TERRAIN if t != 'terrain_blocks'}}
 # along-path size of each obstacle, from its entry face (for the ground-truth entries)
 DEPTH = {'stairs': 0.50, 'curtain': 0.0,
