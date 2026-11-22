@@ -1075,17 +1075,9 @@ class MissionRunner(Node):
         return r
 
     def goto(self, x, y, yaw_deg, timeout=None, stop_if=None):
-        if BOX_TILES and self.raised():
-            # Nav2 off a box tile: never in H-Step (it fell stepping off a 16 cm box edge in
-            # rug_h_step, 3x5_real trial 2): the step-up gait, switched standing still
-            box_gait = step_up_gait('rug_h_step', BOX_STEP, 'terrain')
-            code = self.config.gaits.get(box_gait)
-            if code is not None and code != getattr(self, 'last_gait_code', None):
-                self.log(f'goto: on a box tile: {box_gait} first')
-                self.stop()
-                self.sleep(self.get_parameter('terrain_turn_pause').value)
-                self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, code))
-                self.sleep(1.5)
+        # Nav2 off a box tile: never in H-Step (it fell stepping off a 16 cm box edge in
+        # rug_h_step, 3x5_real trial 2): the step-up gait, switched standing still
+        self.box_gait_if_raised('goto')
         g = NavigateToPose.Goal()
         g.pose = make_pose_stamped(self.frame, self.get_clock().now().to_msg(), x, y,
                                    math.radians(yaw_deg))
@@ -1272,6 +1264,8 @@ class MissionRunner(Node):
             # way) asks for one (caven 2026-11-21: no turning on the stairs). Every terrain
             # cell turns in 30 deg steps with a pause between
             force = False
+        if force and self.leaning_steep():
+            force = False       # leaning 12+ deg: maybe untyped stairs, no forced turn either
         if force and abs(err) > step and not self.step_off_terrain(robot):
             # last resort on the way out (challenge round 4, seed 7: stuck 70 s on the last
             # cell of a row, facing the outer wall with its tail still on the cell): turn in
@@ -1343,6 +1337,15 @@ class MissionRunner(Node):
                     else:
                         self.side_step(robot, 0.15)
                 return
+        if stuck_on and self.leaning_steep():
+            # leaning 12+ deg on a cell: likely stairs the detector never typed. Turning there
+            # rolled the dog over (3x5_real trial 2 on e507619: leaning 17 deg on the untyped
+            # stairs, "turning -90 deg in 30 deg steps", fell at a 34 deg slope). caven
+            # 2026-11-21: no turning on the stairs
+            self.get_logger().info(f'on a cell leaning 12+ deg: not turning '
+                                   f'{math.degrees(err):.0f} deg here (maybe the stairs)',
+                                   throttle_duration_sec=5.0)
+            return
         if stuck_on and (self.in_turn_cell() or self.may_turn_on(robot)):
             # a terrain cell in a 90 deg turn (caven 2026-11-11: obstacles sit in the turns
             # too): the way on is to the side, so turn in small steps with a pause between
@@ -2366,6 +2369,27 @@ class MissionRunner(Node):
         self.sleep(1.0)
         return best
 
+    def leaning_steep(self, deg=12.0):
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        return zt is not None and zt[1] > math.radians(deg)
+
+    def box_gait_if_raised(self, why):
+        """Under LITE3_BOX_TILES, on a box tile: switch to the step-up gait standing still
+        before moving (never H-Step off a 20 cm edge). True if it switched."""
+        if not BOX_TILES or not self.raised():
+            return False
+        box_gait = step_up_gait('rug_h_step', BOX_STEP, 'terrain')
+        code = self.config.gaits.get(box_gait)
+        if code is None or code == getattr(self, 'last_gait_code', None):
+            return False
+        self.log(f'{why}: on a box tile: {box_gait} first')
+        self.stop()
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, code))
+        self.last_gait_code = code
+        self.sleep(1.5)
+        return True
+
     def back_off(self, dist, speed=0.1):
         """Step straight back dist m if the SLAM map is clear behind: pressed against a wall
         the dog can neither turn nor walk on (round 5 seed 3: pinned 0.3 m from the top wall,
@@ -2385,6 +2409,10 @@ class MissionRunner(Node):
             self.log(f'no room to back off ({dist:.2f} m behind): side-stepping instead')
             self.side_step(robot, 0.15, speed)
             return
+        # (3x5_real trial 1 on e507619: backed off the troughs box in rug_h_step and fell at
+        # its 20 cm edge)
+        self.box_gait_if_raised('back off')
+        speed = min(speed, STEPUP_SPEED) if BOX_TILES else speed
         self.log(f'backing off {dist:.2f} m from what stopped the walk')
         t = Twist()
         t.linear.x = -speed
@@ -2417,6 +2445,8 @@ class MissionRunner(Node):
         d = min(dist, room[sgn] - 0.17 - 0.05)
         if d < 0.05:
             return
+        self.box_gait_if_raised('side step')
+        speed = min(speed, STEPUP_SPEED) if BOX_TILES else speed
         self.log(f'side-stepping {d:.2f} m to the {"left" if sgn > 0 else "right"}')
         t = Twist()
         t.linear.y = sgn * speed
