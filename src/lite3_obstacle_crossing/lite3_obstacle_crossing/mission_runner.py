@@ -1313,11 +1313,7 @@ class MissionRunner(Node):
             # 2026-11-21: a flip from terrain to floor height and back without time to settle)
             self.stop()
             self.sleep(self.get_parameter('terrain_turn_pause').value)
-            while abs(err) > math.radians(min_deg):
-                part = max(-step, min(step, err))
-                self.turn(part)
-                self.sleep(self.get_parameter('terrain_turn_pause').value)
-                err -= part
+            self.stepped_turn(robot, err, step, min_deg)
             self.sleep(dwell)
             return
         stuck_on = abs(err) > step and not self.step_off_terrain(robot)
@@ -1399,11 +1395,7 @@ class MissionRunner(Node):
             # 2026-11-21: a flip from terrain to floor height and back without time to settle)
             self.stop()
             self.sleep(self.get_parameter('terrain_turn_pause').value)
-            while abs(err) > math.radians(min_deg):
-                part = max(-step, min(step, err))
-                self.turn(part)
-                self.sleep(self.get_parameter('terrain_turn_pause').value)
-                err -= part
+            self.stepped_turn(robot, err, step, min_deg)
             self.sleep(dwell)
             return
         if stuck_on:
@@ -1414,6 +1406,26 @@ class MissionRunner(Node):
             return
         self.turn(err)
         self.sleep(dwell)
+
+    def stepped_turn(self, robot, err, step, min_deg):
+        """Turn err in steps of at most `step` with a settle pause between. A step that turns
+        under a third of what it asked is a stall (a corner on a wall the map doesn't show):
+        stop there and remember it, so frozen_on_tile knows no turn gets the dog out. Local
+        trial 1 on 509c83b: on triangles 3 by a wall, "turning 164 deg in 30 deg steps" six
+        times, none of it turned, no slow back-off tried, frozen from ~140 s to the end."""
+        while abs(err) > math.radians(min_deg):
+            part = max(-step, min(step, err))
+            done = self.turn(part)
+            self.sleep(self.get_parameter('terrain_turn_pause').value)
+            if done is not None and done < abs(part) / 3:
+                self.log(f'stepped turn stalled: {math.degrees(done):.0f} of '
+                         f'{math.degrees(abs(part)):.0f} deg')
+                self.turn_stalls = [h for h in getattr(self, 'turn_stalls', [])
+                                    if time.monotonic() - h[0] < 120.0] + \
+                    [(time.monotonic(), robot[0], robot[1])]
+                return False
+            err -= part
+        return True
 
     def face_to_walk(self, x, y, min_deg, dwell, force=False):
         """Face (x, y) before a straight walk. Where the dog won't turn on a terrain cell, turn
@@ -2755,7 +2767,12 @@ class MissionRunner(Node):
             return False
         g = Grid.from_msg(self.map)
         half = self.config.robot_length / 2
-        if not self.leaning_steep() and \
+        # a stepped turn stalled here within 2 min: the map says a turn clears, the walls
+        # say no (local trial 1 on 509c83b)
+        stalled = any(time.monotonic() - h[0] < 120.0 and
+                      math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3
+                      for h in getattr(self, 'turn_stalls', []))
+        if not stalled and not self.leaning_steep() and \
                 any(turn_sweep_clear(g, robot[0], robot[1], robot[2], sg * math.radians(10.0),
                                      half, 0.19) for sg in (1, -1)):
             return False        # (leaning 12+ deg no turn is allowed at all)
