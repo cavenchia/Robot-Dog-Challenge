@@ -80,8 +80,10 @@ class ObstacleDetector(Node):
         self.declare_parameter('snapshot_topic', '')
         self.declare_parameter('snapshot_trigger', '/lite3_nav/depth_snapshot')
         # the curtain as the one thin sheet taller than the walls (caven 2026-11-22: between
-        # two box tiles the hanging-panel test can miss it). Opt-in until the sim A/B
-        self.declare_parameter('tall_curtain', os.environ.get('LITE3_TALL_CURTAIN', '').lower()
+        # two box tiles the hanging-panel test can miss it). On by default since the 22 Nov
+        # A/B (found 4/4 at 6-35 s vs 3/4 at 63-122 s; caven 22 Nov "yes");
+        # LITE3_TALL_CURTAIN=false turns it off
+        self.declare_parameter('tall_curtain', os.environ.get('LITE3_TALL_CURTAIN', 'true').lower()
                                in ('1', 'true', 'on'))
         self.declare_parameter('snapshot_max_clouds', 3)
         self.declare_parameter('snapshot_vote_weight', 3)

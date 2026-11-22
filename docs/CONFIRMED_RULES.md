@@ -123,6 +123,10 @@ Last updated 2026-11-22.
     because the Mid-360 can't see low things near the dog. `LITE3_EDGE_GUARD=false` turns it off.
     No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
     as on any tile. (22 Nov)
+16. The curtain is also found as the one thin sheet standing taller than the walls (a thin line
+    0.55-1.4 m long, 0.62-1.15 m above the hall floor in the LiDAR), because between two box
+    tiles the hanging-panel test can miss it. On by default (A/B 22 Nov: found 4/4 at 6-35 s
+    vs 3/4 at 63-122 s); `LITE3_TALL_CURTAIN=false` turns it off. (caven 22 Nov)
 
 ## D. Rooms, scans and reports
 
