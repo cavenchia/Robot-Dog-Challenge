@@ -3063,7 +3063,7 @@ class MissionRunner(Node):
         (x, y), _ = cell_centre(cells, n)
         gait = self.get_parameter('explore_walk_gait').value
         risky = self.stairs_like_in(n)
-        if getattr(self, 'square_stuck', {}).get(n, 0) >= 2:
+        if getattr(self, 'square_stuck', {}).get(n, 0) >= 3:
             return False
         looked = self.__dict__.setdefault('square_looked', set())
         if risky is not None and n in looked:
@@ -3091,7 +3091,16 @@ class MissionRunner(Node):
                 return True
             self.log(f'explore: {why}: into cell {n} square on from {nb} (maybe a box tile)')
             if not near and not self.goto(bx, by, yaw, timeout=30.0):
-                return True             # it moved (or backed off a box edge): pick again
+                # it moved (or backed off a box edge): pick again, but not forever. 3x5_real D
+                # real_710: "into cell (0, 0) square on from (1, 0)", Nav2 "no way there" or
+                # "no progress", every ~14 s from 52 s to the end
+                fails = self.__dict__.setdefault('square_stuck', {})
+                fails[n] = fails.get(n, 0) + 1
+                if fails[n] >= 3:
+                    self.log(f'explore: {why}: no way to the middle of {nb} for a square-on walk '
+                             f'into {n} three times: not again')
+                    return False
+                return True
             self.face(x, y, min_deg=5.0, dwell=0.5)
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             # the tiles in cell n are what this walk steps onto, square on in the step-up gait
@@ -3107,8 +3116,8 @@ class MissionRunner(Node):
             if went is not None and went < 0.05:
                 # never got going: not "it went" again and again from the same spot
                 fails = self.__dict__.setdefault('square_stuck', {})
-                fails[n] = fails.get(n, 0) + 1
-                if fails[n] >= 2:
+                fails[n] = max(fails.get(n, 0) + 1, 2)      # twice at 0 m is enough
+                if fails[n] >= 3:
                     self.log(f'explore: {why}: square-on walk into {n} never got going twice: '
                              'not again')
                     return False
