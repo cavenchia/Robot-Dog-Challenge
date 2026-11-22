@@ -43,7 +43,9 @@ GAITS = {
     'flat_medium': (0x21010307, 0.04, 15),
     'flat_fast': (0x21010303, 0.03, 10),
     'flat_crawl': (0x21010406, 0.04, 15),
-    'rug_general': (0x21010401, 0.12, 30),
+    # 22 cm: other teams step up the real test mazes' 20 cm box tiles in rugged General
+    # (caven 2026-11-22); at 12 cm every box tile entry was a sim fall
+    'rug_general': (0x21010401, 0.22, 30),
     'rug_grip': (0x21010402, 0.10, 40),
     'rug_h_step': (0x21010407, 0.155, 30),
 }
