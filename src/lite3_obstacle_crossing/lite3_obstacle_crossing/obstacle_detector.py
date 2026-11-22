@@ -34,6 +34,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from rclpy.duration import Duration
+from nav_msgs.msg import OccupancyGrid
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
 from std_msgs.msg import Float32, String, UInt32
@@ -48,6 +49,7 @@ from .ros_utils import cloud_to_xyz, make_pose, pose_xyyaw, transform_points
 from .unexplored import UnexploredTracker
 from .rooms import RoomParams, find_rooms
 from .tall_sheet import find_tall_sheets
+from .step_edges import EdgeMap
 from .geometry import Candidate, Rect
 
 
@@ -215,6 +217,13 @@ class ObstacleDetector(Node):
         self.room_path = []
         self.room_pub = self.create_publisher(String, '/lite3_nav/rooms', 10)
         self.create_timer(2.0, self.publish_rooms)
+        # measured step edges (box tiles) and the floor seen round the dog, remembered over
+        # the run, for the mission's back-off / side-step guard (step_edges.py, caven
+        # 2026-11-22: never back off or side-step near a box edge, by measurement not label)
+        self.edges = None
+        self.edge_robot = None
+        self.edge_pub = self.create_publisher(OccupancyGrid, '/lite3_nav/step_edges', 10)
+        self.create_timer(0.5, self.publish_edges)
         self.get_logger().info(
             f'listening on {self.cloud_topics}'
             f'{f" (+ {self.snapshot_topic} at cell stops)" if self.snapshot_topic else ""}, '
@@ -326,6 +335,23 @@ class ObstacleDetector(Node):
                                             robot_xy[1] - self.room_path[-1][1]) > 0.1:
             self.room_path.append((float(robot_xy[0]), float(robot_xy[1])))
 
+    def publish_edges(self):
+        if self.edges is None or self.edge_robot is None:
+            return
+        w = self.edges.window(self.edge_robot)
+        if w is None:
+            return
+        x0, y0, nx, ny, data = w
+        m = OccupancyGrid()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = self.global_frame
+        m.info.resolution = float(self.edges.res)
+        m.info.width, m.info.height = int(nx), int(ny)
+        m.info.origin.position.x, m.info.origin.position.y = float(x0), float(y0)
+        m.info.origin.orientation.w = 1.0
+        m.data = data.tolist()
+        self.edge_pub.publish(m)
+
     def publish_rooms(self):
         if self.room_grid is None or not self.room_path:
             return
@@ -399,6 +425,11 @@ class ObstacleDetector(Node):
             pts = pts[keep]
             if not snap and 'depth' not in topic and self.stand_height is not None:
                 self.add_room_points(pts, robot_z - self.stand_height, robot_xy)
+            if not snap:
+                if self.edges is None:
+                    self.edges = EdgeMap(robot_xy[0] - 12.0, robot_xy[1] - 12.0)
+                self.edges.update(pts, robot_xy)
+                self.edge_robot = robot_xy
             params = self.params
             if primary and math.isnan(params.fixed_floor_z):
                 # the floor the dog stands on, not the lowest one in view (the lab floor past the
