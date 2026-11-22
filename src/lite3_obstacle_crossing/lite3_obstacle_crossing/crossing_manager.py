@@ -178,6 +178,9 @@ class CrossingManager(Node):
         P('cross_attempts', 3)          # whole attempts per goal (Nav2 .. cross)
         P('stall_time', 8.0)            # no progress for this long while driving = stalled
         P('stall_progress', 0.02)       # (m) what counts as progress
+        # a ~20 cm box tile (entry over 15 cm) gets this long instead: stepped up slowly in
+        # rugged General, tried longer than expected (caven 2026-11-22)
+        P('stepup_stall_time', 20.0)
         P('backout_max_dist', 0.35)     # back out automatically only if no further on than this
         P('backout_margin', 0.05)       # back out this much further than we went in
         P('backout_speed', 0.08)
@@ -1258,10 +1261,12 @@ class CrossingManager(Node):
                 self.send_vel()
                 raise Retryable(f'{state}: timed out after {along:.2f} of {distance:.2f} m',
                                 self.last_along)
-            if now - best_t > p['stall_time']:
+            stall_s = p['stepup_stall_time'] if getattr(self, 'stepup', False) and \
+                state.startswith('CROSS') else p['stall_time']
+            if now - best_t > stall_s:
                 self.send_vel()
                 raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
-                                f'(no progress for {p["stall_time"]:.0f} s)', self.last_along)
+                                f'(no progress for {stall_s:.0f} s)', self.last_along)
             if nose_check and along > 0.3 and now - last_nose > 0.1:
                 # stop short of a wall across the end of the cell instead of walking into it
                 # (4x6b round 55: every collision in batch B was a 2.2 m blind crossing of a
@@ -1588,6 +1593,8 @@ class CrossingManager(Node):
         """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
         p = self.p
         self.cross_type = o.type
+        self.stepup = o.type not in ('stairs', 'curtain') and \
+            float(getattr(o, 'entry_step_height', 0.0) or 0.0) > 0.15
         self.planned_type = o.type
         self.planned_gaits = {'rug_h_step'}
         # 0. A terrain cell whose TERRAIN_START (terrain.py) picks its own start pose (near the

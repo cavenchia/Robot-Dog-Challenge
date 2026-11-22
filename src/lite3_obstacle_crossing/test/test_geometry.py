@@ -194,7 +194,10 @@ def test_config_plan_auto_distance():
     assert plan[0].distance == pytest.approx(0.45 + 0.5 + 0.61 / 2 + 0.35)
     unknown = cfg.plan('unknown', depth=0.3, entry_step_height=0.08)
     assert unknown[0].gait == 'rug_general'
-    assert cfg.plan('unknown', depth=0.3, entry_step_height=0.19) == []
+    # a ~20 cm box tile is stepped up onto (real test mazes, 2026-11-22); taller is not
+    up = cfg.plan('unknown', depth=0.3, entry_step_height=0.19)[0]
+    assert up.gait == 'rug_general' and up.speed == pytest.approx(0.10)
+    assert cfg.plan('unknown', depth=0.3, entry_step_height=0.27) == []
 
 
 def _quat(roll, pitch, yaw):
@@ -228,3 +231,13 @@ def test_every_detector_param_is_declared_by_the_node():
     missing = [n for n in DetectorParams.__dataclass_fields__
                if n not in declared and n not in ('floor_bin', 'floor_min_fraction')]
     assert not missing
+
+
+def test_step_up_gait_switch(monkeypatch):
+    from lite3_obstacle_crossing.obstacle_types import step_up_gait
+    assert step_up_gait('rug_general', 0.08) == 'rug_general'
+    assert step_up_gait('rug_general', 0.12) == 'rug_h_step'
+    assert step_up_gait('rug_h_step', 0.20) == 'rug_general'   # caven 2026-11-22
+    monkeypatch.setenv('LITE3_STEPUP_GAIT', 'rug_h_step')
+    assert step_up_gait('rug_general', 0.20) == 'rug_h_step'
+    assert step_up_gait('rug_h_step', 0.15, 'stairs') == 'rug_h_step'

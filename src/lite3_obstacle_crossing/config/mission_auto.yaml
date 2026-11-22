@@ -29,6 +29,10 @@ time_limit: 300
 steps:
   - auto_mode: true
   - gait: rug_h_step          # H-Step between obstacles, as in the sim (caven 2026-11-14)
-  - explore: {bounds: [-0.51, 8.0, -4.0, 4.0], timeout: 300, depth_first: true, cell: 1.02,
+  # 3 cells wide, 5 long (caven 2026-11-22, both test mazes; exit in the far wall in both).
+  # Ahead 5 cells from the middle of the start cell; the sides cover a start in any of the 3
+  # columns: set right/left to the real side walls on the day (e.g. start in the right column:
+  # right -0.51, left 2.55)
+  - explore: {bounds: [-0.51, 4.59, -2.55, 2.55], timeout: 300, depth_first: true, cell: 1.02,
               scan_walls: true}
   - exit: {timeout: 120}

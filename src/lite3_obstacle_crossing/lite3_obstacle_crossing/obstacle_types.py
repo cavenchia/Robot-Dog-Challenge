@@ -137,19 +137,46 @@ class Config:
             gait = None
             for max_step, g in self.generic_by_step:
                 if entry_step_height <= max_step:
-                    gait = g
+                    gait = step_up_gait(g, entry_step_height)
                     break
             if gait is None:
                 return []
             margin = t.exit_margin if t else 0.3
-            return [Segment(gait, start_offset + depth + self.robot_length / 2 + margin, 0.12)]
+            return [Segment(gait, start_offset + depth + self.robot_length / 2 + margin,
+                            STEPUP_SPEED if is_step_up(entry_step_height) else 0.12)]
         out = []
         depth = t.extent(depth)
         for s in t.segments:
             d = start_offset + depth + self.robot_length / 2 + t.exit_margin if s.auto \
                 else s.distance
-            out.append(Segment(s.gait, d, s.speed))
+            speed = min(s.speed, STEPUP_SPEED) if is_step_up(entry_step_height, type_name) \
+                else s.speed
+            out.append(Segment(step_up_gait(s.gait, entry_step_height, type_name), d, speed))
         return out
+
+
+STEPUP_SPEED = 0.10     # m/s at most onto a ~20 cm box tile (caven 2026-11-22: slowly)
+
+
+def is_step_up(step, type_name=''):
+    return type_name not in ('stairs', 'curtain') and float(step or 0.0) > 0.15
+
+
+def step_up_gait(gait, step, type_name=''):
+    """The gait for an entry `step` m up. General is rated for 12 cm: over 10 cm, H-Step (sim
+    r625 falls at 14-15 cm edges in General). A ~20 cm box tile (over 15 cm): rugged General,
+    as the other teams step up (caven 2026-11-22: less likely to fall over), at most
+    STEPUP_SPEED; LITE3_STEPUP_GAIT=rug_h_step switches back. The stairs and the curtain keep
+    their own."""
+    if type_name in ('stairs', 'curtain'):
+        return gait
+    step = float(step or 0.0)
+    if step > 0.15 and type_name != 'terrain_blocks':
+        # (a block field keeps H-Step, its type's gait for the holes between blocks)
+        return os.environ.get('LITE3_STEPUP_GAIT', '') or 'rug_general'
+    if step > 0.10 and gait in ('rug_general', 'flat_slow'):
+        return 'rug_h_step'
+    return gait
 
 
 def cap_plan(plan, max_total):
