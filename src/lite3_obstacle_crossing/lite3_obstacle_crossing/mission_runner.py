@@ -9707,6 +9707,16 @@ class MissionRunner(Node):
                         self.log(f'exit failed with {self.time_left():.0f} s left in a cell on '
                                  'the exit wall with no way out seen beside it: exploring again')
                         d = None
+                    skips = getattr(self, 'exit_wall_stop_skips', 0)
+                    if d is not None and (self.time_left() or 0.0) > 60.0 and skips < 3:
+                        # minutes left: not the stop yet. B tr34 t2 stopped with 300 s left at
+                        # (0.4,4.5), the scorer had it 2 cm short of the final cell; local t2 on
+                        # 5b33de6 with 255 s left. Explore again (at most 3 times), stop later
+                        self.exit_wall_stop_skips = skips + 1
+                        self.log(f'exit failed with {self.time_left():.0f} s left in a cell on '
+                                 f'the exit wall: not stopping yet ({skips + 1}/3), exploring '
+                                 'again')
+                        d = None
                     if d is not None:
                         # already in a cell on the exit wall: stop here. 542 r339 B stood in the
                         # final cell with 56 s left, explored again away from it and ended there
