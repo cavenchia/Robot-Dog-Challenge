@@ -334,6 +334,7 @@ class Tracker:
         self.match_yaw = match_yaw
         self.alpha = alpha
         self.rail_height = 0.64     # the stairs' handrails over this read stairs (set from config)
+        self.axis_yaw = 0.0         # the course grid's axes in the map frame (the start heading)
         self.confirm_count = confirm_count
         self.drop_unconfirmed_after = drop_unconfirmed_after
         self.tracks = []
@@ -455,7 +456,13 @@ class Tracker:
                     # looks and the cloth after, {cell 49, curtain 20} and {cell 50, curtain 13}, no
                     # curtain try in r415/r425/r431 (notes/sim_worker/curtain_typing_558.md)
                     best.type = 'curtain'
-            if best.type in ('unknown', 'terrain_cell', 'course_step', 'terrain_triangles') and \
+            # the stairs stand square to the grid: a face 25+ deg off its axes is not them
+            # (3x5_real trial 1 on c0b6a8e: false stairs 6 at yaw 142, rail-high from the real
+            # stairs' handrail past a wall, and its line-up spot in a corner, 3 attempts)
+            off = abs((best.yaw - self.axis_yaw + math.pi / 4) % (math.pi / 2) - math.pi / 4)
+            on_axis = not BOX_TILES or off <= math.radians(25.0)
+            if on_axis and \
+                    best.type in ('unknown', 'terrain_cell', 'course_step', 'terrain_triangles') and \
                     best.max_height >= self.rail_height and best.face_width <= STAIRS_MAX_WIDTH and \
                     0.09 <= best.entry_step_height <= (0.15 if BOX_TILES else 0.17) and \
                     best.clearance <= 0.0 and \
@@ -466,7 +473,8 @@ class Tracker:
                 # step 2, stairs 1}: step 0.11, inner 0.14, depth 0.19, rails read 0.55-0.70
                 # (median 0.67). Box tiles stay under ~0.46, walls 0.55, sim triangles' sides 0.60
                 best.type = 'stairs'
-            if BOX_TILES and best.type in ('unknown', 'course_step', 'terrain_triangles') and \
+            if BOX_TILES and on_axis and \
+                    best.type in ('unknown', 'course_step', 'terrain_triangles') and \
                     best.max_height >= self.rail_height + \
                     (0.04 if best.type == 'terrain_triangles' else 0.0) and \
                     0.70 <= best.face_width <= 0.95 and \
