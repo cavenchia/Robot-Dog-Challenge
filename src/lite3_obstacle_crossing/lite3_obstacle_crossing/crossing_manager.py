@@ -60,7 +60,8 @@ LEDGE_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
 from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, fit_standoff, free_distance, free_standoff
-from .obstacle_types import Segment, cap_plan, is_step_up, load_config, step_up_gait
+from .obstacle_types import (BOX_STEP, BOX_TILES, STEPUP_SPEED, Segment, cap_plan, is_step_up,
+                             load_config, step_up_gait)
 from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, make_pose_stamped,
                         pose_xyyaw, to_robot_frame, velocity_qos, simple_cmd_qos)
 
@@ -1495,6 +1496,16 @@ class CrossingManager(Node):
         t = self.config.type_by_name(o.type)
         gait = self.p['multi_cell_gait']
         tight = self.p['walk_gait'] == gait
+        if BOX_TILES and o.type == 'curtain' and plan:
+            # a box tile can sit right behind the cloth (both real test mazes): the whole
+            # crossing in the step-up gait at its speed. "walking terrain on both sides,
+            # crossing 1.19 m in rug_h_step" fell at the pipe box's edge behind the cloth
+            # (3x5_real trial 2 on d6d0a70)
+            gait = step_up_gait('rug_h_step', BOX_STEP, 'terrain')
+            total = sum(seg.distance for seg in plan)
+            self.get_logger().info(f'curtain {o.id}: maybe a box tile behind it, crossing '
+                                   f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s')
+            return [Segment(gait, total, min(STEPUP_SPEED, min(seg.speed for seg in plan)))]
         if is_step_up(o.entry_step_height, o.type):
             # a box tile: the whole crossing stays in the step-up gait at its speed. "cells back
             # to back, crossing all in rug_h_step" fell at the troughs box's 20 cm edge 0.4 s in
@@ -1599,7 +1610,8 @@ class CrossingManager(Node):
         """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
         p = self.p
         self.cross_type = o.type
-        self.stepup = is_step_up(getattr(o, 'entry_step_height', 0.0), o.type)
+        self.stepup = is_step_up(getattr(o, 'entry_step_height', 0.0), o.type) or \
+            (BOX_TILES and o.type == 'curtain')
         self.planned_type = o.type
         self.planned_gaits = {'rug_h_step'}
         # 0. A terrain cell whose TERRAIN_START (terrain.py) picks its own start pose (near the
@@ -2012,8 +2024,8 @@ class CrossingManager(Node):
         highest-step gait at 3/4 speed, and a 10 cm side shift (left on the 2nd attempt, right on
         the 3rd) when the cell is wide enough for the body to stay clear of its side walls."""
         gait = 'rug_h_step'
-        if is_step_up(o.entry_step_height, o.type):
-            gait = step_up_gait(gait, o.entry_step_height, o.type)   # a box tile: its own gait
+        if is_step_up(o.entry_step_height, o.type) or (BOX_TILES and o.type == 'curtain'):
+            gait = step_up_gait(gait, BOX_STEP, 'terrain')   # a box tile: its own gait
         out = [Segment(gait, seg.distance, seg.speed * 0.75, seg.auto) for seg in plan]
         shift = 0.10 if attempt % 2 == 0 else -0.10
         room = o.face_width / 2 - 0.20 - 0.08          # body 40 cm wide, 8 cm to spare

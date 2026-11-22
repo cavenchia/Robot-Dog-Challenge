@@ -108,6 +108,8 @@ Last updated 2026-11-22.
 13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
     The curtain is crossed with the cloth and the step-up in one committed move in the walking
     gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
+    Changed under `LITE3_BOX_TILES` (22 Nov): the cross is now in the step-up gait (rugged
+    General) at 0.10 m/s, because in sim H-Step fell at the edge of the pipe box behind the cloth.
 14. Rooms can open off a terrain tile (test maze 1: two rooms off the triangles tile): room
     photos may be taken from a tile. (22 Nov)
 
