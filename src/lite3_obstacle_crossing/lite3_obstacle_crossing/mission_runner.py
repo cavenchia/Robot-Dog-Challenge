@@ -951,7 +951,8 @@ class MissionRunner(Node):
                         rise[0] = dz
                 return outer2() if outer2 is not None else None
             r = self._run_action(client, goal, name, timeout, walk_rise)
-            if rise[0] is not None and rise[0] >= STAIRS_CLIMB + 0.02:
+            # (not under LITE3_BOX_TILES: a walk onto a 20 cm box tile rises as much)
+            if not BOX_TILES and rise[0] is not None and rise[0] >= STAIRS_CLIMB + 0.02:
                 self.__dict__.setdefault('crossed_types', set())
                 if 'stairs' not in self.crossed_types:
                     self.log(f'walk: body rose {rise[0]:+.2f} m over the start floor: walked '
@@ -2044,8 +2045,13 @@ class MissionRunner(Node):
             t.type == 'stairs' and t.id != o.id and not t.crossed and
             getattr(t, 'confirmed', False)
             for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []))
-        if rise is not None and rise >= (0.13 if other or o.type.startswith('terrain') else
-                                         STAIRS_CLIMB) and 'stairs' not in self.crossed_types:
+        # under LITE3_BOX_TILES only a track typed stairs or course_step: a 20 cm box tile
+        # reads +0.16-0.20 m, the same as the stairs (3x5_real tr1: terrain_cell 1, triangles
+        # 5 and curtain 1 onto the pipe box all "climbed ... the stairs are done")
+        box_ok = not BOX_TILES or o.type in ('stairs', 'course_step')
+        if box_ok and rise is not None and \
+                rise >= (0.13 if other or o.type.startswith('terrain') else STAIRS_CLIMB) and \
+                'stairs' not in self.crossed_types:
             # climbed like the stairs, whatever the label: 542 r253 J crossed its real stairs
             # as course_step 27 (the scorer counted them) and went looking for the stairs
             # again with 44 s left; 542 r249 B the same as terrain_cell 58
