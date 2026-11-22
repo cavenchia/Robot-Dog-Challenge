@@ -25,6 +25,7 @@ import copy
 import os
 import dataclasses
 import json
+import collections
 import math
 import time
 
@@ -191,6 +192,7 @@ class ObstacleDetector(Node):
         self.snap_typed = []
         self.tall_curtain = bool(gp('tall_curtain').value)
         self.ground_z = None            # the hall floor: the lowest floor seen (not a box top)
+        self.floor_fits = collections.deque(maxlen=1000)   # ~3 min: box tops never most of it
         self.sheets_logged = []
         if self.snapshot_topic:
             self.create_subscription(Float32, gp('snapshot_trigger').value, self.on_snapshot, 10)
@@ -462,7 +464,12 @@ class ObstacleDetector(Node):
             if primary:
                 floor = fz
             if not math.isnan(fz):
-                self.ground_z = fz if self.ground_z is None else min(self.ground_z, fz)
+                # a low percentile of the recent floor fits, not the lowest ever: one fit 0.29 m
+                # low (the troughs) put every 0.55 m wall top at 0.84 "above the hall floor" and
+                # 12 false tall-sheet curtains on the tiles (3x5_real tr24 D t1 on c4f0e7c)
+                self.floor_fits.append(fz)
+                if len(self.floor_fits) >= 5:
+                    self.ground_z = float(np.percentile(self.floor_fits, 10))
             if self.tall_curtain and not snap and 'depth' not in topic and \
                     'camera' not in topic and self.ground_z is not None:
                 self.add_tall_sheets(pts, robot_xy, now)

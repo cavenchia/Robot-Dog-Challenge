@@ -2644,8 +2644,10 @@ class MissionRunner(Node):
             # (the body's own half width, 0.20 with the legs, not the guard's padded 0.25: an
             # edge marked 0.24-0.26 m beside it froze local trial 1 on 432c81e. Marked cells
             # are the near side of a step, so the step itself is at least that far out)
+            # (side 0: the footprint itself. tr24 D t2 on fc56b9f, tilted 25 deg at the exit,
+            # "a step edge in the way back (-0.00 along, -0.22 beside)" ~60 times)
             return edge_check_back(grid, robot, self.config.robot_length / 2, 0.20, frozen,
-                                   inside=inside)
+                                   side=0.0, inside=inside)
         return edge_check(grid, robot, self.config.robot_length / 2, 0.25, direction,
                           inside=inside)
 
