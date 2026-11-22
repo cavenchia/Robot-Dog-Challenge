@@ -2638,7 +2638,10 @@ class MissionRunner(Node):
         if frozen is not None:
             # the one exception (caven 2026-11-22): frozen on a tile, a back-off of `frozen` m
             # whose way back is clear of measured edges, raised or not
-            return edge_check_back(grid, robot, self.config.robot_length / 2, 0.25, frozen,
+            # (the body's own half width, 0.20 with the legs, not the guard's padded 0.25: an
+            # edge marked 0.24-0.26 m beside it froze local trial 1 on 432c81e. Marked cells
+            # are the near side of a step, so the step itself is at least that far out)
+            return edge_check_back(grid, robot, self.config.robot_length / 2, 0.20, frozen,
                                    inside=inside)
         return edge_check(grid, robot, self.config.robot_length / 2, 0.25, direction,
                           inside=inside)
