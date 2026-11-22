@@ -36,6 +36,7 @@ import collections
 import math
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import rclpy
@@ -744,6 +745,19 @@ class CrossingManager(Node):
         step = math.radians(self.p['terrain_turn_max_deg'])
         r = self.robot(self.p['global_frame'])
         t = self.standing_on(r) if r is not None else None
+        boxed = BOX_TILES and t is None and self.on_box()
+        if BOX_TILES and (t is not None or boxed) and \
+                max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(10.0) and \
+                r is not None and abs(wrap_angle(yaw - r[2])) > tol:
+            # leaning 10+ deg on a tile or box edge: no turn at all (the mission's rule too).
+            # B tr38 t1: "0.90 m in front of it but 131 deg off: turning on the spot" by the
+            # blocks box, fell at 38 deg
+            self.get_logger().warn(f'leaning 10+ deg on a tile: not turning '
+                                   f'{math.degrees(wrap_angle(yaw - r[2])):.0f} deg here')
+            return
+        if boxed:
+            # raised or tilted on a box with no track under it: the same stepped turn
+            t = SimpleNamespace(type='box tile', id='?')
         if t is not None and abs(wrap_angle(yaw - r[2])) > step + tol:
             self.get_logger().info(f'turn on the spot on {t.type} {t.id}: '
                                    f'{math.degrees(wrap_angle(yaw - r[2])):.0f} deg in '
