@@ -1444,6 +1444,16 @@ class MissionRunner(Node):
         # spent 150 s on stalled walk-offs and slow turns (r180). Re-basing the floor there
         # instead made 548's flat floor read +0.04 for the rest of the run (r181)
         below = dz < 0 and zt[1] < math.radians(3.0)
+        if BOX_TILES and dz < -0.04 and zt[1] < math.radians(3.0):
+            # FAST-LIO z sinks 5-15 cm on each step off a box (real dog, course_1254: -0.07
+            # before the pipe tile, -0.22 after stepping back down to the same floor). Level
+            # and lower: that is the floor now, or the next box would read only +0.05 and the
+            # walk off it go in H-Step. (The real course has no lower floor than the hall's)
+            self.get_logger().info(f'floor z re-based {dz:+.3f} m (odom z drift)',
+                                   throttle_duration_sec=5.0)
+            self.floor_z = zt[0]
+            dz = 0.0
+            below = False
         up = (abs(dz) > 0.04 and not lab_floor and not below) or zt[1] > math.radians(6.0)
         if up:
             self.get_logger().info(f'raised: z {zt[0] - self.floor_z:+.3f} m from the start floor, '
