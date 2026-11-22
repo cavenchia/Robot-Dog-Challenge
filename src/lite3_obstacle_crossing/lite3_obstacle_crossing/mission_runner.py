@@ -89,7 +89,7 @@ from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dea
                       unseen_barriers, open_run_across, turn_sweep_clear)
 from .obstacle_types import BOX_STEP, BOX_TILES, STEPUP_SPEED, is_step_up, load_config, step_up_gait
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
-from .step_edges import edge_check
+from .step_edges import edge_check, edge_check_back
 from .ros_utils import lookup_xyyaw, lookup_z_tilt, lookup_side_lean, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
 
 ON_FAIL = ('operator', 'skip', 'stop')
@@ -1320,6 +1320,10 @@ class MissionRunner(Node):
             room = min(dists)
             if room < self.config.robot_length / 2 + 0.03 and BOX_TILES and \
                     self.tile_turn_step(robot, err, step):
+                return
+            if room < self.config.robot_length / 2 + 0.03 and self.frozen_on_tile(robot):
+                # no turn clears and C15 refuses the side steps: the one slow back-off
+                self.back_off(0.15)
                 return
             if room < self.config.robot_length / 2 + 0.03:
                 self.get_logger().info(f'on a terrain cell with a wall {room:.2f} m off: not '
@@ -2604,7 +2608,7 @@ class MissionRunner(Node):
         self.step_edges = m
         self.step_edges_t = time.monotonic()
 
-    def edge_guard(self, robot, direction):
+    def edge_guard(self, robot, direction, frozen=None):
         """None if a back-off ('back') or side step (+1 left, -1 right) is safe from box edges,
         else why not (caven 2026-11-22, real box_one test: "backing off 0.30 m" took the dog
         backwards off the box, then "side-stepping 0.30 m right"). Measured, never from a
@@ -2613,7 +2617,7 @@ class MissionRunner(Node):
         or the floor that way never seen (the Mid-360 is blind to low things near the dog)."""
         if not self.edge_guard_on:
             return None
-        if self.raised():
+        if frozen is None and self.raised():
             return 'raised (maybe on a box tile)'
         m = self.step_edges
         if m is None or time.monotonic() - self.step_edges_t > 5.0:
@@ -2631,8 +2635,35 @@ class MissionRunner(Node):
                 dx, dy = X - b.start[0], Y - b.start[1]
                 u, v = co * dx + si * dy, -si * dx + co * dy
                 return (u >= b.xmin) & (u <= b.xmax) & (v >= b.ymin) & (v <= b.ymax)
+        if frozen is not None:
+            # the one exception (caven 2026-11-22): frozen on a tile, a back-off of `frozen` m
+            # whose way back is clear of measured edges, raised or not
+            return edge_check_back(grid, robot, self.config.robot_length / 2, 0.25, frozen,
+                                   inside=inside)
         return edge_check(grid, robot, self.config.robot_length / 2, 0.25, direction,
                           inside=inside)
+
+    def frozen_on_tile(self, robot):
+        """Under LITE3_BOX_TILES: on a tracked tile (not the stairs), not leaning 12+ deg, and
+        no 10 deg turn either way clears the walls on the map: the dog can neither walk on nor
+        turn (3x5_real local trial 1 on f7d37b2 and tr21 A t1: nose at a wall on triangles 3
+        from ~100 s to the end). At most once per 20 s and 3 times within 0.3 m."""
+        if not BOX_TILES or self.map is None:
+            return False
+        under = self.track_under(robot)
+        if under is None or under[0].type in NO_TURN_TYPES or self.leaning_steep():
+            return False
+        g = Grid.from_msg(self.map)
+        half = self.config.robot_length / 2
+        if any(turn_sweep_clear(g, robot[0], robot[1], robot[2], sg * math.radians(10.0),
+                                half, 0.19) for sg in (1, -1)):
+            return False
+        now = time.monotonic()
+        hist = [h for h in getattr(self, 'frozen_backs', [])
+                if math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3]
+        if len(hist) >= 3 or (hist and now - hist[-1][0] < 20.0):
+            return False
+        return True
 
     def back_off(self, dist, speed=0.1):
         """Step straight back dist m if the SLAM map is clear behind: pressed against a wall
@@ -2654,6 +2685,20 @@ class MissionRunner(Node):
             self.side_step(robot, 0.15, speed)     # (not while leaning 12+ deg)
             return
         why = self.edge_guard(robot, 'back')
+        if why is not None and self.frozen_on_tile(robot):
+            # C15's one exception (caven 2026-11-22, "one slow back-off"): frozen on a tile,
+            # one 0.15 m back-off at 0.10 m/s if no measured edge lies on the way back
+            dist = min(dist, 0.15)
+            why2 = self.edge_guard(robot, 'back', frozen=dist)
+            if why2 is None:
+                self.frozen_backs = [h for h in getattr(self, 'frozen_backs', [])
+                                     if math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3] + \
+                    [(time.monotonic(), robot[0], robot[1])]
+                self.log(f'frozen on a tile ({why}): one slow {dist:.2f} m back-off, the way '
+                         'back clear of measured edges')
+                why = None
+            else:
+                why = f'{why}; frozen on a tile, but {why2}'
         if why is not None:
             self.log(f'not backing off: {why}')
             return
