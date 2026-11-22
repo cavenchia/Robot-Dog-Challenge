@@ -177,7 +177,9 @@ def test_trough_cell_is_a_terrain_cell():
     assert c.edge_roughness < 0.025
 
 
-def test_stairs_edge_is_smooth():
+def test_stairs_edge_is_smooth(monkeypatch):
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', False)   # no handrails in this model
     from test_geometry import stairs
     pts = np.vstack([arena_floor(-1.0, 3.0, -1.0, 1.0, 0.03, stairs, (1.2, 0.0)),
                      surface_points(stairs, np.arange(-0.02, 0.52, 0.015),

@@ -2345,6 +2345,9 @@ class MissionRunner(Node):
             gait = box_gait
             speed = min(speed or STEPUP_SPEED, STEPUP_SPEED)
             stall_s = max(stall_s or 0.0, 12.0)
+            committed = self.leaning_steep()
+        else:
+            committed = False
         if gait in self.config.gaits and \
                 self.config.gaits[gait] != getattr(self, 'last_gait_code', None):
             # standing still first: 547 r281 and r290 E failed only on "gait switch to
@@ -2383,7 +2386,11 @@ class MissionRunner(Node):
             if time.monotonic() - best_t > (stall_s or (2.5 if best < 0.05 else 3.5)):
                 self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m')
                 break
-            o = self.typed_ahead(cur, ignore)
+            # (not while straddling a box edge, leaning 12+ deg at the start: that walk is the
+            # committed move off it. 3x5_real D tr14 t2 sat tilted 25 deg on the blocks box by
+            # the exit from 479 s to the end, every walk "stopped at 0.00 m: terrain_blocks 11
+            # 0.69 m ahead", no turn or side step allowed there)
+            o = None if committed else self.typed_ahead(cur, ignore)
             if o is not None:
                 self.log(f'explore: walk stopped at {along:.2f} m: {o}')
                 break
