@@ -101,7 +101,9 @@ Last updated 2026-11-22.
     counts as stalled (8 s elsewhere). Blocks too: one step-up gait for every tile, standardised for
     now (caven 22 Nov). `LITE3_STEPUP_GAIT=rug_h_step`
     switches back. Steps of 10-15 cm are never in General. (22 Nov)
-    Every terrain-typed tile counts as on a box (`LITE3_BOX_TILES`, on by default): the measured
+    Every terrain-typed tile, and a course_step (22 Nov: the real course has no base edge, and
+    the 20 cm pipe box read as one was stepped up onto in H-Step and fell in sim, D real_703),
+    counts as on a box (`LITE3_BOX_TILES`, on by default): the measured
     entry step is not trusted, because a troughs box read 5 cm from the floor and the dog fell at
     its 20 cm edge in sim. A terrain tile is never walked over with Nav2 at walk speed. It is
     crossed in the step-up gait at 0.10 m/s. (22 Nov, from caven's "many tiles are 20 cm step ups")

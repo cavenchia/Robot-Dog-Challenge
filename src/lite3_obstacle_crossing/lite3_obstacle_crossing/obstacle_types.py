@@ -188,9 +188,12 @@ BOX_STEP = 0.20
 
 
 def entry_step(step, type_name=''):
-    """The entry step to plan with: the measured one, or BOX_STEP for a terrain tile."""
+    """The entry step to plan with: the measured one, or BOX_STEP for a terrain tile or a
+    course_step (3x5_real D real_703: the 20 cm pipe box read course_step, {unknown 130,
+    course_step 32}, was stepped up onto in H-Step and fell at its 20 cm edge; the real
+    course has no base edge, so a course_step there is a box read low)."""
     step = float(step or 0.0)
-    if BOX_TILES and type_name.startswith('terrain'):
+    if BOX_TILES and (type_name.startswith('terrain') or type_name == 'course_step'):
         return max(step, BOX_STEP)
     return step
 
