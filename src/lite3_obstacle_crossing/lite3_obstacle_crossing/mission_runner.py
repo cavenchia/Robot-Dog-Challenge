@@ -3320,6 +3320,15 @@ class MissionRunner(Node):
                 return False
         if best is not None and (not options or pocket):
             walk, x, y, n = best
+            if BOX_TILES and getattr(self, 'cells', None) is not None:
+                # under LITE3_BOX_TILES never a straight walk from wherever the dog stands into
+                # a cell that may hold a box: square on from a neighbour's middle, or not at
+                # all. Local trial 1 on d91e2db: "Nav2 failed there: walking 1.05 m straight
+                # towards cell (2, 1)" onto the blocks tile at a slant, fell stepping off it
+                if self.enter_cell_square(n, robot, 'stuck here twice'):
+                    return True
+                self.__dict__.setdefault('straight_failed', set()).add(n)
+                return False
             self.log(f'explore: stuck here twice, {"Nav2 failed there" if pocket else "no plan"}: '
                      f'walking {walk:.2f} m straight towards cell {n}')
             self.face(x, y, min_deg=5.0, dwell=0.5)
