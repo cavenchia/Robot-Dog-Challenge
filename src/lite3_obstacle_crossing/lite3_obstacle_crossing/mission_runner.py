@@ -5770,7 +5770,11 @@ class MissionRunner(Node):
                 return True
             elif left is not None and self.exits and spec.get('depth_first') and \
                     self.done_type('stairs') and self.done_curtain() and \
-                    (self.missions_done() or left < reserve + 50.0):
+                    (self.missions_done() or left < reserve + 50.0) and \
+                    (self.planned_gap_exit() or left < 40.0):
+                # (only a way out the exit step would take: r646 D 610 headed out with 78 s
+                # left on a 1.9 m "gap" that was outer wall missing from the map, which the
+                # exit step refused, and timed out. Under 40 s: out anyway)
                 # (+50, not +30: the walk out ran over the estimate, 543 r277 C headed out with
                 # 97 s left, 98 needed, and was still inside at 300 after its scans at 127 s)
                 # booklet v5: the missions (45 points) beat the fastest-finish bonus (20 at
