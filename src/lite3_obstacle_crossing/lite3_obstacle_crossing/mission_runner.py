@@ -2727,6 +2727,44 @@ class MissionRunner(Node):
             return True         # levelling off already took it there
         return self.enter_cell_square(n, robot, f'off the box towards {o.type} {o.id}')
 
+    def align_on_box(self, o):
+        """The curtain's line-up spot is on the box tile the dog already stands on (the
+        crossing manager refuses a Nav2 leg from a box, and off_box_towards has no cell to walk
+        to): get onto its axis on the box top in stepped 30 deg turns and a short square walk,
+        then face it, so the next try is "already in line, no Nav2". E real_714: the curtain at
+        the far edge of the troughs box by the start, "on a box tile: no Nav2 leg" then "Nav2
+        could not reach the pre-stage pose" x7, ~300 s lost. Twice per track."""
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        tries = self.__dict__.setdefault('align_box_tries', {})
+        gait = self.get_parameter('explore_walk_gait').value
+        if o.type != 'curtain' or robot is None or not gait or tries.get(o.id, 0) >= 2:
+            return False
+        ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+        c, s_ = math.cos(eyaw), math.sin(eyaw)
+        along = c * (ex - robot[0]) + s_ * (ey - robot[1])
+        lat = -s_ * (ex - robot[0]) + c * (ey - robot[1])
+        if not 0.15 <= along <= 1.4 or abs(lat) > 0.6:
+            return False
+        tries[o.id] = tries.get(o.id, 0) + 1
+        if self.leaning_steep(10.0) and not self.level_first(f'line-up on the box for {o.id}'):
+            return False
+        step = math.radians(30.0)
+        self.log(f'curtain {o.id}: line-up spot on this box tile ({along:.2f} m out, '
+                 f'{lat:+.2f} m off its axis): onto the axis on the box top, stepped turns')
+        if abs(lat) > 0.2:
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            head = eyaw + math.copysign(math.pi / 2, lat)
+            err = math.atan2(math.sin(head - robot[2]), math.cos(head - robot[2]))
+            if not self.stepped_turn(robot, err, step, 5.0):
+                return False
+            self.walk_straight(abs(lat), gait, speed=STEPUP_SPEED, stall_s=12.0,
+                               ignore={o.id})
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        err = math.atan2(math.sin(eyaw - robot[2]), math.cos(eyaw - robot[2]))
+        self.stepped_turn(robot, err, step, 5.0)
+        self.stop()
+        return True
+
     def on_box_tile(self):
         """raised(), or on a tracked tile's footprint: a flat-topped box with odom z sunk reads
         level and not raised (3x5_real trial 1, every run: backed off the triangles box in
@@ -7199,7 +7237,8 @@ class MissionRunner(Node):
                     spent = self.__dict__.setdefault('cross_spent', {})
                     spent[o.id] = spent.get(o.id, 0.0) + time.monotonic() - t_cross
                 if not ok and 'on a box tile: no Nav2 leg' in msg:
-                    self.off_box_towards(o)
+                    if not self.off_box_towards(o):
+                        self.align_on_box(o)
                 if ok:
                     self.prestage_fails = []
                     # /obstacles says so only on its next message: don't go back for it
@@ -8207,7 +8246,9 @@ class MissionRunner(Node):
                     here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
                     free = free_distance(Grid.from_msg(self.map), here[0], here[1], here[2],
                                          skip=0.35, max_range=1.0, half_width=0.2)
-                    d = min(0.3, free - self.config.robot_length / 2 - 0.1)
+                    # 0.5 m when the map allows: local trial 2 (e83c) odom said (0.5,4.6) in
+                    # the cell, the truth was (0.35,4.31), 0.3 m behind after box step-downs
+                    d = min(0.5, free - self.config.robot_length / 2 - 0.1)
                     if d > 0.1:
                         self.log(f'exit: {d:.2f} m on towards the gap before the stop')
                         self.walk_straight(d, gait)
