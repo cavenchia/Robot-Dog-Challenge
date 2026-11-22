@@ -473,13 +473,25 @@ class Tracker:
             # typed the tile behind the curtain stairs with no stairs vote (3x5_real D
             # real_706 blocks tile h 0.90-0.95, real_708 pipe tile h 1.01-1.12 {unknown 54})
             not_rails = not_rails or best.max_height > RAIL_MAX
+            # nor a face right behind a confirmed curtain: its posts and bar are the "rails"
+            # there, and a tile behind the curtain is on the real course (both test mazes).
+            # 3x5_real D real_708b: the pipe tile 0.57 m from curtain 1, h averaged 0.87,
+            # {unknown 172, stairs 3, course_step 3}, typed stairs and crossed as stairs
+            not_rails = not_rails or any(
+                t is not best and t.type == 'curtain' and self.confirmed(t) and
+                math.hypot(t.x - best.x, t.y - best.y) < 0.75 for t in self.tracks)
             if on_axis and not not_rails and \
                     best.type in ('unknown', 'terrain_cell', 'course_step', 'terrain_triangles') and \
                     best.max_height >= self.rail_height and best.face_width <= STAIRS_MAX_WIDTH and \
                     0.09 <= best.entry_step_height <= (0.15 if BOX_TILES else 0.17) and \
                     best.clearance <= 0.0 and \
                     best.depth <= 0.6 and best.type_votes.get('stairs', 0) >= 1 and \
+                    40 * best.type_votes.get('stairs', 0) >= best.type_votes.get('unknown', 0) and \
                     best.observations >= 10:
+                # (at least 1 stairs vote per 40 unknown: 3x5_real D real_708b typed the pipe
+                # tile behind the curtain stairs on {unknown 172, stairs 3, ...} with its
+                # averaged height down to 0.87, crossed it "as stairs" and stuck at the curtain.
+                # The real stairs read {unknown 22, stairs 1} and {stairs 10})
                 # handrail-high and a stairs-like first step, under any label: the real stairs
                 # (course_1239 replay, 22 Nov) voted {unknown 22, cell 4, curtain 3, triangles 3,
                 # step 2, stairs 1}: step 0.11, inner 0.14, depth 0.19, rails read 0.55-0.70

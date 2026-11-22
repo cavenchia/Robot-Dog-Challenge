@@ -1,5 +1,6 @@
 """Handrail-high track with a stairs-like first step reads stairs under any label (real dog
 replay course_1239, 22 Nov: {unknown 22, cell 4, curtain 3, triangles 3, step 2, stairs 1})."""
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -175,3 +176,35 @@ def test_curtain_post_height_is_no_handrail(monkeypatch):
         tr.update([c], ['unknown'], 0.1 * k)
     assert tr.tracks[0].type != 'stairs'
     assert run(REAL, maxh=0.95) != 'stairs'
+
+
+def test_three_stairs_votes_in_two_hundred_is_not_the_stairs(monkeypatch):
+    # 3x5_real D real_708b: the pipe tile, {unknown 172, stairs 3, course_step 3, cell 1}, h 0.87
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', False)     # the rail + vote rule alone
+    votes = ['stairs', 'course_step'] * 3 + ['terrain_cell'] + ['unknown'] * 172
+    assert run(votes, maxh=0.87, step=0.12, depth=0.12) != 'stairs'
+
+
+def test_rail_high_face_behind_a_confirmed_curtain_is_not_the_stairs(monkeypatch):
+    # real_708b: the pipe tile 0.57 m from curtain 1, w 0.94 h 0.87 (the curtain's posts)
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    tr = Tracker()
+    for k in range(40):
+        tile = cand(step=0.12, maxh=0.87, depth=0.12)
+        tile.face_width = 0.94
+        cur = cand()
+        cur.entry_xy = np.array([2.5 + 0.57, 3.3])
+        cur.yaw = math.pi / 2           # its own track, not matched with the tile's
+        tr.update([tile, cur], ['unknown', 'curtain'], 0.1 * k)
+    curtain = [t for t in tr.tracks if t.type == 'curtain']
+    assert curtain and tr.confirmed(curtain[0])
+    assert [t for t in tr.tracks if t is not curtain[0]][0].type != 'stairs'
+    # and without the curtain the same face does read stairs (the stairs-wide rule)
+    tr = Tracker()
+    for k in range(40):
+        tile = cand(step=0.12, maxh=0.87, depth=0.12)
+        tile.face_width = 0.94
+        tr.update([tile], ['unknown'], 0.1 * k)
+    assert tr.tracks[0].type == 'stairs'
