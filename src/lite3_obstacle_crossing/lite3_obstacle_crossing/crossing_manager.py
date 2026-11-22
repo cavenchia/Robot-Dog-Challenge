@@ -1360,6 +1360,14 @@ class CrossingManager(Node):
             self.switch_gait(box_gait, gh)
         return STEPUP_SPEED
 
+    def climb_extra(self, gait, speed):
+        """Extra segment time for a step-up onto a box tile: the real dog took 11 s (blocks),
+        11-29 s (pipe) and 35-46 s (troughs, up to 23 tries) to climb on in teleop (caven's
+        bags 22 Nov), on top of the walk at 0.10 m/s."""
+        stepup_gait = step_up_gait('rug_h_step', BOX_STEP, 'terrain')
+        return 60.0 if (self.stepup or (BOX_TILES and gait == stepup_gait)) and \
+            speed <= STEPUP_SPEED + 1e-6 else 0.0
+
     def to_flat(self, gh):
         """Back to the walking gait, but not onto the flat gait while on terrain: its 4 cm step
         limit is how the dog fell after backing out onto a cell (Gazebo, tight grid round 1).
@@ -1622,7 +1630,8 @@ class CrossingManager(Node):
             try:
                 self.drive_straight(more, speed, gh, 'CROSS:chain',
                                     more / max(speed, 0.02) * self.p['cross_timeout_factor']
-                                    + self.p['cross_timeout_extra'], True)
+                                    + self.p['cross_timeout_extra']
+                                    + self.climb_extra(gait, speed), True)
             except Retryable as e:
                 # the obstacle we came for is crossed; don't back out over the cells behind
                 self.get_logger().warn(f'chain stopped: {e}; staying put')
@@ -1977,7 +1986,7 @@ class CrossingManager(Node):
             if seg.gait != self.current_gait:
                 self.switch_gait(seg.gait, gh)
             timeout = seg.distance / max(seg.speed, 0.02) * p['cross_timeout_factor'] \
-                + p['cross_timeout_extra']
+                + p['cross_timeout_extra'] + self.climb_extra(seg.gait, seg.speed)
             try:
                 self.drive_straight(seg.distance, seg.speed, gh, f'CROSS:{i + 1}/{len(plan)}',
                                     timeout, True)

@@ -198,6 +198,17 @@ The Livox IMU (`/livox/imu`) can reach the VC at 5-20 Hz and ~1.3 s late for lon
 The IMU gate then watches `/imu/data`. Check `/livox/imu` vs `/imu/data` with `ros2 topic hz` to
 decide which one to use.
 
+### `floor_level:=true` (opt-in, 2026-11-22, untested on the dog)
+
+On the dog, FAST-LIO's z sank 5-15 cm on each step off a ~20 cm box tile (course_1254: -0.07 m
+before the pipe tile, -0.22 m after stepping back down to the same floor). Every height downstream
+counts from the launch floor, so after a 20 cm sink Nav2 no longer sees a 20 cm box, and the SLAM
+slice sits over the 55 cm walls. With `fastlio_imu:=body floor_level:=true` our `odom_level`
+replaces the lab's `odom_relay.py`. It relays `/fastlio/odometry` to `/odom` and the TF in the same way,
+but it measures the hall floor from the LiDAR (the lowest dense height band 0.6-2.5 m around the
+dog, level scans only) and takes the drift off z. Watch `/lite3_nav/odom_z_drift`: it should stay
+near 0 on the floor and come back to about 0 after a box. It should never follow the dog up onto a box.
+
 ## Pre-drive checks (2 min, every session)
 
 Run these on the **VC**, not the laptop (a laptop subscriber is one more copy over the link).

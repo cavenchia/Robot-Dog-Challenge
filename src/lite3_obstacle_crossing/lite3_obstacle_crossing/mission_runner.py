@@ -2350,6 +2350,8 @@ class MissionRunner(Node):
         c, s = math.cos(start[2]), math.sin(start[2])
         best, best_t = 0.0, time.monotonic()
         t_end = time.monotonic() + dist / speed * 3 + 10
+        if BOX_TILES and speed <= STEPUP_SPEED + 1e-6 and (stall_s or 0.0) >= 12.0:
+            t_end += 60.0       # a box climb: up to 46 s on the real dog (troughs, teleop 22 Nov)
         ignore = set(ignore or ())
         while time.monotonic() < t_end:
             self.check_pause()
@@ -3235,6 +3237,10 @@ class MissionRunner(Node):
             # +20 s: its line-up and VLM check take 40-50 s before the walk through, and 60 s
             # fired just as the check said yes (548 r269 I, a second 30 s try after)
             cap += 20.0
+        if BOX_TILES and (otype == 'curtain' or str(otype or '').startswith('terrain')):
+            # a box tile: the real dog took up to 46 s to climb onto the troughs box (teleop,
+            # 22 Nov), ~68 s for the whole crossing at 0.10 m/s; 60 s cut it short
+            cap += 60.0
         if otype in ('stairs', 'curtain'):
             return max(30.0, min(self.cross_timeout, cap, left - 5.0))
         keep = self.exit_reserve(self._clock_state) if self.exits else 0.0
