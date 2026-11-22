@@ -250,3 +250,14 @@ def test_step_up_gait_switch(monkeypatch):
     monkeypatch.setenv('LITE3_STEPUP_GAIT', 'rug_h_step')
     assert step_up_gait('rug_general', 0.20) == 'rug_h_step'
     assert step_up_gait('rug_h_step', 0.15, 'stairs') == 'rug_h_step'
+
+
+def test_course_step_is_a_box_under_box_tiles(monkeypatch):
+    # 3x5_real D real_703: the 20 cm pipe box read course_step (step ~0.12), H-Step, a fall
+    from lite3_obstacle_crossing import obstacle_types
+    from lite3_obstacle_crossing.obstacle_types import is_step_up, step_up_gait
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    assert step_up_gait('rug_general', 0.12, 'course_step') == 'rug_general'
+    assert is_step_up(0.12, 'course_step')
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', False)
+    assert step_up_gait('rug_general', 0.12, 'course_step') == 'rug_h_step'
