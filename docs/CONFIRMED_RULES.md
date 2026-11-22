@@ -97,7 +97,8 @@ Last updated 2026-11-22.
     `max_entry_step` 0.24, `terrain_triangles` takes a box tile, unknown up to 25 cm stepped up
     onto). Step-up onto a box tile (entry over 15 cm): rugged General, as the other teams do (less
     chance of falling over), at most 0.10 m/s, and patient: 20 s without progress before it
-    counts as stalled (8 s elsewhere). A block field keeps H-Step. `LITE3_STEPUP_GAIT=rug_h_step`
+    counts as stalled (8 s elsewhere). Blocks too: one step-up gait for every tile, standardised for
+    now (caven 22 Nov). `LITE3_STEPUP_GAIT=rug_h_step`
     switches back. Steps of 10-15 cm are never in General. (22 Nov)
 13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
     The curtain is crossed with the cloth and the step-up in one committed move in the walking

@@ -161,7 +161,10 @@ def test_blocks_cell_is_terrain_blocks_in_h_step(seed):
     c = cands[0]
     cfg = load_config(CONFIG)
     assert cfg.classify(c) == 'terrain_blocks', (c.entry_step_height, c.edge_roughness, c.inner_height)
-    assert [s.gait for s in cfg.plan('terrain_blocks', c.depth, c.entry_step_height)] == ['rug_h_step']
+    # H-Step on the blocks, but a front row over 15 cm is a step up: rugged General (caven
+    # 2026-11-22, "standardize for now")
+    want = 'rug_general' if c.entry_step_height > 0.15 else 'rug_h_step'
+    assert [s.gait for s in cfg.plan('terrain_blocks', c.depth, c.entry_step_height)] == [want]
 
 
 def test_trough_cell_is_a_terrain_cell():
