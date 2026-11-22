@@ -26,6 +26,7 @@ Pipeline (see ``detect_obstacles``):
 
 from dataclasses import dataclass, field, replace
 import math
+import os
 
 import numpy as np
 
@@ -37,6 +38,13 @@ class DetectorParams:
     max_consider_height: float = 1.5   # ignore points above this (ceilings, people's heads)
     min_cluster_cells: int = 15        # drop clusters smaller than this
     min_cluster_extent: float = 0.25   # drop clusters whose longer side is smaller (m)
+    # a low cluster this many cells long is several side-by-side obstacles touching (the stairs
+    # and the tile beside them read as one 1.6-2.05 m face in 7 of 9 3x5_real runs): cut into
+    # round(length / split_cell) equal parts along its long side. Opt-in until a sim A/B
+    # (LITE3_SPLIT_CLUSTERS=true; the old booklet cells are 1.6-1.9 m wide), 0 = off
+    split_cell: float = 1.02 if os.environ.get('LITE3_SPLIT_CLUSTERS', '').lower() in \
+        ('1', 'true', 'on') else 0.0
+    split_min_length: float = 1.45
     face_band: float = 0.12            # depth of the strip behind an edge used for its height (m)
     flush_band: float = 0.35           # ... for edge bins with nothing raised in face_band (m)
     profile_bin: float = 0.04          # bin size along the edge (m)
@@ -213,6 +221,21 @@ def convex_hull(pts):
             upper.pop()
         upper.append(p)
     return np.array(lower[:-1] + upper[:-1])
+
+
+def _split_long(xy, idx, p):
+    """[idx] or idx cut into equal parts along the long side of its min-area rectangle."""
+    if len(idx) < 2 * p.min_cluster_cells:
+        return [idx]
+    rect = min_area_rect(xy)
+    a = int(np.argmax(rect.half))
+    length = 2 * rect.half[a]
+    if length < p.split_min_length:
+        return [idx]
+    n = max(2, int(round(length / p.split_cell)))
+    t = (xy - rect.center) @ rect.axes[a] + rect.half[a]
+    part = np.minimum((t / (length / n)).astype(int), n - 1)
+    return [idx[part == q] for q in range(n) if np.any(part == q)]
 
 
 def min_area_rect(pts):
@@ -548,8 +571,10 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
     cands = []
     for k in (0, 2, 1):
         sel = np.nonzero(kind == k)[0]
-        for members in cluster_cells(ij[sel]):
-            idx = sel[members]
+        groups = [sel[members] for members in cluster_cells(ij[sel])]
+        if k == 0 and p.split_cell > 0:
+            groups = [g for grp in groups for g in _split_long(pts[grp, :2], grp, p)]
+        for idx in groups:
             if len(np.unique(ij[idx], axis=0)) < p.min_cluster_cells:
                 continue
             cxy, ch = pts[idx, :2], h[idx]

@@ -135,7 +135,8 @@ class ObstacleDetector(Node):
                      'curtain_min_width', 'curtain_max_thickness',
                      'curtain_min_panel_height', 'curtain_view_top_margin',
                      'curtain_end_gap', 'floor_near_max', 'floor_near_halfwidth',
-                     'floor_near_band', 'floor_near_fraction'):
+                     'floor_near_band', 'floor_near_fraction', 'split_cell',
+                     'split_min_length'):
             self.declare_parameter(name, float(getattr(d, name)))
         self.declare_parameter('min_cluster_cells', d.min_cluster_cells)
         self.declare_parameter('min_bin_points', d.min_bin_points)
