@@ -94,12 +94,14 @@ class EdgeMap:
                 out.T.ravel())
 
 
-def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_max=0.3):
+def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_max=0.3,
+               inside=None):
     """Is a move of the dog safe from box edges? grid = (x0, y0, res, w, h, data int8 array
     row-major); robot (x, y, yaw); direction 'back' or +1/-1 (side step left/right).
     Returns None if clear, else a reason string. An edge anywhere under the body (but its
     nose), behind it or beside it within `reach` refuses; so does more than `unknown_max` of
-    the floor never seen in the strip the move goes into."""
+    the floor never seen in the strip the move goes into. inside(X, Y) -> bool array: floor
+    outside the course outline (seen through a wall gap) never counts as seen there."""
     x0, y0, res, w, h, data = grid
     data = np.asarray(data, dtype=np.int16).reshape(h, w)
     c, s = math.cos(robot[2]), math.sin(robot[2])
@@ -133,7 +135,10 @@ def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_ma
     total = np.count_nonzero(strip)
     if total == 0:
         return None
-    unk = np.count_nonzero(strip & (D == UNKNOWN)) / total
+    unseen = D == UNKNOWN
+    if inside is not None:
+        unseen = unseen | ~np.asarray(inside(X, Y), dtype=bool)
+    unk = np.count_nonzero(strip & unseen) / total
     if unk > unknown_max:
         return f'{100 * unk:.0f}% of the floor {where} never seen'
     return None
