@@ -2757,6 +2757,14 @@ class MissionRunner(Node):
                 self.__dict__.setdefault('straight_failed', set()).add(n)
             return True
         _, new, _, _, _, x, y, n = min(options)
+        if BOX_TILES and getattr(self, 'cells', None) is not None and \
+                self.enter_cell_square(n, robot, 'stuck here twice'):
+            # (Nav2 chose a slanted way onto the box past the first triangles tile and rolled
+            # the dog 38 deg, every 3x5_real trial-1 run, A tr3 t1)
+            here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if here is None or self.cells.of(here[0], here[1]) != n:
+                self.__dict__.setdefault('new_cell_failed', set()).add(n)
+            return True
         self.log(f'explore: stuck here twice: walking to {"cell" if new else "new cell"} {n} '
                  f'at ({x:.1f},{y:.1f})')
         if not self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
@@ -2765,6 +2773,30 @@ class MissionRunner(Node):
             here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             self.back_over_last(here)
         return True
+
+    def enter_cell_square(self, n, robot, why):
+        """Under LITE3_BOX_TILES: into cell n from the middle of a visited neighbour open to it,
+        square on, straight in at STEPUP_SPEED (it may be a ~20 cm box). True if it went."""
+        cells = self.cells
+        (x, y), _ = cell_centre(cells, n)
+        gait = self.get_parameter('explore_walk_gait').value
+        for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
+            if nb not in cells.first or not self.cell_open_to(nb, n):
+                continue
+            (bx, by), _ = cell_centre(cells, nb)
+            near = math.hypot(robot[0] - bx, robot[1] - by) <= 0.25
+            if not near and self.plan_path(bx, by) is None:
+                continue
+            self.log(f'explore: {why}: into cell {n} square on from {nb} (maybe a box tile)')
+            yaw = math.degrees(math.atan2(y - by, x - bx))
+            if not near and not self.goto(bx, by, yaw, timeout=30.0):
+                return True             # it moved (or backed off a box edge): pick again
+            self.face(x, y, min_deg=5.0, dwell=0.5)
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            self.walk_straight(math.hypot(x - now[0], y - now[1]), gait,
+                               speed=STEPUP_SPEED, stall_s=12.0)
+            return True
+        return False
 
     def walk_to_unvisited(self, robot):
         """Walk to the nearest cell the dog has never stood in that Nav2 plans to. True if
@@ -2781,25 +2813,10 @@ class MissionRunner(Node):
                 options.append((math.hypot(x - robot[0], y - robot[1]), x, y, (i, j)))
         if BOX_TILES:
             # never let Nav2 pick the way into a cell nobody has typed: it may be a ~20 cm box,
-            # and a Nav2 path onto its edge at a slant rolled the dog 34 deg (3x5_real B tr6 t2).
-            # From the middle of a visited neighbour open to it, square on, straight in, slowly
-            gait = self.get_parameter('explore_walk_gait').value
+            # and a Nav2 path onto its edge at a slant rolled the dog 34 deg (3x5_real B tr6 t2)
             for _, x, y, n in sorted(options)[:4]:
-                for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
-                    if nb not in cells.first or not self.cell_open_to(nb, n):
-                        continue
-                    (bx, by), _ = cell_centre(cells, nb)
-                    if self.plan_path(bx, by) is None:
-                        continue
-                    self.log(f'explore: nothing left on the map, the stairs not found: into '
-                             f'unvisited cell {n} square on from {nb} (maybe a box tile)')
-                    yaw = math.degrees(math.atan2(y - by, x - bx))
-                    if math.hypot(robot[0] - bx, robot[1] - by) > 0.25:
-                        self.goto(bx, by, yaw, timeout=30.0)
-                    self.face(x, y, min_deg=5.0, dwell=0.5)
-                    now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
-                    self.walk_straight(math.hypot(x - now[0], y - now[1]), gait,
-                                       speed=STEPUP_SPEED, stall_s=12.0)
+                if self.enter_cell_square(n, robot, 'nothing left on the map, the stairs not '
+                                          'found'):
                     return True
         for _, x, y, n in sorted(options)[:4]:
             if self.plan_path(x, y):
