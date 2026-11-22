@@ -48,3 +48,16 @@ def test_tile_wide_rail_high_track_does_not():
         c.face_width = 1.05
         tr.update([c], [v], 0.1 * k)
     assert tr.tracks[0].type != 'stairs'
+
+
+def test_box_like_step_without_rails_is_not_stairs(monkeypatch):
+    import os
+    from lite3_obstacle_crossing import obstacle_types
+    from lite3_obstacle_crossing.obstacle_types import load_config
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    cfg = load_config(os.path.join(os.path.dirname(__file__), '..', 'config', 'obstacles.yaml'))
+    box = SimpleNamespace(entry_step_height=0.18, face_width=0.85, depth=0.45, max_height=0.42,
+                          clearance=0.0, inner_height=0.24)
+    assert cfg.classify(box) != 'stairs'
+    box.max_height = 0.72          # handrails in view
+    assert cfg.classify(box) == 'stairs'

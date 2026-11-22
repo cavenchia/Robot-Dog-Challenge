@@ -1,7 +1,17 @@
+import pytest
 import os
 from types import SimpleNamespace
 
 from lite3_obstacle_crossing.obstacle_types import load_config
+
+
+@pytest.fixture(autouse=True)
+def _no_box_tiles(monkeypatch):
+    # these stairs models have no handrails: the LITE3_BOX_TILES "no rails, step over 14 cm"
+    # rule is tested in test_rail_stairs.py
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', False)
+
 
 CONFIG = os.path.join(os.path.dirname(__file__), '..', 'config', 'obstacles.yaml')
 

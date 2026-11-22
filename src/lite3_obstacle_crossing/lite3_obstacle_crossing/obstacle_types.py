@@ -115,6 +115,13 @@ class Config:
                 return t.name
         for t in self.types:
             if t.matches(c):
+                if BOX_TILES and t.name == 'stairs' and c.entry_step_height > 0.14 and \
+                        c.max_height < self.stairs_rail_height:
+                    # a ~20 cm box tile reads like the stairs' first step and top tread (step
+                    # 0.16-0.22, top 0.20-0.25): without the handrails in view a step over 14 cm
+                    # is not the stairs (the stairs read 0.11-0.13 in sim and on the dog;
+                    # 3x5_real D tr14 t1: false stairs on the blocks and triangles boxes)
+                    continue
                 if t.name in ('stairs', 'terrain_triangles'):
                     other = self.type_by_name('terrain_triangles' if t.name == 'stairs'
                                               else 'stairs')
@@ -445,7 +452,8 @@ class Tracker:
                     best.type = 'curtain'
             if best.type in ('unknown', 'terrain_cell', 'course_step', 'terrain_triangles') and \
                     best.max_height >= self.rail_height and best.face_width <= STAIRS_MAX_WIDTH and \
-                    0.09 <= best.entry_step_height <= 0.17 and best.clearance <= 0.0 and \
+                    0.09 <= best.entry_step_height <= (0.15 if BOX_TILES else 0.17) and \
+                    best.clearance <= 0.0 and \
                     best.depth <= 0.6 and best.type_votes.get('stairs', 0) >= 1 and \
                     best.observations >= 10:
                 # handrail-high and a stairs-like first step, under any label: the real stairs
