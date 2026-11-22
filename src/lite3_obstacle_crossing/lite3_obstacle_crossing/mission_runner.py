@@ -2460,6 +2460,27 @@ class MissionRunner(Node):
             else:
                 self.log(f'{why}: leaning {deg:.0f}+ deg, a wall {max(d, 0.0) + 0.08:.2f} m '
                          'off the nose: no walk on')
+                spot = getattr(self, 'lean_turn_spot', None)
+                if spot is None or math.hypot(robot[0] - spot[0], robot[1] - spot[1]) > 0.3:
+                    spot = self.lean_turn_spot = [robot[0], robot[1], 0.0]
+                if deg > 10.0 and self.map is not None and spot[2] < 180.0:
+                    # on a tracked tile, nose at a wall: one 30 deg turn away from it, with the
+                    # settle pause (stepped turns stay allowed on box tiles, caven 2026-11-22),
+                    # then the level walk again. 3x5_real tr17 t2 on 5949b65 sat here 270 s,
+                    # "a wall off the nose" x116. At most 180 deg at one spot
+                    g = Grid.from_msg(self.map)
+                    room = {sg: free_distance(g, robot[0], robot[1], robot[2] + sg * math.pi / 2,
+                                              skip=0.1, max_range=1.0, half_width=0.2)
+                            for sg in (1, -1)}
+                    sg = max(room, key=room.get)
+                    self.box_gait_if_raised('lean turn')
+                    self.stop()
+                    self.sleep(self.get_parameter('terrain_turn_pause').value)
+                    self.log(f'{why}: on a tile by a wall: turning 30 deg '
+                             f'{"left" if sg > 0 else "right"}, away from it')
+                    self.turn(sg * math.radians(30.0))
+                    self.sleep(self.get_parameter('terrain_turn_pause').value)
+                    spot[2] += 30.0
         finally:
             self._leveling = False
         if self.leaning_steep(deg):
