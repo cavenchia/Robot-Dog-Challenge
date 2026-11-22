@@ -174,3 +174,38 @@ def test_walked_floor_counts_as_seen_behind():
     for x in np.arange(-0.6, 0.01, 0.05):                  # it walked here from 0.6 m back
         m.mark_walked((x, 0.0, 0.0))
     assert edge_check_back(grid_of(m, robot), robot, 0.305, 0.20, 0.15) is None
+
+
+def ring(x0, x1, y, z0, z1, step=0.01):
+    """A thin wall's face hit by one ring of a sparse scan: points in a narrow height band."""
+    xs, zs = np.meshgrid(np.arange(x0, x1, step), np.arange(z0, z1, 0.01))
+    return np.column_stack([xs.ravel(), np.full(xs.size, y), zs.ravel()])
+
+
+def test_wall_face_ring_is_not_a_step_edge():
+    # 3x5_real E tr29 t1: nose at the dead end's wall, 0.1 m off the side wall; the side wall's
+    # face, one ring at 20-23 cm, read as a step edge 0.25 m off and froze every side step
+    m = EdgeMap(-12, -12)
+    floor = plane(-2, 2, -1.0, 0.30, 0.0)
+    for z in (0.20, 0.33, 0.45):
+        scan(m, np.vstack([floor, ring(-1.0, 1.0, 0.31, z, z + 0.03)]), (0.0, 0.0, 0.0))
+    robot = (0.0, 0.0, 0.0)
+    g = grid_of(m, robot)
+    assert edge_check(g, robot, 0.305, 0.2, -1) is None
+    assert edge_check(g, robot, 0.305, 0.2, 'back') is None
+
+
+def test_box_with_blocks_on_top_still_an_edge():
+    # a block field on a 20 cm box: blocks 10-15 cm on the box top behind the box's edge
+    m = EdgeMap(-12, -12)
+    floor = plane(-2, 3, -2, 2, 0.0)
+    floor = floor[~((floor[:, 0] >= 0) & (floor[:, 0] < 1) & (np.abs(floor[:, 1]) < 0.5))]
+    box = plane(0, 1, -0.5, 0.5, 0.20)
+    blocks = [plane(x, x + 0.1, y, y + 0.1, 0.20 + hb)
+              for k, (x, y) in enumerate([(0.05, -0.4), (0.25, -0.1), (0.45, 0.2), (0.05, 0.25)])
+              for hb in [(0.10, 0.15)[k % 2]]]
+    pts = np.vstack([floor, box] + blocks)
+    robot = (-0.6, 0.0, math.pi)       # on the floor, backing towards the box
+    scan(m, pts, robot)
+    why = edge_check(grid_of(m, robot), robot, 0.305, 0.2, 'back')
+    assert why is not None and 'edge' in why

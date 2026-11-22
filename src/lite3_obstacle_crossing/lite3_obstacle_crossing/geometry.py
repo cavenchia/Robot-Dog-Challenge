@@ -74,6 +74,10 @@ class DetectorParams:
     floor_near_min_points: int = 40
     floor_near_fraction: float = 0.25
     tall_height: float = 0.40          # a cell reaching higher than this is a wall/post (m)
+    # low points seen through a gap in a wall (board joints and slots) are left out
+    # (LITE3_SEEN_THROUGH=false keeps them)
+    drop_seen_through: bool = os.environ.get('LITE3_SEEN_THROUGH', 'true').lower() not in \
+        ('0', 'false', 'off')
     hang_min_height: float = 0.16      # a cell with nothing below this is hanging (m); 0.25 until the sim cloth was lowered to 20 cm (caven, 2026-11-12); 0.12 took 13-15 cm box and stairs steps for curtains
     hang_floor_behind: float = 1.5     # ... if floor is seen this close behind it (m)
     hang_occluder_dist: float = 1.2    # ... and nothing raised this close in front of it (m)
@@ -525,8 +529,56 @@ def _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p, side_touch=0.0,
         inner_height=0.0)
 
 
-def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), rejected=None):
+def _seen_through(cells, cmin, cmax, tall, sensor_xy, sensor_h, p, skip=0.15, near=2,
+                  base=0.10):
+    """For each cell: is it seen through a wall? The ray from the sensor to it passes a tall
+    cell (a wall) between that wall's lowest and highest points, so through a gap in it: the
+    joints and slots of the board walls, which the LiDAR sees through (the samplelayout bag).
+    3x5_real E tr29 t1: the blocks tile behind the dead end's wall, seen through its slots,
+    became two triangles tracks in the flat dead end; the dog went in for them and stuck there.
+    A handrail (nothing low under it) or a wall the ray clears (over its top) does not count.
+    cells (K,2); cmin, cmax (K,) heights over the floor; tall (K,) bool; sensor_h over the floor.
+    Returns a bool (K,) array."""
+    out = np.zeros(len(cells), dtype=bool)
+    if not tall.any() or (~tall).sum() == 0:
+        return out
+    tc = cells[tall]
+    i0, j0 = tc.min(axis=0)
+    i1, j1 = tc.max(axis=0)
+    lo = np.full((i1 - i0 + 1, j1 - j0 + 1), np.inf)
+    hi = np.full((i1 - i0 + 1, j1 - j0 + 1), -np.inf)
+    lo[tc[:, 0] - i0, tc[:, 1] - j0] = cmin[tall]
+    hi[tc[:, 0] - i0, tc[:, 1] - j0] = cmax[tall]
+    idx = np.nonzero(~tall)[0]
+    centres = (cells[idx] + 0.5) * p.cell
+    s = np.asarray(sensor_xy, dtype=float)[:2]
+    d = centres - s
+    n = np.linalg.norm(d, axis=1)
+    u = d / np.maximum(n, 1e-6)[:, None]
+    hz = (cmin[idx] + cmax[idx]) / 2
+    steps = np.arange(skip, float(n.max()) + 1e-9, p.cell)
+    if not len(steps):
+        return out
+    ok = steps[None, :] < (n - near * p.cell)[:, None]               # (M, S)
+    xy = s[None, None, :] + steps[None, :, None] * u[:, None, :]     # (M, S, 2)
+    ij = np.floor(xy / p.cell).astype(int)
+    ii, jj = ij[..., 0] - i0, ij[..., 1] - j0
+    inb = ok & (ii >= 0) & (ii <= i1 - i0) & (jj >= 0) & (jj <= j1 - j0)
+    ii, jj = np.clip(ii, 0, i1 - i0), np.clip(jj, 0, j1 - j0)
+    ray = sensor_h + (hz[:, None] - sensor_h) * (steps[None, :] / np.maximum(n, 1e-6)[:, None])
+    # (a wall stands on the floor: its lowest point within base of it. A handrail, or the
+    # stairs' side under one, starts higher and is never a wall here)
+    lw = lo[ii, jj]
+    through = inb & (lw < base) & (lw + 0.03 < ray) & (ray < hi[ii, jj] - 0.03)
+    out[idx] = through.any(axis=1)
+    return out
+
+
+def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), rejected=None,
+                     sensor_z=None):
     """points (N,3) in a z-up world frame. Returns (floor_z, [Candidate]).
+    sensor_z: the sensor's height in the same frame; given, low points seen through a gap in a
+    wall are left out (_seen_through).
 
     If `rejected` is a list, raised clusters with no usable entry on any side facing the sensor
     (for example the terrain box seen side-on, only its tall side wall visible) are appended to
@@ -564,7 +616,11 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
         hanging[hanging] = ~_hidden_below(cells[hanging], cells[~hanging], sensor_xy, p)
     tall = ~hanging & (cmax > p.tall_height)
     low = ~hanging & ~tall
-    kind = np.where(hanging, 2, np.where(tall, 1, 0))[inv]     # per point
+    kind_c = np.where(hanging, 2, np.where(tall, 1, 0))
+    if sensor_z is not None and p.drop_seen_through:
+        thru = low & _seen_through(cells, cmin, cmax, tall, sensor_xy, sensor_z - floor, p)
+        kind_c = np.where(thru, -1, kind_c)
+    kind = kind_c[inv]     # per point
     sensor_xy = np.asarray(sensor_xy, dtype=float)
     tall_xy = pts[kind == 1, :2]
     tall_cells = cells[tall]

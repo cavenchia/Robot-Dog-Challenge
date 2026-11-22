@@ -23,8 +23,11 @@ EDGE, SEEN, UNKNOWN = 100, 0, -1
 
 class EdgeMap:
     def __init__(self, x0, y0, size=24.0, res=0.05, step=0.12, reach=0.15, flat=0.05,
-                 min_pts=2, radius=3.0):
+                 min_pts=2, radius=3.0, support=2, support_rise=0.15):
         self.res, self.step, self.flat, self.min_pts, self.radius = res, step, flat, min_pts, radius
+        # cells (support * res m) past the high side that must be raised as well (0 = off), and
+        # at most support_rise above it (a block on the box top behind the box's edge)
+        self.support, self.support_rise = support, support_rise
         self.x0, self.y0 = x0, y0
         n = int(round(size / res))
         self.n = n
@@ -65,15 +68,41 @@ class EdgeMap:
         # `flat` in height within one cell and is never one side of an edge
         surf = np.where((cnt >= self.min_pts) & (zmax - zmin <= self.flat), zmin, np.nan)
         mark = np.zeros((w, h), bool)
+
+        def at(si, sj):
+            """surf shifted: out[i, j] = surf[i + si, j + sj] (nan off the window)."""
+            out = np.full((w, h), np.nan)
+            ia0, ia1 = max(0, -si), w - max(0, si)
+            ja0, ja1 = max(0, -sj), h - max(0, sj)
+            if ia1 > ia0 and ja1 > ja0:
+                out[ia0:ia1, ja0:ja1] = surf[ia0 + si:ia1 + si, ja0 + sj:ja1 + sj]
+            return out
+
+        k = self.support
         for di, dj in self.offsets:
             ia0, ia1 = max(0, -di), w - max(0, di)
             ja0, ja1 = max(0, -dj), h - max(0, dj)
             if ia1 <= ia0 or ja1 <= ja0:
                 continue
-            a = surf[ia0:ia1, ja0:ja1]
-            b = surf[ia0 + di:ia1 + di, ja0 + dj:ja1 + dj]
+            a = surf
+            b = at(di, dj)
+            ui, uj = int(np.sign(di)), int(np.sign(dj))
             with np.errstate(invalid='ignore'):
-                d = np.abs(a - b) >= self.step
+                if k > 0:
+                    # the raised side must go on past the edge: a surface `support` cells further
+                    # out, raised over the low side too. A thin wall's face, hit by one ring of a
+                    # sparse scan, is a "flat patch" at 20-50 cm with nothing beyond it (the far
+                    # side is hidden): 3x5_real E tr29 t1, "not side-stepping right: a step edge
+                    # 0.25 m off (+0.25 beside)" at the dead end's side wall, ~300 s to the end
+                    bb = at(di + k * ui, dj + k * uj)       # beyond b, away from a
+                    aa = at(-k * ui, -k * uj)               # beyond a, away from b
+                    up = (b - a >= self.step) & (bb - a >= self.step) & \
+                        (bb - b <= self.support_rise)
+                    down = (a - b >= self.step) & (aa - b >= self.step) & \
+                        (aa - a <= self.support_rise)
+                    d = (up | down)[ia0:ia1, ja0:ja1]
+                else:
+                    d = np.abs(a - b)[ia0:ia1, ja0:ja1] >= self.step
             mark[ia0:ia1, ja0:ja1] |= d
             mark[ia0 + di:ia1 + di, ja0 + dj:ja1 + dj] |= d
         edge = self.edge[ax:ax + w, ay:ay + h]
