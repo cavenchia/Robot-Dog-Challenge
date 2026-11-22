@@ -3060,6 +3060,8 @@ class MissionRunner(Node):
         (x, y), _ = cell_centre(cells, n)
         gait = self.get_parameter('explore_walk_gait').value
         risky = self.stairs_like_in(n)
+        if getattr(self, 'square_stuck', {}).get(n, 0) >= 2:
+            return False
         looked = self.__dict__.setdefault('square_looked', set())
         if risky is not None and n in looked:
             # looked at once and still not typed: not walked blind (it may be the stairs)
@@ -3089,8 +3091,24 @@ class MissionRunner(Node):
                 return True             # it moved (or backed off a box edge): pick again
             self.face(x, y, min_deg=5.0, dwell=0.5)
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
-            self.walk_straight(math.hypot(x - now[0], y - now[1]), gait,
-                               speed=STEPUP_SPEED, stall_s=12.0)
+            # the tiles in cell n are what this walk steps onto, square on in the step-up gait
+            # (C12): not a reason to stop it. 3x5_real D real_706c: "into cell (1, 0) square
+            # on", "walk stopped at 0.00 m: terrain_cell 19 0.68 m ahead", 30+ times to the end
+            ignore = {o.id for o in (self.obstacles.obstacles if self.obstacles else [])
+                      if not o.crossed and o.type not in ('stairs', 'course_step') and
+                      cells.of(*pose_xyyaw(o.entry_pose)[:2]) in (n, nb) and
+                      abs(pose_xyyaw(o.entry_pose)[0] - x) + abs(pose_xyyaw(o.entry_pose)[1] - y)
+                      <= 1.0}
+            went = self.walk_straight(math.hypot(x - now[0], y - now[1]), gait,
+                                      speed=STEPUP_SPEED, stall_s=12.0, ignore=ignore)
+            if went is not None and went < 0.05:
+                # never got going: not "it went" again and again from the same spot
+                fails = self.__dict__.setdefault('square_stuck', {})
+                fails[n] = fails.get(n, 0) + 1
+                if fails[n] >= 2:
+                    self.log(f'explore: {why}: square-on walk into {n} never got going twice: '
+                             'not again')
+                    return False
             return True
         return False
 
