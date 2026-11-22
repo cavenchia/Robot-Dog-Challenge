@@ -1400,8 +1400,8 @@ class CrossingManager(Node):
         return self.p['walk_gait'] or self.config.flat_gait
 
     def on_box(self):
-        """Under LITE3_BOX_TILES: is the dog on a box tile (on a track's footprint, tilted 6+ deg,
-        or 6+ cm above the lowest base_link height seen)?"""
+        """Under LITE3_BOX_TILES: is the dog on a box tile (its centre on a terrain track's
+        footprint, tilted 6+ deg, or 6+ cm above the lowest base_link height seen)?"""
         if not BOX_TILES:
             return False
         if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(6.0):
@@ -1412,7 +1412,22 @@ class CrossingManager(Node):
             self.floor_z = zt[0] if low is None else min(low, zt[0])
             if zt[0] - self.floor_z > 0.06:
                 return True
-        return self.on_terrain() is not None
+        # the body's centre on a terrain track's own footprint, not on_terrain()'s body length
+        # either side: standing beside triangles 8 and terrain_cell 14 read "on a box" and
+        # every pre-stage leg was refused for 470 s (3x5_real trial 1 on 6e419b0)
+        r = self.robot(self.p['global_frame'])
+        if r is None or self.obstacles is None:
+            return False
+        for t in self.obstacles.obstacles:
+            if not (str(t.type).startswith('terrain') or t.type in ('course_step', 'stairs')):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            along = c * (r[0] - tx) + s_ * (r[1] - ty)
+            lat = -s_ * (r[0] - tx) + c * (r[1] - ty)
+            if 0.05 < along < max(t.depth, 0.3) - 0.05 and abs(lat) < t.face_width / 2:
+                return True
+        return False
 
     def box_prep(self, gh, why):
         """On a box tile: the step-up gait, switched standing still, and its speed cap. Returns
