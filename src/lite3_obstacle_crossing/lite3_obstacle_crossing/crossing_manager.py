@@ -2101,6 +2101,20 @@ class CrossingManager(Node):
         if not ok and not tried_direct and self.direct_approach(o, gh, first):
             ok = True               # self.standoff: where direct_approach lined up
         if not ok:
+            # where it was, for the logs: on a tile (C12: never Nav2-passable), in a wall?
+            # E real_718r1 / trial 1: "pre-stage unreachable" x40 with no way to tell why
+            sx_, sy_, syaw_ = self.staging_pose(o, first)
+            on_t = self.standing_on((sx_, sy_, syaw_))
+            room_ = None
+            if self.map is not None:
+                g_ = Grid.from_msg(self.map)
+                room_ = min(free_distance(g_, sx_, sy_, syaw_ + k * math.pi / 2, skip=0.0,
+                                          max_range=1.0, half_width=0.05) for k in range(4))
+            self.get_logger().warn(
+                f'{o.type} {o.id}: pre-stage pose ({sx_:.2f},{sy_:.2f}) yaw '
+                f'{math.degrees(syaw_):.0f}: '
+                f'{"on " + on_t.type + " " + str(on_t.id) if on_t is not None else "no tile"}, '
+                f'nearest wall {room_ if room_ is None else f"{room_:.2f} m"}')
             raise Retryable('Nav2 could not reach the pre-stage pose')
         self.to_flat(gh)        # left in a rough gait on a cell earlier; now on the floor?
 
