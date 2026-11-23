@@ -2844,6 +2844,12 @@ class MissionRunner(Node):
                     self.back_off(0.15)
                     if not self.frozen_walk_on(robot, why):
                         self.frozen_turn(robot, why, spot)
+                elif ramp_only and robot is not None and self.leaning_steep(10.0):
+                    # leaning 10-12 deg, no ramp turn (untracked, or the tilt under the ramp
+                    # turn's 10+): frozen_on_tile calls that "a 10 deg turn clears, not frozen",
+                    # but nothing here turns and face() refuses turns at 10+. E tr101 t2: raised
+                    # on an untracked cell at tilt 11.8, nose 0.08 m from a wall, 506 s
+                    self.frozen_turn(robot, why, spot, need_refused=False)
         finally:
             self._leveling = False
         if self.leaning_steep(deg):
@@ -2870,7 +2876,7 @@ class MissionRunner(Node):
         return under is not None and lc is not None and lc[0] == under[0].id and \
             time.monotonic() - lc[1] < 120.0
 
-    def frozen_turn(self, robot, why, spot):
+    def frozen_turn(self, robot, why, spot, need_refused=True):
         """Frozen leaning 18+ deg with a wall off the nose and the back-off refused for an edge
         behind: one 10 deg stepped turn away from the wall, with the settle pauses, if the body's
         sweep clears the map's walls. Stepped turns of 30 deg or less stay allowed on box tops
@@ -2879,7 +2885,8 @@ class MissionRunner(Node):
         triangles at tilt 22, nose 0.08 m from a wall, the last 321 s. True if it turned."""
         if self.map is None or robot is None or spot is None or spot[2] >= 180.0 + 90.0:
             return False
-        if time.monotonic() - getattr(self, 'back_refused_edge', -1e9) > 5.0:
+        if need_refused and \
+                time.monotonic() - getattr(self, 'back_refused_edge', -1e9) > 5.0:
             return False
         zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
@@ -2901,8 +2908,9 @@ class MissionRunner(Node):
         self.box_gait_if_raised('frozen turn')
         self.stop()
         self.sleep(self.get_parameter('terrain_turn_pause').value)
-        self.log(f'{why}: frozen at tilt {math.degrees(zt[1]):.0f} deg, a wall at the nose and '
-                 f'an edge behind: one 10 deg stepped turn {"left" if sg > 0 else "right"}')
+        self.log(f'{why}: frozen at tilt {math.degrees(zt[1]):.0f} deg, a wall at the nose'
+                 f'{" and an edge behind" if need_refused else ""}: one 10 deg stepped turn '
+                 f'{"left" if sg > 0 else "right"}')
         self.turn(sg * math.radians(10.0))
         self.sleep(self.get_parameter('terrain_turn_pause').value)
         return True

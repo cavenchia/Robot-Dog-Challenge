@@ -152,6 +152,9 @@ Last updated 2026-11-22.
     away from the wall with the settle pauses, if the body's sweep clears the map, under 25 deg
     tilt and not rolled 12+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
     or less stay allowed on box tops" (22 Nov); added 23 Nov (proposed, not yet confirmed).
+    The same 10 deg turn also when leaning 10-12 deg with a wall at the nose and no ramp turn
+    (raised on an untracked cell), without waiting for a refused back-off (E tr101 t2, 506 s
+    frozen at 11.8 deg); added 23 Nov (proposed, not yet confirmed).
 16. The curtain is also found as the one thin sheet standing taller than the walls (a thin line
     0.55-1.4 m long, 0.62-1.15 m above the hall floor in the LiDAR), because between two box
     tiles the hanging-panel test can miss it. On by default (A/B 22 Nov: found 4/4 at 6-35 s
