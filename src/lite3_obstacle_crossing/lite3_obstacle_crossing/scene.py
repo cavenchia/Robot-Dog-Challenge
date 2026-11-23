@@ -104,7 +104,8 @@ def default_scene(view):
 #                   the course VLM in the background for rooms, survivors and hazard signs
 # docs/SCENE_ON_DOG.md has the why (CPU) and how to run it.
 
-SCENE_TYPES = ('kitchen', 'market', 'workshop', 'clinic', 'cleaning_room')
+SCENE_TYPES = ('clothes_shop', 'fitness_centre', 'kitchen', 'market', 'workshop', 'clinic',
+               'cleaning_room', 'furniture_shop')   # booklet v6.1
 OBJECT_LABELS = ('medical_kit', 'hand_tools', 'food', 'water', 'utensils')
 HAZARD_LABELS = ('high_voltage', 'radioactive', 'chemical', 'biological', 'flammable')
 
@@ -113,7 +114,8 @@ PROMPT = (
     'earthquake. The arena is a grid of low plywood walls; small dead-end rooms hold toy props, '
     'printed pictures of survivors, QR codes and warning signs. Look at this photo and answer '
     'with one JSON object only, no other text:\n'
-    '{"scene_type": one of "kitchen", "market", "workshop", "clinic", "cleaning_room" or "none", '
+    '{"scene_type": one of "clothes_shop", "fitness_centre", "kitchen", "market", "workshop", "clinic", '
+    '"cleaning_room", "furniture_shop" or "none", '
     '"objects": a list of the ones clearly visible from "medical_kit", "hand_tools", "food", '
     '"water", "utensils", '
     '"hazards": a list of the warning signs visible from "high_voltage", "radioactive", '

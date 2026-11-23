@@ -30,7 +30,8 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SCENE_TYPES = ('kitchen', 'market', 'workshop', 'clinic', 'cleaning_room')
+SCENE_TYPES = ('clothes_shop', 'fitness_centre', 'kitchen', 'market', 'workshop', 'clinic',
+               'cleaning_room', 'furniture_shop')   # booklet v6.1
 LABELS = ('medical_kit', 'hand_tools', 'food', 'water', 'utensils',
           'high_voltage', 'radioactive', 'chemical', 'biological', 'flammable')
 TASK_TYPES = {'M01': 'object', 'M02': 'hazard', 'M03': 'survivor', 'M04': 'qr',

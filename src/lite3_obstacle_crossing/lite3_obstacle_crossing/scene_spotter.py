@@ -41,7 +41,8 @@ from std_msgs.msg import String
 
 from . import scene_vision as sv
 
-SCENE_TYPES = ('kitchen', 'market', 'workshop', 'clinic', 'cleaning_room')
+SCENE_TYPES = ('clothes_shop', 'fitness_centre', 'kitchen', 'market', 'workshop', 'clinic',
+               'cleaning_room', 'furniture_shop')   # booklet v6.1
 ROOM_PROMPTS = {     # booklet v5 scene types; 'none' = corridor, empty cell, outside the arena
     'kitchen': ['a toy kitchen with a stove, sink and microwave', 'toy pots, pans and utensils'],
     'market': ['a toy shop with shelves of toy food and a shopping cart',
@@ -50,6 +51,10 @@ ROOM_PROMPTS = {     # booklet v5 scene types; 'none' = corridor, empty cell, ou
     'clinic': ['a medical station with a first aid kit and medicine bottles',
                'a toy doctor kit with a red cross'],
     'cleaning_room': ['cleaning supplies: a mop, bucket, broom and spray bottles'],
+    'clothes_shop': ['a toy clothes shop with a rack of hanging clothes and a mannequin',
+                     'folded shirts, dresses and shoes on shelves'],
+    'fitness_centre': ['a toy gym with dumbbells, a treadmill and exercise mats'],
+    'furniture_shop': ['a toy furniture shop with sofas, chairs, tables and beds'],
     'none': ['plywood walls and a wooden floor in an empty corridor',
              'an office with desks and computers', 'a close-up of a wooden wall'],
 }

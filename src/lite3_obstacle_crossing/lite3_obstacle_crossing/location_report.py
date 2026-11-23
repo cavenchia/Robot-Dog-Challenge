@@ -38,17 +38,24 @@ import threading
 import urllib.error
 import urllib.request
 
-FORMAT_VERSION = 'booklet-v5-2026-11-14'
+FORMAT_VERSION = 'booklet-v6.1'
 CELL = 1.02                         # m between cell centres (booklet v5)
 
-SCENE_TYPES = ('kitchen', 'market', 'workshop', 'clinic', 'cleaning_room')
+SCENE_TYPES = ('clothes_shop', 'fitness_centre', 'kitchen', 'market', 'workshop', 'clinic',
+               'cleaning_room', 'furniture_shop')   # booklet v6.1
 OBJECT_LABELS = ('medical_kit', 'hand_tools', 'food', 'water', 'utensils')
 HAZARD_LABELS = ('high_voltage', 'radioactive', 'chemical', 'biological', 'flammable')
 
 # words a VLM or a QR text may use for the official ones (checked after the exact names)
 SYNONYMS = {
     'cleaning room': 'cleaning_room', 'janitor': 'cleaning_room', 'laundry': 'cleaning_room',
-    'supermarket': 'market', 'grocery': 'market', 'shop': 'market', 'store': 'market',
+    'supermarket': 'market', 'grocery': 'market', 'food shop': 'market', 'market stall': 'market',
+    'clothes shop': 'clothes_shop', 'clothing': 'clothes_shop', 'boutique': 'clothes_shop',
+    'apparel': 'clothes_shop', 'fashion': 'clothes_shop',
+    'fitness centre': 'fitness_centre', 'fitness center': 'fitness_centre', 'gym': 'fitness_centre',
+    'dumbbell': 'fitness_centre', 'treadmill': 'fitness_centre',
+    'furniture shop': 'furniture_shop', 'furniture store': 'furniture_shop',
+    'furniture': 'furniture_shop', 'sofa': 'furniture_shop',
     'hospital': 'clinic', 'medical room': 'clinic', 'pharmacy': 'clinic',
     'garage': 'workshop', 'tool room': 'workshop',
     'food preparation': 'kitchen', 'cooking': 'kitchen',
@@ -239,6 +246,11 @@ class TaskReporter:
         for k in free:                                   # a room the mission sheet names
             if scene and self.hints.get(k, ('', ''))[0] == scene:
                 return k
+        # M03 names a room; M05 is "the other survivor" (organisers, 2026-11). A survivor in a
+        # different room than M03's goes to M05, never to M03.
+        m03_room = self.hints.get('M03', ('', ''))[0]
+        if 'M03' in free and m03_room and scene and scene != m03_room:
+            return 'M05' if 'M05' in free else None
         return free[0]
 
     def submit(self, rep):

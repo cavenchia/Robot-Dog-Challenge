@@ -88,7 +88,8 @@ def main(argv=None):
         objs, hzs = ans.get('objects') or [], ans.get('hazards') or []
         label = (objs[:1] if ttype == 'object' else hzs[:1] if ttype == 'hazard' else [''])
         scene = ans.get('scene_type') if ans.get('scene_type') in (
-            'kitchen', 'market', 'workshop', 'clinic', 'cleaning_room') else ''
+            'clothes_shop', 'fitness_centre', 'kitchen', 'market', 'workshop', 'clinic',
+            'cleaning_room', 'furniture_shop') else ''
         x, y = (float(v) for v in a.pos.split(','))
         r = {'group_id': a.group, 'task_id': tid, 'task_type': ttype,
              'scene_type': '' if ttype == 'qr' else scene, 'label': (label or [''])[0],
