@@ -2089,6 +2089,16 @@ class CrossingManager(Node):
             # 1): 3 of 4 unreachable pre-stage poses were on a neighbouring tile
             sp = self.staging_pose(o, first)
             on_t = self.standing_on(sp)
+            if on_t is not None:
+                # on its measured footprint only, not the type's full extent less half a body
+                # (A tr104 t1: curtain 9 refused 12 times, its spot 0.75 m past the entry of
+                # triangles 3, d 0.49; never tried)
+                tx_, ty_, tyaw_ = pose_xyyaw(on_t.entry_pose)
+                a_ = math.cos(tyaw_) * (sp[0] - tx_) + math.sin(tyaw_) * (sp[1] - ty_)
+                b_ = -math.sin(tyaw_) * (sp[0] - tx_) + math.cos(tyaw_) * (sp[1] - ty_)
+                if not (0.0 <= a_ <= float(on_t.depth) + 0.1 and
+                        abs(b_) < on_t.face_width / 2):
+                    on_t = None
             if on_t is not None and on_t.id != o.id and on_t.type != 'stairs':
                 raise Retryable(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
                                 f'{on_t.id}: onto that tile first', 0.0)
