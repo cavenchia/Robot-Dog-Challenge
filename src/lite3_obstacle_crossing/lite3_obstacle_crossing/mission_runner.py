@@ -7796,8 +7796,12 @@ class MissionRunner(Node):
                         # its blocks cell: two 30 s tries and 3 collisions every round, then
                         # the blocks crossing carried on through the curtain (r214-r220)
                         via.add(o.id)
+                        bx_, by_, byaw_ = pose_xyyaw(b.entry_pose)
                         self.log(f'explore: {o.type} {o.id} line-up spot ({data[1]:.1f},'
-                                 f'{data[2]:.1f}) is on or past {b.type} {b.id}: crossing that first')
+                                 f'{data[2]:.1f}) is on or past {b.type} {b.id}: crossing that first'
+                                 f' ({b.type} {b.id} entry ({bx_:.2f},{by_:.2f}) yaw '
+                                 f'{math.degrees(byaw_):.0f}, w {b.face_width:.2f} d '
+                                 f'{b.depth:.2f} step {b.entry_step_height:.2f} top {b.max_height:.2f})')
                         # with the stairs' / curtain's time budget: the terrain's own (30 s with
                         # the exit reserve) ran out on Nav2's 25 s to its pre-stage, cancelled
                         # 5 s into the drive (540 r571 J, 549 r574 J)
@@ -8950,6 +8954,18 @@ class MissionRunner(Node):
                     # 0.5 m when the map allows: local trial 2 (e83c) odom said (0.5,4.6) in
                     # the cell, the truth was (0.35,4.31), 0.3 m behind after box step-downs
                     d = min(0.5, free - self.config.robot_length / 2 - 0.1)
+                    if d <= 0.1:
+                        # a narrower strip: the gap's own posts sit inside the 0.2 m half
+                        # width. E tr102 t2: "stopped in the final cell at (0.5,4.7)" with no
+                        # walk on, the truth (0.51,4.38), 0.3 m behind and short of the
+                        # scoring line (0.3 m into the cell)
+                        free2 = free_distance(Grid.from_msg(self.map), here[0], here[1],
+                                              here[2], skip=0.35, max_range=1.0,
+                                              half_width=0.12)
+                        d2 = min(0.5, free2 - self.config.robot_length / 2 - 0.1)
+                        self.log(f'exit: map clear {free:.2f} m ahead (0.2 m strip), '
+                                 f'{free2:.2f} m (0.12 m strip)')
+                        d = d2
                     if d > 0.1:
                         self.log(f'exit: {d:.2f} m on towards the gap before the stop')
                         self.walk_straight(d, gait)
