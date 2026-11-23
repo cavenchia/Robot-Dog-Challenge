@@ -9013,6 +9013,15 @@ class MissionRunner(Node):
                         self.log(f'exit: at ({robot[0]:.1f},{robot[1]:.1f}), {side:.2f} m beside '
                                  'the gap chosen: not the final cell')
                         return False
+                if ch is None and self.final_cell_at(robot) is None and \
+                        self.bounds.inside(robot[0], robot[1], 0.0):
+                    # no gap chosen, inside the outline and not in a cell whose outer wall is
+                    # open on the map: not the final cell. A tr106 t1 "still inside the arena
+                    # at (0.4,3.6)" then "stopped in the final cell at (0.4,3.6)" by the start-
+                    # side wall with 38 s left (also tr94 t1, tr52 t1)
+                    self.log(f'exit: at ({robot[0]:.1f},{robot[1]:.1f}), inside and no open outer '
+                             'wall in front: not the final cell')
+                    return False
                 if not self.exit_side_ok(n[0], n[1], robot[0], robot[1]) and \
                         self.final_cell_at(robot) is None:
                     # "out" by a side wall on a map gone wrong: 548 r255 G "stopped in the
