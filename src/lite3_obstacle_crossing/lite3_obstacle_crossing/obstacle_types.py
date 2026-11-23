@@ -504,8 +504,13 @@ class Tracker:
             # there, and a tile behind the curtain is on the real course (both test mazes).
             # 3x5_real D real_708b: the pipe tile 0.57 m from curtain 1, h averaged 0.87,
             # {unknown 172, stairs 3, course_step 3}, typed stairs and crossed as stairs
+            # (a firm curtain, 20+ looks: a handrail seen edge-on reads as a thin curtain a few
+            # times. Local trial 2 on 96ea64e: '22:curtain (1.97,5.22) h 0.88 x7' 0.55 m from
+            # the real stairs '25' {unknown 35, terrain_cell 1} kept them untyped; they were
+            # crossed as terrain_cell with no credit. Real curtains here read x200+)
             not_rails = not_rails or any(
                 t is not best and t.type == 'curtain' and self.confirmed(t) and
+                t.observations >= 20 and
                 math.hypot(t.x - best.x, t.y - best.y) < 0.75 for t in self.tracks)
             if on_axis and not not_rails and \
                     best.type in ('unknown', 'terrain_cell', 'course_step', 'terrain_triangles') and \

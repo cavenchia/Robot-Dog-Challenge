@@ -230,3 +230,22 @@ def test_wide_box_with_no_stairs_vote_is_not_stairs(monkeypatch):
             c.face_width = w
             tr.update([c], [v], 0.1 * k)
         assert tr.tracks[0].type != 'stairs', w
+
+
+def test_thin_curtain_glimpse_does_not_veto_the_stairs(monkeypatch):
+    # local trial 2 on 96ea64e: '22:curtain h 0.88 x7' 0.55 m from the real stairs
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    tr = Tracker()
+    for k in range(36):
+        st = cand(step=0.14, maxh=0.66, depth=0.22)
+        st.face_width = 0.79
+        cs, vs = [st], ['unknown']
+        if k < 7:
+            cur = cand()
+            cur.entry_xy = np.array([2.5 + 0.55, 3.3])
+            cur.yaw = math.pi / 2
+            cs.append(cur)
+            vs.append('curtain')
+        tr.update(cs, vs, 0.1 * k)
+    assert [t for t in tr.tracks if t.type != 'curtain'][0].type == 'stairs'
