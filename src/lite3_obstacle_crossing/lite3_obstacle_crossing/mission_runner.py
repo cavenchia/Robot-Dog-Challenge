@@ -2677,6 +2677,15 @@ class MissionRunner(Node):
                 # the one slow back-off)
                 self.log(f'{why}: the walk on stalled from here before: not again')
                 d = 0.0
+            if d is not None and d >= 0.1 and BOX_TILES and robot is not None and \
+                    self.track_under(robot) is None and self.raised():
+                # raised and leaning 10+ on an untracked cell: half over a box edge, the same
+                # case step_off_terrain refuses ("not walking on blind"). E real_700m: that
+                # refusal, then "goto: leaning 10+ deg: walking 0.40 m straight on first" at 13
+                # deg and a fall at 31 deg 1.6 s in; A real_700j the same at 12.9. As a wall off
+                # the nose: a ramp-face turn or the one slow back-off
+                self.log(f'{why}: raised and leaning on an untracked cell: no blind walk on')
+                d = 0.0
             if d is None:
                 pass                # rolled: no walk on, no turn
             elif d >= 0.1:
