@@ -484,6 +484,18 @@ class MissionRunner(Node):
         if p is None:
             return
         self.track_walk_out(p)
+        tr = self.__dict__.setdefault('walk_trail', [])
+        if not tr:
+            # the whole body's footprint where it stands first (the start)
+            hl = self.config.robot_length / 2
+            for k in range(-int(hl / 0.1), int(hl / 0.1) + 1):
+                for w_ in (-0.12, 0.0, 0.12):
+                    tr.append((p[0] + k * 0.1 * math.cos(p[2]) - w_ * math.sin(p[2]),
+                               p[1] + k * 0.1 * math.sin(p[2]) + w_ * math.cos(p[2])))
+        if not tr or math.hypot(p[0] - tr[-1][0], p[1] - tr[-1][1]) >= 0.1:
+            tr.append((p[0], p[1]))
+            if len(tr) > 3000:
+                del tr[:1000]
         cells = getattr(self, 'cells', None)
         if cells is not None and not getattr(self, 'crossing', False):
             # a plain walk through the curtain's cloth counts too: 540 r492 E walked through
@@ -3388,7 +3400,8 @@ class MissionRunner(Node):
             # (side 0: the footprint itself. tr24 D t2 on fc56b9f, tilted 25 deg at the exit,
             # "a step edge in the way back (-0.00 along, -0.22 beside)" ~60 times)
             return edge_check_back(grid, robot, self.config.robot_length / 2, 0.20, frozen,
-                                   side=0.0, inside=inside)
+                                   side=0.0, inside=inside,
+                                   walked=list(getattr(self, 'walk_trail', [])))
         walled = None
         if self.map is not None:
             g = Grid.from_msg(self.map)
