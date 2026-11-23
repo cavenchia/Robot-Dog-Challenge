@@ -71,6 +71,10 @@ from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, lookup_z_tilt
                         pose_xyyaw, to_robot_frame, velocity_qos, simple_cmd_qos)
 # tile to tile through the curtain allowed (caven 2026-11-23); LITE3_BOX_TO_BOX=false refuses it
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
+# a step-up crossing that stalls at 0.10 m/s: one push at this speed for up to 20 s before
+# giving up (caven 2026-11-23: the real dog got over the 34 cm pipe only with ~15 s of full
+# joystick forward). LITE3_STALL_PUSH=0 turns it off
+STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
 
 
 NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
@@ -1409,6 +1413,7 @@ class CrossingManager(Node):
         nose_check = not reverse and state.startswith('CROSS') and \
             getattr(self, 'cross_type', '') not in ('stairs', 'curtain')
         max_tilt = math.radians(p['max_tilt_deg'])
+        pushed = False
         while True:
             self.check_cancel(gh)
             r = self.robot(p['odom_frame'])
@@ -1438,6 +1443,18 @@ class CrossingManager(Node):
                                 self.last_along)
             stall_s = p['stepup_stall_time'] if getattr(self, 'stepup', False) and \
                 state.startswith('CROSS') else p['stall_time']
+            if now - best_t > stall_s and not pushed and not reverse and STALL_PUSH > speed and \
+                    getattr(self, 'stepup', False) and state.startswith('CROSS') and \
+                    getattr(self, 'cross_type', '') != 'stairs':
+                # one harder push over what stopped it (the pipe), same gait, up to 20 s
+                pushed = True
+                self.get_logger().warn(f'{state}: stalled at {along:.2f} of {distance:.2f} m at '
+                                       f'{speed:.2f} m/s: one push at {STALL_PUSH:.2f} m/s for up '
+                                       'to 20 s (caven 2026-11-23)')
+                speed = STALL_PUSH
+                best_t = now
+                timeout = max(timeout, now - t0 + 20.0 + (distance - along) / speed)
+                stall_s = 20.0
             if now - best_t > stall_s:
                 self.send_vel()
                 raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
