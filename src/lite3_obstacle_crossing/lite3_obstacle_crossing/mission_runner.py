@@ -2840,10 +2840,17 @@ class MissionRunner(Node):
         if self.leaning_steep(10.0) and not self.level_first(f'off the box towards {o.type} {o.id}', deg=10.0):
             return False
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        box = here
         here = cells.of(robot[0], robot[1])
         if n == here:
             return True         # levelling off already took it there
-        return self.enter_cell_square(n, robot, f'off the box towards {o.type} {o.id}')
+        went = self.enter_cell_square(n, robot, f'off the box towards {o.type} {o.id}')
+        if went and box is not None:
+            # counts as a walk back off that box (no third climb onto it: D real_716l walked
+            # off box (0,2) twice this way and climbed it again, then fell)
+            obt = self.__dict__.setdefault('off_box_back_tries', {})
+            obt[box] = obt.get(box, 0) + 1
+        return went
 
     def off_box_back(self):
         """On a box tile with every crossing refused there and off_box_towards spent: a
