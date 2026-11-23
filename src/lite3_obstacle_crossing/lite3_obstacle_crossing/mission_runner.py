@@ -1464,6 +1464,31 @@ class MissionRunner(Node):
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or now
         return now if off(now) <= math.radians(35) else None
 
+    def tile_on_leg(self, robot, heading, d):
+        """A confirmed terrain or stairs track, crossed or not, whose footprint the
+        line from the dog d m along heading (plus half a body length) passes over, not counting
+        one the dog already stands on. None if clear."""
+        if self.obstacles is None:
+            return None
+        under = self.track_under(robot)
+        under_id = under[0].id if under is not None else None
+        c, s_ = math.cos(heading), math.sin(heading)
+        n = max(1, int((d + self.config.robot_length / 2) / 0.1))
+        pts = [(robot[0] + c * k * 0.1, robot[1] + s_ * k * 0.1) for k in range(1, n + 1)]
+        for t in self.obstacles.obstacles:
+            if t.id == under_id or not t.confirmed or \
+                    not (t.type.startswith('terrain') or t.type == 'stairs'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            ct, st = math.cos(tyaw), math.sin(tyaw)
+            depth = max(float(t.depth), 0.3)
+            for px, py in pts:
+                a = ct * (px - tx) + st * (py - ty)
+                b = -st * (px - tx) + ct * (py - ty)
+                if 0.05 < a < depth and abs(b) < t.face_width / 2:
+                    return t
+        return None
+
     def track_under(self, robot):
         """(track, how far past its far edge the dog's tail still is short of) if the dog's
         body is on a track's footprint, else None."""
@@ -2480,6 +2505,16 @@ class MissionRunner(Node):
                     if not self.enter_cell_square(n, robot, f'{label} off a box'):
                         return False
                     continue
+            over = self.tile_on_leg(robot, math.atan2(wy - robot[1], wx - robot[0]), d) \
+                if BOX_TILES else None
+            if over is not None:
+                # a route leg is a plain walk in the walk gait: not over a tile (C12), crossed
+                # or not. D tr65 t1: the curtain line-up route's 1.20 m leg ran over the
+                # triangles/blocks tile 1 (crossed earlier, so track_ahead let it be) in
+                # H-Step and fell at 38 deg
+                self.log(f'{label}: the leg to ({wx:.1f},{wy:.1f}) runs over {over.type} '
+                         f'{over.id}: not walking it')
+                return False
             now = self.face_to_walk(wx, wy, 8.0, 0.5, force=label == 'exit')
             if now is None:
                 self.log(f'{label}: could not turn towards the route here')
@@ -2538,6 +2573,16 @@ class MissionRunner(Node):
                 # tilt 30.2 and fell at 31 deg 4 s later
                 self.log(f'walk: on a box tile at tilt {math.degrees(zt_w[1]):.0f} deg, steeper '
                          'than a ramp face: no walk')
+                return 0.0
+            rw = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if zt_w is not None and zt_w[1] >= math.radians(10.0) and rw is not None and \
+                    self.raised() and self.track_under(rw) is None:
+                # raised and leaning 10+ deg with no tracked ramp under it: half over a box
+                # edge (the blind-walk rule, for every caller). E real_719n: "no plan to
+                # (0.5,2.6); walking 0.93 m straight" at tilt 15.9 fell at 32 deg; A real_700j
+                # and E real_700m the same from 13 deg
+                self.log(f'walk: raised and leaning {math.degrees(zt_w[1]):.0f} deg on an '
+                         'untracked cell: no walk')
                 return 0.0
             box_gait = step_up_gait(gait, BOX_STEP, 'terrain')
             if box_gait != gait or (speed or 1.0) > STEPUP_SPEED:
