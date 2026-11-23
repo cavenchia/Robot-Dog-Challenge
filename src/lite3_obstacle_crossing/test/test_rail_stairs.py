@@ -202,11 +202,11 @@ def test_rail_high_face_behind_a_confirmed_curtain_is_not_the_stairs(monkeypatch
     assert curtain and tr.confirmed(curtain[0])
     assert [t for t in tr.tracks if t is not curtain[0]][0].type != 'stairs'
     # and without the curtain a rail-high face (0.80, under 0.84 with no stairs vote) does
-    # read stairs (the stairs-wide rule)
+    # read stairs (the stairs-wide rule; 0.85 wide: with no stairs vote, over 0.90 is a box)
     tr = Tracker()
     for k in range(40):
         tile = cand(step=0.12, maxh=0.80, depth=0.12)
-        tile.face_width = 0.94
+        tile.face_width = 0.85
         tr.update([tile], ['unknown'], 0.1 * k)
     assert tr.tracks[0].type == 'stairs'
 
@@ -215,3 +215,18 @@ def test_a_hundred_stairs_votes_keep_the_stairs_among_many_unknown():
     # 3x5_real A tr27 t1: the real stairs {unknown 451, stairs 111}, h 0.63, never tried
     votes = (['unknown'] * 4 + ['stairs']) * 111 + ['unknown'] * 7
     assert run(votes, maxh=0.63, step=0.11, depth=0.18) == 'stairs'
+
+
+def test_wide_box_with_no_stairs_vote_is_not_stairs(monkeypatch):
+    # B real_704h #19: triangles box w 0.95 h 0.69 step 0.22 {unknown 55, triangles 5};
+    # 702h #12 troughs w 0.91 h 0.72 {unknown 109}
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    for w, step, votes in ((0.95, 0.22, ['unknown'] * 55 + ['terrain_triangles'] * 5),
+                           (0.91, 0.11, ['unknown'] * 60)):
+        tr = Tracker()
+        for k, v in enumerate(votes):
+            c = cand(step=step, maxh=0.70, depth=0.30)
+            c.face_width = w
+            tr.update([c], [v], 0.1 * k)
+        assert tr.tracks[0].type != 'stairs', w
