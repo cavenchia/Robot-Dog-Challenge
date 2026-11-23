@@ -2562,7 +2562,16 @@ class MissionRunner(Node):
         """Drive dist m straight ahead on TF in `gait`, holding the heading. Stops on no
         progress for 6 s, or at a typed obstacle the detector finds just ahead (explore then
         crosses it the proper way)."""
-        if BOX_TILES and gait not in ('stairs', 'ai', 'flat') and self.on_box_tile():
+        on_stairs = False
+        if BOX_TILES:
+            rw0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            tu0 = self.track_under(rw0) if rw0 is not None else None
+            on_stairs = tu0 is not None and tu0[0].type == 'stairs'
+        if BOX_TILES and gait not in ('stairs', 'ai', 'flat') and self.on_box_tile() and \
+                not on_stairs:
+            # (not on the stairs: the flight itself reads 25-30 deg, and the 18 deg box cut
+            # refused every walk off its end, E tr73 t2 stood there 90 s, "steeper than a ramp
+            # face: no walk" x37)
             # on a box tile: the walk off it is a step down, in the step-up gait at its speed
             # after a pause. 3x5_real trial 2 (f25cf78): onto the blocks box in rug_general, then
             # the curtain line-up leg went on in rug_h_step and fell stepping off its 16 cm edge
@@ -8580,6 +8589,17 @@ class MissionRunner(Node):
             # side (+10 for the stop, +10 more for facing it at the launch)
             if robot is not None and self.bounds is not None and self.start_pose is not None:
                 n = self.bounds.outward(robot[0], robot[1])
+                ch = getattr(self, 'exit_choice', None)
+                if ch is not None and self.final_cell_at(robot) is None:
+                    gx, gy, gox, goy = ch[:4]
+                    side = abs(-goy * (robot[0] - gx) + gox * (robot[1] - gy))
+                    if side > 0.6:
+                        # beside the gap chosen, not in its cell: E tr73 t2 "still inside the
+                        # arena at (1.4,4.7)" then "stopped in the final cell" a cell east of
+                        # the gap at (0.7,5.1) with 286 s left, scored not in the final cell
+                        self.log(f'exit: at ({robot[0]:.1f},{robot[1]:.1f}), {side:.2f} m beside '
+                                 'the gap chosen: not the final cell')
+                        return False
                 if not self.exit_side_ok(n[0], n[1], robot[0], robot[1]) and \
                         self.final_cell_at(robot) is None:
                     # "out" by a side wall on a map gone wrong: 548 r255 G "stopped in the
