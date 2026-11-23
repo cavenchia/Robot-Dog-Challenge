@@ -2088,6 +2088,7 @@ class MissionRunner(Node):
         done_as = re.search(r'\((\w+)\)\s*$', msg or '')
         end_pose = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) \
             if getattr(self, 'tf_buffer', None) is not None else None
+        start_pose = getattr(self, 'cross_from', None)
         now = next((t for t in (self.obstacles.obstacles if self.obstacles else [])
                     if t.id == o.id), None)
         tall = max(getattr(o, 'max_height', 0.0), getattr(now, 'max_height', 0.0) or 0.0) > 0.5
@@ -2136,7 +2137,10 @@ class MissionRunner(Node):
         box_ok = not BOX_TILES or o.type == 'stairs' or \
             (o.type == 'course_step' and rise is not None and rise < 0.17 and
              self.stairs_shaped_crossing(o, now))
-        across = self.ended_across(now or o, end_pose)
+        # o as planned, not the track now: E real_717j's course_step 19 re-fit its entry to
+        # the top step (4.43 from ~3.4) during the climb, and the dog 0.18 m past that read
+        # "did not end across"; or 0.6 m+ along the axis from where the crossing began
+        across = self.ended_across(o, end_pose, start_pose)
         if not across and rise is not None and 'stairs' not in self.crossed_types:
             self.log(f'{o.type} {o.id}: rose {rise:+.2f} m but did not end across it along its '
                      f'axis: no stairs credit')
@@ -2208,7 +2212,7 @@ class MissionRunner(Node):
         if 'stairs' in self.crossed_types and not hasattr(self, 'stairs_t'):
             self.stairs_t = time.monotonic()
 
-    def ended_across(self, o, end):
+    def ended_across(self, o, end, start=None):
         """Did the dog end the crossing past the track's face along its crossing axis, not
         beside it? E tr43 t2: the real stairs crossed as terrain_cell 17 rose +0.15 m, but the
         dog went up and sideways into cell (4,1); the scorer counted no stairs and the mission
@@ -2226,7 +2230,14 @@ class MissionRunner(Node):
         along = dx * c + dy * s
         side = abs(-dx * s + dy * c)
         w = float(getattr(o, 'face_width', 0.0) or 0.0)
-        return along >= 0.3 and side <= max(w, 0.6) / 2 + 0.4
+        if along >= 0.3 and side <= max(w, 0.6) / 2 + 0.4:
+            return True
+        if start is not None:
+            sx, sy = ex - start[0], ey - start[1]
+            moved = sx * c + sy * s
+            drift = abs(-sx * s + sy * c)
+            return moved >= 0.6 and drift <= max(0.5, 0.5 * moved)
+        return False
 
     def stairs_shaped_crossing(self, o, now=None):
         """A crossed track that looks like the stairs whatever its label: face 0.6-1.0 m wide,

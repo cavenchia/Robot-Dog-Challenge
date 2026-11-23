@@ -26,3 +26,14 @@ def test_behind_is_not_across():
 
 def test_unknown_end_counts():
     assert MissionRunner.ended_across(None, _obs(0, 0, 0), None)
+
+
+def test_track_refit_but_walked_along_axis_from_start():
+    # E real_717j: entry re-fit to the top step; the dog went 1.1 m along the axis
+    o = _obs(2.44, 4.43, math.pi / 2)
+    assert MissionRunner.ended_across(None, o, (2.40, 4.61, 0.0), (2.45, 3.5, 0.0))
+
+
+def test_sideways_from_start_not_across():
+    o = _obs(1.0, 1.0, 0.0)
+    assert not MissionRunner.ended_across(None, o, (1.2, 2.2, 0.0), (0.4, 1.0, 0.0))
