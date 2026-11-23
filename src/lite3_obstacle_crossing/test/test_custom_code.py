@@ -191,12 +191,27 @@ def test_turn_in_place_refuses_more_than_30_deg():
         turn_in_place(run, 35)
 
 
-def test_blocks_and_unknown_kinds_keep_the_default():
+def test_unknown_kinds_keep_the_default():
     calls = []
-    cm, run = run_for('terrain_blocks')
+    cm, run = run_for('stairs')
     cm.run_plan = lambda o, plan, gh: calls.append(plan)
     custom_terrain(run)
     assert len(calls) == 1 and cm.log == []
+
+
+def test_blocks_are_h_step_in_one_committed_move():
+    cm, run = run_for('terrain_blocks')
+    custom_terrain(run)
+    assert cm.log[0] == ('gait', 'rug_h_step')
+    assert [e for e in cm.log if e[0] == 'walk'] == [('walk', 2.2, 0.08)]
+
+
+def test_committed_troughs_move_to_the_edge_then_once():
+    cm, run = run_for('terrain_cell')
+    custom_terrain(run, Tuning(committed=True))
+    walks = [e for e in cm.log if e[0] == 'walk']
+    assert [w[1] for w in walks] == [pytest.approx(0.45), pytest.approx(1.75)]
+    assert len(settles(cm)) == 2                     # pause at the edge and after, none between
 
 
 def test_start_is_the_usual_square_up():

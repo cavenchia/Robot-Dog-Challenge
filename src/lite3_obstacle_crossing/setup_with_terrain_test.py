@@ -29,6 +29,7 @@ setup(
             'gait_check = lite3_obstacle_crossing.gait_check:main',
             'teleop_override = lite3_obstacle_crossing.teleop_override:main',
             'terrain_test = lite3_obstacle_crossing.terrain_test:main',
+            'terrain_auto = lite3_obstacle_crossing.terrain_auto:main',
         ],
     },
 )

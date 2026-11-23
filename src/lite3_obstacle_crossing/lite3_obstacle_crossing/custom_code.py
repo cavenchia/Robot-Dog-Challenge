@@ -1,8 +1,10 @@
 """custom_code: terrain crossings built from the real-dog findings (group 14, 2026-11-20).
 
-NOT wired in. Nothing imports this file, so the build and the mission behave exactly as before.
-To try it, point the two hooks in terrain.py at it (a change in a pull request on your own
-branch for Caven to merge, not an edit to his files):
+Not wired into Caven's mission: his files do not import this one, so the mission behaves exactly
+as before. The terrain_auto node (this branch) imports it: it identifies the cell ahead with
+terrain_classifier and then runs the matching crossing from here.
+To wire it into the mission instead, point the two hooks in terrain.py at it (a change in a pull
+request on your own branch for Caven to merge, not an edit to his files):
 
     from .custom_code import custom_start, custom_terrain
 
@@ -23,6 +25,10 @@ What the real dog showed, and what each part does about it:
     after every pause before the next move. A stall on the cell is backed out of by this code,
     in short slow steps with the same pause and settle check, to the squared-up start pose,
     instead of the manager's one continuous reverse. The last forward move is slower.
+    CLASH WITH THE TEAM RULES: docs/CONFIRMED_RULES.md C1 and C10 (Caven, 21 Nov) say cross in
+    one committed move and never stop straddling an edge, and C4 says troughs use General. The
+    pauses on the cell and H-Step here come from your real-dog tests (20 Nov). Tuning.committed=True
+    follows the rule (one move to the edge, one for the rest). Take the difference to Caven.
 
   Slopes (the ramps of the triangles cell)
     RUG General is enough. Forward and rotating moves are kept apart (never an arc).
@@ -30,11 +36,12 @@ What the real dog showed, and what each part does about it:
   Plain tile with a step up (the course base edge, type course_step)
     H-Step works, but changing gait while moving makes the dog fall. step_up_crossing() walks
     in the flat gait to 25 cm before the edge, stands still, switches to H-Step, climbs, and
-    pauses. The TERRAIN hook is NOT called for course_step (see terrain.TERRAIN_TYPES), so this
-    one stays unused until the crossing manager routes that type here.
+    pauses. The mission's TERRAIN hook is NOT called for course_step (terrain.TERRAIN_TYPES), so
+    only the terrain_auto node uses this one.
 
-Blocks have no finding yet and use Caven's default crossing. Note that the real triangles cell
-often reads as terrain_blocks from the front (names.py), so a slope may arrive on that branch.
+Blocks have no finding yet: blocks_crossing is a placeholder (H-Step 0.08 m/s, one committed move,
+settle after), like Caven's default. The real triangles cell often reads as terrain_blocks from
+the front (names.py), so a slope may arrive on that branch.
 
 Limits you should know:
   * walk() checks for a wall at the nose only after 0.3 m of one drive. Moves shorter than that
@@ -59,12 +66,18 @@ class Tuning:
     trough_gait: str = 'rug_h_step'
     trough_speed: float = 0.08          # m/s, the H-Step speed Caven uses for blocks
     trough_chunk: float = 0.20          # m per move between pauses, once past the edge
+    # True: obey the team rule "cross in one committed move, never stop straddling an edge"
+    # (docs/CONFIRMED_RULES.md C1, C10): one move to the edge, one for the rest, no pauses on the
+    # cell. False keeps the real-dog finding that the dog needs 3-5 s after each step in or out.
+    committed: bool = False
     exit_speed: float = 0.05            # m/s for the last forward move (stepping out)
     settle_tilt_deg: float = 6.0        # roll and pitch must be under this before the next move
     settle_still_m: float = 0.015       # and the body must move less than this in 0.5 s
     settle_timeout: float = 10.0        # s to wait for that before giving up (abort)
     back_chunk: float = 0.15            # m per move while backing out of a trough
     back_speed: float = 0.05            # m/s while backing out
+    block_gait: str = 'rug_h_step'      # no finding yet for blocks: Caven's default, H-Step
+    block_speed: float = 0.08
     slope_gait: str = 'rug_general'
     slope_pause: float = 1.5            # short settle after the slope's forward move
     slope_max_step: float = 0.12        # above this first step (m) General is out of range
@@ -82,6 +95,15 @@ TUNING = Tuning()
 
 def wrap(a):
     return math.atan2(math.sin(a), math.cos(a))
+
+
+def retryable(run):
+    """The Retryable class this run raises: its own when it has one (AutoRun, no ROS needed),
+    else the crossing manager's."""
+    cls = getattr(run, 'Retryable', None)
+    if cls is None:
+        from .crossing_manager import Retryable as cls
+    return cls
 
 
 def chunk_plan(total, edge, chunk):
@@ -166,7 +188,7 @@ def back_out_slowly(run, origin, tuning, why):
     """Back out of a trough in H-Step in short, slow moves, settling after each, to the pose the
     crossing started from (squared up, before the edge). Then a retry with nothing left for
     the manager to reverse. A stall or too much tilt while backing out needs a person."""
-    from .crossing_manager import Retryable
+    Retryable = retryable(run)
     x0, y0, yaw0 = origin
     r = run.odom_pose()
     if r is None:
@@ -197,7 +219,7 @@ def walk_with_pauses(run, chunks, speed, pause, tuning=None, last_speed=None, or
     A stall within 0.35 m of the end counts as crossed (the manager's own rule). An earlier
     stall is passed on as a retry (the manager backs out in one move), or, with slow_back_out,
     backed out of here in small moves first (needs `origin`, the odom pose it started from)."""
-    from .crossing_manager import Retryable
+    Retryable = retryable(run)
     total, done = sum(chunks), 0.0
     for i, d in enumerate(chunks):
         name = f'CROSS:{i + 1}/{len(chunks)}'
@@ -233,7 +255,7 @@ def troughs_crossing(run, tuning=TUNING):
     last move, and a slow stepwise back-out if it stalls on the cell."""
     total = sum(seg.distance for seg in run.plan)
     edge = float(run.cm.p.get('cross_standoff', 0.45))
-    chunks = chunk_plan(total, edge, tuning.trough_chunk)
+    chunks = chunk_plan(total, edge, total if tuning.committed else tuning.trough_chunk)
     if not chunks:
         return
     run.log.info(f'troughs: {tuning.trough_gait}, {len(chunks)} moves, {tuning.pause:.0f} s '
@@ -242,6 +264,17 @@ def troughs_crossing(run, tuning=TUNING):
     origin = run.odom_pose()
     walk_with_pauses(run, chunks, tuning.trough_speed, tuning.pause, tuning=tuning,
                      last_speed=tuning.exit_speed, origin=origin, slow_back_out=True)
+    exit_turn(run, tuning)
+
+
+def blocks_crossing(run, tuning=TUNING):
+    """Placeholder until blocks are tested on the real dog: H-Step at 0.08 m/s in one straight
+    committed move, settling after (what Caven's default does)."""
+    total = sum(seg.distance for seg in run.plan)
+    if total <= 0:
+        return
+    run.gait(tuning.block_gait)
+    walk_with_pauses(run, [total], tuning.block_speed, tuning.pause, tuning=tuning)
     exit_turn(run, tuning)
 
 
@@ -289,10 +322,14 @@ def custom_terrain(run, tuning=TUNING):
         troughs_crossing(run, tuning)
     elif kind == 'terrain_triangles':
         slopes_crossing(run, tuning)
+    elif kind == 'terrain_blocks':
+        blocks_crossing(run, tuning)
+    elif kind == 'course_step':
+        step_up_crossing(run, tuning)
     else:
         default_terrain(run)
 
 
-__all__ = ['Tuning', 'TUNING', 'back_out_slowly', 'chunk_plan', 'custom_start', 'custom_terrain',
+__all__ = ['Tuning', 'TUNING', 'back_out_slowly', 'blocks_crossing', 'chunk_plan', 'retryable', 'custom_start', 'custom_terrain',
            'slopes_crossing', 'stabilise', 'step_up_crossing', 'troughs_crossing',
            'turn_in_place', 'wait_settled', 'walk_with_pauses']
