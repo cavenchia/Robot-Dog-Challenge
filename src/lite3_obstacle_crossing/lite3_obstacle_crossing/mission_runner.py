@@ -3166,21 +3166,27 @@ class MissionRunner(Node):
         if here is None or tries.get(here, 0) >= 2:
             return False
         tries[here] = tries.get(here, 0) + 1
-        opts = []
+        opts, tiles = [], []
         for n in ((here[0] - 1, here[1]), (here[0] + 1, here[1]),
                   (here[0], here[1] - 1), (here[0], here[1] + 1)):
             if n not in cells.first:
                 continue
             (cx, cy), _ = cell_centre(cells, n)
             if self.track_under((cx, cy, robot[2])) is not None:
+                tiles.append((-cells.last.get(n, -1), n))
                 continue
             opts.append((-cells.last.get(n, -1), n))
+        if not opts and BOX_TO_BOX and tiles:
+            # only visited tiles beside it (tiles back to back): back onto the one it came
+            # from, square on (caven 2026-11-23: tile to tile must work). B tr97 t1: on the
+            # (2, 1) box from 80 s to the end, "no visited floor cell beside it", (1, 1) a tile
+            opts = tiles
         if not opts:
             self.log(f'explore: on a box tile in {here}: no visited floor cell beside it')
             return False
         n = min(opts)[1]
         self.log(f'explore: on a box tile in {here}, every crossing refused here: a square-on '
-                 f'walk back into floor cell {n}')
+                 f'walk back into {"tile" if opts is tiles else "floor"} cell {n}')
         if self.leaning_steep(10.0) and not self.level_first(f'off the box back into {n}', deg=10.0):
             return False
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
@@ -3882,6 +3888,20 @@ class MissionRunner(Node):
                 continue
             (bx, by), _ = cell_centre(cells, nb)
             near = math.hypot(robot[0] - bx, robot[1] - by) <= 0.25
+            if not near and BOX_TILES and cells.of(robot[0], robot[1]) == nb and \
+                    self.track_under(robot) is not None:
+                # on a tile in nb itself: Nav2 never plans to the tile's middle (B tr97 t1, "no
+                # way to the middle of (2, 1) ... three times"). From here, within 0.3 m of the
+                # nb -> n axis: a square-on walk along that axis
+                ax_, ay_ = (x - bx), (y - by)
+                L = math.hypot(ax_, ay_) or 1.0
+                if abs(-ay_ / L * (robot[0] - bx) + ax_ / L * (robot[1] - by)) <= 0.3:
+                    near = True
+            if not near and BOX_TILES and self.on_box_tile():
+                # never a Nav2 leg across a box top to the middle of nb (C12): E real_719r2,
+                # "off the box towards triangles 13" -> Nav2 to the middle of (1, 2) on the
+                # box, no progress 12 s, tilt 19.9, a fall at 32 deg a second later
+                continue
             if not near and self.plan_path(bx, by) is None:
                 continue
             yaw = math.degrees(math.atan2(y - by, x - bx))
