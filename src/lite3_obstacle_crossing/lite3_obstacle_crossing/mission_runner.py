@@ -2596,7 +2596,7 @@ class MissionRunner(Node):
         self.sleep(1.0)
         return best
 
-    def level_first(self, why):
+    def level_first(self, why, deg=None):
         """Under LITE3_BOX_TILES: leaning 10+ deg (on a box edge), one committed straight walk
         on before any goal or turn. 3x5_real trial 2 on b24b971: "raised: z +0.100, tilt
         25.0", then the exit goal, then a fall at 38 deg. Never a back-off there (caven
@@ -2608,7 +2608,11 @@ class MissionRunner(Node):
         # standing on a tracked tile's ramp (triangles: 15 deg faces) is not leaning on an
         # edge: 14 deg there. 3x5_real trial 1 on b6aa46f sat 250 s at 11.8 deg on
         # triangles 14, nose at the wall, every move refused
-        deg = 14.0 if under is not None and under[0].type.startswith('terrain') else 10.0
+        if deg is None:
+            deg = 14.0 if under is not None and under[0].type.startswith('terrain') else 10.0
+        # (deg=10 from the square-on walks off a box: they refuse at 10+, and on a terrain
+        # tile the 14 deg default let 11.8-12.4 through with no levelling, so off_box_back
+        # never walked once in E real_716j / tr50 t1)
         if not self.leaning_steep(deg):
             if why == 'goto' and robot is not None and self.raised():
                 # up on a box, level: walk off it straight first where the way on is clear,
@@ -2820,7 +2824,7 @@ class MissionRunner(Node):
         # leaning on the box (E real_707: tilt 14, "leaning 10+ deg: no square-on walk", ten
         # refusals): level off first (straight on where clear, a ramp-face turn, or the one
         # slow back-off), then the square-on walk from wherever that left it
-        if self.leaning_steep(10.0) and not self.level_first(f'off the box towards {o.type} {o.id}'):
+        if self.leaning_steep(10.0) and not self.level_first(f'off the box towards {o.type} {o.id}', deg=10.0):
             return False
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
         here = cells.of(robot[0], robot[1])
@@ -2858,7 +2862,7 @@ class MissionRunner(Node):
         n = min(opts)[1]
         self.log(f'explore: on a box tile in {here}, every crossing refused here: a square-on '
                  f'walk back into floor cell {n}')
-        if self.leaning_steep(10.0) and not self.level_first(f'off the box back into {n}'):
+        if self.leaning_steep(10.0) and not self.level_first(f'off the box back into {n}', deg=10.0):
             return False
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
         if cells.of(robot[0], robot[1]) == n:
@@ -2884,7 +2888,7 @@ class MissionRunner(Node):
         if not 0.15 <= along <= 1.4 or abs(lat) > 0.6:
             return False
         tries[o.id] = tries.get(o.id, 0) + 1
-        if self.leaning_steep(10.0) and not self.level_first(f'line-up on the box for {o.id}'):
+        if self.leaning_steep(10.0) and not self.level_first(f'line-up on the box for {o.id}', deg=10.0):
             return False
         step = math.radians(30.0)
         self.log(f'curtain {o.id}: line-up spot on this box tile ({along:.2f} m out, '
