@@ -25,6 +25,8 @@ DISTINCT_TYPES = ('curtain', 'stairs')
 # the real stairs' first step reads 0.13-0.16 m averaged over a track (4x6b rounds 60-64)
 STAIRS_MIN_STEP = 0.115
 STAIRS_MAX_WIDTH = 1.0      # the stairs read 0.78 (sim), 0.87 and 0.96 (real dog); a tile 1.05 (sim)
+ANCHOR_OBS = 30        # a track seen this often is pinned near where it is (obstacles are static)
+ANCHOR_R = 0.4         # m: candidates further than this from the pinned spot start a new track
 RAIL_MAX = 0.88        # max_height over this is a curtain post or bar, not a handrail
 
 @dataclass
@@ -314,6 +316,7 @@ class Track:
     recent: list = field(default_factory=list)      # the last RECENT type names voted
     inner_height: float = 0.0
     clearance: float = 0.0
+    anchor: tuple = None            # (x, y) once seen ANCHOR_OBS times: it moves no further
 
 
 class Tracker:
@@ -360,6 +363,12 @@ class Tracker:
             best, best_d = None, None
             for t in self.tracks:
                 d = math.hypot(c.entry_xy[0] - t.x, c.entry_xy[1] - t.y)
+                if t.anchor is not None and math.hypot(c.entry_xy[0] - t.anchor[0],
+                                                       c.entry_xy[1] - t.anchor[1]) > ANCHOR_R:
+                    # obstacles don't move: a well-seen track takes no candidate far from
+                    # where it settled. E real_712l's curtain 8 crept 1.0 m and 28 deg in 50 s
+                    # off the real curtain, a step at a time, and the curtain tries followed it
+                    continue
                 if d < self.match_dist and abs(wrap_angle(c.yaw - t.yaw)) < self.match_yaw:
                     if best is None or d < best_d:
                         best, best_d = t, d
@@ -383,6 +392,8 @@ class Tracker:
                 setattr(best, attr, getattr(best, attr) + a * (getattr(c, attr) - getattr(best, attr)))
             best.observations += 1
             best.last_seen = now
+            if best.anchor is None and best.observations >= ANCHOR_OBS:
+                best.anchor = (best.x, best.y)
             if tname:
                 best.type_votes[tname] = best.type_votes.get(tname, 0) + weight
                 if snap:
@@ -535,12 +546,13 @@ class Tracker:
                     best.type in ('unknown', 'course_step', 'terrain_triangles', 'terrain_cell') and \
                     best.max_height >= self.rail_height + \
                     (0.04 if best.type == 'terrain_triangles' else 0.0) and \
-                    0.70 <= best.face_width <= 0.95 and \
+                    0.70 <= best.face_width <= 0.90 and \
                     0.05 <= best.entry_step_height <= 0.22 and best.clearance <= 0.0 and \
                     best.depth <= 0.6 and best.observations >= 10 and \
-                    (best.max_height < 0.83 or best.type_votes.get('stairs', 0) >= 1) and \
-                    (best.type_votes.get('stairs', 0) >= 1 or best.face_width <= 0.90):
-                # (with no stairs vote: at most 0.90 wide. B h-set
+                    (best.max_height < 0.83 or best.type_votes.get('stairs', 0) >= 1):
+                # (0.90, not 0.95, stairs votes or not: A tr56 t1's '8:stairs' w 0.93 h 0.80
+                # step 0.06 {unknown 83, stairs 4} was crossed twice in rug_h_step and stalled
+                # 0.38 m on. With no stairs vote, B h-set
                 # boxes typed stairs on no stairs vote: 703h #1 triangles box w 0.95 {unknown 58,
                 # triangles 15}, 704h #19 w 0.95 {unknown 55, triangles 5}, 702h #12 troughs
                 # w 0.91 {unknown 109}. Real stairs faces read 0.78-0.82 wide, triangles 0-3)
