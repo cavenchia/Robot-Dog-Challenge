@@ -3159,8 +3159,23 @@ class MissionRunner(Node):
             # "a step edge in the way back (-0.00 along, -0.22 beside)" ~60 times)
             return edge_check_back(grid, robot, self.config.robot_length / 2, 0.20, frozen,
                                    side=0.0, inside=inside)
+        walled = None
+        if self.map is not None:
+            g = Grid.from_msg(self.map)
+
+            def walled(x, y, g=g):
+                # a wall on the SLAM map between the dog and the edge: the edge is beyond it.
+                # 3x5_real trial 1 E tr66/tr89/tr90 t1: wedged in the corner of cell (1,2),
+                # every back-off and side step refused for the stairs' edge 0.55 m off, on the
+                # far side of the cell wall, 400 s and 12 collisions
+                d = math.hypot(x - robot[0], y - robot[1])
+                if d < 0.15:
+                    return False
+                yaw = math.atan2(y - robot[1], x - robot[0])
+                return free_distance(g, robot[0], robot[1], yaw, skip=0.0, max_range=d,
+                                     half_width=0.0) < d - 0.05
         return edge_check(grid, robot, self.config.robot_length / 2, 0.25, direction,
-                          inside=inside)
+                          inside=inside, walled=walled)
 
     def frozen_on_tile(self, robot):
         """Under LITE3_BOX_TILES: on a tracked tile (not the stairs) or leaning 10+ deg, and

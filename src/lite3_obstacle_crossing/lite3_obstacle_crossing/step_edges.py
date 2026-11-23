@@ -141,13 +141,15 @@ class EdgeMap:
 
 
 def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_max=0.3,
-               inside=None):
+               inside=None, walled=None):
     """Is a move of the dog safe from box edges? grid = (x0, y0, res, w, h, data int8 array
     row-major); robot (x, y, yaw); direction 'back' or +1/-1 (side step left/right).
     Returns None if clear, else a reason string. An edge anywhere under the body (but its
     nose), behind it or beside it within `reach` refuses; so does more than `unknown_max` of
     the floor never seen in the strip the move goes into. inside(X, Y) -> bool array: floor
-    outside the course outline (seen through a wall gap) never counts as seen there."""
+    outside the course outline (seen through a wall gap) never counts as seen there.
+    walled(x, y) -> bool: a mapped wall stands between the dog and that point; an edge there
+    is on the far side of the wall (the stairs beside a cell wall) and does not count."""
     x0, y0, res, w, h, data = grid
     data = np.asarray(data, dtype=np.int16).reshape(h, w)
     c, s = math.cos(robot[2]), math.sin(robot[2])
@@ -167,6 +169,10 @@ def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_ma
     v = -s * (X - robot[0]) + c * (Y - robot[1])
     near = (u >= -(half_len + reach)) & (u <= half_len - 0.10) & (np.abs(v) <= half_wid + reach)
     hit = near & (D == EDGE)
+    if hit.any() and walled is not None:
+        for jj, ii in zip(*np.nonzero(hit)):
+            if walled(X[jj, ii], Y[jj, ii]):
+                hit[jj, ii] = False
     if hit.any():
         k = np.argmax(np.where(hit, -np.hypot(u, v), -np.inf))
         return f'a step edge {math.hypot(u.flat[k], v.flat[k]):.2f} m off ' \
