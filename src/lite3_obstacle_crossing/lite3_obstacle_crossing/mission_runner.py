@@ -2842,7 +2842,8 @@ class MissionRunner(Node):
                 elif robot is not None and self.frozen_on_tile(robot):
                     # no walk on and no turn: caven's one slow back-off (C15 exception)
                     self.back_off(0.15)
-                    self.frozen_walk_on(robot, why)
+                    if not self.frozen_walk_on(robot, why):
+                        self.frozen_turn(robot, why, spot)
         finally:
             self._leveling = False
         if self.leaning_steep(deg):
@@ -2868,6 +2869,43 @@ class MissionRunner(Node):
         lc = getattr(self, 'last_cross', None)
         return under is not None and lc is not None and lc[0] == under[0].id and \
             time.monotonic() - lc[1] < 120.0
+
+    def frozen_turn(self, robot, why, spot):
+        """Frozen leaning 18+ deg with a wall off the nose and the back-off refused for an edge
+        behind: one 10 deg stepped turn away from the wall, with the settle pauses, if the body's
+        sweep clears the map's walls. Stepped turns of 30 deg or less stay allowed on box tops
+        (caven 2026-11-22); 10 deg here, under 25 deg tilt only (sp1 D s_714 fell turning 30 deg
+        at 29.7), never rolled 12+ deg, at most 90 deg per spot. E tr101 t1: frozen on the
+        triangles at tilt 22, nose 0.08 m from a wall, the last 321 s. True if it turned."""
+        if self.map is None or robot is None or spot is None or spot[2] >= 180.0 + 90.0:
+            return False
+        if time.monotonic() - getattr(self, 'back_refused_edge', -1e9) > 5.0:
+            return False
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+        if zt is None or zt[1] >= math.radians(25.0) or \
+                (side is not None and side > math.radians(12.0)):
+            return False
+        g = Grid.from_msg(self.map)
+        half = self.config.robot_length / 2
+        room = {sg: free_distance(g, robot[0], robot[1], robot[2] + sg * math.pi / 2, skip=0.1,
+                                  max_range=1.0, half_width=0.2) for sg in (1, -1)}
+        for sg in sorted(room, key=room.get, reverse=True):
+            if turn_sweep_clear(g, robot[0], robot[1], robot[2], sg * math.radians(10.0), half,
+                                0.19):
+                break
+        else:
+            self.log(f'{why}: frozen, and no 10 deg turn clears the walls here')
+            return False
+        spot[2] = max(spot[2], 180.0) + 10.0
+        self.box_gait_if_raised('frozen turn')
+        self.stop()
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        self.log(f'{why}: frozen at tilt {math.degrees(zt[1]):.0f} deg, a wall at the nose and '
+                 f'an edge behind: one 10 deg stepped turn {"left" if sg > 0 else "right"}')
+        self.turn(sg * math.radians(10.0))
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        return True
 
     def frozen_walk_on(self, robot, why):
         """caven 2026-11-23: stuck leaning (~20 deg) on a box with the step edge right behind
@@ -6058,7 +6096,11 @@ class MissionRunner(Node):
                 # left (3x5_real local trial 1 on ef47ccc: tilt 22.6 at (1.49,1.44), "no
                 # square-on walk into" 4 cells, "exploration done", exit failed 6 times, stop)
                 self.log(f'walk: into cell {tgt}: leaning 10+ deg, levelling off first')
-                self.level_first('walk')
+                if not self.level_first('walk'):
+                    # still leaning: not straight round again. E tr101 t1 ran all 10 tries for
+                    # (2,1) and (1,0) within ~1 s, then marked both "blocked that way", (1,0)
+                    # being the only way to the stairs line-up
+                    self.sleep(2.0)
                 self.cw_pick_t = time.monotonic()
                 return 'acted'
             if BOX_TILES and tgt not in hit:
