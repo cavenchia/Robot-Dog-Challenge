@@ -91,6 +91,9 @@ from .obstacle_types import BOX_STEP, BOX_TILES, STEPUP_SPEED, is_step_up, load_
 # frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
 FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
+# tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
+# from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
+BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .step_edges import edge_check, edge_check_back
 from .ros_utils import lookup_xyyaw, lookup_z_tilt, lookup_side_lean, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
@@ -2496,7 +2499,7 @@ class MissionRunner(Node):
                     n = (here[0] + (1 if di > 0 else -1), here[1]) if abs(di) >= abs(dj) \
                         else (here[0], here[1] + (1 if dj > 0 else -1))
                     (ncx, ncy), _ = cell_centre(cells, n)
-                    if self.track_under((ncx, ncy, robot[2])) is not None:
+                    if not BOX_TO_BOX and self.track_under((ncx, ncy, robot[2])) is not None:
                         # not box to box (caven's open question): B real_707i's line-up route
                         # walked from the (0,1) box onto the (0,0) box at 268 s and froze at
                         # tilt 19 from 309 s to the end

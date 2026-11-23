@@ -119,6 +119,9 @@ Last updated 2026-11-22.
     A terrain tile can also sit right before the curtain, or on both sides of it (caven 23 Nov).
     Plain cells and rooms are bare hall floor; every terrain tile stands above it (the pipe tile:
     a 10 cm platform with the pipe across its middle, up, over and down in one crossing). (23 Nov)
+    Tile to tile is allowed (caven 23 Nov: "the trial maze literally has that"): from one tile
+    straight into the next, square on, at 0.10 m/s in rugged General, and through the curtain
+    from a tile onto a tile. `LITE3_BOX_TO_BOX=false` brings back the old refusal. (23 Nov)
 14. Rooms can open off a terrain tile (test maze 1: two rooms off the triangles tile): room
     photos may be taken from a tile. (22 Nov)
 15. Never back off or side-step while raised, or with a step edge within ~0.5 m behind, beside or
