@@ -2431,6 +2431,23 @@ class MissionRunner(Node):
             if not self.level_first(label):
                 return False
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            cells = getattr(self, 'cells', None)
+            if BOX_TILES and cells is not None and self.on_box_tile():
+                # on a box tile: off it square into the next cell towards the leg, never a
+                # turned leg off its edge at a slant. E real_707f: the curtain line-up route
+                # over the blocks box, legs to (2.4,1.0) then (2.2,0.8), fell at 34 deg
+                here, goal = cells.of(robot[0], robot[1]), cells.of(wx, wy)
+                if goal == here:
+                    goal = cells.of(gx, gy)
+                di, dj = goal[0] - here[0], goal[1] - here[1]
+                if (di, dj) != (0, 0):
+                    n = (here[0] + (1 if di > 0 else -1), here[1]) if abs(di) >= abs(dj) \
+                        else (here[0], here[1] + (1 if dj > 0 else -1))
+                    self.log(f'{label}: on a box tile: a square-on walk into cell {n}, not a '
+                             f'turned leg off it')
+                    if not self.enter_cell_square(n, robot, f'{label} off a box'):
+                        return False
+                    continue
             now = self.face_to_walk(wx, wy, 8.0, 0.5, force=label == 'exit')
             if now is None:
                 self.log(f'{label}: could not turn towards the route here')
