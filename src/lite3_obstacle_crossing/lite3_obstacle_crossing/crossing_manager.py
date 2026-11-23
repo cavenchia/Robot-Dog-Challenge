@@ -1501,6 +1501,22 @@ class CrossingManager(Node):
             return step_up_gait('rug_h_step', BOX_STEP, 'terrain')
         return self.p['walk_gait'] or self.config.flat_gait
 
+    def tile_beyond(self, o, robot):
+        """A tile-like track (not o, not a curtain) whose entry lies 0-1.5 m ahead of the dog
+        along its heading and within 0.7 m of that line: the far side of o is another box."""
+        if self.obstacles is None:
+            return False
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        for t in self.obstacles.obstacles:
+            if t.id == o.id or t.type in ('curtain', 'stairs') or t.crossed:
+                continue
+            tx, ty, _ = pose_xyyaw(t.entry_pose)
+            along = c * (tx - robot[0]) + s_ * (ty - robot[1])
+            lat = -s_ * (tx - robot[0]) + c * (ty - robot[1])
+            if 0.0 <= along <= 1.5 and abs(lat) <= 0.7:
+                return True
+        return False
+
     def on_box(self):
         """Under LITE3_BOX_TILES: is the dog on a box tile (its centre on a terrain track's
         footprint, tilted 6+ deg, or 6+ cm above the lowest base_link height seen)?"""
@@ -1905,6 +1921,13 @@ class CrossingManager(Node):
                     self.get_logger().info(f'{along:.2f} m in front of it but {math.degrees(off):.0f}'
                                            ' deg off: turning on the spot to face it')
                     self.turn_to(eyaw, gh)
+                if BOX_TILES and o.type == 'curtain' and self.on_box() and \
+                        self.tile_beyond(o, robot):
+                    # from a box top through the cloth onto another tile is box to box (caven's
+                    # open question): E real_710l lined up on the blocks box, crossed curtain 2
+                    # onto the pipe tile and fell at 33 deg 2 s in
+                    raise Retryable('on a box tile: no Nav2 leg to the pre-stage pose from '
+                                    'here (a tile beyond the curtain: not box to box)', 0.0)
                 self.get_logger().info(f'already in line {along:.2f} m in front of it: no Nav2')
                 self.standoff = max(along, 0.2 if push else p['cross_standoff'])
                 ok = True
