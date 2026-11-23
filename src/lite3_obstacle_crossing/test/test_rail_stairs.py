@@ -201,10 +201,11 @@ def test_rail_high_face_behind_a_confirmed_curtain_is_not_the_stairs(monkeypatch
     curtain = [t for t in tr.tracks if t.type == 'curtain']
     assert curtain and tr.confirmed(curtain[0])
     assert [t for t in tr.tracks if t is not curtain[0]][0].type != 'stairs'
-    # and without the curtain the same face does read stairs (the stairs-wide rule)
+    # and without the curtain a rail-high face (0.80, under 0.84 with no stairs vote) does
+    # read stairs (the stairs-wide rule)
     tr = Tracker()
     for k in range(40):
-        tile = cand(step=0.12, maxh=0.87, depth=0.12)
+        tile = cand(step=0.12, maxh=0.80, depth=0.12)
         tile.face_width = 0.94
         tr.update([tile], ['unknown'], 0.1 * k)
     assert tr.tracks[0].type == 'stairs'
