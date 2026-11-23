@@ -529,7 +529,9 @@ class Tracker:
                     0.70 <= best.face_width <= 0.95 and \
                     0.05 <= best.entry_step_height <= 0.22 and best.clearance <= 0.0 and \
                     best.depth <= 0.6 and best.observations >= 10 and \
-                    (best.max_height <= 0.84 or best.type_votes.get('stairs', 0) >= 1):
+                    (best.max_height < 0.83 or best.type_votes.get('stairs', 0) >= 1):
+                # (D real_703g: the same box at h 0.84 {unknown 156, course_step 41}, so under
+                # 0.83, not 0.84)
                 # (with no stairs vote, not over 0.84: the rails read 0.55-0.82; A real_703d's
                 # box in front of curtain 3 (0.9 m off) read h 0.87 off the curtain bar,
                 # {unknown 102, course_step 24}, typed stairs, crossed in H-Step, fell at 20 cm)
