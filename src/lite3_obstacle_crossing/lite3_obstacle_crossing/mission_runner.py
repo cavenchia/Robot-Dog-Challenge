@@ -2064,6 +2064,7 @@ class MissionRunner(Node):
         g.obstacle_id = o.id
         g.obstacle_type = o.type
         lbl = getattr(self, 'route_label', None)
+        self.cross_from = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         r = self.run_action(self.cross, g, 'cross_obstacle',
                             self.cross_time('stairs' if lbl in ('line-up', 'curtain', 'exit',
                                                                 'exit row') else o.type))
@@ -2085,6 +2086,8 @@ class MissionRunner(Node):
         self.__dict__.setdefault('crossed_ids', set()).add(o.id)
         self.__dict__.setdefault('crossed_order', []).append(o)
         done_as = re.search(r'\((\w+)\)\s*$', msg or '')
+        end_pose = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) \
+            if getattr(self, 'tf_buffer', None) is not None else None
         now = next((t for t in (self.obstacles.obstacles if self.obstacles else [])
                     if t.id == o.id), None)
         tall = max(getattr(o, 'max_height', 0.0), getattr(now, 'max_height', 0.0) or 0.0) > 0.5
@@ -2133,8 +2136,13 @@ class MissionRunner(Node):
         box_ok = not BOX_TILES or o.type == 'stairs' or \
             (o.type == 'course_step' and rise is not None and rise < 0.17 and
              self.stairs_shaped_crossing(o, now))
+        across = self.ended_across(now or o, end_pose)
+        if not across and rise is not None and 'stairs' not in self.crossed_types:
+            self.log(f'{o.type} {o.id}: rose {rise:+.2f} m but did not end across it along its '
+                     f'axis: no stairs credit')
         if BOX_TILES and not box_ok and not other and rise is not None and 0.10 <= rise < 0.17 and \
-                'stairs' not in self.crossed_types and self.stairs_shaped_crossing(o, now):
+                across and 'stairs' not in self.crossed_types and \
+                self.stairs_shaped_crossing(o, now):
             # the real stairs crossed under another label: 3x5_real sp1 D n_711 (triangles 19,
             # crossed "(course_step)", h 0.63 w 0.82, +0.15 m) and D s_711 (triangles 18, h 0.62
             # w 0.80, +0.15 m), both "no exit gap seen and the stairs not found: exploring on"
@@ -2143,7 +2151,7 @@ class MissionRunner(Node):
             self.log(f'{o.type} {o.id}: rose {rise:+.2f} m on a stairs-wide face with '
                      f'rail-high sides: the stairs are done')
             self.crossed_types.add('stairs')
-        if box_ok and rise is not None and \
+        if box_ok and rise is not None and (across or o.type == 'stairs') and \
                 rise >= (0.13 if other or o.type.startswith('terrain') else STAIRS_CLIMB) and \
                 'stairs' not in self.crossed_types:
             # climbed like the stairs, whatever the label: 542 r253 J crossed its real stairs
@@ -2199,6 +2207,21 @@ class MissionRunner(Node):
                 self.crossed_types.discard('stairs')
         if 'stairs' in self.crossed_types and not hasattr(self, 'stairs_t'):
             self.stairs_t = time.monotonic()
+
+    def ended_across(self, o, end):
+        """Did the dog end the crossing past the track's face along its crossing axis, not
+        beside it? E tr43 t2: the real stairs crossed as terrain_cell 17 rose +0.15 m, but the
+        dog went up and sideways into cell (4,1); the scorer counted no stairs and the mission
+        headed out with 262 s spare. Unknown end pose: True (as before)."""
+        if end is None or o is None:
+            return True
+        ex, ey, _ = end
+        c, s = math.cos(o.yaw), math.sin(o.yaw)
+        dx, dy = ex - o.x, ey - o.y
+        along = dx * c + dy * s
+        side = abs(-dx * s + dy * c)
+        w = float(getattr(o, 'face_width', 0.0) or 0.0)
+        return along >= 0.3 and side <= max(w, 0.6) / 2 + 0.4
 
     def stairs_shaped_crossing(self, o, now=None):
         """A crossed track that looks like the stairs whatever its label: face 0.6-1.0 m wide,
