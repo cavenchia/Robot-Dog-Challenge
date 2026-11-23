@@ -3897,6 +3897,11 @@ class MissionRunner(Node):
                 L = math.hypot(ax_, ay_) or 1.0
                 if abs(-ay_ / L * (robot[0] - bx) + ax_ / L * (robot[1] - by)) <= 0.3:
                     near = True
+            if not near and BOX_TILES and self.on_box_tile():
+                # never a Nav2 leg across a box top to the middle of nb (C12): E real_719r2,
+                # "off the box towards triangles 13" -> Nav2 to the middle of (1, 2) on the
+                # box, no progress 12 s, tilt 19.9, a fall at 32 deg a second later
+                continue
             if not near and self.plan_path(bx, by) is None:
                 continue
             yaw = math.degrees(math.atan2(y - by, x - bx))
