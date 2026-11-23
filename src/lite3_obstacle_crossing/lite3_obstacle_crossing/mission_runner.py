@@ -2129,6 +2129,7 @@ class MissionRunner(Node):
         self.__dict__.setdefault('crossed_types', set())
         self.__dict__.setdefault('crossed_ids', set()).add(o.id)
         self.__dict__.setdefault('crossed_order', []).append(o)
+        self.last_cross = (o.id, time.monotonic())
         done_as = re.search(r'\((\w+)\)\s*$', msg or '')
         end_pose = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) \
             if getattr(self, 'tf_buffer', None) is not None else None
@@ -2577,10 +2578,18 @@ class MissionRunner(Node):
         progress for 6 s, or at a typed obstacle the detector finds just ahead (explore then
         crosses it the proper way)."""
         on_stairs = False
+        just_crossed = False
         if BOX_TILES:
             rw0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             tu0 = self.track_under(rw0) if rw0 is not None else None
             on_stairs = tu0 is not None and tu0[0].type == 'stairs'
+            if tu0 is not None and not on_stairs and self.on_just_crossed(tu0):
+                # still on the track the last crossing just went over: walking off its end
+                # finishes that committed move, whatever it was typed. E tr90 t2: the real
+                # stairs typed course_step 7, crossed, then 100 s at their end at tilt 25-28,
+                # "steeper than a ramp face: no walk" x54. Only the tilt cuts are skipped:
+                # the step-up gait and speed still apply
+                just_crossed = True
         if BOX_TILES and gait not in ('stairs', 'ai', 'flat') and self.on_box_tile() and \
                 not on_stairs:
             # (not on the stairs: the flight itself reads 25-30 deg, and the 18 deg box cut
@@ -2590,8 +2599,9 @@ class MissionRunner(Node):
             # after a pause. 3x5_real trial 2 (f25cf78): onto the blocks box in rug_general, then
             # the curtain line-up leg went on in rug_h_step and fell stepping off its 16 cm edge
             zt_w = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-            if getattr(self, '_frozen_walk', False):
-                zt_w = None     # caven's one frozen walk on: the tilt cuts below don't apply
+            if getattr(self, '_frozen_walk', False) or just_crossed:
+                zt_w = None     # caven's one frozen walk on / off the end of the track just
+                # crossed: the tilt cuts below don't apply
             if zt_w is not None and zt_w[1] >= math.radians(18.0):
                 # steeper than any ramp face: half over a box edge, no walk from here (the
                 # level_first rule, for every caller). D real_719h's exit walk set off at
@@ -2718,7 +2728,11 @@ class MissionRunner(Node):
             side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
             zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
             if d >= 0.1 and zt0 is not None and zt0[1] >= math.radians(18.0) and \
-                    (side is None or side <= math.radians(12.0)):
+                    (side is None or side <= math.radians(12.0)) and \
+                    not self.on_just_crossed(under):
+                # (not on the track just crossed: walking off its end finishes that committed
+                # move. E tr90 t2: the real stairs typed course_step 7, 100 s at their end at
+                # tilt 25-28, "goto: tilt 28 deg, steeper than a ramp face: no walk on" x54)
                 # steeper than any ramp face (triangles 15 deg): half over a box edge. A walk
                 # on from 21 deg fell at 38 deg 7 s later (local trial 1 on e83c3a8, "stuck:
                 # leaning 10+ deg: walking 0.40 m straight on first"). The one slow back-off if
@@ -2823,6 +2837,13 @@ class MissionRunner(Node):
         if p_step is None or now is None:
             return True
         return math.hypot(now[0] - p_step[0], now[1] - p_step[1]) >= 0.5
+
+    def on_just_crossed(self, under):
+        """Is `under` (track_under's result) the track the last crossing went over, within
+        120 s of it?"""
+        lc = getattr(self, 'last_cross', None)
+        return under is not None and lc is not None and lc[0] == under[0].id and \
+            time.monotonic() - lc[1] < 120.0
 
     def frozen_walk_on(self, robot, why):
         """caven 2026-11-23: stuck leaning (~20 deg) on a box with the step edge right behind
