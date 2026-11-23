@@ -533,7 +533,12 @@ class Tracker:
                     0.70 <= best.face_width <= 0.95 and \
                     0.05 <= best.entry_step_height <= 0.22 and best.clearance <= 0.0 and \
                     best.depth <= 0.6 and best.observations >= 10 and \
-                    (best.max_height < 0.83 or best.type_votes.get('stairs', 0) >= 1):
+                    (best.max_height < 0.83 or best.type_votes.get('stairs', 0) >= 1) and \
+                    (best.type_votes.get('stairs', 0) >= 1 or best.face_width <= 0.90):
+                # (with no stairs vote: at most 0.90 wide. B h-set
+                # boxes typed stairs on no stairs vote: 703h #1 triangles box w 0.95 {unknown 58,
+                # triangles 15}, 704h #19 w 0.95 {unknown 55, triangles 5}, 702h #12 troughs
+                # w 0.91 {unknown 109}. Real stairs faces read 0.78-0.82 wide, triangles 0-3)
                 # (D real_703g: the same box at h 0.84 {unknown 156, course_step 41}, so under
                 # 0.83, not 0.84)
                 # (with no stairs vote, not over 0.84: the rails read 0.55-0.82; A real_703d's
