@@ -2128,7 +2128,11 @@ class MissionRunner(Node):
         # under LITE3_BOX_TILES only a track typed stairs or course_step: a 20 cm box tile
         # reads +0.16-0.20 m, the same as the stairs (3x5_real tr1: terrain_cell 1, triangles
         # 5 and curtain 1 onto the pipe box all "climbed ... the stairs are done")
-        box_ok = not BOX_TILES or o.type in ('stairs', 'course_step')
+        # (course_step only on a stairs-shaped track with a stairs-high rise: E real_719d's
+        # troughs box crossed as "course_step 5" rose 0.20 m and read "the stairs are done")
+        box_ok = not BOX_TILES or o.type == 'stairs' or \
+            (o.type == 'course_step' and rise is not None and rise < 0.17 and
+             self.stairs_shaped_crossing(o, now))
         if BOX_TILES and not box_ok and not other and rise is not None and 0.10 <= rise < 0.17 and \
                 'stairs' not in self.crossed_types and self.stairs_shaped_crossing(o, now):
             # the real stairs crossed under another label: 3x5_real sp1 D n_711 (triangles 19,
