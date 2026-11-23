@@ -7936,6 +7936,12 @@ class MissionRunner(Node):
             if was is None or was == o.type or o.type not in ('curtain', 'stairs') or \
                     o.crossed or self.done_type(o.type):
                 continue
+            votes = getattr(o, 'type_votes', None) or {}
+            if o.type == 'stairs' and votes and (votes.get('stairs', 0) < 10 or
+                                                 votes.get('unknown', 0) >= 4 * votes['stairs']):
+                # a brief stairs label is no reason to go back: A real_717f '1:stairs' h 1.12
+                # {unknown 259, stairs few}, 2.4 m from the real stairs, retried and fell
+                continue
             del gave_as[o.id]
             if getattr(self, 'gave_up_total', {}).get(o.id, 0) > 1:
                 continue
