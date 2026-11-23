@@ -8,6 +8,7 @@ the entry face, y = left along the face, the model origin at the centre of the f
 """
 
 import math
+import os
 import re
 
 from lite3_crossing_sim.world import (CELL_SIDE, TROUGH_TOP, TROUGH_W, block_heights,
@@ -24,7 +25,10 @@ MID360_MOUNT = (0.187, 0.0, 0.125, 15.0)   # dome at the front of the back, tilt
 
 # Orbbec Gemini 335: 90 x 65 deg depth FOV, 0.26 m minimum range. Real stereo depth noise grows
 # with range; a flat 6 mm is about right at 1-2 m where the detector works.
-GEMINI = dict(hfov_deg=90.0, width=200, height=127, near=0.26, far=6.0, rate=10, noise=0.006)
+# rate: 2 Hz by default since 23 Nov (sim machines down to 4 CPUs; LiDAR-only runs never read it and
+# a depth snapshot takes ~4 frames in a 2 s stop). LITE3_SIM_GEMINI_RATE=10 restores the old rate
+GEMINI = dict(hfov_deg=90.0, width=200, height=127, near=0.26, far=6.0,
+              rate=float(os.environ.get('LITE3_SIM_GEMINI_RATE', '2')), noise=0.006)
 # Livox Mid-360: 360 deg x (-7 .. +52 deg), ~200k points/s at 10 Hz, range precision ~2 cm.
 # The real scan pattern is non-repetitive; a 1 deg grid gives about the same point density.
 MID360 = dict(h_samples=360, v_samples=60, v_min_deg=-7.0, v_max_deg=52.0, near=0.1, far=40.0,
