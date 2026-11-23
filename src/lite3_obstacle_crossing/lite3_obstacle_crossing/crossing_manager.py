@@ -1038,6 +1038,12 @@ class CrossingManager(Node):
         square with no turn there. 3x5_real A/D: the curtain on the start cell's edge, "would
         arrive 93 deg off with 0.35 m of room to turn", Nav2 failed, and in 5 of 6 A runs
         (real_712-717) the dog never left the start area. True if it got there."""
+        if BOX_TILES and self.on_box():
+            # no sideways step on a box tile or tilted at its edge (the mission's rule for
+            # side steps too). B real_707e: "turning here to face triangles 8, then 0.57 m
+            # sideways", fell at 33 deg
+            self.get_logger().info('no sideways step to the pre-stage pose: on a box tile')
+            return False
         g = Grid.from_msg(self.map)
         room_here = min(free_distance(g, robot[0], robot[1], robot[2] + k * math.pi / 6,
                                       skip=0.0, max_range=1.0, half_width=0.05)
