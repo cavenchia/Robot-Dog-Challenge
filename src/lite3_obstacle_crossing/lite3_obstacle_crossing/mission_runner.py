@@ -2051,6 +2051,11 @@ class MissionRunner(Node):
 
     def cross_track(self, o):
         """Cross track o with the crossing manager. True if crossed."""
+        if not self.track_in_course(o):
+            # outside the outer wall (a curtain seen through a gap, E real_718d): not on any
+            # route through the course
+            self.log(f'route: {o.type} {o.id} is outside the course: not crossing it')
+            return False
         if self.walkable(o) and self.walk_over(o):
             return True
         self.log(f'route: crossing {o.type} {o.id}')
@@ -2226,7 +2231,10 @@ class MissionRunner(Node):
         tried = state.setdefault('last_resort', set())
         todo = [o for o in self.obstacles.obstacles
                 if not o.crossed and o.confirmed and o.type != 'unknown'
-                and o.id not in state['crossed'] and o.id not in tried]
+                and o.id not in state['crossed'] and o.id not in tried and
+                self.track_in_course(o)]
+        # (not a track outside the outer wall: E real_718d tried "curtain 7" at (1.22,-1.34),
+        # 1.3 m outside the course, 5 times, "Nav2 could not reach the pre-stage pose")
         if not todo:
             return False
         fresh = [o for o in todo if o.id not in state['blocked']]
