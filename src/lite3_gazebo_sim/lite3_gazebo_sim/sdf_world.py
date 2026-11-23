@@ -90,8 +90,10 @@ def terrain_triangles_parts(width=1.6, depth=1.1, ramp_deg=15.0, wall_h=0.60):
     return ''.join(p)
 
 
-def terrain_cell_parts(fill='slats', width=1.9, depth=1.1):
-    """Booklet uneven-terrain cell. Matches World.add_terrain_cell."""
+def terrain_cell_parts(fill='slats', width=1.9, depth=1.1, pipe_top=None):
+    """Booklet uneven-terrain cell. Matches World.add_terrain_cell. pipe_top (m above the
+    model origin): the real pipe tile, a solid board up to a pipe whose top is pipe_top
+    (caven 23 Nov: pipe top 34 cm above the hall floor on a 10 cm platform)."""
     base, slat_h, slat_w, side = 0.06, 0.045, 0.09, 0.02
     p = [_box('floor', (depth, width, base), (depth / 2, 0, base / 2, 0, 0, 0), OSB)]
     if fill == 'slats':
@@ -101,10 +103,17 @@ def terrain_cell_parts(fill='slats', width=1.9, depth=1.1):
                           (u0 + slat_w / 2, 0, base + slat_h / 2, 0, 0, 0), OSB))
     elif fill == 'pipe':
         r = 0.055
-        p.append(f'<visual name="pipe"><pose>{_f(depth / 2, 0, base + r, math.pi / 2, 0, 0)}</pose>'
-                 f'<geometry><cylinder><radius>{r}</radius><length>{width - 2 * side:.3f}</length>'
-                 f'</cylinder></geometry><material><ambient>0.95 0.95 0.95 1</ambient>'
+        zc = base + r if pipe_top is None else pipe_top - r
+        geom = (f'<geometry><cylinder><radius>{r}</radius><length>{width - 2 * side:.3f}</length>'
+                f'</cylinder></geometry>')
+        pose = f'<pose>{_f(depth / 2, 0, zc, math.pi / 2, 0, 0)}</pose>'
+        p.append(f'<visual name="pipe">{pose}{geom}<material><ambient>0.95 0.95 0.95 1</ambient>'
                  f'<diffuse>0.95 0.95 0.95 1</diffuse></material></visual>')
+        if pipe_top is not None:
+            p.append(f'<collision name="pipe_c">{pose}{geom}</collision>')
+            board_h = zc - base
+            p.append(_box('pipe_board', (0.04, width - 2 * side, board_h),
+                          (depth / 2, 0, base + board_h / 2, 0, 0, 0), OSB))
     elif fill == 'diag':
         p.append(_box('mat', (depth - 0.04, width - 2 * side, 0.01),
                       (depth / 2, 0, base + 0.005, 0, 0, 0), '0.85 0.82 0.7 1'))
@@ -307,7 +316,9 @@ def obstacle_model(i, o):
     if kind == 'wall':
         return wall_model(i, o)
     if kind in fills:
-        parts = terrain_cell_parts(fills[kind], o.get('width', 1.9), o.get('depth', 1.1))
+        pt = o.get('pipe_top')
+        parts = terrain_cell_parts(fills[kind], o.get('width', 1.9), o.get('depth', 1.1),
+                                   None if pt is None else pt - o.get('lift', 0.0))
     elif kind == 'terrain_blocks':
         parts = terrain_blocks_parts(o.get('width', 1.1), o.get('depth', 1.1), o.get('seed', 0),
                                      o.get('empty', 0.3), tuple(o.get('heights', (0.09, 0.19))))

@@ -4,7 +4,7 @@
     gap in the far wall (y = 5 cells),
   * no course base: the flat cells are the hall floor, and the terrain tiles are OSB boxes, a
     step up of about 20 cm from the floor (LIFT below),
-  * terrain: triangles, troughs, blocks and the pipe (a free-spinning pipe, 22 cm up), one each,
+  * terrain: triangles, troughs, blocks and the pipe (pipe top 34 cm up on a 10 cm platform), one each,
   * the curtain hangs on a cell edge, and the cell behind it can be a terrain tile (blocks or the
     pipe in both test mazes),
   * scene rooms in dead ends, the stairs crossed straight.
@@ -27,7 +27,9 @@ TIME_LIMIT = 360.0
 REAL_TERRAIN = ('terrain_triangles', 'terrain_troughs', 'terrain_blocks', 'terrain_pipe')
 # box height under each tile model, so its top is a ~20 cm step from the floor (caven
 # 2026-11-22). The triangles model already has a 10 cm base and a 20 cm ledge
-LIFT = {'terrain_troughs': 0.10, 'terrain_blocks': 0.05, 'terrain_pipe': 0.05,
+# pipe (caven 23 Nov): a 10 cm platform (6 cm cell floor + 4 cm box), pipe top 34 cm up
+PIPE_TOP = 0.34
+LIFT = {'terrain_troughs': 0.10, 'terrain_blocks': 0.05, 'terrain_pipe': 0.04,
         'terrain_triangles': 0.10}   # triangles on a box too (caven 22 Nov: 20 cm step up)
 BLOCK_HEIGHTS = [0.10, 0.15]          # on the 5 cm box: block tops 15-20 cm up
 BEHIND_CURTAIN = ('terrain_blocks', 'terrain_pipe')
@@ -117,6 +119,8 @@ def build(spec, seed, rng):
                 o['lift'] = LIFT[kind]
         if kind == 'terrain_blocks':
             o.update(seed=rng.randrange(1000), heights=BLOCK_HEIGHTS, empty=BLOCK_EMPTY)
+        if kind == 'terrain_pipe':
+            o['pipe_top'] = PIPE_TOP
         world.append(o)
         if kind == 'stairs':
             vx, vy = -uy, ux
