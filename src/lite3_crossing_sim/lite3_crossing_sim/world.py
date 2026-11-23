@@ -170,7 +170,7 @@ class World:
         if height >= 0.4:
             self.wall = m if self.wall is None else (self.wall | m)
 
-    def add_terrain_cell(self, fx, fy, yaw, fill='slats', width=1.9, depth=1.1):
+    def add_terrain_cell(self, fx, fy, yaw, fill='slats', width=1.9, depth=1.1, pipe_top=None):
         """Booklet uneven-terrain cell (sizes are guesses, MEASURE): OSB floor 6 cm up, 40 cm
         side boards, and on top transverse slats (4.5 cm), a pipe lying across (11 cm across)
         or diagonal slats over a mat."""
@@ -188,7 +188,10 @@ class World:
                 r = 0.055
                 du = np.abs(u - depth / 2)
                 m = inside & (du < r)
-                out[m] = base + r + np.sqrt(np.maximum(r * r - du[m] ** 2, 0.0))
+                # pipe_top (above the model origin): the real pipe, a board up to a pipe whose
+                # top is 34 cm above the hall floor (caven 23 Nov); otherwise the booklet pipe
+                zc = base + r if pipe_top is None else pipe_top - r
+                out[m] = zc + np.sqrt(np.maximum(r * r - du[m] ** 2, 0.0))
             elif fill == 'diag':
                 out[inside] = base + 0.01                                  # the mat
                 w = (u - v) / math.sqrt(2)

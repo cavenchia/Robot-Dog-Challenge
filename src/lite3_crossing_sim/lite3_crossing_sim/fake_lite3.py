@@ -46,7 +46,9 @@ GAITS = {
     'flat_crawl': (0x21010406, 0.04, 15),
     # 22 cm: other teams step up the real test mazes' 20 cm box tiles in rugged General
     # (caven 2026-11-22); at 12 cm every box tile entry was a sim fall
-    'rug_general': (0x21010401, 0.22, 30),
+    # 25 cm: caven 23 Nov, the real dog gets over the 24 cm pipe (on its 10 cm platform) in
+    # rugged General with ~15 s of persistent full forward
+    'rug_general': (0x21010401, 0.25, 30),
     'rug_grip': (0x21010402, 0.10, 40),
     'rug_h_step': (0x21010407, 0.155, 30),
 }
@@ -98,8 +100,10 @@ def build_world(spec):
             w.add_terrain_triangles(args['x'], args['y'], yaw, args.get('width', 1.6),
                                     args.get('depth', 1.1))
         elif kind in fills:
+            pt = args.get('pipe_top')
             w.add_terrain_cell(args['x'], args['y'], yaw, fills[kind],
-                               args.get('width', 1.9), args.get('depth', 1.1))
+                               args.get('width', 1.9), args.get('depth', 1.1),
+                               None if pt is None else pt - w.lift)
         elif kind == 'terrain_blocks':
             w.add_terrain_blocks(args['x'], args['y'], yaw, args.get('width', 1.1),
                                  args.get('depth', 1.1), args.get('seed', 0),
