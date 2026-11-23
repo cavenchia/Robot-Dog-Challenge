@@ -2059,6 +2059,16 @@ class CrossingManager(Node):
             # which walks off square first
             raise Retryable('on a box tile: no Nav2 leg to the pre-stage pose from here '
                             f'({getattr(self, "box_why", "")})', 0.0)
+        if not ok and BOX_TILES and BOX_TO_BOX:
+            # the line-up spot sits on the next tile (tiles back to back): Nav2 never plans onto
+            # a tile (C12), so its tries only burn time. Back to the mission, which walks onto
+            # that tile square on; from there the box-top line-up takes over. B tr95 t1 (trial
+            # 1): 3 of 4 unreachable pre-stage poses were on a neighbouring tile
+            sp = self.staging_pose(o, first)
+            on_t = self.standing_on(sp)
+            if on_t is not None and on_t.id != o.id and on_t.type != 'stairs':
+                raise Retryable(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
+                                f'{on_t.id}: onto that tile first', 0.0)
         tried_direct = False
         must = o.type in ('stairs', 'curtain')
         for i in range(0 if ok else p['nav_retries'] + 1):
