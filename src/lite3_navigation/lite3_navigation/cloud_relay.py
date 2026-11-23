@@ -38,6 +38,7 @@ A pass-through input (stride 1, max_range 0) republishes the message as received
   camera_infos  one per input ('' = <image topic's namespace>/camera_info)
 """
 
+from types import SimpleNamespace
 import numpy as np
 
 
@@ -106,6 +107,7 @@ def main():
             self.declare_parameter('trigger_topic', '/lite3_nav/depth_snapshot')
             self.declare_parameter('kinds', [''])
             self.declare_parameter('camera_infos', [''])
+            self.declare_parameter('warmup_s', 1.5)
             gp = lambda n: list(self.get_parameter(n).value)  # noqa: E731
             ins, outs = gp('inputs'), gp('outputs')
             n = len(ins)
@@ -154,6 +156,12 @@ def main():
                 self.create_subscription(Float32, self.get_parameter('trigger_topic').value,
                                          self.on_trigger, 10)
                 self.create_timer(0.1, self.expire)
+                # one short pull 5 s after start, so the first real snapshot is not lost to
+                # discovery of the source (D tr98 / tr100: snapshot 1 "0 clouds" in every run,
+                # even with the detector's own subscription kept). 0 turns it off
+                w = float(self.get_parameter('warmup_s').value)
+                if w > 0:
+                    self.warm = self.create_timer(5.0, lambda w=w: self.warm_up(w))
             self.create_timer(30.0, self.report)
 
         def mono(self):
@@ -167,6 +175,12 @@ def main():
                     c['sub'] = self.create_subscription(
                         c['type'], c['src'], lambda m, c=c: c['cb'](m, c),
                         qos_profile_sensor_data)
+
+        def warm_up(self, w):
+            self.destroy_timer(self.warm)
+            self.get_logger().info(f'on-demand inputs: one {w:.1f} s warm-up pull')
+            m = SimpleNamespace(data=w)
+            self.on_trigger(m)
 
         def expire(self):
             now = self.mono()

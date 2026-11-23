@@ -2117,6 +2117,8 @@ class MissionRunner(Node):
             # tile" every time, nothing moved it off)
             if not self.off_box_towards(o) and not self.align_on_box(o):
                 self.off_box_back()
+        if not ok and r is not None and 'onto that tile first' in r.result.message:
+            self.onto_lineup_tile(o)
         if not ok and r is not None and NEEDS_PERSON in r.result.message and \
                 not self.carry_on_after_stall(o, r.result.message):
             raise NeedsOperator(r.result.message)
@@ -3036,6 +3038,30 @@ class MissionRunner(Node):
             self.in_box_goto = False
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         return now is not None and cells.of(now[0], now[1]) == n
+
+    def onto_lineup_tile(self, o):
+        """The crossing manager found o's line-up spot on the next tile (tiles back to back,
+        caven 2026-11-23: tile to tile must work) and handed it back: a square-on walk in the
+        box gait one cell towards that spot (enter_cell_square), so the next try lines up from
+        the tile top. B tr95 t1: three line-up spots on a neighbouring tile, Nav2 "could not
+        reach the pre-stage pose" each time. Twice per track."""
+        cells = getattr(self, 'cells', None)
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        tries = self.__dict__.setdefault('onto_lineup_tries', {})
+        if cells is None or robot is None or tries.get(o.id, 0) >= 2:
+            return False
+        tries[o.id] = tries.get(o.id, 0) + 1
+        ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+        px, py = ex - 0.6 * math.cos(eyaw), ey - 0.6 * math.sin(eyaw)
+        here, goal = cells.of(robot[0], robot[1]), cells.of(px, py)
+        if here is None or goal is None or goal == here:
+            return False
+        di, dj = goal[0] - here[0], goal[1] - here[1]
+        n = (here[0] + (1 if di > 0 else -1), here[1]) if abs(di) >= abs(dj) \
+            else (here[0], here[1] + (1 if dj > 0 else -1))
+        self.log(f'{o.type} {o.id}: its line-up spot is on a tile: a square-on walk into cell '
+                 f'{n}, towards ({px:.1f},{py:.1f})')
+        return self.enter_cell_square(n, robot, f'{o.type} {o.id} line-up on a tile')
 
     def off_box_towards(self, o):
         """The crossing manager refused a Nav2 leg to o's pre-stage pose from a box tile
@@ -7843,6 +7869,8 @@ class MissionRunner(Node):
                 if not ok and 'on a box tile: no Nav2 leg' in msg:
                     if not self.off_box_towards(o) and not self.align_on_box(o):
                         self.off_box_back()
+                if not ok and 'onto that tile first' in msg:
+                    self.onto_lineup_tile(o)
                 if ok:
                     self.prestage_fails = []
                     # /obstacles says so only on its next message: don't go back for it
