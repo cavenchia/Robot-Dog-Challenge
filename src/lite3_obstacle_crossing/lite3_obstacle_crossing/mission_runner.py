@@ -2464,6 +2464,14 @@ class MissionRunner(Node):
                 if (di, dj) != (0, 0):
                     n = (here[0] + (1 if di > 0 else -1), here[1]) if abs(di) >= abs(dj) \
                         else (here[0], here[1] + (1 if dj > 0 else -1))
+                    (ncx, ncy), _ = cell_centre(cells, n)
+                    if self.track_under((ncx, ncy, robot[2])) is not None:
+                        # not box to box (caven's open question): B real_707i's line-up route
+                        # walked from the (0,1) box onto the (0,0) box at 268 s and froze at
+                        # tilt 19 from 309 s to the end
+                        self.log(f'{label}: on a box tile, and cell {n} has a tile too: not '
+                                 'box to box')
+                        return False
                     self.log(f'{label}: on a box tile: a square-on walk into cell {n}, not a '
                              f'turned leg off it')
                     if not self.enter_cell_square(n, robot, f'{label} off a box'):
@@ -3525,6 +3533,13 @@ class MissionRunner(Node):
             # (3x5_real trial 1 on e31bed8, "raised: z +0.125, tilt 12.4" just before). The
             # walk off / level-out comes first
             self.log(f'explore: {why}: leaning 10+ deg: no square-on walk into {n} from here')
+            return False
+        if getattr(self, 'off_box_back_tries', {}).get(n, 0) >= 2:
+            # walked back off that box twice already, every crossing refused up there: not
+            # onto it a third time. B real_707i climbed the (0,0) box again at 268 s and froze
+            # at tilt 19 from 309 s to the end (-25)
+            self.log(f'explore: {why}: cell {n} is a box the dog had to walk back off twice: '
+                     'not onto it again')
             return False
         (x, y), _ = cell_centre(cells, n)
         gait = self.get_parameter('explore_walk_gait').value
