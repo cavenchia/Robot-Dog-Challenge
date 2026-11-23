@@ -7039,7 +7039,11 @@ class MissionRunner(Node):
                     f'explore: {left:.0f} s left, but no planned way out through a seen gap '
                     'and the stairs not crossed: exploring on', throttle_duration_sec=20.0)
             elif left is not None and self.exits and left < reserve + 30.0 and \
-                    left > 20.0 and not self.planned_gap_exit():
+                    left > (reserve + 15.0 if self.done_type('stairs') and self.done_curtain()
+                            else 20.0) and not self.planned_gap_exit():
+                # (both must-dos done: out at the time needed + 15 s, not 20 s. E real_700o
+                # and 701o explored on from 55-63 s left, 36-39 needed, headed out with 18 and
+                # 9 s left and never stopped in the final cell)
                 # no exit seen yet (rules A3: the "exit" is one through a seen gap): the ways
                 # out known are open only where no wall was seen, which the exit step refuses.
                 # Heading for them walked away from the real exit (t1 D 619, B 603): explore
@@ -7924,11 +7928,13 @@ class MissionRunner(Node):
                 ffails = self.__dict__.setdefault('frontier_fails', [])
                 if here is not None and sum(
                         math.hypot(g[0] - f.goal[0], g[1] - f.goal[1]) < 0.4 and
-                        math.hypot(h[0] - here[0], h[1] - here[1]) < 0.5
-                        for g, h in ffails) >= 2:
+                        math.hypot(h[0] - here[0], h[1] - here[1]) < 0.5 and
+                        time.monotonic() - t_f < 120.0
+                        for g, h, t_f in ffails) >= 2:
                     # this frontier failed twice from here already, across explore rounds
                     # (failed_goals is per round): E tr66 t1 sent "frontier at (1.5,1.5)" 15
-                    # times from (1.4,2.7), 11 collisions over 460 s
+                    # times from (1.4,2.7), 11 collisions over 460 s. For 2 min only: local
+                    # t1 on 178da44 had that one frontier left and never left the start cell
                     self.log(f'explore: frontier at ({f.centroid[0]:.1f},{f.centroid[1]:.1f}) '
                              'failed twice from here: not again')
                     state['failed_goals'].append(f.goal)
@@ -7952,7 +7958,7 @@ class MissionRunner(Node):
                     # saw side-on (grid seed 2: the triangles beside a corner cell)
                     self.face(*f.centroid, min_deg=10.0, dwell=2.0)
                     if here is not None:
-                        ffails.append((tuple(f.goal), here[:2]))
+                        ffails.append((tuple(f.goal), here[:2], time.monotonic()))
                 # reached or not, don't come back to the same spot
                 state['failed_goals'].append(f.goal)
         self.get_logger().warn(f'exploration stopped at the {timeout:.0f} s timeout')
