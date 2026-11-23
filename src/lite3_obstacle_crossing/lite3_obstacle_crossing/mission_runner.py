@@ -2520,6 +2520,14 @@ class MissionRunner(Node):
             # on a box tile: the walk off it is a step down, in the step-up gait at its speed
             # after a pause. 3x5_real trial 2 (f25cf78): onto the blocks box in rug_general, then
             # the curtain line-up leg went on in rug_h_step and fell stepping off its 16 cm edge
+            zt_w = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if zt_w is not None and zt_w[1] >= math.radians(18.0):
+                # steeper than any ramp face: half over a box edge, no walk from here (the
+                # level_first rule, for every caller). D real_719h's exit walk set off at
+                # tilt 30.2 and fell at 31 deg 4 s later
+                self.log(f'walk: on a box tile at tilt {math.degrees(zt_w[1]):.0f} deg, steeper '
+                         'than a ramp face: no walk')
+                return 0.0
             box_gait = step_up_gait(gait, BOX_STEP, 'terrain')
             if box_gait != gait or (speed or 1.0) > STEPUP_SPEED:
                 self.log(f'walk: on a box tile: off it in {box_gait} at {STEPUP_SPEED:.2f} m/s')
