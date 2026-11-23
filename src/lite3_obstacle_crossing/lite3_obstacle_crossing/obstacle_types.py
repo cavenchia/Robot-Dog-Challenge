@@ -526,7 +526,11 @@ class Tracker:
                     (0.04 if best.type == 'terrain_triangles' else 0.0) and \
                     0.70 <= best.face_width <= 0.95 and \
                     0.05 <= best.entry_step_height <= 0.22 and best.clearance <= 0.0 and \
-                    best.depth <= 0.6 and best.observations >= 10:
+                    best.depth <= 0.6 and best.observations >= 10 and \
+                    (best.max_height <= 0.84 or best.type_votes.get('stairs', 0) >= 1):
+                # (with no stairs vote, not over 0.84: the rails read 0.55-0.82; A real_703d's
+                # box in front of curtain 3 (0.9 m off) read h 0.87 off the curtain bar,
+                # {unknown 102, course_step 24}, typed stairs, crossed in H-Step, fell at 20 cm)
                 # (step up to 0.22 and triangles too: the 4x5 sim stairs read terrain_triangles,
                 # step 0.20, w 0.78, h 0.70, {unknown 13, triangles 1}; a first step beside a box
                 # or on a floor estimate gone off reads that high. Triangles need 4 cm over the
