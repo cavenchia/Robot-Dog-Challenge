@@ -2082,6 +2082,18 @@ class CrossingManager(Node):
             # which walks off square first
             raise Retryable('on a box tile: no Nav2 leg to the pre-stage pose from here '
                             f'({getattr(self, "box_why", "")})', 0.0)
+        if not ok and self.grid is not None and o.type not in ('stairs', 'curtain'):
+            # the line-up spot outside the course outline: a track seen through the exit gap
+            # or on an outer wall, or faced the wrong way. B tr107 t2: triangles 21 pre-stage
+            # (0.51,5.95), the outline at y 5.10, unreachable
+            (gx, gy, gyaw), (xmin, xmax, ymin, ymax), _ = self.grid
+            spx, spy, _ = self.staging_pose(o, first)
+            u = math.cos(gyaw) * (spx - gx) + math.sin(gyaw) * (spy - gy)
+            v = -math.sin(gyaw) * (spx - gx) + math.cos(gyaw) * (spy - gy)
+            out = max(xmin - u, u - xmax, ymin - v, v - ymax)
+            if out > 0.15:
+                raise Aborted(f'{o.type} {o.id}: line-up spot ({spx:.2f},{spy:.2f}) {out:.2f} m '
+                              'outside the course')
         if not ok and BOX_TILES and BOX_TO_BOX:
             # the line-up spot sits on the next tile (tiles back to back): Nav2 never plans onto
             # a tile (C12), so its tries only burn time. Back to the mission, which walks onto
