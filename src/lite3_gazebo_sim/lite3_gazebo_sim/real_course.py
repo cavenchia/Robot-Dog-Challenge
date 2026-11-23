@@ -29,8 +29,11 @@ REAL_TERRAIN = ('terrain_triangles', 'terrain_troughs', 'terrain_blocks', 'terra
 # 2026-11-22). The triangles model already has a 10 cm base and a 20 cm ledge
 # pipe (caven 23 Nov): a 10 cm platform (6 cm cell floor + 4 cm box), pipe top 34 cm up
 PIPE_TOP = 0.34
+# triangles straight on the hall floor (caven's measures, notes/obstacles.md, re-confirmed 23 Nov):
+# rim ~10 cm (too thin to stand on), ledge ~20 cm, ramps 15-20 deg. The 22 Nov 10 cm box under
+# them put the ledge at 30 cm.
 LIFT = {'terrain_troughs': 0.10, 'terrain_blocks': 0.05, 'terrain_pipe': 0.04,
-        'terrain_triangles': 0.10}   # triangles on a box too (caven 22 Nov: 20 cm step up)
+        'terrain_triangles': 0.0}
 BLOCK_HEIGHTS = [0.10, 0.15]          # on the 5 cm box: block tops 15-20 cm up
 BEHIND_CURTAIN = ('terrain_blocks', 'terrain_pipe')
 D4 = S.D4
