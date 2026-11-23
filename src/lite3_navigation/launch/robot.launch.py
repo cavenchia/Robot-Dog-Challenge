@@ -130,7 +130,8 @@ def setup(context):
             launch_arguments=args.items()))
     if lc('drone').lower() == 'true':
         # docs/DRONE_LAUNCH.md: aim at the drone target in the final cell, launch via the RPi
-        from launch_ros.actions import Node
+        # (no 'from launch_ros.actions import Node' here: Node is imported at the top, and a
+        # local import would make Node unbound everywhere in setup() and crash the launch)
         drone = {'cmd_vel_topic': lc('cmd_vel_out'), 'target_finder': lc('drone_finder'),
                  'trigger': lc('drone_trigger'), 'confirm': lc('drone_confirm').lower() == 'true'}
         if lc('drone_image_topic'):
