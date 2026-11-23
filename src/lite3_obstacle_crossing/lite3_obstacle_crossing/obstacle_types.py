@@ -456,6 +456,12 @@ class Tracker:
                     # h 0.20, held as stairs 250 frames and never walked onto. Real stairs read
                     # h 0.55-0.82 with the rails, but down to 0.39 (E tr35 t1): 0.30, not 0.40
                     named.pop('stairs', None)
+                if named and max(named.values()) < 3 and \
+                        best.type_votes.get('unknown', 0) >= 30 * max(named.values()):
+                    # one or two named votes in hundreds of unknown looks is noise, not a type:
+                    # D tr98 t2's real stairs {unknown 1890, triangles 1} were "triangles" and
+                    # never tried as the stairs
+                    named = {}
                 best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
                 if best.type == 'terrain_triangles' and \
                         named.get('stairs', 0) >= 0.8 * named['terrain_triangles']:
