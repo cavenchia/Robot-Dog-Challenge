@@ -6761,6 +6761,14 @@ class MissionRunner(Node):
                 continue
             g = getattr(self, 'walked_gap', None)
             if g is not None and not bounds.inside(robot[0], robot[1], -0.3) and \
+                    self.done_type('stairs') and self.done_curtain():
+                # walked out through a gap with both must-dos done: that is the exit, go out
+                # by it now. B tr58 t2 left through it twice chasing no-plan goals, came back
+                # in twice and headed out only at the reserve, 291 s after the stairs
+                self.log(f'explore: walked out through the gap at ({g[0]:.1f},{g[1]:.1f}) with '
+                         'the stairs and the curtain done: heading for the exit')
+                return True
+            if g is not None and not bounds.inside(robot[0], robot[1], -0.3) and \
                     state.setdefault('walk_back_in', 0) < 3:
                 # out of the arena while exploring (the exit found by walking through it):
                 # back in through that gap, to the middle of its cell. tr13 B t2 walked on
