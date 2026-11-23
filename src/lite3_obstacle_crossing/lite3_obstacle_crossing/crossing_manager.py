@@ -1800,6 +1800,12 @@ class CrossingManager(Node):
                     self.p['walk_gait'] == self.p['multi_cell_gait']) and \
                     not is_step_up(t.entry_step_height, t.type):
                 gait = self.p['multi_cell_gait']
+            if BOX_TILES and t.type != 'stairs':
+                # a tile chained onto under LITE3_BOX_TILES may be a 20 cm box (any label):
+                # its step-up gait at its speed. B real_703h chained into unknown 13 in
+                # rug_h_step and dropped a 20 cm edge (limit 16 cm)
+                gait = step_up_gait('rug_h_step', BOX_STEP, 'terrain')
+                plan = [Segment(gait, 0.0, min([STEPUP_SPEED] + [seg.speed for seg in plan]))]
             if more <= 0.05:
                 continue
             robot = self.robot(self.p['global_frame'])
