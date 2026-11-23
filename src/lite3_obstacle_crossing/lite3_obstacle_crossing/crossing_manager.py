@@ -1528,6 +1528,26 @@ class CrossingManager(Node):
             return step_up_gait('rug_h_step', BOX_STEP, 'terrain')
         return self.p['walk_gait'] or self.config.flat_gait
 
+    def tile_beyond_end(self, o, robot):
+        """How far ahead along the dog's heading the body is clear past the far side of a
+        tile-like track lying right beyond o (the tile_beyond test), or None. Depth at least
+        0.9 m (a 1.02 m cell seen from the front reads short), capped at 2.4 m."""
+        if self.obstacles is None:
+            return None
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        half = self.config.robot_length / 2
+        best = None
+        for t in self.obstacles.obstacles:
+            if t.id == o.id or t.type in ('curtain', 'stairs') or t.crossed:
+                continue
+            tx, ty, _ = pose_xyyaw(t.entry_pose)
+            along = c * (tx - robot[0]) + s_ * (ty - robot[1])
+            lat = -s_ * (tx - robot[0]) + c * (ty - robot[1])
+            if 0.0 <= along <= 1.5 and abs(lat) <= 0.7:
+                end = along + max(float(t.depth or 0.0), 0.9) + half + 0.05
+                best = end if best is None else min(best, end)
+        return None if best is None else min(best, 2.4)
+
     def tile_beyond(self, o, robot):
         """A tile-like track (not o, not a curtain) whose entry lies 0-1.5 m ahead of the dog
         along its heading and within 0.7 m of that line: the far side of o is another box."""
@@ -1777,6 +1797,15 @@ class CrossingManager(Node):
             # (3x5_real trial 2 on d6d0a70)
             gait = step_up_gait('rug_h_step', BOX_STEP, 'terrain')
             total = sum(seg.distance for seg in plan)
+            robot = self.robot(self.p['global_frame'])
+            far = self.tile_beyond_end(o, robot) if robot is not None else None
+            if far is not None and far > total:
+                # a tracked tile behind the cloth: on over all of it in the same move, not a
+                # stop on its middle. A tr80 t2: the 1.16 m crossing onto the pipe tile ended
+                # with the pipe under the body and fell at 32 deg (the pipe sits mid-tile)
+                self.get_logger().info(f'curtain {o.id}: a tile behind it: on to its far side, '
+                                       f'{far:.2f} m, not {total:.2f}')
+                total = far
             self.get_logger().info(f'curtain {o.id}: maybe a box tile behind it, crossing '
                                    f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s')
             return [Segment(gait, total, min(STEPUP_SPEED, min(seg.speed for seg in plan)))]
