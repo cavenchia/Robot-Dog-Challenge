@@ -94,7 +94,8 @@ Last updated 2026-11-22.
 
 12. Real test mazes (caven 22 Nov): 3 × 5 cells of 1.02 m, cells on the hall floor, most terrain
     tiles on ~20 cm boxes stepped up onto from the floor (triangles, troughs, blocks, and a
-    22 cm barrier with a free-spinning pipe). Tiles up to 25 cm are crossable (detector
+    free-spinning pipe: caven 23 Nov, a 10 cm wooden platform with the pipe 24 cm tall on it,
+    its top 34 cm above the floor). Tiles up to 25 cm are crossable (detector
     `max_entry_step` 0.24, `terrain_triangles` takes a box tile, unknown up to 25 cm stepped up
     onto). Step-up onto a box tile (entry over 15 cm): rugged General, as the other teams do (less
     chance of falling over), at most 0.10 m/s, and patient: 20 s without progress before it

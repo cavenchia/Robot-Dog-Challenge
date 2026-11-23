@@ -15,8 +15,10 @@ obstacle_detector:
     max_range: 4.5
     classify_range: 3.5
     process_rate: 5.0
-    max_entry_step: 0.16
-    max_rough_entry_step: 0.16          # 0.22 lets block fields with tall front blocks in; see geometry.py
+    # 0.24, was 0.16 (caven 2026-11-22: most real tiles stand on ~20 cm boxes). This file
+    # overrides geometry.py's defaults on the dog: at 0.16 a 20 cm box edge had no entry
+    max_entry_step: 0.24
+    max_rough_entry_step: 0.24
     # dog 0.37 m wide; a 1.1 m triangles cell has a ~0.5 m ramp half, which 0.50 found only now
     # and then (grid course sims, 2026-11-10)
     min_entry_width: 0.45
