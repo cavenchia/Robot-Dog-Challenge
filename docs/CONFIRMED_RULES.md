@@ -132,6 +132,11 @@ Last updated 2026-11-22.
     on its way back to 0.10 m past the tail (the footprint's width, 0.20 m either side with the
     legs) and the floor behind is mostly seen. Never towards an edge; an
     edge beside the body is parallel to the move. At most once per 20 s, 3 times per spot.
+    Second exception (caven 23 Nov, "Sure"): stuck leaning (~20 deg) on a box with that
+    back-off just refused for a step edge behind, one slow walk on (0.10 m/s, the box gait, up
+    to 0.40 m as far as the map is clear ahead) to get level, once per spot. It overrides the
+    18 deg and raised-untracked no-walk cuts for that one walk; never when rolled 12+ deg to the
+    side. `LITE3_FROZEN_WALK_ON=false` turns it off.
 16. The curtain is also found as the one thin sheet standing taller than the walls (a thin line
     0.55-1.4 m long, 0.62-1.15 m above the hall floor in the LiDAR), because between two box
     tiles the hanging-panel test can miss it. On by default (A/B 22 Nov: found 4/4 at 6-35 s
