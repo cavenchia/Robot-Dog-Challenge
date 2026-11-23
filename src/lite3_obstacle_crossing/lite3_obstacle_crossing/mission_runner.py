@@ -7472,6 +7472,24 @@ class MissionRunner(Node):
                 state['failed_goals'].clear()
                 self.__dict__.pop('cw_wall_hit', None)
                 continue
+            if not targets and robot is not None and not self.missions_done() and \
+                    (left is None or left > reserve + 60.0) and \
+                    state.get('unvisited_walks', 0) < 6 and \
+                    getattr(self, 'cells', None) is not None and \
+                    len(self.cells.first) < self.cells.ni * self.cells.nj:
+                # nothing on the map to go for, but cells never stood in and minutes left: the
+                # rooms and their items are in those (12 min runs, caven: spend spare time
+                # exploring). E tr113 t2: "exploration done" at 250 s with 7 of 15 cells
+                # visited, out at 286 s with 434 s left and 0/7 scanned
+                state['unvisited_walks'] = state.get('unvisited_walks', 0) + 1
+                self.log(f'explore: nothing on the map left, {len(self.cells.first)} of '
+                         f'{self.cells.ni * self.cells.nj} cells visited and '
+                         f'{"?" if left is None else f"{left:.0f}"} s left: walking to an '
+                         'unvisited cell')
+                if self.walk_to_unvisited(robot):
+                    state['no_plan'].clear()
+                    state['failed_goals'].clear()
+                    continue
             if not targets:
                 self.log(f'exploration done in {time.monotonic() - start:.0f} s: no frontier, '
                          f'obstacle or unknown left inside the bounds; exits seen: '
