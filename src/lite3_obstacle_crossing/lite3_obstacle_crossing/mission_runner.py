@@ -8643,8 +8643,17 @@ class MissionRunner(Node):
                 self.last_stop_check()
                 return
             sy = math.degrees(self.start_pose[2]) if self.start_pose is not None else 0.0
-            self.goto(cx, cy, sy, timeout=min(25.0, max(5.0, (left or 60.0) - 4.0)),
-                      stop_if=in_final)
+            pinned = sum(math.hypot(here[0] - p[0], here[1] - p[1]) < 0.35
+                         for p in getattr(self, 'stall_spots', []))
+            if pinned >= 3:
+                # Nav2 pushed into the wall here 3+ times already: not again (E tr53 t2: 13
+                # collisions at (0.65,4.42) from 251 to 577 s, one per exit-row cell, -80).
+                # The SLAM route's short legs only
+                self.get_logger().info(f'exit row: pinned here {pinned} times: no Nav2 goal '
+                                       'from here', throttle_duration_sec=10.0)
+            else:
+                self.goto(cx, cy, sy, timeout=min(25.0, max(5.0, (left or 60.0) - 4.0)),
+                          stop_if=in_final)
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             if robot is not None and math.hypot(cx - robot[0], cy - robot[1]) > 0.5 and \
                     in_final() is None:
