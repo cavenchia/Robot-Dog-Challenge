@@ -197,7 +197,7 @@ def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_ma
 
 
 def edge_check_back(grid, robot, half_len, half_wid, dist, behind=0.10, side=0.03,
-                    unknown_max=0.3, inside=None):
+                    unknown_max=0.3, inside=None, walked=None):
     """The one exception to C15 (caven 2026-11-22, "one slow back-off"): frozen on a tile, a
     straight back-off of dist is safe if no measured edge lies under the rear half of the body
     or its path back plus `behind` past the tail (marked cells are the near side of a step, so the step
@@ -232,6 +232,14 @@ def edge_check_back(grid, robot, half_len, half_wid, dist, behind=0.10, side=0.0
     unseen = D == UNKNOWN
     if inside is not None:
         unseen = unseen | ~np.asarray(inside(X, Y), dtype=bool)
+    if walked is not None and len(walked):
+        # floor the dog itself stood on counts as seen (the Mid-360 never looks at the floor
+        # right behind it: B real_715r3, front feet up on the troughs 0.3 m from the start,
+        # "57% of the floor behind never seen" x407, frozen the whole run)
+        P = np.asarray(walked, dtype=float).reshape(-1, 2)
+        near = np.hypot(P[:, 0] - robot[0], P[:, 1] - robot[1]) < r + 0.2
+        for px, py in P[near]:
+            unseen = unseen & (np.hypot(X - px, Y - py) > 0.15)
     unk = np.count_nonzero(strip & unseen) / total
     if unk > unknown_max:
         return f'{100 * unk:.0f}% of the floor behind never seen'
