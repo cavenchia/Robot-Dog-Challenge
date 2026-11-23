@@ -4060,6 +4060,33 @@ class MissionRunner(Node):
                 if self.enter_cell_square(n, robot, 'nothing left on the map: walking to an '
                                           'unvisited cell'):
                     return True
+            # two committed moves through a visited cell next to both: square on into it, then
+            # square on off its far side. Trial 1: (1, 0), the only way on, is reached from the
+            # (2, 1) dead end only back over the troughs tile (1, 1) and off its east side; E
+            # tr131 t1 (12th trial-1 fail in a row) never planned that
+            here = cells.of(robot[0], robot[1])
+            two = self.__dict__.setdefault('two_step_tries', {})
+            for _, x, y, n in sorted(options)[:4]:
+                if here is None:
+                    break
+                for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1),
+                           (n[0], n[1] + 1)):
+                    if nb not in cells.first or nb == here or \
+                            abs(nb[0] - here[0]) + abs(nb[1] - here[1]) != 1 or \
+                            two.get((here, n), 0) >= 2:
+                        continue
+                    if not self.cell_open_to(here, nb) or not self.cell_open_to(nb, n):
+                        continue
+                    two[(here, n)] = two.get((here, n), 0) + 1
+                    self.log(f'explore: nothing left on the map: to unvisited cell {n} by way of '
+                             f'{nb}, square on into each')
+                    if not self.enter_cell_square(nb, robot, f'by way of {nb} to {n}'):
+                        continue
+                    now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                    if cells.of(now[0], now[1]) != nb:
+                        return True         # it moved: pick again from there
+                    self.enter_cell_square(n, now, f'on from {nb} into {n}')
+                    return True
         for _, x, y, n in sorted(options)[:4]:
             if self.plan_path(x, y):
                 self.log(f'explore: nothing left on the map: walking to '
