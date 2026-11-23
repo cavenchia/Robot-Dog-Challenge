@@ -2875,7 +2875,13 @@ class MissionRunner(Node):
                     # turn's 10+): frozen_on_tile calls that "a 10 deg turn clears, not frozen",
                     # but nothing here turns and face() refuses turns at 10+. E tr101 t2: raised
                     # on an untracked cell at tilt 11.8, nose 0.08 m from a wall, 506 s
-                    self.frozen_turn(robot, why, spot, need_refused=False)
+                    if not self.frozen_turn(robot, why, spot, need_refused=False):
+                        # the turns spent (90 deg at this spot) or none clears: the one slow
+                        # back-off, else caven's one slow walk on (2026-11-23). B tr109 t2: raised
+                        # at tilt 11.8 on the untracked pipe tile's edge, every move refused
+                        # from 219 s to the end
+                        self.back_off(0.15)
+                        self.frozen_walk_on(robot, why)
         finally:
             self._leveling = False
         if self.leaning_steep(deg):
@@ -4006,12 +4012,12 @@ class MissionRunner(Node):
             # never let Nav2 pick the way into a cell nobody has typed: it may be a ~20 cm box,
             # and a Nav2 path onto its edge at a slant rolled the dog 34 deg (3x5_real B tr6 t2)
             for _, x, y, n in sorted(options)[:4]:
-                if self.enter_cell_square(n, robot, 'nothing left on the map, the stairs not '
-                                          'found'):
+                if self.enter_cell_square(n, robot, 'nothing left on the map: walking to an '
+                                          'unvisited cell'):
                     return True
         for _, x, y, n in sorted(options)[:4]:
             if self.plan_path(x, y):
-                self.log(f'explore: nothing left on the map, the stairs not found: walking to '
+                self.log(f'explore: nothing left on the map: walking to '
                          f'unvisited cell {n} at ({x:.1f},{y:.1f})')
                 self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
                           timeout=30.0)
