@@ -891,6 +891,13 @@ class CrossingManager(Node):
         g = Grid.from_msg(self.map)
         least = self.p['cross_standoff'] + 0.10
         fit = fit_standoff(g, x, y, yaw, want, least, self.config.robot_length)
+        if fit is None and t is not None and t.push_through:
+            # a curtain on a cell edge with the outer wall a cell behind: no room for the usual
+            # line-up, and "None" fell back to the full standoff, the pre-stage pose in the
+            # wall (B real_717r2: curtain 3/6 pre-stage (0.03-0.40,2.55), "nearest wall 0.00
+            # m", 4 Nav2 aborts, never crossed). It is pushed through from wherever the dog
+            # stands: as far out as the tail allows, 0.2 m at least
+            fit = fit_standoff(g, x, y, yaw, want, 0.2, self.config.robot_length)
         # a curtain hangs mid-cell: 0.5 m of flat floor in front of it, so line up on that
         # rather than on the cell behind (round 57: "line-up spot not free floor")
         free = free_standoff(g, x, y, yaw, fit or want,
