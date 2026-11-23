@@ -2215,9 +2215,14 @@ class MissionRunner(Node):
         headed out with 262 s spare. Unknown end pose: True (as before)."""
         if end is None or o is None:
             return True
+        if getattr(o, 'entry_pose', None) is None:
+            return True
+        # (the mission's Obstacle has entry_pose, not x/y/yaw: d72fea8 crashed explore after
+        # every crossing, E real_708f)
+        ox, oy, oyaw = pose_xyyaw(o.entry_pose)
         ex, ey, _ = end
-        c, s = math.cos(o.yaw), math.sin(o.yaw)
-        dx, dy = ex - o.x, ey - o.y
+        c, s = math.cos(oyaw), math.sin(oyaw)
+        dx, dy = ex - ox, ey - oy
         along = dx * c + dy * s
         side = abs(-dx * s + dy * c)
         w = float(getattr(o, 'face_width', 0.0) or 0.0)
@@ -7987,9 +7992,9 @@ class MissionRunner(Node):
             if was is None or was == o.type or o.type not in ('curtain', 'stairs') or \
                     o.crossed or self.done_type(o.type):
                 continue
-            votes = getattr(o, 'type_votes', None) or {}
-            if o.type == 'stairs' and votes and (votes.get('stairs', 0) < 10 or
-                                                 votes.get('unknown', 0) >= 4 * votes['stairs']):
+            share = float(getattr(o, 'type_share', 0.0) or 0.0)
+            if o.type == 'stairs' and share > 0.0 and \
+                    (share <= 0.2 or share * int(getattr(o, 'observations', 0) or 0) < 10):
                 # a brief stairs label is no reason to go back: A real_717f '1:stairs' h 1.12
                 # {unknown 259, stairs few}, 2.4 m from the real stairs, retried and fell
                 continue
