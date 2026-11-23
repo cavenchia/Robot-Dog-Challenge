@@ -1584,9 +1584,11 @@ class CrossingManager(Node):
     def on_box(self):
         """Under LITE3_BOX_TILES: is the dog on a box tile (its centre on a terrain track's
         footprint, tilted 6+ deg, or 6+ cm above the lowest base_link height seen)?"""
+        self.box_why = ''
         if not BOX_TILES:
             return False
         if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(6.0):
+            self.box_why = f'tilt {math.degrees(max(map(abs, self.tilt))):.0f} deg'
             return True
         zt = lookup_z_tilt(self.tf_buffer, self.p['global_frame'], self.p['robot_frame'])
         if zt is not None:
@@ -1600,6 +1602,7 @@ class CrossingManager(Node):
                 self.z_hist_t = now
             self.floor_z = float(np.percentile(hist, 10))
             if zt[0] - self.floor_z > 0.06:
+                self.box_why = f'z {zt[0] - self.floor_z:+.2f} m over the low floor'
                 return True
         # the body's centre on a terrain track's own footprint, not on_terrain()'s body length
         # either side: standing beside triangles 8 and terrain_cell 14 read "on a box" and
@@ -1615,6 +1618,7 @@ class CrossingManager(Node):
             along = c * (r[0] - tx) + s_ * (r[1] - ty)
             lat = -s_ * (r[0] - tx) + c * (r[1] - ty)
             if 0.05 < along < max(t.depth, 0.3) - 0.05 and abs(lat) < t.face_width / 2:
+                self.box_why = f'on {t.type} {t.id}'
                 return True
         return False
 
@@ -2053,7 +2057,8 @@ class CrossingManager(Node):
             # (3x5_real A tr16 t1, every trial-1 fall at (1.56,2.16): just up on terrain_cell 1,
             # the Nav2 leg to triangles 6's pre-stage pose fell at 38 deg). Back to the mission,
             # which walks off square first
-            raise Retryable('on a box tile: no Nav2 leg to the pre-stage pose from here', 0.0)
+            raise Retryable('on a box tile: no Nav2 leg to the pre-stage pose from here '
+                            f'({getattr(self, "box_why", "")})', 0.0)
         tried_direct = False
         must = o.type in ('stairs', 'curtain')
         for i in range(0 if ok else p['nav_retries'] + 1):
@@ -2069,7 +2074,8 @@ class CrossingManager(Node):
                 # the first Nav2 try (its recoveries back up and spin) left the dog on a box
                 # tile: no second leg from there (local trial 1 on a1b125e: curtain 18, try 2
                 # set off from tile (1,1) and fell at 38 deg)
-                raise Retryable('on a box tile: no Nav2 leg to the pre-stage pose from here', 0.0)
+                raise Retryable('on a box tile: no Nav2 leg to the pre-stage pose from here '
+                            f'({getattr(self, "box_why", "")})', 0.0)
             standoff = max(first + i * p['nav_retry_backoff'], p['cross_standoff'] + 0.05)
             t_nav = time.monotonic()
             ok = self.navigate(self.staging_pose(o, standoff), gh)
