@@ -1757,21 +1757,26 @@ class CrossingManager(Node):
         half = self.config.robot_length / 2
         turn_stop = min(free, far + 0.05) - half - 0.15
         if free < far + 0.2 and turn_stop > p['cross_standoff'] + 0.35 and \
-                not self.curtain_at(robot, free):
+                o.type != 'stairs' and not self.curtain_at(robot, free):
             # a wall right across its far edge: a terrain cell in a 90 deg turn (caven
             # 2026-11-11; 4x5 round 20 seed 309 crossed two cells into the wall). Stop in the
             # middle of the last cell, nose ~0.15 m off the wall, and turn there
             self.get_logger().info(f'wall {free:.2f} m ahead at the far edge of the {o.type}: '
                                    f'a cell in a turn, crossing {turn_stop:.2f} m to its middle')
             return cap_plan(plan, turn_stop)
-        if allowed < far and o.type == 'stairs':
+        if allowed < far + half + 0.05 and o.type == 'stairs':
             # always all the way off the stairs: the "wall" behind them is their own top step
             # or rail in the scan slice (the course's stairs, 0.95 m: it stopped 0.65 m in, on
             # the stairs, and never found a plan out from there; the cell after the stairs is
             # always flat floor, caven 2026-11-11)
+            # (far is base_link at their far edge: + half a body + 0.05 so the tail is off the
+            # last step too. E tr114 t2: "crossing the 0.95 m off them anyway", the hind feet
+            # on the step down, "raised +0.075, tilt 17", every move after refused; the real
+            # wall was 2.3 m on. The stall handling covers a real wall)
+            far_off = far + half + 0.05
             self.get_logger().warn(f'wall {free:.2f} m ahead behind the stairs: crossing the '
-                                   f'{far:.2f} m off them anyway')
-            allowed = far
+                                   f'{far_off:.2f} m off them anyway')
+            allowed = max(allowed, far_off)
         elif allowed < far:
             # off it, but never nose into the wall: "wall 0.50 m ahead ... crossing 0.45 m"
             # put the nose 0.28 m into it, every round at the same course_step (4x6b seed 502,
