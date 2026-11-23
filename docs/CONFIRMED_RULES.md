@@ -116,6 +116,9 @@ Last updated 2026-11-22.
     gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
     Changed under `LITE3_BOX_TILES` (22 Nov): the cross is now in the step-up gait (rugged
     General) at 0.10 m/s, because in sim H-Step fell at the edge of the pipe box behind the cloth.
+    A terrain tile can also sit right before the curtain, or on both sides of it (caven 23 Nov).
+    Plain cells and rooms are bare hall floor; every terrain tile stands above it (the pipe tile:
+    a 10 cm platform with the pipe across its middle, up, over and down in one crossing). (23 Nov)
 14. Rooms can open off a terrain tile (test maze 1: two rooms off the triangles tile): room
     photos may be taken from a tile. (22 Nov)
 15. Never back off or side-step while raised, or with a step edge within ~0.5 m behind, beside or
