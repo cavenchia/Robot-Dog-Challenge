@@ -411,6 +411,11 @@ class FakeLite3(Node):
             self.roll = math.atan2(left - right, 0.26)
             self.z = float(np.mean(new_h)) + BODY_HEIGHT
             slope = math.degrees(max(abs(self.pitch), abs(self.roll)))
+            c, s_ = math.cos(self.yaw), math.sin(self.yaw)
+            fxs = [self.x + c * a - s_ * b for a, b in FEET]
+            fys = [self.y + s_ * a + c * b for a, b in FEET]
+            if bool(np.any(self.world.on_bar(np.array(fxs), np.array(fys)))):
+                max_slope += 12      # a foot on the pipe: a moment's pitch, not a fall
             if slope > max_slope + 1 and self.fault is None:
                 self.fall(f'{slope:.0f} deg slope in gait {self.gait} (limit {max_slope})')
         self.publish_state(vx, vy, wz)

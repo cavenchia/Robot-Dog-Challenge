@@ -62,6 +62,7 @@ class World:
         gy = ymin + (np.arange(self.ny) + 0.5) * res
         self.gx, self.gy = np.meshgrid(gx, gy, indexing='ij')
         self.wall = None       # bool mask of the course's wall boards, set by add_wall
+        self.bar = None        # bool mask of narrow bars a foot steps over (the real pipe)
 
     def is_wall(self, x, y):
         """On a wall board: a collision for the body at any height. From a raised cell or the
@@ -73,6 +74,16 @@ class World:
         j = np.floor((np.asarray(y) - self.ymin) / self.res).astype(int)
         inside = (i >= 0) & (i < self.nx) & (j >= 0) & (j < self.ny)
         return inside & self.wall[np.clip(i, 0, self.nx - 1), np.clip(j, 0, self.ny - 1)]
+
+    def on_bar(self, x, y):
+        """On a narrow bar the legs step over (the real pipe): the body pitches over it for a
+        moment, which the real dog rides out (caven 23 Nov: it gets over the 34 cm pipe)."""
+        if self.bar is None:
+            return np.zeros(np.shape(x), dtype=bool)
+        i = np.floor((np.asarray(x) - self.xmin) / self.res).astype(int)
+        j = np.floor((np.asarray(y) - self.ymin) / self.res).astype(int)
+        inside = (i >= 0) & (i < self.nx) & (j >= 0) & (j < self.ny)
+        return inside & self.bar[np.clip(i, 0, self.nx - 1), np.clip(j, 0, self.ny - 1)]
 
     def height(self, x, y):
         """Terrain height; flat floor (0) outside the grid."""
@@ -175,6 +186,7 @@ class World:
         side boards, and on top transverse slats (4.5 cm), a pipe lying across (11 cm across)
         or diagonal slats over a mat."""
         base, slat_h, slat_w, side = 0.06, 0.045, 0.09, 0.02
+        bars = []
 
         def f(u, v):
             out = np.full(u.shape, np.nan)
@@ -192,6 +204,8 @@ class World:
                 # top is 34 cm above the hall floor (caven 23 Nov); otherwise the booklet pipe
                 zc = base + r if pipe_top is None else pipe_top - r
                 out[m] = zc + np.sqrt(np.maximum(r * r - du[m] ** 2, 0.0))
+                if pipe_top is not None:
+                    bars.append(m)
             elif fill == 'diag':
                 out[inside] = base + 0.01                                  # the mat
                 w = (u - v) / math.sqrt(2)
@@ -201,6 +215,8 @@ class World:
             out[inside & (np.abs(v) > width / 2 - side)] = 0.40
             return out
         self.add_field(fx, fy, yaw, f)
+        for m in bars:
+            self.bar = m if self.bar is None else (self.bar | m)
         self.obstacles.append((CELL_FILLS[fill], fx, fy, yaw))
 
     def add_terrain_blocks(self, fx, fy, yaw, width=1.1, depth=1.1, seed=0, empty=0.3,
