@@ -106,6 +106,17 @@ def lookup_roll_side(buffer, target, source):
     return (1 if side > 0 else -1), abs(math.asin(max(-1.0, min(1.0, side))))
 
 
+def lookup_nose_pitch(buffer, target, source):
+    """Signed pitch of `source` (rad): + nose up, - nose down; or None."""
+    try:
+        tf = buffer.lookup_transform(target, source, Time())
+    except Exception:
+        return None
+    q = tf.transform.rotation
+    xz = 2 * (q.x * q.z - q.w * q.y)       # the body x axis' z component
+    return math.asin(max(-1.0, min(1.0, xz)))
+
+
 def make_pose(x, y, yaw, z=0.0):
     p = Pose()
     p.position.x, p.position.y, p.position.z = float(x), float(y), float(z)

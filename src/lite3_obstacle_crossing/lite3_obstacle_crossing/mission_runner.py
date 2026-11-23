@@ -101,7 +101,7 @@ ROLL_SIDESTEP = os.environ.get('LITE3_ROLL_SIDESTEP', 'false').lower() in ('true
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .step_edges import edge_check, edge_check_back
-from .ros_utils import lookup_roll_side
+from .ros_utils import lookup_roll_side, lookup_nose_pitch
 from .ros_utils import lookup_xyyaw, lookup_z_tilt, lookup_side_lean, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
 
 ON_FAIL = ('operator', 'skip', 'stop')
@@ -2813,6 +2813,15 @@ class MissionRunner(Node):
                          'along the edge')
                 if robot is not None and self.frozen_on_tile(robot):
                     self.back_off(0.15)
+                pitch_r = lookup_nose_pitch(self.tf_buffer, self.frame, self.robot_frame)
+                if robot is not None and pitch_r is not None and \
+                        pitch_r <= -math.radians(10.0):
+                    # nose down: straddling an edge BEHIND it (frozen_walk_on lets that walk on
+                    # off the edge, the one slow walk caven allowed)
+                    self.back_refused_edge = time.monotonic()
+                    if self.frozen_walk_on(robot, why):
+                        d = None
+                        robot = None
                 if robot is not None:
                     self.roll_step_down(robot, why)
                 d = None
@@ -3011,10 +3020,21 @@ class MissionRunner(Node):
                for h in getattr(self, 'frozen_walks', [])):
             return False
         side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
-        if side is not None and side > math.radians(12.0):
+        pitch = lookup_nose_pitch(self.tf_buffer, self.frame, self.robot_frame)
+        nose_down = pitch is not None and pitch <= -math.radians(10.0)
+        if side is not None and side > math.radians(12.0) and \
+                not (nose_down and side <= math.radians(25.0)):
             self.log(f'{why}: frozen, but rolled {math.degrees(side):.0f} deg to the side: no '
                      'walk on')
             return False
+        if side is not None and side > math.radians(12.0):
+            # nose down 10+ deg: the hind feet up on the edge behind (rims, one foot in a
+            # trough) and the front on the floor ahead - the roll comes from the rims, not a
+            # foot off the side. Walking on is off the edge, not along it. E tr113-118 / B:
+            # straddling the troughs' north edge at (1.76,2.30), tilt 24 roll 21, "rolled 21:
+            # no walk on along the edge" x82
+            self.log(f'{why}: rolled {math.degrees(side):.0f} deg but nose down '
+                     f'{-math.degrees(pitch):.0f} deg: the edge is behind, walking off it')
         d = 0.4
         if self.map is not None:
             half = self.config.robot_length / 2
