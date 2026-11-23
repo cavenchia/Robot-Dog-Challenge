@@ -7460,8 +7460,21 @@ class MissionRunner(Node):
                         # 5 s into the drive (540 r571 J, 549 r574 J)
                         budget_type = o.type
                         o = b
-                routed0 = state.setdefault('routed_to_lineup', set())
                 left0 = self.time_left()
+                if left0 is not None and self.exits and o.type not in ('stairs', 'curtain') and \
+                        budget_type not in ('stairs', 'curtain') and \
+                        self.done_type('stairs') and self.done_curtain() and \
+                        left0 - self.exit_reserve(state) < 40.0:
+                    # both must-dos done and no time for a crossing on top of the walk out
+                    # (cross_time never gives under 30 s): A real_701j crossed terrain_triangles
+                    # 15 with ~73 s left and a 45 s reserve, it ran 37 s over and the dog headed
+                    # out with 4 s left; 703j the same with 14 s left
+                    self.log(f'explore: {o.type} {o.id}: {left0:.0f} s left, '
+                             f'{self.exit_reserve(state):.0f} s needed to get out: no time for '
+                             'this crossing')
+                    state['blocked'].add(o.id)
+                    continue
+                routed0 = state.setdefault('routed_to_lineup', set())
                 cm0 = getattr(self, 'cells', None)
                 if o.type == 'curtain' and o.id not in routed0 and robot is not None and \
                         math.hypot(data[1] - robot[0], data[2] - robot[1]) > 0.5 and \
