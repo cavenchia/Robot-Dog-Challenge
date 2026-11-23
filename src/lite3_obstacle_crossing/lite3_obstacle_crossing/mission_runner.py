@@ -1441,6 +1441,18 @@ class MissionRunner(Node):
         stop there and remember it, so frozen_on_tile knows no turn gets the dog out. Local
         trial 1 on 509c83b: on triangles 3 by a wall, "turning 164 deg in 30 deg steps" six
         times, none of it turned, no slow back-off tried, frozen from ~140 s to the end."""
+        sgn_ = 1 if err > 0 else -1
+        here_ = [h for h in getattr(self, 'turn_stalls', [])
+                 if time.monotonic() - h[0] < 120.0 and
+                 math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3 and
+                 (len(h) < 4 or h[3] == sgn_)]
+        if len(here_) >= 3:
+            # three stalled stepped turns this way from here within 2 min: each is a push into
+            # a wall the map doesn't show. A real_705r3: "stepped turn stalled" x43 by the start
+            # wall, 42 collisions
+            self.log(f'stepped turn {"left" if sgn_ > 0 else "right"}: stalled 3 times here '
+                     'already, not again')
+            return False
         while abs(err) > math.radians(min_deg):
             part = max(-step, min(step, err))
             done = self.turn(part)
@@ -1450,7 +1462,7 @@ class MissionRunner(Node):
                          f'{math.degrees(abs(part)):.0f} deg')
                 self.turn_stalls = [h for h in getattr(self, 'turn_stalls', [])
                                     if time.monotonic() - h[0] < 120.0] + \
-                    [(time.monotonic(), robot[0], robot[1])]
+                    [(time.monotonic(), robot[0], robot[1], sgn_)]
                 return False
             err -= part
         return True
