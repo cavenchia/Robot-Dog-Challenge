@@ -2625,12 +2625,23 @@ class MissionRunner(Node):
                 if robot is not None and self.frozen_on_tile(robot):
                     self.back_off(0.15)
                 d = None
+            if d is not None and d >= 0.1 and robot is not None and \
+                    self.move_blocked(robot, robot[2]):
+                # this walk on stalled from here before: A tr46 t2 sat at tilt 12.9 from 301 s
+                # to the end, "walking 0.22 m straight on first" -> "stalled at 0.00" every
+                # ~16 s, 15 collisions. Treated as a wall off the nose (a ramp-face turn or
+                # the one slow back-off)
+                self.log(f'{why}: the walk on stalled from here before: not again')
+                d = 0.0
             if d is None:
                 pass                # rolled: no walk on, no turn
             elif d >= 0.1:
                 self.log(f'{why}: leaning {deg:.0f}+ deg: walking {d:.2f} m straight on first')
-                self.walk_straight(d, self.get_parameter('explore_walk_gait').value,
-                                   speed=STEPUP_SPEED, stall_s=12.0)
+                went = self.walk_straight(d, self.get_parameter('explore_walk_gait').value,
+                                          speed=STEPUP_SPEED, stall_s=12.0)
+                if robot is not None and went is not None and went < 0.4 * d:
+                    self.blind_blocked = getattr(self, 'blind_blocked', []) + \
+                        [(time.monotonic(), robot[0], robot[1], robot[2])]
             else:
                 self.log(f'{why}: leaning {deg:.0f}+ deg, a wall {max(d, 0.0) + 0.08:.2f} m '
                          'off the nose: no walk on')
