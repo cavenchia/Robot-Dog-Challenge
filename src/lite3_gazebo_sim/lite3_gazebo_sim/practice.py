@@ -173,7 +173,9 @@ def score_arena(sc, report):
         beyond = sum(1 for x, y in track
                      if 0.3 <= c * (x - fx) + sn * (y - fy) <= 1.0
                      and abs(-sn * (x - fx) + c * (y - fy)) < half)
-        if kind == 'curtain' and beyond >= 2:
+        # one point is enough: the track is sampled every 0.2 m, so a dog that stops 0.3-0.5 m
+        # past the cloth can leave a single point there (3x5 tr94 A t1: truth 0.68 m past, missed)
+        if kind == 'curtain' and beyond >= 1:
             details.setdefault('walked_through', []).append(kind)
             continue
         problems.append(f'{kind} {i} was never crossed')
