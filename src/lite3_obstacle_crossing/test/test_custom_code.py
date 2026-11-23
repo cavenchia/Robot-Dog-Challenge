@@ -165,11 +165,26 @@ def test_stall_near_the_end_counts_as_crossed():
     custom_terrain(run)                              # no exception: within 0.35 m of the end
 
 
-def test_slopes_use_general_in_one_straight_move():
+def test_slopes_use_general_in_one_straight_move_when_h_step_everywhere_is_off():
     cm, run = run_for('terrain_triangles', speed=0.12)
-    custom_terrain(run)
+    custom_terrain(run, Tuning(all_h_step=False))
     assert cm.log[0] == ('gait', 'rug_general')
     assert [e for e in cm.log if e[0] == 'walk'] == [('walk', 2.2, 0.12)]
+
+
+def test_every_cell_is_h_step_by_default_and_the_gait_is_set_once():
+    for kind in ('terrain_cell', 'terrain_triangles', 'terrain_blocks'):
+        cm, run = run_for(kind, speed=0.12)
+        custom_terrain(run)
+        gaits = [e for e in cm.log if e[0] == 'gait']
+        assert gaits == [('gait', 'rug_h_step')], kind
+        assert all(e[2] <= 0.08 + 1e-9 for e in cm.log if e[0] == 'walk'), kind
+
+
+def test_slope_is_one_forward_move_in_h_step():
+    cm, run = run_for('terrain_triangles', speed=0.12)
+    custom_terrain(run)
+    assert [e for e in cm.log if e[0] == 'walk'] == [('walk', 2.2, 0.08)]
 
 
 def test_slopes_with_a_tall_first_step_switch_to_h_step():
@@ -180,7 +195,7 @@ def test_slopes_with_a_tall_first_step_switch_to_h_step():
 
 def test_slope_exit_turn_is_separate_from_walking_and_within_30_deg():
     cm, run = run_for('terrain_triangles', exit_side='left')
-    custom_terrain(run, Tuning(exit_turn_deg=45.0))
+    custom_terrain(run, Tuning(exit_turn_deg=45.0, turn_tol_deg=3.0))
     assert math.degrees(cm.pose[2]) == pytest.approx(30, abs=4)      # capped at 30
     assert cm.pose[0] == pytest.approx(2.2)       # only the walk moved it: the turn was on the spot
 
@@ -230,3 +245,10 @@ def test_step_up_switches_gait_only_while_standing_still():
     i = kinds.index(('gait', 'rug_h_step'))
     assert kinds[i - 1][0] == 'pause'                # stood still before the switch
     assert kinds[-1][0] == 'pause'                   # and again after the climb
+
+
+def test_turn_is_not_held_to_an_exact_angle():
+    cm, run = run_for('terrain_triangles', exit_side='left')
+    custom_terrain(run, Tuning(exit_turn_deg=30.0))                  # default 10 deg tolerance
+    assert 15 <= math.degrees(cm.pose[2]) <= 31
+    assert cm.pose[0] == pytest.approx(2.2)

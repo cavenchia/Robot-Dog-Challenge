@@ -78,11 +78,19 @@ class Tuning:
     back_speed: float = 0.05            # m/s while backing out
     block_gait: str = 'rug_h_step'      # no finding yet for blocks: Caven's default, H-Step
     block_speed: float = 0.08
+    # True: H-Step on every cell (slopes too), set once while standing still, never changed on
+    # the cell. False: slopes use slope_gait (General) like the first findings.
+    all_h_step: bool = True
     slope_gait: str = 'rug_general'
     slope_pause: float = 1.5            # short settle after the slope's forward move
     slope_max_step: float = 0.12        # above this first step (m) General is out of range
     exit_turn_deg: float = 0.0          # turn towards a corner cell's exit after crossing (0=off)
     turn_rate: float = 0.30             # rad/s while rotating in place
+    # turns are not held to an exact angle (the body wobbles after a move, so the odometry yaw
+    # is only roughly right): stop within turn_tol_deg of the target, and if the turn runs out of
+    # time just stand still and carry on instead of aborting
+    turn_tol_deg: float = 10.0
+    turn_timeout: float = 15.0
     # step-up onto plain tile
     switch_gap: float = 0.25            # m before the edge where the gait is switched (20-30)
     step_gait: str = 'rug_h_step'
@@ -123,7 +131,7 @@ def chunk_plan(total, edge, chunk):
     return out
 
 
-def turn_in_place(run, deg, rate=0.30, tol_deg=3.0, timeout=30.0):
+def turn_in_place(run, deg, rate=0.30, tol_deg=3.0, timeout=30.0, strict=True):
     """Rotate on the spot by `deg` (left +) with no forward motion, on odometry yaw. Refuses a
     turn the rules forbid, aborts on too much tilt or a stalled turn. Stands still afterwards."""
     if abs(deg) > run.max_turn() + 1e-6:
@@ -149,6 +157,10 @@ def turn_in_place(run, deg, rate=0.30, tol_deg=3.0, timeout=30.0):
                 run.abort('tilt over the limit while turning')
             if time.monotonic() - t0 > timeout:
                 run.stop()
+                if not strict:
+                    run.log.warn(f'turn of {deg:.0f} deg not exact after {timeout:.0f} s '
+                                 f'({math.degrees(err):.0f} deg left): carrying on')
+                    return
                 run.abort(f'turn of {deg:.0f} deg did not finish in {timeout:.0f} s')
             wz = math.copysign(min(rate, max(0.1, 1.5 * abs(err))), err)
             run.velocity(0.0, 0.0, wz)
@@ -246,7 +258,8 @@ def exit_turn(run, tuning):
     sign = 1.0 if run.exit == 'left' else -1.0
     deg = min(tuning.exit_turn_deg, run.max_turn())
     run.stop(tuning.pause)
-    turn_in_place(run, sign * deg, tuning.turn_rate)
+    turn_in_place(run, sign * deg, tuning.turn_rate, tol_deg=tuning.turn_tol_deg,
+                  timeout=tuning.turn_timeout, strict=False)
     run.stop(tuning.pause)
 
 
@@ -279,13 +292,17 @@ def blocks_crossing(run, tuning=TUNING):
 
 
 def slopes_crossing(run, tuning=TUNING):
-    """RUG General in one straight forward move. Any rotation is a separate move."""
+    """One straight forward move (RUG General, or H-Step when tuning.all_h_step). Any rotation is
+    a separate move, with a pause either side."""
     total = sum(seg.distance for seg in run.plan)
     if total <= 0:
         return
     speed = run.plan[0].speed
     gait = tuning.slope_gait
-    if run.first_step_height() > tuning.slope_max_step:
+    if tuning.all_h_step:
+        gait = 'rug_h_step'
+        speed = min(speed, tuning.step_speed)
+    elif run.first_step_height() > tuning.slope_max_step:
         # the first step is beyond General's 12 cm: this is not the gentle ramp side
         gait = 'rug_h_step'
         speed = min(speed, tuning.step_speed)
