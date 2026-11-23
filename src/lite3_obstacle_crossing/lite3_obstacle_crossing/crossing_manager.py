@@ -1999,6 +1999,11 @@ class CrossingManager(Node):
                 # mission's 60 s ran out with "no result" (4x6b round 80: 504 four times, 507,
                 # 508)
                 break
+            if i and BOX_TILES and self.on_box():
+                # the first Nav2 try (its recoveries back up and spin) left the dog on a box
+                # tile: no second leg from there (local trial 1 on a1b125e: curtain 18, try 2
+                # set off from tile (1,1) and fell at 38 deg)
+                raise Retryable('on a box tile: no Nav2 leg to the pre-stage pose from here', 0.0)
             standoff = max(first + i * p['nav_retry_backoff'], p['cross_standoff'] + 0.05)
             t_nav = time.monotonic()
             ok = self.navigate(self.staging_pose(o, standoff), gh)
