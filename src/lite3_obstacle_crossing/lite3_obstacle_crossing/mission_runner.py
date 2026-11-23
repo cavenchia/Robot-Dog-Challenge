@@ -88,6 +88,9 @@ from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dea
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers, open_run_across, turn_sweep_clear)
 from .obstacle_types import BOX_STEP, BOX_TILES, STEPUP_SPEED, is_step_up, load_config, step_up_gait
+# frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
+# 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
+FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .step_edges import edge_check, edge_check_back
 from .ros_utils import lookup_xyyaw, lookup_z_tilt, lookup_side_lean, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
@@ -2576,6 +2579,8 @@ class MissionRunner(Node):
             # after a pause. 3x5_real trial 2 (f25cf78): onto the blocks box in rug_general, then
             # the curtain line-up leg went on in rug_h_step and fell stepping off its 16 cm edge
             zt_w = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if getattr(self, '_frozen_walk', False):
+                zt_w = None     # caven's one frozen walk on: the tilt cuts below don't apply
             if zt_w is not None and zt_w[1] >= math.radians(18.0):
                 # steeper than any ramp face: half over a box edge, no walk from here (the
                 # level_first rule, for every caller). D real_719h's exit walk set off at
@@ -2711,6 +2716,7 @@ class MissionRunner(Node):
                          'face: no walk on')
                 if robot is not None and self.frozen_on_tile(robot):
                     self.back_off(0.15)
+                    self.frozen_walk_on(robot, why)
                 d = None
             elif d >= 0.1 and side is not None and side > math.radians(12.0):
                 # rolled sideways 12+ deg: a foot off the side of a box, and walking on along
@@ -2787,12 +2793,59 @@ class MissionRunner(Node):
                 elif robot is not None and self.frozen_on_tile(robot):
                     # no walk on and no turn: caven's one slow back-off (C15 exception)
                     self.back_off(0.15)
+                    self.frozen_walk_on(robot, why)
         finally:
             self._leveling = False
         if self.leaning_steep(deg):
             self.log(f'{why}: still leaning {deg:.0f}+ deg: not setting off from here')
             self.sleep(1.0)
             return False
+        return True
+
+    def frozen_walk_on(self, robot, why):
+        """caven 2026-11-23: stuck leaning (~20 deg) on a box with the step edge right behind
+        it, one slow walk on (0.10 m/s, the box gait) to get level. Only when the back-off was
+        just refused for an edge, never rolled 12+ deg to the side (walking along an edge
+        tipped it over, D real_702), only as far as the map is clear ahead, once per spot.
+        Overrides the 18 deg / raised-untracked no-walk cuts for this one walk. True if it
+        walked."""
+        if not FROZEN_WALK_ON or robot is None:
+            return False
+        if time.monotonic() - getattr(self, 'back_refused_edge', -1e9) > 5.0:
+            return False
+        if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3
+               for h in getattr(self, 'frozen_walks', [])):
+            return False
+        side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+        if side is not None and side > math.radians(12.0):
+            self.log(f'{why}: frozen, but rolled {math.degrees(side):.0f} deg to the side: no '
+                     'walk on')
+            return False
+        d = 0.4
+        if self.map is not None:
+            half = self.config.robot_length / 2
+            free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
+                                 skip=0.2, max_range=1.0, half_width=0.2)
+            d = min(d, free - half - 0.08)
+        if d < 0.1:
+            self.log(f'{why}: frozen, but a wall {max(d, 0.0) + 0.08:.2f} m off the nose: no '
+                     'walk on')
+            return False
+        self.frozen_walks = getattr(self, 'frozen_walks', []) + [(robot[0], robot[1])]
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        tilt = f'{math.degrees(zt[1]):.0f}' if zt is not None else '?'
+        self.log(f'{why}: frozen at tilt {tilt} deg, the edge behind: one slow {d:.2f} m walk '
+                 'on to get level (caven 2026-11-23)')
+        self.box_gait_if_raised('frozen walk on')
+        self._frozen_walk = True
+        try:
+            went = self.walk_straight(d, self.get_parameter('explore_walk_gait').value,
+                                      speed=STEPUP_SPEED, stall_s=12.0)
+        finally:
+            self._frozen_walk = False
+        if went is not None and went < 0.4 * d:
+            self.blind_blocked = getattr(self, 'blind_blocked', []) + \
+                [(time.monotonic(), robot[0], robot[1], robot[2])]
         return True
 
     def tile_turn_step(self, robot, err, step):
@@ -3207,6 +3260,7 @@ class MissionRunner(Node):
                 why = f'{why}; frozen on a tile, but {why2}'
         if why is not None:
             self.log(f'not backing off: {why}')
+            self.back_refused_edge = time.monotonic()
             return
         # (3x5_real trial 1 on e507619: backed off the troughs box in rug_h_step and fell at
         # its 20 cm edge)
