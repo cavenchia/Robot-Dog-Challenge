@@ -94,6 +94,7 @@ FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in (
 # rolled 12+ deg on a tile edge with the back-off refused: one slow side step towards the low
 # side (off the edge). Opt-in until caven decides: it overrides his "no side-step near a step
 # edge" (22 Nov). E tr103 t1: rolled 21 on the triangles edge, frozen 9.7 min
+STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
 ROLL_SIDESTEP = os.environ.get('LITE3_ROLL_SIDESTEP', 'false').lower() in ('true', '1', 'yes')
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
@@ -2604,7 +2605,7 @@ class MissionRunner(Node):
         if int(msg.cmd_code) in set(int(v) for v in self.config.gaits.values()):
             self.last_gait_code = int(msg.cmd_code)
 
-    def walk_straight(self, dist, gait, ignore=None, speed=None, stall_s=None):
+    def walk_straight(self, dist, gait, ignore=None, speed=None, stall_s=None, push=None):
         """Drive dist m straight ahead on TF in `gait`, holding the heading. Stops on no
         progress for 6 s, or at a typed obstacle the detector finds just ahead (explore then
         crosses it the proper way)."""
@@ -2697,6 +2698,22 @@ class MissionRunner(Node):
             # (3.5 s once moving, was 6: 547 r350 laptop, 19 collisions in 3 runs, most on
             # "stuck here twice, no plan" straight walks pushing a wall)
             if time.monotonic() - best_t > (stall_s or (2.5 if best < 0.05 else 3.5)):
+                zt_p = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame) \
+                    if push else None
+                if push and best >= 0.05 and zt_p is not None and \
+                        math.radians(5.0) <= zt_p[1] < math.radians(18.0):
+                    # stalled climbing onto a box (pitched up, not at a wall): one push at
+                    # `push` m/s for up to 20 s, as the crossings do (caven 2026-11-23, "push
+                    # faster for up to 20 s"; the real dog crossed the pipe with ~15 s of full
+                    # joystick). E tr114 t1: "into cell (1, 1) square on" onto the troughs from
+                    # the dead end stalled part way three times, then frozen 445 s
+                    self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m climbing '
+                             f'(tilt {math.degrees(zt_p[1]):.0f} deg): one push at {push:.2f} '
+                             'm/s for up to 20 s')
+                    speed, stall_s, push = push, 20.0, None
+                    best_t = time.monotonic()
+                    t_end = max(t_end, time.monotonic() + 25.0)
+                    continue
                 self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m')
                 break
             # (not while straddling a box edge, leaning 12+ deg at the start: that walk is the
@@ -3944,7 +3961,8 @@ class MissionRunner(Node):
                       abs(pose_xyyaw(o.entry_pose)[0] - x) + abs(pose_xyyaw(o.entry_pose)[1] - y)
                       <= 1.0}
             went = self.walk_straight(math.hypot(x - now[0], y - now[1]), gait,
-                                      speed=STEPUP_SPEED, stall_s=12.0, ignore=ignore)
+                                      speed=STEPUP_SPEED, stall_s=12.0, ignore=ignore,
+                                      push=STALL_PUSH if BOX_TILES and STALL_PUSH > 0 else None)
             if went is not None and went < 0.05:
                 # never got going: not "it went" again and again from the same spot
                 fails = self.__dict__.setdefault('square_stuck', {})
