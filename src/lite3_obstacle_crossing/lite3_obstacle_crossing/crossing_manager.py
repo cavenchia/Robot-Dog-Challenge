@@ -34,6 +34,7 @@ Failure recovery (one crossing goal makes up to cross_attempts attempts):
 import copy
 import collections
 import math
+import os
 import threading
 import time
 from types import SimpleNamespace
@@ -68,6 +69,8 @@ from .obstacle_types import (BOX_STEP, BOX_TILES, STEPUP_SPEED, Segment, cap_pla
 from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, lookup_z_tilt,
                         make_pose_stamped,
                         pose_xyyaw, to_robot_frame, velocity_qos, simple_cmd_qos)
+# tile to tile through the curtain allowed (caven 2026-11-23); LITE3_BOX_TO_BOX=false refuses it
+BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
 
 
 NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
@@ -1928,7 +1931,7 @@ class CrossingManager(Node):
                     self.get_logger().info(f'{along:.2f} m in front of it but {math.degrees(off):.0f}'
                                            ' deg off: turning on the spot to face it')
                     self.turn_to(eyaw, gh)
-                if BOX_TILES and o.type == 'curtain' and self.on_box() and \
+                if BOX_TILES and not BOX_TO_BOX and o.type == 'curtain' and self.on_box() and \
                         self.tile_beyond(o, robot):
                     # from a box top through the cloth onto another tile is box to box (caven's
                     # open question): E real_710l lined up on the blocks box, crossed curtain 2
