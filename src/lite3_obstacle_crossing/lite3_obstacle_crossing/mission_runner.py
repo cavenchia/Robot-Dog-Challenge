@@ -3859,6 +3859,16 @@ class MissionRunner(Node):
                     self.log(f'explore: {why}: square-on walk into {n} never got going twice: '
                              'not again')
                     return False
+            elif went is not None and went < 0.5 * math.hypot(x - now[0], y - now[1]):
+                # stalled part way (a wall or rail the map doesn't show) and backed off: E tr102
+                # t1 "walk stalled at 0.15 of 1.05 m" into (1, 1) six times from the same spot,
+                # a collision each, ~100 s. Three stalls and not that cell this way again
+                fails = self.__dict__.setdefault('square_stuck', {})
+                fails[n] = fails.get(n, 0) + 1
+                if fails[n] >= 3:
+                    self.log(f'explore: {why}: square-on walk into {n} stalled part way three '
+                             'times: not again')
+                    return False
             return True
         return False
 
