@@ -261,6 +261,14 @@ class MissionRunner(Node):
         # 18-20), 'first' crosses it as soon as it is typed (caven 2026-11-14; default since
         # 2026-11-21, as every sim ran: curtain first won 98/326 vs 75/322)
         self.declare_parameter('curtain_policy', os.environ.get('LITE3_CURTAIN_POLICY', 'first'))
+        # 'zones' (caven 2026-11-23, opt-in for an A/B): the start side of a seen curtain is
+        # explored first (rooms, tiles); the curtain is crossed once the time left falls to
+        # what the far side needs (zones_after_s, + zones_stairs_s with the stairs not done), or
+        # when nothing is left on the start side
+        self.declare_parameter('zones_after_s',
+                               float(os.environ.get('LITE3_ZONES_AFTER', '150')))
+        self.declare_parameter('zones_stairs_s',
+                               float(os.environ.get('LITE3_ZONES_STAIRS', '90')))
         # plan mode, on by default (caven 2026-11-21, A/B r601-r603 on 15/24 vs off 9/24;
         # LITE3_PLAN_COMMIT=false turns it off): hold the picked goal cell until it is reached
         # or fails; only a confirmed curtain, stairs or the exit may take over. Glimpse looks
@@ -5319,6 +5327,10 @@ class MissionRunner(Node):
                                             oy - 0.85 * math.sin(oyaw)))]
                     self.get_logger().info(f'walk: curtain {did} left for later: from its track',
                                            throttle_duration_sec=20.0)
+        if ct and self.zones_hold() and self.cell_walk_has_options(robot):
+            self.get_logger().info(f'walk: curtain {ct[0][2][0].id} seen: this side first '
+                                   '(zones)', throttle_duration_sec=20.0)
+            ct = []
         if ct and self.get_parameter('curtain_policy').value == 'last':
             # caven 2026-11-15 (sets 18-20): the curtain is a shortcut past half the course,
             # its rooms and often the way out. With another way on, take that first; the
@@ -6713,8 +6725,32 @@ class MissionRunner(Node):
         # the start's column" tie-break)
         def tie(n):
             return abs(n[0] - cur[0]) + abs(n[1] - cur[1])
-        best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only, keep=keep,
-                          tie=tie, turn_extra=turn_extra)
+        if not exit_goal and self.get_parameter('curtain_policy').value == 'zones' and \
+                self.zones_hold() and \
+                any(self.past_curtain_cell(c_) for c_ in cur_firm | cur_sus):
+            # 'zones': the far side of the curtain is worth nothing yet, the line-up not forced
+            value_all = value
+            if force is not None:
+                self.plan_force_goal = force = None
+
+            def value_zone(n, value_all=value_all):
+                return 0.0 if self.past_curtain_cell(n) else value_all(n)
+            best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value_zone, through_only,
+                              keep=keep if keep is None or not self.past_curtain_cell(keep) else None,
+                              tie=tie, turn_extra=turn_extra)
+            if best is None:
+                self.zones_released = True
+                self.log('zones: nothing left on this side of the curtain: the curtain now')
+            else:
+                value = value_zone
+                if getattr(self, 'zones_logged', None) != best[0]:
+                    self.zones_logged = best[0]
+                    self.log(f'zones: the curtain\'s far side later, {best[0]} first')
+        else:
+            best = None
+        if best is None:
+            best = plan_route(cells.ni, cells.nj, cur, h, edge_cost, value, through_only,
+                              keep=keep, tie=tie, turn_extra=turn_extra)
         if best is not None and keep is not None and best[0] != keep and keep != cur and \
                 force is None and self.get_parameter('plan_commit').value and \
                 keep not in cells.first and value(keep) > 0.0:
@@ -7302,7 +7338,13 @@ class MissionRunner(Node):
                 cw = self.curtain_waiting(state)
                 ct = [t for t in targets if t[1] != 'frontier' and t[2][0].id in cw]
                 ct.sort(key=lambda t: (not t[2][0].confirmed, -int(t[2][0].observations)))
-                if ct:
+                rest = [t for t in targets if t[2][0].id not in cw] if ct else []
+                if ct and rest and self.zones_hold():
+                    # 'zones': this side of the curtain first, the cloth itself left out
+                    self.get_logger().info(f'explore: curtain {ct[0][2][0].id} seen: this side '
+                                           'first (zones)', throttle_duration_sec=20.0)
+                    targets = rest
+                elif ct:
                     self.get_logger().info(f'explore: curtain {ct[0][2][0].id} seen: curtain first',
                                            throttle_duration_sec=20.0)
                     targets = ct
@@ -8205,6 +8247,42 @@ class MissionRunner(Node):
             self.log(f'walk: past the curtain: its row {crow}, crossed along the rows '
                      f'{getattr(self, "crow_along", None)} (curtain at {cxy}, far {cf})')
         return crow
+
+    def zones_hold(self):
+        """curtain_policy 'zones': True while the curtain is seen, not crossed, and the time
+        left still beats what the far side needs. Released for good once spare time runs out
+        or the start side has nothing left (zones_released)."""
+        if self.get_parameter('curtain_policy').value != 'zones' or self.done_curtain() or \
+                getattr(self, 'zones_released', False):
+            return False
+        left = self.time_left()
+        if left is None:
+            return True
+        need = self.get_parameter('zones_after_s').value + \
+            (0.0 if self.done_type('stairs') else self.get_parameter('zones_stairs_s').value)
+        if left <= need:
+            self.zones_released = True
+            self.log(f'zones: {left:.0f} s left, the far side needs {need:.0f} s: the curtain '
+                     'now')
+            return False
+        return True
+
+    def past_curtain_cell(self, c, cells=None):
+        """Is cell c on the far side of a curtain track (its centre 0.3 m+ past the entry
+        line along the axis)? For the 'zones' policy, before the crossing."""
+        cells = cells or getattr(self, 'cells', None)
+        if c is None or cells is None or self.obstacles is None:
+            return False
+        (x, y), _ = cell_centre(cells, c)
+        for o in self.obstacles.obstacles:
+            if o.type != 'curtain' or getattr(o, 'entry_pose', None) is None or \
+                    int(getattr(o, 'observations', 0)) < 5:
+                continue
+            ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+            ax = round(eyaw / (math.pi / 2)) * (math.pi / 2)
+            if math.cos(ax) * (x - ex) + math.sin(ax) * (y - ey) > 0.3:
+                return True
+        return False
 
     def behind_curtain(self, c, leads=None):
         """THE one "stay past the curtain" rule (caven 2026-11-21: one rule, not seven). With
