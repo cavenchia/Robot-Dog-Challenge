@@ -5892,6 +5892,21 @@ class MissionRunner(Node):
                              'a look and a straight walk before calling it blocked')
                     self.cw_pick_t = self.cw_target_t = time.monotonic()
                     return 'acted'
+                sq_ = self.__dict__.setdefault('cw_box_square', set())
+                robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                if BOX_TILES and (fr, tgt) not in sq_ and robot is not None and \
+                        cells.of(robot[0], robot[1]) == fr and \
+                        abs(tgt[0] - fr[0]) + abs(tgt[1] - fr[1]) == 1 and self.on_box_tile():
+                    # on a box beside it: the 2 tries were refusals (no Nav2 leg off a box),
+                    # not walks. One real square-on walk first. D tr117 t1: (1, 0) "blocked
+                    # that way" from the troughs within 10 s, then frozen at tilt 23
+                    sq_.add((fr, tgt))
+                    tries[tgt] = 0
+                    self.log(f'walk: cell {tgt} not reached from {fr} on a box: one square-on '
+                             'walk before calling it blocked')
+                    if self.enter_cell_square(tgt, robot, f'walk off a box into {tgt}'):
+                        self.cw_pick_t = self.cw_target_t = time.monotonic()
+                        return 'acted'
                 self.log(f'walk: cell {tgt} not reached from {fr} in 2 tries: blocked that way')
                 # Nav2 had a plan and made no progress: next time treat it as no plan (a look,
                 # then one straight walk). 548 r330 E: (0,2) by Nav2 "no progress" for 225 s
