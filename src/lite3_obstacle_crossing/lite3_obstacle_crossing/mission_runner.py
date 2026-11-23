@@ -7858,6 +7858,18 @@ class MissionRunner(Node):
                              'skipping it')
                     state['failed_goals'].append(f.goal)
                     continue
+                ffails = self.__dict__.setdefault('frontier_fails', [])
+                if here is not None and sum(
+                        math.hypot(g[0] - f.goal[0], g[1] - f.goal[1]) < 0.4 and
+                        math.hypot(h[0] - here[0], h[1] - here[1]) < 0.5
+                        for g, h in ffails) >= 2:
+                    # this frontier failed twice from here already, across explore rounds
+                    # (failed_goals is per round): E tr66 t1 sent "frontier at (1.5,1.5)" 15
+                    # times from (1.4,2.7), 11 collisions over 460 s
+                    self.log(f'explore: frontier at ({f.centroid[0]:.1f},{f.centroid[1]:.1f}) '
+                             'failed twice from here: not again')
+                    state['failed_goals'].append(f.goal)
+                    continue
                 self.face(*self.first_leg(*f.goal))
                 ok = self.goto(f.goal[0], f.goal[1], math.degrees(f.facing),
                                # on the clock a frontier a metre away is not worth 45 s (3x6
@@ -7876,6 +7888,8 @@ class MissionRunner(Node):
                     # it is usually between here and the frontier, often a cell the camera only
                     # saw side-on (grid seed 2: the triangles beside a corner cell)
                     self.face(*f.centroid, min_deg=10.0, dwell=2.0)
+                    if here is not None:
+                        ffails.append((tuple(f.goal), here[:2]))
                 # reached or not, don't come back to the same spot
                 state['failed_goals'].append(f.goal)
         self.get_logger().warn(f'exploration stopped at the {timeout:.0f} s timeout')
