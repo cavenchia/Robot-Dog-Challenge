@@ -608,8 +608,14 @@ def grid_route(g: Grid, start, goal, clearance=0.27, step=0.10, unknown_cost=8.0
     s, t = cell(*start), cell(*goal)
     if not (0 <= s[0] < h2 and 0 <= s[1] < w2 and 0 <= t[0] < h2 and 0 <= t[1] < w2):
         return None
-    # the dog may stand within clearance of a wall (after a crossing): free its own spot
+    # the dog may stand within clearance of a wall (after a crossing): free its own spot, and
+    # the cells within clearance of it that hold no wall, so it can step away. Freeing only
+    # its own spot left B tr83 t2 (pin 5eddbf8) at the foot of the stairs in the exit cell
+    # with "no route on the SLAM map" to anywhere, 300 s, the exit 1 m ahead
     blocked[s] = False
+    ii, jj = np.ogrid[:h2, :w2]
+    near = (ii - s[0]) ** 2 + (jj - s[1]) ** 2 <= r * r
+    blocked &= ~(near & ~occ)
     tol = max(1, int(goal_tol / res))
     moves = [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
              (1, 1, 1.414), (1, -1, 1.414), (-1, 1, 1.414), (-1, -1, 1.414)]

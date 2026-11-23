@@ -2805,6 +2805,17 @@ class MissionRunner(Node):
             return False
         return True
 
+    def step_walked(self, t_step, p_step):
+        """Did the step that started at t_step / p_step walk: 10 s+ and 0.5 m+ moved (unknown
+        pose: time only). E tr89 t2 on 5eddbf8: frozen on the pipe tile, every exit retry took
+        10 s standing still ("committed, trying the exit again" every 10 s to the end)."""
+        if time.monotonic() - t_step < 10.0:
+            return False
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if p_step is None or now is None:
+            return True
+        return math.hypot(now[0] - p_step[0], now[1] - p_step[1]) >= 0.5
+
     def frozen_walk_on(self, robot, why):
         """caven 2026-11-23: stuck leaning (~20 deg) on a box with the step edge right behind
         it, one slow walk on (0.10 m/s, the box gait) to get level. Only when the back-off was
@@ -10073,9 +10084,10 @@ class MissionRunner(Node):
                     arg = {'type': arg}
                 self.log(f'step {i + 1}/{len(self.steps)}: {kind} {arg}')
                 t_step = time.monotonic()
+                p_step = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                 ok = self.run_with_recovery(i, kind, arg)
                 # plan_commit: an exit that walked 10 s+ has started; no exploring again
-                exit_walked = time.monotonic() - t_step >= 10.0
+                exit_walked = self.step_walked(t_step, p_step)
                 # no way out found with time still on the clock: explore again (a fresh look, given-up
                 # tracks included) and try the exit once more, rather than stand still until the
                 # end (3x6 seed 101: exploring declared done at 109 s with 190 s left)
@@ -10164,11 +10176,12 @@ class MissionRunner(Node):
                         self.log(f'exit failed with {self.time_left():.0f} s left after '
                                  'walking out: committed, trying the exit again')
                         t_step = time.monotonic()
+                        p_step = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                         ok = self.run_with_recovery(i, kind, arg)
                         # only a retry that itself walked 10 s+ keeps the commitment: D tr69 t1/t2
                         # retried every ~6 s from 387 s / 288 s left, still inside the arena
                         # with no route out, the stairs never tried
-                        exit_walked = time.monotonic() - t_step >= 10.0
+                        exit_walked = self.step_walked(t_step, p_step)
                         continue
                     self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
                     # given-up tracks get a second chance, but not a third

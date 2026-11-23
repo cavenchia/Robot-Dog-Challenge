@@ -122,6 +122,10 @@ Last updated 2026-11-22.
     Tile to tile is allowed (caven 23 Nov: "the trial maze literally has that"): from one tile
     straight into the next, square on, at 0.10 m/s in rugged General, and through the curtain
     from a tile onto a tile. `LITE3_BOX_TO_BOX=false` brings back the old refusal. (23 Nov)
+    A step-up crossing (any tile, or the curtain under LITE3_BOX_TILES) that stalls at 0.10 m/s
+    gets one push at 0.3 m/s in the same gait for up to 20 s before giving up (caven 23 Nov: the
+    real dog got over the 34 cm pipe only with ~15 s of full forward). `LITE3_STALL_PUSH=0`
+    turns it off; another value sets the push speed. (23 Nov)
 14. Rooms can open off a terrain tile (test maze 1: two rooms off the triangles tile): room
     photos may be taken from a tile. (22 Nov)
 15. Never back off or side-step while raised, or with a step edge within ~0.5 m behind, beside or

@@ -71,6 +71,10 @@ from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, lookup_z_tilt
                         pose_xyyaw, to_robot_frame, velocity_qos, simple_cmd_qos)
 # tile to tile through the curtain allowed (caven 2026-11-23); LITE3_BOX_TO_BOX=false refuses it
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
+# a step-up crossing that stalls at 0.10 m/s: one push at this speed for up to 20 s before
+# giving up (caven 2026-11-23: the real dog got over the 34 cm pipe only with ~15 s of full
+# joystick forward). LITE3_STALL_PUSH=0 turns it off
+STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
 
 
 NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
@@ -1409,6 +1413,7 @@ class CrossingManager(Node):
         nose_check = not reverse and state.startswith('CROSS') and \
             getattr(self, 'cross_type', '') not in ('stairs', 'curtain')
         max_tilt = math.radians(p['max_tilt_deg'])
+        pushed = False
         while True:
             self.check_cancel(gh)
             r = self.robot(p['odom_frame'])
@@ -1438,6 +1443,18 @@ class CrossingManager(Node):
                                 self.last_along)
             stall_s = p['stepup_stall_time'] if getattr(self, 'stepup', False) and \
                 state.startswith('CROSS') else p['stall_time']
+            if now - best_t > stall_s and not pushed and not reverse and STALL_PUSH > speed and \
+                    getattr(self, 'stepup', False) and state.startswith('CROSS') and \
+                    getattr(self, 'cross_type', '') != 'stairs':
+                # one harder push over what stopped it (the pipe), same gait, up to 20 s
+                pushed = True
+                self.get_logger().warn(f'{state}: stalled at {along:.2f} of {distance:.2f} m at '
+                                       f'{speed:.2f} m/s: one push at {STALL_PUSH:.2f} m/s for up '
+                                       'to 20 s (caven 2026-11-23)')
+                speed = STALL_PUSH
+                best_t = now
+                timeout = max(timeout, now - t0 + 20.0 + (distance - along) / speed)
+                stall_s = 20.0
             if now - best_t > stall_s:
                 self.send_vel()
                 raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
@@ -1510,6 +1527,26 @@ class CrossingManager(Node):
             # safe on the floor
             return step_up_gait('rug_h_step', BOX_STEP, 'terrain')
         return self.p['walk_gait'] or self.config.flat_gait
+
+    def tile_beyond_end(self, o, robot):
+        """How far ahead along the dog's heading the body is clear past the far side of a
+        tile-like track lying right beyond o (the tile_beyond test), or None. Depth at least
+        0.9 m (a 1.02 m cell seen from the front reads short), capped at 2.4 m."""
+        if self.obstacles is None:
+            return None
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        half = self.config.robot_length / 2
+        best = None
+        for t in self.obstacles.obstacles:
+            if t.id == o.id or t.type in ('curtain', 'stairs') or t.crossed:
+                continue
+            tx, ty, _ = pose_xyyaw(t.entry_pose)
+            along = c * (tx - robot[0]) + s_ * (ty - robot[1])
+            lat = -s_ * (tx - robot[0]) + c * (ty - robot[1])
+            if 0.0 <= along <= 1.5 and abs(lat) <= 0.7:
+                end = along + max(float(t.depth or 0.0), 0.9) + half + 0.05
+                best = end if best is None else min(best, end)
+        return None if best is None else min(best, 2.4)
 
     def tile_beyond(self, o, robot):
         """A tile-like track (not o, not a curtain) whose entry lies 0-1.5 m ahead of the dog
@@ -1760,6 +1797,15 @@ class CrossingManager(Node):
             # (3x5_real trial 2 on d6d0a70)
             gait = step_up_gait('rug_h_step', BOX_STEP, 'terrain')
             total = sum(seg.distance for seg in plan)
+            robot = self.robot(self.p['global_frame'])
+            far = self.tile_beyond_end(o, robot) if robot is not None else None
+            if far is not None and far > total:
+                # a tracked tile behind the cloth: on over all of it in the same move, not a
+                # stop on its middle. A tr80 t2: the 1.16 m crossing onto the pipe tile ended
+                # with the pipe under the body and fell at 32 deg (the pipe sits mid-tile)
+                self.get_logger().info(f'curtain {o.id}: a tile behind it: on to its far side, '
+                                       f'{far:.2f} m, not {total:.2f}')
+                total = far
             self.get_logger().info(f'curtain {o.id}: maybe a box tile behind it, crossing '
                                    f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s')
             return [Segment(gait, total, min(STEPUP_SPEED, min(seg.speed for seg in plan)))]
