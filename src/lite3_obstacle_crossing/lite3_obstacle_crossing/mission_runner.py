@@ -2478,9 +2478,12 @@ class MissionRunner(Node):
                 return False
             dead = getattr(self, 'stalled_legs', [])
             if any(math.hypot(robot[0] - a, robot[1] - b) < 0.3 and
-                   math.hypot(wx - c, wy - e) < 0.3 for a, b, c, e in dead):
+                   math.hypot(wx - c, wy - e) < 0.3 and time.monotonic() - t_ < 120.0
+                   for a, b, c, e, t_ in dead):
                 # this leg stalled from here before: into a wall the map doesn't show. 521
-                # walked it 7 times, a collision each (fresh check, round 144)
+                # walked it 7 times, a collision each (fresh check, round 144). For 2 min
+                # only: local trial 1 on afbae0b, one "could not turn" banned the leg into the
+                # stairs line-up cell for the last 660 s ("stalled from here before" x11)
                 self.log(f'{label}: the leg to ({wx:.1f},{wy:.1f}) stalled from here before')
                 return False
             self.log(f'{label}: leg of {d:.2f} m to ({wx:.1f},{wy:.1f}), {len(route)} left '
@@ -2557,7 +2560,7 @@ class MissionRunner(Node):
                 # not this leg from here again: E tr39 t2 tried the leg to (2.1,4.6) from the
                 # stairs-foot corner 5 times, each turn a collision, "could not turn"
                 self.__dict__.setdefault('stalled_legs', []).append(
-                    (robot[0], robot[1], wx, wy))
+                    (robot[0], robot[1], wx, wy, time.monotonic()))
                 return False
             before = now
             # a copy: typed_ahead adds the track that stops the walk to its ignore set
@@ -2570,11 +2573,11 @@ class MissionRunner(Node):
                 # 543's exit walked 0.20 of 0.28 m into the blocks cell edge 10 times, a
                 # collision each (r217, and on dc3e3a4 9 times)
                 self.__dict__.setdefault('stalled_legs', []).append(
-                    (before[0], before[1], wx, wy))
+                    (before[0], before[1], wx, wy, time.monotonic()))
             if moved < 0.05:
                 stalls += 1
                 self.__dict__.setdefault('stalled_legs', []).append(
-                    (before[0], before[1], wx, wy))
+                    (before[0], before[1], wx, wy, time.monotonic()))
                 # stopped by a typed track that track_ahead doesn't line up with (met from
                 # the side): cross it the proper way once, else give the route up (3x6 round
                 # 11: the same leg stopped 8 times in front of the stairs)
