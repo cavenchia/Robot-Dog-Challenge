@@ -700,7 +700,7 @@ class CrossingManager(Node):
                     best, best_d = t, d
         return best
 
-    def track_on_line(self, o, x, y, heading, d, margin=0.05):
+    def track_on_line(self, o, x, y, heading, d, margin=0.05, any_type=False):
         """Another confirmed track (not o, but crossed ones too) under the line from (x, y), d m
         along heading, or under its end padded by half the dog's length, else None."""
         if self.obstacles is None:
@@ -711,7 +711,14 @@ class CrossingManager(Node):
         for t in self.obstacles.obstacles:
             # cells with ledges or gaps only: low terrain cells under the line are fine and
             # refusing them kept round 50 seed 502 from a curtain it crossed in rounds 47, 49
-            if t.id == o.id or not t.confirmed or t.type not in LEDGE_TYPES:
+            if t.id == o.id:
+                continue
+            if any_type:
+                # (every track but a curtain, confirmed or not: a box tile or the stairs typed
+                # anything, under BOX_TILES)
+                if t.type == 'curtain':
+                    continue
+            elif not t.confirmed or t.type not in LEDGE_TYPES:
                 continue
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
             ct, st = math.cos(tyaw), math.sin(tyaw)
@@ -1078,7 +1085,17 @@ class CrossingManager(Node):
                 self.get_logger().info(f'no sideways step to the pre-stage pose: wall {free:.2f} '
                                        f'm to the side, {abs(lat):.2f} m to go')
                 return False
+            swept = None
+            if BOX_TILES:
+                # the whole body sweeps sideways: nose, middle and tail lines, every track but
+                # a curtain. B tr84 t2: "0.59 m sideways" to curtain 17's pre-stage beside the
+                # stairs fell at 38 deg (the line check saw only confirmed ledge types)
+                for k in (-1.0, 0.0, 1.0):
+                    bx, by = robot[0] + k * half * c, robot[1] + k * half * s
+                    swept = swept or self.track_on_line(o, bx, by, side, abs(lat), margin=0.15,
+                                                        any_type=True)
             if self.unseen_on_line(robot[0], robot[1], side, abs(lat)) > 1 or \
+                    swept is not None or \
                     self.track_on_line(o, robot[0], robot[1], side, abs(lat)) is not None:
                 self.get_logger().info('no sideways step to the pre-stage pose: unseen floor or '
                                        'another cell on the way')
