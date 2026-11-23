@@ -9930,10 +9930,13 @@ class MissionRunner(Node):
                 # and runs have walked out through the gap while exploring
                 # more than 6 with a minute or more left: 3x5_real local trial 1 on ef47ccc
                 # stopped the mission after its 6th failed exit with 240 s left
+                # (no try cap while 10 s+ are left, a 5 s pause after a quick round instead:
+                # E real_712l hit 30 tries in a minute and stopped the mission with 60 s left)
                 while not ok and kind == 'exit' and explore_spec is not None and \
-                        (again < 6 or (self.time_left() or 0.0) > 60.0) and again < 30 and \
                         (self.time_left() or 0.0) > 10.0:
                     again += 1
+                    if quick and again > 6:
+                        self.sleep(5.0)
                     robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                     d = self.exit_wall_dir(robot) if self.final_mode() and \
                         self.done_type('stairs') and self.done_curtain() else None
