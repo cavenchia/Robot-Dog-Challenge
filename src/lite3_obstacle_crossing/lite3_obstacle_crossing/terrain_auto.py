@@ -106,6 +106,7 @@ class TerrainAuto(Node):
         self.done = False
         self.last_log = 0.0
         self.last_proc = 0.0
+        self.stale = 0
 
         self.tfbuf = tf2_ros.Buffer()
         self.tfl = tf2_ros.TransformListener(self.tfbuf, self)
@@ -143,9 +144,18 @@ class TerrainAuto(Node):
         if len(pts) == 0:
             return
         stamp = rclpy.time.Time.from_msg(msg.header.stamp)
+        from rclpy.duration import Duration
+        from rclpy.time import Time
+        # FAST-LIO's pose can lag the image by ~0.5 s: wait a moment for it, else use the latest
+        # pose (fine while the dog stands still; a moving dog is not judged on it)
+        when = stamp
         try:
-            Tc = self.tfbuf.lookup_transform(self.world, msg.header.frame_id, stamp)
-            Rb = lookup_xyyaw(self.tfbuf, self.world, self.robot, stamp)
+            if not self.tfbuf.can_transform(self.world, msg.header.frame_id, stamp,
+                                            Duration(seconds=0.3)):
+                when = Time()
+                self.stale += 1
+            Tc = self.tfbuf.lookup_transform(self.world, msg.header.frame_id, when)
+            Rb = lookup_xyyaw(self.tfbuf, self.world, self.robot, when)
         except Exception as e:
             self.get_logger().warn(f'no TF: {e}', throttle_duration_sec=5.0)
             return
