@@ -10156,7 +10156,10 @@ class MissionRunner(Node):
                                  'walking out: committed, trying the exit again')
                         t_step = time.monotonic()
                         ok = self.run_with_recovery(i, kind, arg)
-                        exit_walked = time.monotonic() - t_step >= 10.0 or exit_walked
+                        # only a retry that itself walked 10 s+ keeps the commitment: D tr69 t1/t2
+                        # retried every ~6 s from 387 s / 288 s left, still inside the arena
+                        # with no route out, the stairs never tried
+                        exit_walked = time.monotonic() - t_step >= 10.0
                         continue
                     self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
                     # given-up tracks get a second chance, but not a third
