@@ -3445,6 +3445,10 @@ class MissionRunner(Node):
             dist = stairs_d
         if dist < 0.08:
             self.log(f'no room to back off ({dist:.2f} m behind): side-stepping instead')
+            # no way back counts as a refused back-off for the frozen moves (walk on, 10 deg
+            # turn, roll step down). E tr113 t1: rolled 21 at (1.29,2.30) with a wall behind,
+            # none of them ran, frozen 628 s
+            self.back_refused_edge = time.monotonic()
             self.side_step(robot, 0.15, speed)     # (not while leaning 12+ deg)
             return
         why = self.edge_guard(robot, 'back')
