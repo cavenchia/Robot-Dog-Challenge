@@ -9944,7 +9944,12 @@ class MissionRunner(Node):
             self.log(f'exit: no Nav2 way out; walking {d:.2f} m straight out towards '
                      f'({tx:.1f},{ty:.1f}) in {gait}')
             self.set_state('EXIT:WALK')
-            self.face(tx, ty, min_deg=5.0, dwell=1.0)
+            if self.face_to_walk(tx, ty, 5.0, 1.0, force=True) is None:
+                # not facing it: the walk would go along whatever heading the dog has. A tr82
+                # t2: "walking 0.28 m straight out towards (0.5,4.8)" (north) went west into
+                # the outer wall, the turn having been refused
+                self.log(f'exit: could not turn towards ({tx:.1f},{ty:.1f}): no straight walk')
+                continue
             self.walk_straight(d, gait, ignore=self.edge_tracks())
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             # a stall is never out, whatever the pose says: 548 stalled 0.07 m into a walk
