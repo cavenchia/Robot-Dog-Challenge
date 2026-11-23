@@ -2411,6 +2411,10 @@ class MissionRunner(Node):
             now = self.face_to_walk(wx, wy, 8.0, 0.5, force=label == 'exit')
             if now is None:
                 self.log(f'{label}: could not turn towards the route here')
+                # not this leg from here again: E tr39 t2 tried the leg to (2.1,4.6) from the
+                # stairs-foot corner 5 times, each turn a collision, "could not turn"
+                self.__dict__.setdefault('stalled_legs', []).append(
+                    (robot[0], robot[1], wx, wy))
                 return False
             before = now
             # a copy: typed_ahead adds the track that stops the walk to its ignore set
