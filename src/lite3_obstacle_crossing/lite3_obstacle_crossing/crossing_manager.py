@@ -1020,6 +1020,13 @@ class CrossingManager(Node):
                                        f'{math.degrees(abs(wrap_angle(arrive - oyaw))):.0f} deg '
                                        f'off with {room:.2f} m of room to turn')
                 return False
+        if BOX_TILES and max(abs(self.tilt[0]), abs(self.tilt[1])) >= math.radians(18.0):
+            # steeper than a ramp face, half over a box edge: no drive from here (as for any walk off a
+            # box). A tr60 t1 drove 0.53 m to terrain_blocks 1's pre-stage at tilt 20.4 and
+            # fell at 38 deg, "needs a person"
+            self.get_logger().info('no direct drive to the pre-stage pose: tilted 18+ deg '
+                                   'on a box edge')
+            return False
         self.get_logger().warn(f'{"backing" if back else "driving"} the {d:.2f} m to the '
                                'pre-stage pose straight')
         self.set_state('DIRECT', gh)
