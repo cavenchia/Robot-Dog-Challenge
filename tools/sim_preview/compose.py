@@ -19,28 +19,56 @@ from PIL import Image  # noqa: E402
 
 _SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src')
 sys.path[:0] = [os.path.join(_SRC, 'lite3_gazebo_sim'), os.path.join(_SRC, 'lite3_obstacle_crossing')]
-from lite3_gazebo_sim.practice import DWELL, _walls, objective_seen, wrap_deg  # noqa: E402
+from lite3_gazebo_sim.practice import (DWELL, POINTS, _walls, course_missions,  # noqa: E402
+                                       objective_seen, wrap_deg)
 
 OBJ_NAME = {'qr_code': 'QR code', 'survivor': 'survivor'}
 OBJ_MARK = {'qr_code': 's', 'survivor': 'o'}
+GOT_COL, NIL_COL = '#2e7d32', '#ef6c00'     # scored / scanned but not scored
+
+
+def score_scans(sc, scanned, credited):
+    """[(t, index, objective, name, points, why)] for every scan: points from the booklet's
+    M01-M05 (practice.course_missions, POINTS) for the first scan of a credited mission item,
+    else 0 with why it earns nothing (caven 2026-11-15: show the scans that don't count)."""
+    objs = sc.get('objectives', [])
+    mid = {k: m for m, k in course_missions(sc)}
+    out, got = [], set()
+    for t, k, name in scanned:
+        if k >= len(objs):
+            continue
+        o = objs[k]
+        if k in got:
+            pts, why = 0, 'already scored'
+        elif k not in credited:
+            pts, why = 0, 'no 3 s square hold'
+        elif k not in mid:
+            pts, why = 0, 'not a mission item'
+        else:
+            got.add(k)
+            pts, why = POINTS.get(mid[k], 0), None
+        out.append((t, k, o, name, pts, why if why else mid[k]))
+        if why:
+            out[-1] = out[-1][:5] + ('not scored: ' + why,)
+    return out
 
 
 def mission_scans(rec):
-    """([(t, index, objective, name)], [(t, name)]) from the mission's /mission/scan messages:
-    the first successful scan of each item the scorer credits (seen, walked up to, held square
-    on for 3 s while sending the image to the VLM server; caven 2026-11-12), and every
-    "sending" moment for the HUD."""
-    objs = rec['scenario'].get('objectives', [])
+    """(scans, [(t, name)] sending, [(t, name)] failed) from the mission's /mission/scan
+    messages: every successful scan (seen, walked up to, held square on for 3 s while sending
+    the image to the VLM server; caven 2026-11-12) with its points or why it scores nothing
+    (score_scans), every "sending" moment and every hold that lost the item."""
+    sc = rec['scenario']
     credited = set(rec.get('credited', []))
-    done, sending, got = [], [], set()
+    scanned, sending, failed = [], [], []
     for t, e in rec.get('scans', []):
         if e['event'] == 'sending':
             sending.append((t, e['name']))
-        elif e['event'] == 'scanned' and e['id'] in credited and e['id'] not in got \
-                and e['id'] < len(objs):
-            got.add(e['id'])
-            done.append((t, e['id'], objs[e['id']], e['name']))
-    return done, sending
+        elif e['event'] == 'failed':
+            failed.append((t, e['name']))
+        elif e['event'] == 'scanned':
+            scanned.append((t, e['id'], e['name']))
+    return score_scans(sc, scanned, credited), sending, failed
 
 
 def scan_events(sc, track):
@@ -210,9 +238,12 @@ def main():
     t_start = track[0][0] if track else 0
     x0, x1, y0, y1 = view_bounds(sc, track)
     if 'scans' in rec:
-        scans, sending = mission_scans(rec)
+        scans, sending, failed = mission_scans(rec)
     else:       # recordings from before 2026-11-12: the held-view rule
-        scans, sending = [e + (OBJ_NAME.get(e[2]['type'], ''),) for e in scan_events(sc, track)], []
+        held = scan_events(sc, track)
+        scans = score_scans(sc, [(e[0], e[1], OBJ_NAME.get(e[2]['type'], '')) for e in held],
+                            {e[1] for e in held})
+        sending, failed = [], []
 
     W, H, DPI = 7.2, 7.2, 100
     fig = plt.figure(figsize=(W, H), dpi=DPI)
@@ -229,6 +260,10 @@ def main():
     scan_list = ax.text(0.015, 0.985, '', transform=ax.transAxes, fontsize=7.5,
                         family='monospace', va='top', ha='left', zorder=12, color='#1b5e20',
                         bbox=dict(fc='white', ec='#2e7d32', alpha=0.88, pad=3))
+    nil_list = ax.annotate('', xy=(0, 0), xycoords=scan_list, xytext=(0, -6),
+                           textcoords='offset points', fontsize=7.5, family='monospace',
+                           va='top', ha='left', zorder=12, color='#8a3d00',
+                           bbox=dict(fc='#fff3e0', ec=NIL_COL, alpha=0.9, pad=3))
     fig.suptitle(title, fontsize=12, fontweight='bold', x=0.07, ha='left', y=0.975)
     costmap_im = [None]
     trail = LineCollection([], linewidths=2.6, zorder=5)
@@ -244,7 +279,7 @@ def main():
                  fontweight='bold')
         lx += {'flat_slow': 0.14, 'rug_h_step': 0.17, 'rug_general': 0.2}[g]
     fig.text(lx, 0.025, '\u2501\u25b6 detected entry  \u2605 approach spot  \u25a0 costmap', fontsize=8, color='#444')
-    fig.text(0.07, 0.005, '\u25a1 QR code  \u25cb survivor  (green once scanned: walked up, held square on 3 s, image sent)',
+    fig.text(0.07, 0.005, '\u25a1 QR code  \u25cb survivor  green: scanned and scored, orange: scanned, not scored',
              fontsize=8, color='#444')
 
     def cost_at(t):
@@ -310,17 +345,17 @@ def main():
                     st['gait'], '#333'), mec='black', mew=0.6, zorder=9)
                 dyn.append(m)
         done = [e for e in scans if e[0] <= t]
-        got = {e[1] for e in done}
+        got = {e[1] for e in done if e[4] > 0}
+        nil = {e[1] for e in done} - got
         for i, o in enumerate(sc.get('objectives', [])):
-            ok_ = i in got
+            col = GOT_COL if i in got else NIL_COL if i in nil else None
             m, = ax.plot(o['x'], o['y'], marker=OBJ_MARK.get(o['type'], 'D'), ms=8,
-                         mfc='#2e7d32' if ok_ else 'white', mec='#2e7d32' if ok_ else '#888',
-                         mew=1.2, zorder=9)
+                         mfc=col or 'white', mec=col or '#888', mew=1.2, zorder=9)
             dyn.append(m)
         if done and t - done[-1][0] < 4.0:
             o = done[-1][2]
-            ring, = ax.plot(o['x'], o['y'], marker='o', ms=20, mfc='none', mec='#2e7d32',
-                            mew=2.0, zorder=9)
+            ring, = ax.plot(o['x'], o['y'], marker='o', ms=20, mfc='none',
+                            mec=GOT_COL if done[-1][4] > 0 else NIL_COL, mew=2.0, zorder=9)
             dyn.append(ring)
         ms = at(rec['mission'], t)
         cs = at(rec['states'], t)
@@ -338,21 +373,29 @@ def main():
             line3 = ('         ' + probs[1])[:86] if len(probs) > 1 else ''
         n_obj = len(sc.get('objectives', []))
         now_send = [e for e in sending if e[0] <= t < e[0] + 3.2]
+        now_fail = [e for e in failed if e[0] <= t < e[0] + 3.0]
+        pts_now = sum(e[4] for e in done)
         if now_send and not final:
             line4 = f'SCANNING {now_send[-1][1]}: holding still, sending image to the VLM server'
+        elif now_fail and not final:
+            line4 = f'scan failed: {now_fail[-1][1]} went out of view during the hold'
         elif done:
-            te, _, o, nm = done[-1]
-            line4 = (f'scanned: {len(done)}/{n_obj}   last: {nm} '
-                     f'({OBJ_NAME.get(o["type"], "room")}) at ({o["x"]:.1f},{o["y"]:.1f}), '
-                     f't = {te:.0f} s')
+            te, _, o, nm, p, why = done[-1]
+            line4 = (f'scanned: {len(got)}/{n_obj} scored, +{pts_now} pts   last: {nm} '
+                     f'at {te:.0f} s ' + (f'+{p}' if p else f'({why})'))
         else:
             line4 = f'scanned: 0/{n_obj}'
-        rows = ['Identified (first scan):'] + [
-            f'{i + 1}. {nm:<11} {OBJ_NAME.get(o["type"], "room"):<10} '
-            f'({o["x"]:.1f},{o["y"]:.1f}) {te:3.0f} s' for i, (te, _, o, nm) in enumerate(done)]
+        def row(i, e):
+            te, _, o, nm, p, why = e
+            return (f'{i + 1}. {nm:<11} {OBJ_NAME.get(o["type"], "room"):<8} '
+                    f'({o["x"]:.1f},{o["y"]:.1f}) {te:3.0f} s ' + (f'+{p:<2} {why}' if p else ''))
+        rows = ['Identified (scored):'] + [row(i, e) for i, e in enumerate(done) if e[4] > 0]
         if len(rows) == 1:
             rows.append('  none yet')
         scan_list.set_text('\n'.join(rows))
+        miss = [row(i, e) + e[5].split(': ', 1)[1] for i, e in enumerate(done) if e[4] == 0]
+        nil_list.set_text('Scanned, NOT counted in the score (why):\n' + '\n'.join(miss))
+        nil_list.set_visible(bool(miss))
         hud.set_text(line1 + '\n' + line2 + '\n' + line3 + '\n' + line4)
         fig.canvas.draw()
         buf = np.asarray(fig.canvas.buffer_rgba())[:, :, :3].copy()

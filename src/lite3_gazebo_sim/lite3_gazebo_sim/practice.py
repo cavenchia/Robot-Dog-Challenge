@@ -75,6 +75,29 @@ def in_final_cell(sc, x, y, margin=0.3):
     return x0 < x < x1 and y > y0 + margin
 
 
+def wait_final_stop(report, sc, timeout=12.0, still=2.0):
+    """After the dog reaches the final cell: did it stop there on its own (booklet v5, +10)?
+    It counts once the dog has stood still (5 cm) in the final cell for `still` s within
+    `timeout` s of arriving. Sets report['final_stop']."""
+    end = time.monotonic() + timeout
+    since, ref = None, None
+    report['final_stop'] = False
+    while time.monotonic() < end:
+        st = report.get('status') or {}
+        x, y = st.get('x'), st.get('y')
+        if x is None:
+            time.sleep(0.2)
+            continue
+        if not in_final_cell(sc, x, y) or ref is None or \
+                math.hypot(x - ref[0], y - ref[1]) > 0.05:
+            ref, since = (x, y), time.monotonic()
+        elif in_final_cell(sc, x, y) and time.monotonic() - since >= still:
+            report['final_stop'] = True
+            return True
+        time.sleep(0.2)
+    return False
+
+
 def score_arena(sc, report):
     """Walled-arena run (explore + exit): every obstacle crossed from a good approach spot in the
     right gait, no fall, no collision, out through the exit, no false obstacles."""
@@ -209,15 +232,27 @@ SOFT = ('was never crossed', 'never scanned', 'approach spot off', 'detected ',
         'false detections')
 
 
-# booklet points (notes/challenge-docs/challenge-summary.md, still TBC). The sim has no room
-# types or hazards, and its scene panels are survivors; the drone and time bonus are left out.
-POINTS = {'survivor': 10, 'qr_code': 5, 'room': 10, 'terrain': 5, 'stairs': 20, 'curtain': 10,
-          'collision': -10}
+# booklet v5 points (2026-11-14, still TBC): terrain 5 per cell, stairs 20, curtain 15, the five
+# scene missions M01-M05 (object 10, hazard 10, survivor 1 10, QR message 5, survivor 2 10) and
+# 10 for stopping in the final cell. The old "room 10 each" and "survivor 10 each" are gone.
+# The sim's rooms stand in for M01/M02 (a scan of the room the mission names), its survivors
+# for M03/M05 and its QR code for M04. The drone and time bonuses are left out.
+POINTS = {'terrain': 5, 'stairs': 20, 'curtain': 15, 'M01': 10, 'M02': 10, 'M03': 10,
+          'M04': 5, 'M05': 10, 'final_stop': 10, 'collision': -10}
 
 
-def _pkind(t):
-    """Points kind of an objective type: room_kitchen etc. score as 'room'."""
-    return 'room' if t.startswith('room_') else t
+def course_missions(sc):
+    """The course's M01-M05 (sc['missions']), or ones made up from its objectives for courses
+    from before booklet v5: the first two rooms for M01/M02, the first two survivors, the first
+    QR code. [(mission id, objective index)]."""
+    objs = sc.get('objectives', [])
+    if sc.get('missions'):
+        return [(m['id'], m['objective']) for m in sc['missions']]
+    rooms = [k for k, o in enumerate(objs) if o['type'].startswith('room_')]
+    surv = [k for k, o in enumerate(objs) if o['type'] == 'survivor']
+    qr = [k for k, o in enumerate(objs) if o['type'] == 'qr_code']
+    out = list(zip(('M01', 'M02'), rooms)) + list(zip(('M03', 'M05'), surv))
+    return out + [('M04', qr[0])] if qr else out
 
 
 def challenge_summary(sc, report, problems, details):
@@ -228,29 +263,34 @@ def challenge_summary(sc, report, problems, details):
     status = report.get('status', {})
     out = 'did not reach the final cell' not in ' '.join(problems)
     objs = sc.get('objectives', [])
-    seen = [objs[k]['type'] for k in scanned_objectives(sc, report)]
+    scanned = set(scanned_objectives(sc, report))
+    missions = course_missions(sc)
+    m_done = [m for m, k in missions if k in scanned]
     hits = int(status.get('collisions') or 0)
+    stop = bool(out and report.get('final_stop'))
     pts = {'terrain': POINTS['terrain'] * sum(1 for k in done if k not in ('stairs', 'curtain')),
            'stairs': POINTS['stairs'] * done.count('stairs'),
            'curtain': POINTS['curtain'] * done.count('curtain'),
-           'qr_code': POINTS['qr_code'] * seen.count('qr_code'),
-           'survivor': POINTS['survivor'] * seen.count('survivor'),
-           'room': POINTS['room'] * sum(1 for t in seen if t.startswith('room_')),
+           'missions': sum(POINTS[m] for m in m_done),
+           'final_stop': POINTS['final_stop'] * stop,
            'collision': POINTS['collision'] * hits}
     best = (POINTS['terrain'] * sum(1 for k in kinds if k not in ('stairs', 'curtain'))
             + POINTS['stairs'] * kinds.count('stairs') + POINTS['curtain'] * kinds.count('curtain')
-            + sum(POINTS.get(_pkind(o['type']), 0) for o in objs))
+            + sum(POINTS[m] for m, _ in missions) + POINTS['final_stop'])
     total = sum(pts.values())
     details['challenge'] = (
         f'{total}/{best} points: {len(done)}/{len(gts)} obstacles crossed, '
-        f'{len(seen)}/{len(objs)} objectives, '
+        f'missions {"+".join(m_done) or "none"} ({len(m_done)}/{len(missions)}), '
+        f'{len(scanned)}/{len(objs)} objectives, '
         f'stairs {"yes" if "stairs" in done else "no"}, '
         f'curtain {"yes" if "curtain" in done else "no"}'
         + ('' if 'stairs' in kinds else ' (no stairs)') +
-        f', {hits} collision(s), out {"yes" if out else "no"} in '
+        f', {hits} collision(s), final cell {"yes" if out else "no"}'
+        f'{" and stopped" if stop else (" (not stopped)" if out else "")} in '
         f'{report.get("mission_time") or 0:.0f} s of {sc["arena_info"]["time_limit"]:.0f}')
     details['challenge_points'] = dict(total=total, best=best, parts=pts, crossed=len(done),
-                                       obstacles=len(gts), objectives=len(seen),
+                                       obstacles=len(gts), objectives=len(scanned),
+                                       missions=m_done, final_stop=stop,
                                        n_objectives=len(objs), out=out,
                                        mission_time=report.get('mission_time'))
     # caven 2026-11-10: the must-dos are the stairs, the curtain and getting out in time; a
@@ -436,9 +476,10 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
         st, tr = report['status'], report['track']
         if sc_final is not None and t_mission[0] is not None and \
                 report.get('final_cell_time') is None and in_final_cell(sc_final, st['x'], st['y']):
-            # the clock stops in the final cell (TA, 2026-11-13); the run ends there
+            # first time in the final cell. The run no longer ends here (caven 2026-11-15):
+            # passing through it while exploring ended runs with a room beside it unscanned.
+            # It ends on the mission's own stop (MISSION COMPLETE) or at the time limit
             report['final_cell_time'] = round(time.monotonic() - t_mission[0], 1)
-            report['mission_time'] = report['final_cell_time']
         if not tr or math.hypot(st['x'] - tr[-1][0], st['y'] - tr[-1][1]) > 0.2:
             tr.append((st['x'], st['y']))
         # views with how long the dog held each one (a photo or a QR decode needs it still)
@@ -481,6 +522,7 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
     t_mission = [None]
 
     def on_mission(m):
+        report['mission_state'] = m.data
         if t_mission[0] is None and m.data.startswith('STEP:'):
             t_mission[0] = time.monotonic()
         if m.data in ('COMPLETE', 'FAILED') and t_mission[0] is not None and \
@@ -518,8 +560,12 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
                 while proc.poll() is None:
                     if time.monotonic() - t0 > timeout:
                         raise subprocess.TimeoutExpired(cmd, timeout)
-                    if report.get('final_cell_time') is not None:
-                        time.sleep(1.0)
+                    if report.get('mission_state') in ('COMPLETE', 'FAILED'):
+                        # the mission's own end: stopped in the final cell (+10) or given up
+                        st = report.get('status') or {}
+                        if sc_final is not None and st and \
+                                in_final_cell(sc_final, st.get('x', 0), st.get('y', 0)):
+                            wait_final_stop(report, sc_final, timeout=6.0)
                         break
                     if time_limit and t_mission[0] is not None and \
                             time.monotonic() - t_mission[0] > time_limit:
@@ -565,7 +611,8 @@ def main(argv=None):
     ap.add_argument('--nav', default='live', choices=['live', 'ground_truth', 'nav2'],
                     help='Gazebo only: live (A* stand-in on the clouds), ground_truth, or nav2 '
                          '(real slam_toolbox + Nav2 from lite3_navigation)')
-    ap.add_argument('--detector-clouds', default='/camera/depth/points,/livox/points',
+    ap.add_argument('--detector-clouds', default=os.environ.get(
+        'LITE3_DETECTOR_CLOUDS', '/camera/depth/points,/livox/points'),
                     help='Gazebo only: comma-separated clouds for the detector')
     a = ap.parse_args(argv)
     paths = list(a.scenario)

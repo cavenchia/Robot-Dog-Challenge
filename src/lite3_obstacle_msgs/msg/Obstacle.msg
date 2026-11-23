@@ -10,6 +10,7 @@ float32 face_width              # full width of the face the entry is on (m)
 float32 depth                   # extent of the obstacle along the crossing direction (m)
 float32 max_height              # highest point of the obstacle above the floor (m)
 uint32 observations             # number of clouds this track was seen in
+float32 type_share              # share of the track's type votes for its type (0-1; 0 = not given)
 bool confirmed                  # seen often enough to act on
 bool crossed                    # already crossed by crossing_manager
 builtin_interfaces/Time last_seen

@@ -5,6 +5,7 @@ No ROS imports, so this is unit-testable on its own.
 
 from dataclasses import dataclass, field
 import math
+import os
 
 import numpy as np
 import yaml
@@ -93,6 +94,10 @@ class Config:
     flat_gait: str = 'flat_slow'
     robot_length: float = 0.61
     generic_by_step: list = field(default_factory=list)   # [(max_step, gait)], for "unknown"
+    # tie-breaker ONLY (caven 2026-11-21): a candidate that matches both the stairs and the
+    # triangles cell is the stairs if something stands this tall in it (the handrail uprights:
+    # real 0.70-0.84 m; sim triangles' side walls 0.60), else the triangles. Nothing else uses it
+    stairs_rail_height: float = 0.68
 
     def type_by_name(self, name):
         for t in self.types:
@@ -109,6 +114,12 @@ class Config:
                 return t.name
         for t in self.types:
             if t.matches(c):
+                if t.name in ('stairs', 'terrain_triangles'):
+                    other = self.type_by_name('terrain_triangles' if t.name == 'stairs'
+                                              else 'stairs')
+                    if other is not None and other.matches(c):
+                        t = self.type_by_name('stairs' if c.max_height >= self.stairs_rail_height
+                                              else 'terrain_triangles')
                 return t.name if dist <= t.classify_range else None
         # a hanging thing we don't know is never "unknown" (which may be stepped over by height)
         return 'blocked' if getattr(c, 'clearance', 0.0) > 0 else 'unknown'
@@ -165,6 +176,13 @@ def load_config(path):
             dist = s.get('distance', 'auto')
             segs.append(Segment(gait=s['gait'], distance=0.0 if dist == 'auto' else float(dist),
                                 speed=float(s.get('speed', 0.12)), auto=(dist == 'auto')))
+        tg = os.environ.get('LITE3_TERRAIN_GAIT', '')
+        if tg and name.startswith('terrain'):
+            # one gait for every terrain cell, e.g. 'rug_h_step:0.08' (the A/B arm A of
+            # caven 2026-11-21; unset: each type's own segments)
+            g_, _, v_ = tg.partition(':')
+            segs = [Segment(gait=g_, distance=x.distance, speed=float(v_ or x.speed),
+                            auto=x.auto) for x in segs]
         for s in segs:
             if s.gait not in gaits:
                 raise ValueError(f'obstacle type {name}: unknown gait {s.gait}')
@@ -190,7 +208,21 @@ def load_config(path):
             push_through=bool(d.get('push_through', False))))
     generic = [(float(m), g) for m, g in (raw.get('unknown_obstacles_by_step') or [])]
     return Config(types=types, gaits=gaits, flat_gait=raw.get('flat_gait', 'flat_slow'),
-                  robot_length=float(raw.get('robot_length', 0.61)), generic_by_step=generic)
+                  robot_length=float(raw.get('robot_length', 0.61)), generic_by_step=generic,
+                  stairs_rail_height=float(raw.get('stairs_rail_height', 0.68)))
+
+
+RECENT = 30
+
+
+def distinct_as(t):
+    """The type a track is its own cell as (never the far side of a cell crossed beside it):
+    the curtain or the stairs, or the curtain for any track with 6+ curtain votes. 558's
+    curtain track {terrain_cell 35, curtain 10} was marked crossed when terrain_cell 20 beside
+    it was crossed, and never tried (r425 B, r433 B, notes/sim_worker/curtain_typing_558.md)."""
+    if t.type in DISTINCT_TYPES:
+        return t.type
+    return 'curtain' if t.type_votes.get('curtain', 0) >= 6 else None
 
 
 @dataclass
@@ -211,6 +243,7 @@ class Track:
     crossed: bool = False
     inherited: bool = False         # crossed only because it was born in a crossed region
     type_votes: dict = field(default_factory=dict)
+    recent: list = field(default_factory=list)      # the last RECENT type names voted
     inner_height: float = 0.0
     clearance: float = 0.0
 
@@ -278,9 +311,22 @@ class Tracker:
             best.last_seen = now
             if tname:
                 best.type_votes[tname] = best.type_votes.get(tname, 0) + 1
+                best.recent = (best.recent + [tname])[-RECENT:]
             # the most-voted real type wins; 'unknown' only if nothing else was ever seen
             named = {k: v for k, v in best.type_votes.items() if k != 'unknown'}
-            if best.entry_step_height < STAIRS_MIN_STEP:
+            others = sum(v for k, v in named.items() if k != 'stairs')
+            # or a stairs-high top behind it: 540's real stairs {unknown 10, stairs 7}, step
+            # 0.06-0.08 averaged but inner 0.29-0.31 (a terrain cell reads 0.09-0.20, 542's
+            # platform-edge false stairs 0.19-0.22), stayed "unknown" next to the dog (r357 A,
+            # r359 A: "stairs not found" with it 0.4 m ahead)
+            # 0.27, not 0.24: 546's blocks (0.15 on a 0.1 base, inner 0.25) kept their stairs
+            # votes as a confident false stairs at (2.8,0.5) in 3 runs (r366-r370 I)
+            tall = best.inner_height >= 0.27 and named.get('stairs', 0) >= 5 and \
+                named.get('stairs', 0) >= others
+            if best.entry_step_height < STAIRS_MIN_STEP and not tall and \
+                    not (named.get('stairs', 0) >= 8 and named.get('stairs', 0) >= 3 * others):
+                # (not a strong stairs majority: 542 r245 B's real stairs {stairs 12, cell 1,
+                # triangles 1} flipped to terrain_cell when the averaged step dipped)
                 # stairs votes on a track whose averaged first step is a terrain cell's: a
                 # few frames at 13 cm out of many at 8-12 (4x6b r73 seed 500, r74 seed 504: 60-140
                 # s and 2-4 collisions on a "stairs" that was a platform cell)
@@ -303,8 +349,34 @@ class Tracker:
                 # and the real stairs went untried as triangles {triangles 27, stairs 22} and
                 # {stairs 23, triangles 22} (4x6c round 117 seed 510, fresh check seed 536)
                 best.type = 'stairs'
-            if best.inherited and best.crossed and best.type in DISTINCT_TYPES and \
-                    not self.in_crossed_region(best.x, best.y, types=(best.type,)):
+            if best.type in ('terrain_cell', 'course_step') and \
+                    named.get('stairs', 0) >= 6 and best.inner_height >= 0.27 and \
+                    named['stairs'] >= 0.8 * named[best.type]:
+                # (with a stairs-high top only: a platform edge by 549's curtain and 549's
+                # blocks came out confident stairs in r386 H, r389 I)
+                # the same near-tie rule for a terrain cell or a course step: real stairs
+                # stayed terrain_cell 0.15 m from the dog for 86 s (542 r383 B), and 546's
+                # stairs read terrain_cell or course_step from the east (set 23)
+                best.type = 'stairs'
+            if best.type in ('terrain_cell', 'course_step') and \
+                    named.get('curtain', 0) >= 6 and \
+                    named['curtain'] >= 0.6 * named[best.type]:
+                # near a tie the curtain wins too (a must-do; the camera check still asks): 548
+                # r375 I's real curtain {terrain_cell 11, curtain 9, course_step 4} turned
+                # terrain_cell during its look, was never picked again and never crossed
+                best.type = 'curtain'
+            if best.type in ('terrain_cell', 'course_step') and \
+                    named.get('curtain', 0) >= 8 and \
+                    best.recent.count('curtain') >= 0.6 * max(best.recent.count(best.type), 1):
+                # (8, not 10: 558 r495 F b's curtain track froze at {cell 26, curtain 9} by
+                # 29 s, its last looks the cloth, and stayed terrain_cell to 283 s)
+                # or near a tie over the last RECENT looks: 558's curtain stands on a
+                # platform, its track saw the platform edge (terrain_cell) for the first 30-50
+                # looks and the cloth after, {cell 49, curtain 20} and {cell 50, curtain 13}, no
+                # curtain try in r415/r425/r431 (notes/sim_worker/curtain_typing_558.md)
+                best.type = 'curtain'
+            if best.inherited and best.crossed and distinct_as(best) is not None and \
+                    not self.in_crossed_region(best.x, best.y, types=(distinct_as(best),)):
                 # a curtain or the stairs is its own cell, not the far side of the terrain cell
                 # walked over beside it: the fixed course's curtain was born "crossed" 0.4 m off
                 # a walked-over cell and never tried (4x6b rounds 65-66)
@@ -335,9 +407,9 @@ class Tracker:
                 self.crossed_regions.append((t.x + hd * math.cos(t.yaw), t.y + hd * math.sin(t.yaw),
                                              t.yaw, hd, t.face_width / 2, t.type))
         for t in self.tracks:
+            own = distinct_as(t)
             if not t.crossed and self.in_crossed_region(t.x, t.y) and \
-                    (t.type not in DISTINCT_TYPES or
-                     self.in_crossed_region(t.x, t.y, types=(t.type,))):
+                    (own is None or self.in_crossed_region(t.x, t.y, types=(own,))):
                 t.crossed = t.inherited = True
 
 

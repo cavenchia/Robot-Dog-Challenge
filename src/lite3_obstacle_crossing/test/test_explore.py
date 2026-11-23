@@ -259,3 +259,48 @@ def test_seen_exit_gap_ignores_floor_seen_through_board_joints():
     assert not seen_exit_gap(g, b, [(1.0, 7.0)])
     d[119:122, 60:80] = 0
     assert seen_exit_gap(g, b, [(3.5, 7.0)])
+
+
+def test_cell_map_depth_first():
+    from lite3_obstacle_crossing.explore import Bounds, CellMap
+    # a 3 x 3 course of 1 m cells, start in the middle of the bottom-left cell, facing +x
+    cm = CellMap(Bounds((0.0, 0.0, 0.0), -0.5, 2.5, -0.5, 2.5))
+    assert cm.cell == 1.0 and (cm.ni, cm.nj) == (3, 3)
+    assert cm.visit(0.0, 0.0) and cm.current == (0, 0)
+    assert not cm.visit(0.1, 0.1)                 # same cell
+    assert cm.visit(1.0, 0.0)                     # (1, 0): a junction
+    assert cm.visit(2.0, 0.0)                     # (2, 0): on down this branch
+    # from (2, 0): (2, 1) continues the branch, (1, 1) is a branch off the junction behind
+    adj_on, why_on = cm.adjust((2, 1))
+    adj_back, why_back = cm.adjust((1, 1))
+    assert why_on == 'branch' and why_back == 'backtrack' and adj_on < adj_back < 0
+    # a cell already walked: a penalty, never chosen ahead of an untried branch
+    adj_old, why_old = cm.adjust((0, 0))
+    assert why_old == 'revisit' and adj_old > 0
+    # the deepest junction first: a cell off (1, 0) beats one off the start cell (0, 0)
+    assert cm.adjust((1, 1))[0] < cm.adjust((0, 1))[0]
+    assert cm.far((2, 2)) == 4 and cm.on_outline((2, 1)) and not cm.on_outline((1, 1))
+    assert cm.of(5.0, 0.0) is None
+
+
+def test_dead_end_room():
+    from lite3_obstacle_crossing.explore import Bounds, CellMap, cell_centre, dead_end_opening
+    assert dead_end_opening([True, True, False, True]) == 2      # open behind: a room
+    assert dead_end_opening([False, True, False, True]) is None   # a corridor
+    cm = CellMap(Bounds((1.0, 2.0, math.pi / 2), -0.5, 2.5, -0.5, 2.5))
+    (x, y), yaws = cell_centre(cm, (1, 0))
+    # one cell ahead of a start facing +y in the map
+    assert abs(x - 1.0) < 1e-9 and abs(y - 3.0) < 1e-9 and abs(yaws[0] - math.pi / 2) < 1e-9
+
+
+def test_open_run_across_finds_the_doorway_from_its_edge():
+    from lite3_obstacle_crossing.explore import open_run_across
+    g = room()
+    # standing at the doorway's lower end (y 1.5-2.5), facing out through the right wall
+    run = open_run_across(g, 3.4, 1.55, 1.0, 0.0)
+    assert run is not None
+    lo, hi = run
+    assert -0.15 <= lo <= 0.05 and 0.8 <= hi <= 1.0, run
+    # facing a solid wall stretch: the nearest run is the doorway, above
+    run = open_run_across(g, 3.4, 0.8, 1.0, 0.0)
+    assert run is not None and run[0] > 0.5, run

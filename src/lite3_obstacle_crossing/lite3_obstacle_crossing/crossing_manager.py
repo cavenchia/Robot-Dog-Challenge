@@ -31,6 +31,7 @@ Failure recovery (one crossing goal makes up to cross_attempts attempts):
     goal with "manual override". The mission runner decides what happens next.
 """
 
+import copy
 import math
 import threading
 import time
@@ -45,7 +46,7 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import OccupancyGrid
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Imu
-from std_msgs.msg import String, UInt32
+from std_msgs.msg import Bool, String, UInt32
 import tf2_ros
 
 from nav2_msgs.action import NavigateToPose
@@ -60,8 +61,8 @@ from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, fit_standoff, free_distance, free_standoff
 from .obstacle_types import Segment, cap_plan, load_config
-from .ros_utils import (lookup_xyyaw, make_pose_stamped, pose_xyyaw, to_robot_frame,
-                        velocity_qos, simple_cmd_qos)
+from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, make_pose_stamped,
+                        pose_xyyaw, to_robot_frame, velocity_qos, simple_cmd_qos)
 
 
 NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
@@ -155,7 +156,15 @@ class CrossingManager(Node):
         P('square_max_vy', 0.10)
         P('square_max_wz', 0.35)
         P('approach_speed', 0.10)
-        P('settle_time', 1.0)
+        # 2.0 (was 1.0): caven 2026-11-21, the real dog flipped going from a terrain cell to
+        # lab-floor height and back without time to stabilise
+        P('settle_time', 2.0)
+        # on a terrain cell or the stairs, a turn on the spot goes in steps of at most this
+        # much with a stand between (caven 2026-11-21: "only turn in small bouts so the dog can
+        # stabilise"; the mission's own turns already do). 558 r613 B: an 83 deg turn on the
+        # spot on terrain_blocks before a crossing, "fall: 35 deg slope in gait rug_h_step"
+        P('terrain_turn_max_deg', 30.0)
+        P('terrain_turn_pause', 1.2)
         P('look_time', 3.0)             # stand still after every crossing (state LOOK)
         P('gait_switch_wait', 1.5)
         P('cmd_rate', 20.0)
@@ -178,14 +187,26 @@ class CrossingManager(Node):
         # really is one before pushing through. 'vlm' (the course gateway), 'sim' (scenario
         # ground truth, for Gazebo) or 'off'
         P('curtain_check', 'vlm')
-        P('curtain_image_topic', '/camera/color/image_raw')
+        # compressed: the raw colour image is ~200 Mbit/s per subscriber from the NUC (2026-11-20:
+        # every NUC topic a VC node subscribes to is its own copy; see ROBOT_BRINGUP.md)
+        P('curtain_image_topic', '/camera/color/image_raw/compressed')
         # the Lab 6 gateway; the path is a guess until checked against the lab's client.py
-        P('vlm_url', 'http://192.168.10.141:8000/query')
-        P('vlm_group', 'group14')
+        P('vlm_url', 'http://192.168.10.141:8000/analyze')
+        P('vlm_group', 'group14_a141')     # booklet v5: same id as the scoring server
         P('vlm_timeout', 8.0)
         P('curtain_truth', '')          # sim: the scenario yaml with the real curtains
         P('curtain_check_error', 0.05)  # sim: how often the stand-in VLM answers wrong
         P('curtain_check_time', 5.0)    # sim: seconds the stand-in VLM takes
+        # AI gait for the stairs (course staff 2026-11-17: allowed ONLY on the stairs, in at most
+        # 1 cell before and out at most 1 cell after). Off until the TA has unlocked AI on unit 07
+        # and ai_gait_test has passed. STAIRS (stairs.py) uses it only on a stairs track that
+        # passes its label checks; anything else crosses in REG/RUG gaits as before.
+        # The node default stays False so the sims (which can't do AI, and don't load
+        # robot_params.yaml) keep crossing stairs in H-Step; the real-dog launch turns it on.
+        P('stairs_ai', False)
+        P('stairs_ai_speed', 0.12)      # m/s in AI (AI is fast; stairs.py caps it at 0.20)
+        P('ai_enter_wait', 2.0)         # s standing still after Enter AI
+        P('ai_exit_wait', 2.0)          # s standing still after Exit AI, before auto mode
         # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans
         # draw false walls and shift the map. '' disables. Skipped quietly without slam_toolbox.
         P('slam_pause_service', '/slam_toolbox/pause_new_measurements')
@@ -217,6 +238,11 @@ class CrossingManager(Node):
         self.create_subscription(Imu, self.p['imu_topic'], self.on_imu, 50,
                                  callback_group=self.cb)
         self.map = None
+        self.grid = None                # the mission's course grid (/mission/grid)
+        self.create_subscription(
+            String, '/mission/grid', self.on_grid,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       reliability=ReliabilityPolicy.RELIABLE), callback_group=self.cb)
         self.t_goal = time.monotonic()
         self.create_subscription(
             OccupancyGrid, self.p['map_topic'], lambda m: setattr(self, 'map', m),
@@ -228,9 +254,10 @@ class CrossingManager(Node):
         self.curtain_image = None
         self.curtain_verdicts = {}      # (x, y) rounded to 0.5 m -> CURTAIN_CHECK's answer
         if self.p['curtain_check'] == 'vlm' and self.p['curtain_image_topic']:
-            from sensor_msgs.msg import Image
+            from sensor_msgs.msg import CompressedImage, Image
+            topic = self.p['curtain_image_topic']
             self.create_subscription(
-                Image, self.p['curtain_image_topic'],
+                CompressedImage if topic.endswith('compressed') else Image, topic,
                 lambda m: setattr(self, 'curtain_image', (time.monotonic(), m)),
                 QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
                 callback_group=self.cb)
@@ -238,10 +265,19 @@ class CrossingManager(Node):
         self.busy = threading.Lock()
         self.state = 'IDLE'
         self.current_gait = None
+        self.in_ai = False              # True from Enter AI until Exit AI has been sent
+        self.ai_lock = threading.Lock()
+        self.shutting_down = False
+        self.ai_leaving = False         # True while exit_ai runs
+        self.ai_guard = None            # set by STAIRS: where AI began and how far it may go
+        self.create_timer(0.2, self.check_ai_guard, callback_group=self.cb)
         self.last_along = 0.0
         self.override = OverrideListener(self, self.cb, on_change=self.on_override)
         self.slam_paused = False
         self.slam_client = None
+        self.hold_pub = self.create_publisher(
+            Bool, '/slam/hold', QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                                           reliability=ReliabilityPolicy.RELIABLE))
         if self.p['slam_pause_service']:
             try:
                 from slam_toolbox.srv import Pause
@@ -273,6 +309,13 @@ class CrossingManager(Node):
     # ---------------------------------------------------------------- inputs
     def on_obstacles(self, msg):
         self.obstacles = msg
+        # the last state of every track by id: an unconfirmed "stairs?" is dropped by the
+        # detector a few seconds after it goes out of view, and the mission's "cross it from its
+        # line-up spot" then aborted with "no matching confirmed obstacle" (542 r355 F b: 60 s)
+        mem = self.__dict__.setdefault('track_memory', {})
+        now = time.monotonic()
+        for o in msg.obstacles:
+            mem[o.id] = (now, o)
 
     def on_imu(self, msg):
         q = msg.orientation
@@ -289,6 +332,10 @@ class CrossingManager(Node):
             self.state_pub.publish(String(data='MANUAL_OVERRIDE'))
 
     def on_simple_cmd(self, msg):
+        if msg.cmd_code == cmds.AI_ENTER:
+            self.in_ai = True           # also when the teleop or a test tool sent it
+        elif msg.cmd_code == cmds.AI_EXIT:
+            self.in_ai = False
         name = self.gait_by_code.get(msg.cmd_code)
         if name is not None and name != self.current_gait:
             if self.current_gait is not None:
@@ -330,12 +377,98 @@ class CrossingManager(Node):
         self.hold(self.p['gait_switch_wait'], gh)
 
     def check_cancel(self, gh):
+        if self.shutting_down or not rclpy.ok():
+            raise Aborted('shutdown')
         if self.override.engaged:
             raise Overridden()
-        if gh.is_cancel_requested:
+        if gh is not None and gh.is_cancel_requested:
             raise Aborted('cancelled')
-        if not rclpy.ok():
-            raise Aborted('shutdown')
+
+    # ---------------------------------------------------------------- AI gait (stairs only)
+    def enter_ai(self, gh):
+        """Stand still, send Enter AI, stand still ai_enter_wait. Only STAIRS calls this, after
+        its label checks; the caller must make sure exit_ai() runs (try/finally)."""
+        self.set_state('STAIRS:AI_ENTER', gh)
+        self.hold(0.5, gh)
+        with self.ai_lock:
+            self.in_ai = True           # before sending: an error after this still exits
+            self.ai_leaving = False
+            self.send_code(cmds.AI_ENTER, 'enter AI')
+        self.current_gait = None        # gait codes don't apply in AI
+        self.hold(self.p['ai_enter_wait'], gh)
+
+    def set_ai_guard(self, max_m, max_s):
+        """STAIRS says how far (m from the current odom pose) and how long AI may last."""
+        p = self.robot(self.p['odom_frame'])
+        self.ai_guard = {'xy': None if p is None else (p[0], p[1]), 'max_m': float(max_m),
+                         'max_s': float(max_s), 't0': time.monotonic()}
+
+    def check_ai_guard(self):
+        """Independent of STAIRS' own loop (5 Hz): AI entered by this node is forced off when
+        no crossing is running any more, or the dog has gone further / longer than the guard
+        allows (more than 1 cell past the stairs: AI points there don't count and it's unsafe).
+        AI sent by someone else (ai_gait_test, an operator) is left alone."""
+        g = self.ai_guard
+        if not self.in_ai or g is None or self.ai_leaving:
+            return
+        why = None
+        if not self.busy.locked():
+            why = 'no crossing running'
+        elif time.monotonic() - g['t0'] > g['max_s'] + 3.0:
+            why = f'in AI longer than {g["max_s"]:.0f} s'
+        elif g['xy'] is not None:
+            p = self.robot(self.p['odom_frame'])
+            if p is not None and math.hypot(p[0] - g['xy'][0], p[1] - g['xy'][1]) \
+                    > g['max_m'] + 0.15:
+                why = f'more than {g["max_m"]:.2f} m from where AI began (> 1 cell past the stairs)'
+        if why:
+            self.get_logger().error(f'AI guard: {why}: forcing AI off')
+            self.exit_ai(f'guard: {why}')
+
+    def exit_ai(self, reason=''):
+        """Leave AI: stop, Exit AI, wait, auto mode. Safe to call any time and more than once
+        (does nothing unless in AI). Never raises and ignores cancel / override / shutdown, so it
+        runs on every way out: done, retry, abort, timeout, Ctrl-C, node shutdown."""
+        with self.ai_lock:
+            if not self.in_ai:
+                return True
+            self.ai_leaving = True      # STAIRS stops sending speed at once
+            log = self.get_logger()
+            log.warn('leaving AI gait' + (f' ({reason})' if reason else ''))
+            period = 1.0 / self.p['cmd_rate']
+
+            def still(seconds):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    try:
+                        t = Twist()       # straight to the publisher: even under override
+                        self.cmd_pub.publish(t)
+                    except Exception:
+                        return
+                    time.sleep(period)
+            still(0.5)
+            ok = False
+            for code, label in ((cmds.AI_EXIT, 'exit AI'), (cmds.AUTO_MODE, 'auto mode')):
+                try:
+                    log.info(f'/simple_cmd {label} ({hex(code)})'
+                             + (' [dry run, not sent]' if self.p['dry_run'] else ''))
+                    if not self.p['dry_run']:
+                        # publish even without a matched subscriber: the topic is transient-
+                        # local, so a driver that (re)joins still gets it as the last command
+                        cmds.wait_for_subscriber(self.simple_pub, 2.0, log, self)
+                        self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, code))
+                    ok = ok or code == cmds.AI_EXIT
+                except Exception as e:
+                    log.error(f'could not send {label}: {e}')
+                still(self.p['ai_exit_wait'] if code == cmds.AI_EXIT else 0.5)
+            if ok:
+                self.in_ai = False
+                self.ai_guard = None
+            else:
+                log.error('Exit AI NOT sent: switch the dog back by hand (remote / lite3_manual)')
+            self.current_gait = None    # unknown after AI: the next gait switch is really sent
+            self.ai_leaving = not ok    # failed: keep STAIRS stopped
+            return ok
 
     def hold(self, seconds, gh):
         """Publish zero velocity for `seconds`."""
@@ -352,12 +485,14 @@ class CrossingManager(Node):
     def find_track(self, obstacle_id, type_name):
         if self.obstacles is None:
             return None
+        if obstacle_id and not any(o.id == obstacle_id for o in self.obstacles.obstacles):
+            return self.remembered(obstacle_id)
         robot = self.robot(self.p['global_frame'])
         best, best_d = None, None
         for o in self.obstacles.obstacles:
             if obstacle_id:
                 if o.id == obstacle_id:
-                    return o
+                    return self.as_asked(o)
                 continue
             if not o.confirmed or o.crossed:
                 continue
@@ -380,8 +515,89 @@ class CrossingManager(Node):
             return None
         for o in self.obstacles.obstacles:
             if o.id == obstacle_id:
-                return o
-        return None
+                return self.as_asked(o)
+        return self.remembered(obstacle_id)
+
+    def remembered(self, obstacle_id, max_age=240.0):
+        """A track the detector has dropped, as last seen (within max_age s), or None. Asked
+        for by id only; squaring up then switches to its re-detected track (fresh_neighbour)."""
+        got = getattr(self, 'track_memory', {}).get(obstacle_id)
+        if got is None or time.monotonic() - got[0] > max_age or got[1].crossed:
+            return None
+        return self.as_asked(got[1])
+
+    def as_asked(self, o):
+        """The track with the type the mission asked to cross it as, when that is the
+        curtain: a curtain cell read as a terrain cell with a "wall foot" (the cloth) behind
+        its edge was never tried as the curtain (540 r267 A, r258 F)."""
+        want = getattr(self, 'type_override', {}).get(o.id)
+        if want is not None and o.type != want:
+            o = copy.deepcopy(o)
+            o.type = want
+        return self.curtain_on_cell_line(self.square_to_grid(o))
+
+    def on_grid(self, msg):
+        try:
+            import json
+            g = json.loads(msg.data)
+            self.grid = (tuple(float(v) for v in g['start']),
+                         tuple(float(v) for v in g['bounds']), float(g['cell']))
+        except (ValueError, KeyError, TypeError):
+            pass
+
+    def curtain_on_cell_line(self, o):
+        """A curtain track up to 0.4 m sideways of its cell row's middle line, moved onto it:
+        the curtain hangs in the middle of its cell. 552 r439 H b: the real curtain at x 3.57
+        tracked at x 3.3, the push hit the cell's edge ("did not give way"); every first-time
+        crossing in r431-r437 I started on the column (notes/sim_worker/curtain_lineup_552.md)"""
+        if o is None or o.type != 'curtain' or self.grid is None:
+            return o
+        (sx, sy, syaw), (xmin, xmax, ymin, ymax), cell = self.grid
+        if cell <= 0.0:
+            return o
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        co, si = math.cos(syaw), math.sin(syaw)
+        u, v = co * (x - sx) + si * (y - sy), -si * (x - sx) + co * (y - sy)
+        if abs(math.cos(yaw - syaw)) > 0.7:     # crossed along u: the middle line fixes v
+            j = math.floor((v - ymin) / cell)
+            nv = ymin + (j + 0.5) * cell
+            nu = u
+        else:
+            i = math.floor((u - xmin) / cell)
+            nu = xmin + (i + 0.5) * cell
+            nv = v
+        if math.hypot(nu - u, nv - v) >= 0.4 or (nu - u, nv - v) == (0.0, 0.0):
+            return o
+        o = copy.deepcopy(o)
+        o.entry_pose.position.x = sx + co * nu - si * nv
+        o.entry_pose.position.y = sy + si * nu + co * nv
+        return o
+
+    def square_to_grid(self, o):
+        """A terrain track 15-40 deg off the course grid crossed along the grid instead,
+        about its entry: the cells sit square on the grid (the map's axes are the start
+        heading's). 550's blocks east of the start read as yaw -22 to -37 from the corner,
+        "its far side is outside the course", two 60 s timeouts and two 47-70 s crossings in
+        r421-r425 (notes/sim_worker/start_step_550.md); tracks at yaw 2-10 went fine."""
+        if o.type in ('stairs', 'curtain', 'unknown'):
+            return o
+        yaw = pose_xyyaw(o.entry_pose)[2]
+        ax = round(yaw / (math.pi / 2)) * (math.pi / 2)
+        off = abs(math.atan2(math.sin(yaw - ax), math.cos(yaw - ax)))
+        if off < math.radians(15) or off > math.radians(40):
+            return o
+        # turned about its entry, which stays put, and the depth what the track covers along
+        # the axis: turned about the middle, 550's 1.6-2.0 m merged block tracks put the entry,
+        # and the pre-stage 0.85 m before it, at or past the start cell's back wall (r428 I:
+        # every crossing "Nav2 could not reach the pre-stage pose" within 4 s, the dog in the
+        # start cell all run)
+        o = copy.deepcopy(o)
+        o.depth = float(o.depth) * math.cos(off)
+        o.entry_pose.orientation.x = 0.0
+        o.entry_pose.orientation.y = 0.0
+        o.entry_pose.orientation.z = math.sin(ax / 2)
+        o.entry_pose.orientation.w = math.cos(ax / 2)
+        return o
 
     def is_fresh(self, o):
         age = (self.get_clock().now() - Time.from_msg(o.last_seen)).nanoseconds * 1e-9
@@ -430,10 +646,60 @@ class CrossingManager(Node):
         x, y, yaw = pose_xyyaw(o.entry_pose)
         return x - standoff * math.cos(yaw), y - standoff * math.sin(yaw), yaw
 
+    def standing_on(self, robot):
+        """A confirmed, uncrossed-or-crossed terrain cell or stairs track whose footprint the
+        dog's centre is on (half a body length of margin in front), else None."""
+        if self.obstacles is None or robot is None:
+            return None
+        for t in self.obstacles.obstacles:
+            if not t.confirmed or not (t.type.startswith('terrain') or t.type == 'stairs'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            ct, st = math.cos(tyaw), math.sin(tyaw)
+            ty_ = self.config.type_by_name(t.type)
+            depth = ty_.extent(t.depth) if ty_ is not None else t.depth
+            a = ct * (robot[0] - tx) + st * (robot[1] - ty)
+            b = -st * (robot[0] - tx) + ct * (robot[1] - ty)
+            if -self.config.robot_length / 2 < a < depth and abs(b) < t.face_width / 2:
+                return t
+        return None
+
     def turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
-        """Turn on the spot to a map heading, the short way."""
+        """Turn on the spot to a map heading, the short way. On a terrain cell or the stairs,
+        in steps of terrain_turn_max_deg with terrain_turn_pause stands between."""
+        step = math.radians(self.p['terrain_turn_max_deg'])
+        r = self.robot(self.p['global_frame'])
+        t = self.standing_on(r) if r is not None else None
+        if t is not None and abs(wrap_angle(yaw - r[2])) > step + tol:
+            self.get_logger().info(f'turn on the spot on {t.type} {t.id}: '
+                                   f'{math.degrees(wrap_angle(yaw - r[2])):.0f} deg in '
+                                   f'{self.p["terrain_turn_max_deg"]:.0f} deg steps')
+            for _ in range(12):
+                r = self.robot(self.p['global_frame'])
+                if r is None:
+                    break
+                err = wrap_angle(yaw - r[2])
+                if abs(err) <= step + tol:
+                    break
+                self._turn_to(wrap_angle(r[2] + math.copysign(step, err)), gh, speed, tol)
+                self.send_vel()
+                end = time.monotonic() + self.p['terrain_turn_pause']
+                while time.monotonic() < end:
+                    self.check_cancel(gh)
+                    time.sleep(0.05)
+        self._turn_to(yaw, gh, speed, tol)
+
+    def _turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
         period = 1.0 / self.p['cmd_rate']
         end = time.monotonic() + 20.0
+        # not turning (a foot against a wall): step away and try again, then give up. 548 r233
+        # E sent angular z -0.4 for 60 s against the start cell's wall, yaw unchanged. Back
+        # first, then forward, then to either side: in 540's start corner (lite, no Nav2
+        # sidesteps) the back step alone left the turn blocked in 10 of 22 runs (L1-L3, J), and
+        # the run was lost there every time
+        mark_t, mark_yaw = time.monotonic(), None
+        escapes = [(-0.1, 0.0, 'back'), (0.1, 0.0, 'forward'), (0.0, 0.1, 'left'),
+                   (0.0, -0.1, 'right')]
         while time.monotonic() < end:
             self.check_cancel(gh)
             r = self.robot(self.p['global_frame'])
@@ -443,11 +709,71 @@ class CrossingManager(Node):
             err = wrap_angle(yaw - r[2])
             if abs(err) < tol:
                 break
+            if mark_yaw is None:
+                mark_yaw = r[2]
+            elif time.monotonic() - mark_t > 4.0:
+                if abs(wrap_angle(r[2] - mark_yaw)) < math.radians(3):
+                    if not escapes:
+                        self.get_logger().warn('turn on the spot: not turning; giving up the turn')
+                        break
+                    vx, vy, way = escapes.pop(0)
+                    self.get_logger().warn('turn on the spot: not turning (against something?); '
+                                           f'stepping {way} 0.12 m')
+                    t_b = time.monotonic() + 1.2
+                    while time.monotonic() < t_b:
+                        self.check_cancel(gh)
+                        self.send_vel(vx, vy, 0.0)
+                        time.sleep(period)
+                    self.send_vel()
+                    # time to try the turn again after each step: the 20 s ran out after the
+                    # back and forward steps and the sideways ones never came (558 r572 B)
+                    end = max(end, time.monotonic() + 6.0)
+                mark_t, mark_yaw = time.monotonic(), None
+                continue
             self.send_vel(0.0, 0.0, math.copysign(max(0.15, min(speed, 1.2 * abs(err))), err))
             time.sleep(period)
         self.send_vel()
 
     def fitted_standoff(self, o):
+        """_fitted_standoff, and for the stairs nearer in while the line-up spot lies on another
+        cell's track: Nav2 treats terrain cells as walls, and 546's stairs (yaw 90, a ramp cell
+        in front) had their line-up spot on the ramp, "Nav2 could not reach the pre-stage pose"
+        twice and given up (r365 I, r368 D), with the platform cell's flat floor between."""
+        st = self._fitted_standoff(o)
+        if o.type != 'stairs' or self.obstacles is None:
+            return st
+        least = self.p['cross_standoff'] + 0.10
+        s0 = st
+        while True:
+            px, py, _ = self.staging_pose(o, st)
+            if self.terrain_at(o, px, py) is None:
+                break
+            if st <= least + 1e-3:
+                return s0           # on the cell all the way in: no better spot
+            st = max(least, st - 0.05)
+        if st < s0 - 0.01:
+            self.get_logger().info(f'line-up spot {s0:.2f} m out is on a terrain cell: lining '
+                                   f'up {st:.2f} m out')
+        return st
+
+    def terrain_at(self, o, x, y, margin=0.1):
+        """A confirmed terrain track (not o, not the curtain or "unknown") whose footprint
+        holds (x, y), else None."""
+        for t in self.obstacles.obstacles:
+            if t.id == o.id or not t.confirmed or t.type in ('stairs', 'curtain', 'unknown',
+                                                              'blocked'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            ct, st_ = math.cos(tyaw), math.sin(tyaw)
+            ty_ = self.config.type_by_name(t.type)
+            depth = ty_.extent(t.depth) if ty_ is not None else t.depth
+            a = ct * (x - tx) + st_ * (y - ty)
+            b = -st_ * (x - tx) + ct * (y - ty)
+            if -margin < a < depth + margin and abs(b) < t.face_width / 2 + margin:
+                return t
+        return None
+
+    def _fitted_standoff(self, o):
         """nav_standoff, or less when the wall behind the line-up spot is nearer than the dog's
         length (1.0 m cells entered round a corner)."""
         want = self.p['nav_standoff']
@@ -579,6 +905,14 @@ class CrossingManager(Node):
         # arriving side-on: square-up turns the dog there. Not where it has no room to turn:
         # it ended sideways against the wall by the stairs, hit it on the turn and stayed
         # stuck (4x6b round 90 seeds 501, 502 and 503; round 84 seed 506)
+        if back and free < d + half + 0.05 and d <= 0.25:
+            # nearly there: back up only what fits and line up from here. 549 L4 r568 J gave
+            # up its stairs on "wall 0.53 m behind, 0.17 m to go", 0.04 m short of room
+            d = max(0.0, free - half - 0.05)
+            self.get_logger().info(f'pre-stage pose nearly reached: backing only {d:.2f} m '
+                                   f'(wall {free:.2f} m behind)')
+            if d < 0.05:
+                return True
         if back and free < d + half + 0.05:
             # backing blind: none of the 10 cm overlap allowed going forward. A 0.15 m back-up
             # into the wall behind wedged the dog for the rest of the run, 5 hits (4x6c round
@@ -712,6 +1046,7 @@ class CrossingManager(Node):
         start = time.monotonic()
         inside_since, hold_target = None, None
         seen = blind = False
+        lost_since = None
         self.square_blind = False
         tol_yaw = math.radians(p['square_tol_yaw_deg'])
         still_pose, still_since, moving = None, time.monotonic(), False
@@ -782,6 +1117,28 @@ class CrossingManager(Node):
                     f'{"" if fresh else " (obstacle not in view, waiting)"}',
                     throttle_duration_sec=1.0)
             seen = seen or fresh
+            if fresh:
+                lost_since = None
+            elif lost_since is None:
+                lost_since = time.monotonic()
+            if seen and not blind and lost_since is not None and o is not None and \
+                    o.confirmed and time.monotonic() - lost_since > p['square_lost_timeout']:
+                # seen at first, then lost for good on the way in (too close for the camera):
+                # waiting for it ran 25-36 s per crossing and 60 s a run (546 r216). Line up on
+                # where it was last seen, as when it is never seen from here
+                self.get_logger().warn(f'obstacle {o.id} lost from view while squaring up: '
+                                       'squaring up on where it was last seen')
+                blind = True
+                self.square_blind = True
+                fresh = True
+            if o is not None and robot is not None and abs(eyaw) > math.radians(120.0):
+                # the line-up faces nearly behind the dog (the track flipped to its other
+                # side after the pre-stage walk): a turn on the spot in a tight cell. 559 r518
+                # C collided at -142 deg in the start pocket, r515 at -177 deg. Stage again:
+                # Nav2 turns with the costmap in view
+                self.send_vel()
+                raise Retryable(f'square-up {math.degrees(eyaw):+.0f} deg off: the line-up '
+                                'faces behind the dog, staging again')
             if o is not None and robot is not None and not fresh and \
                     abs(eyaw) > math.radians(25.0):
                 # facing away (a straight drive to the spot ends facing along the drive, Nav2
@@ -996,7 +1353,12 @@ class CrossingManager(Node):
                                                               'did not answer'))
 
     def slam_pause(self, pause):
-        """Pause or resume SLAM. The service toggles, so only call it when the state changes."""
+        """Pause or resume SLAM. The service toggles, so only call it when the state changes.
+        The scan gate (lite3_navigation scan_gate) is closed too: the pause service alone did
+        not hold map -> odom still through the curtain (30 of 42 jumps came while "paused")."""
+        if pause != getattr(self, 'slam_held', False):
+            self.slam_held = pause
+            self.hold_pub.publish(Bool(data=bool(pause)))
         if self.slam_client is None or pause == self.slam_paused:
             return
         if not self.slam_client.service_is_ready():
@@ -1188,6 +1550,7 @@ class CrossingManager(Node):
             if more <= 0.05:
                 continue
             robot = self.robot(self.p['global_frame'])
+            full = more
             if self.map is not None and robot is not None and self.p['wall_clearance'] >= 0:
                 free = free_distance(Grid.from_msg(self.map), *robot, skip=0.3)
                 room = free - self.config.robot_length / 2 - self.p['wall_clearance']
@@ -1209,6 +1572,14 @@ class CrossingManager(Node):
             except Retryable as e:
                 # the obstacle we came for is crossed; don't back out over the cells behind
                 self.get_logger().warn(f'chain stopped: {e}; staying put')
+                return
+            if more < full - 0.15 and (t.type == 'curtain' or more < 0.5 * full):
+                # cut short by a wall: not over it. 540 r388/r392 A chained 0.17-0.22 m onto
+                # curtain 1 (the cloth on the map is the "wall") and marked it crossed; the
+                # mission never came back to the real curtain. r396 A: the same track typed
+                # terrain_cell at the time (22 curtain votes), 0.17 of 1.64 m, marked crossed
+                self.get_logger().info(f'{t.type} {t.id}: chain cut short ({more:.2f} of '
+                                       f'{full:.2f} m), not marked crossed')
                 return
             self.crossed_pub.publish(UInt32(data=t.id))
             done += more
@@ -1442,7 +1813,19 @@ class CrossingManager(Node):
         from .curtain import CURTAIN_CHECK, CurtainView
         x, y, _ = self.staging_pose(o, 0.0)
         key = (round(x * 2) / 2, round(y * 2) / 2)
+        # a "no, no" is asked once more on a later try (60 s on): two wrong answers lost
+        # 541's real curtain for the whole run, the later try reusing them (r286 laptop)
+        old = self.curtain_verdicts.get(key, 0)
+        asked = getattr(self, 'curtain_asked', {})
+        self.curtain_asked = asked
+        if old is False and key in asked and asked[key][1] < 2 and \
+                time.monotonic() - asked[key][0] > 60.0:
+            self.get_logger().info(f'CURTAIN_CHECK: curtain {o.id} was a "no" '
+                                   f'{time.monotonic() - asked[key][0]:.0f} s ago: asking again')
+            del self.curtain_verdicts[key]
         if key not in self.curtain_verdicts:
+            n = asked.get(key, (0.0, 0))[1]
+            asked[key] = (time.monotonic(), n + 1)
             self.set_state('CURTAIN_CHECK', gh)
             self.send_vel()
             try:
@@ -1460,6 +1843,8 @@ class CrossingManager(Node):
                           f'curtain: {NOT_PASSABLE}')
         self.get_logger().info(f'CURTAIN_CHECK: curtain {o.id} '
                                + ('confirmed' if v else 'not checked: crossing on LiDAR'))
+        if v:
+            self.__dict__.setdefault('curtain_said_yes', set()).add(o.id)
 
     def run_terrain(self, o, plan, gh, start=None):
         """Hand the crossing to TERRAIN (terrain.py, docs/TERRAIN_FUNCTION.md). A bug in it
@@ -1549,9 +1934,12 @@ class CrossingManager(Node):
                 # 0.3 m in when the nose check stopped it (round 56 seed 501: 0.40 m in, "needs
                 # a person"); 0.5 m after a plain stall
                 least_in = 0.3 if 'off the nose' in str(e) else 0.5
+                # (not the stairs: 546 r301 D stalled 0.52 m into a 0.95 m stairs crossing
+                # with a wall at the nose, took it as crossed, and the scorer had it beside
+                # them; the mission then left without the stairs)
                 if i == len(plan) - 1 and went_in >= least_in and not (t is not None and
                                                                  t.push_through) \
-                        and self.wall_at_nose():
+                        and o.type != 'stairs' and self.wall_at_nose():
                     # stalled with the nose at a wall the map didn't show when planning: a cell
                     # in a 90 deg turn (4x5 seed 302, rounds 21-28: "too far to back out, needs
                     # a person" on the first crossing every round). The dog is on the cell;
@@ -1560,6 +1948,41 @@ class CrossingManager(Node):
                                            'in a turn, taking it as crossed')
                     done = total
                     break
+                # capped at 1.57 m past the entry: the cloth hangs mid-cell, so a track the
+                # detector merged with the terrain behind it (540 r414 E: curtain 1 1.74 m deep,
+                # stalled 2.21 of 2.89 m in, 1.2 m past the cloth) is through by then. It backed
+                # out 2.26 m through the curtain, timed out, and walked back the long way
+                if t is not None and t.push_through and \
+                        went_in >= p['cross_standoff'] + min(o.depth + 0.20, 1.57):
+                    # (0.20, not 0.35: 545 r367 D stalled at 0.79 of 1.37 m, scored as crossed,
+                    # and went the long way round)
+                    # the body 0.2 m past the cloth's far face: it did give way, the stall is
+                    # on the floor beyond (545 r356 D stalled at 0.99 of 1.37 m through its
+                    # real curtain, took it as "not a curtain" and never crossed it again; the
+                    # scorer had it crossed). A wall stops the nose at the face, ~0.15 m in
+                    self.get_logger().warn(f'{e}: {went_in:.2f} m in, through the cloth: '
+                                           'taking it as crossed')
+                    done = total
+                    break
+                if t is not None and t.push_through and \
+                        went_in >= p['cross_standoff'] + 0.05:
+                    # the nose 0.2 m+ past the cloth face (a wall stops it ~0.15 m in): it gave
+                    # way, the stall is something else. Back out and try again, not "not a
+                    # curtain": 545/546 stalled 0.5-0.8 m into their real curtains and dropped
+                    # them (r356, r360, r367 D; the scorer had two of them crossed)
+                    self.back_out(went_in, gh)
+                    raise Retryable(f'{e} ({went_in:.2f} m in, past the cloth face)', 0.0)
+                if t is not None and t.push_through and \
+                        o.id in getattr(self, 'curtain_said_yes', set()) and \
+                        o.id not in self.__dict__.setdefault('curtain_stall_retry', set()):
+                    # the camera said curtain: a stall at the face is the line-up (the cloth's
+                    # frame, off its middle), not a wall. Back out and line up again, once.
+                    # 550 r522/r525 A and 552 r522 A stalled 0.12-0.18 m in on confirmed
+                    # curtains, gave them up and never crossed
+                    self.curtain_stall_retry.add(o.id)
+                    self.back_out(went_in, gh)
+                    raise Retryable(f'{e} ({went_in:.2f} m in, a curtain by the camera: lining '
+                                    'up again)', 0.0)
                 if t is not None and t.push_through:
                     # it should have given way (a curtain) and didn't: a wall, a prop, or a
                     # curtain weighted down. Back out and never try this one again.
@@ -1602,6 +2025,10 @@ class CrossingManager(Node):
             return result
         try:
             req = gh.request
+            # by id as the curtain: cross it as the curtain whatever /obstacles calls it now
+            # (and as the stairs: a stairs flight read as a course step, 541 r286-r287)
+            self.type_override = {req.obstacle_id: req.obstacle_type} \
+                if req.obstacle_id and req.obstacle_type in ('curtain', 'stairs') else {}
             o = None
             for _ in range(20):          # give /obstacles a moment after start-up
                 o = self.find_track(req.obstacle_id, req.obstacle_type)
@@ -1645,8 +2072,18 @@ class CrossingManager(Node):
                     # and 508). The stairs and the curtain are must-dos and keep their tries.
                     # The stairs and curtain after their second attempt: giving them up after
                     # one (4x6c r101-r103) left curtains on 513 and 514 for minutes
+                    far = False
+                    if 'pre-stage pose' in str(e) and o.type in ('stairs', 'curtain'):
+                        # still more than 1.2 m off its line-up spot after three Nav2 tries:
+                        # no way there from this side (behind terrain cells), and a second
+                        # attempt from the same place is 25-50 s more of the same. The mission
+                        # walks the SLAM route over the cells in between (541 r297 I: 52 s
+                        # on two attempts, then the route)
+                        rb = self.robot(self.p['global_frame'])
+                        sx, sy, _ = self.staging_pose(o, getattr(self, 'standoff', 0.85))
+                        far = rb is not None and math.hypot(sx - rb[0], sy - rb[1]) > 1.2
                     unreachable = ('pre-stage pose' in str(e) or 'walking in blind' in str(e)) \
-                        and (o.type not in ('stairs', 'curtain') or n >= 2)
+                        and (o.type not in ('stairs', 'curtain') or n >= 2 or far)
                     # (the blind wall check gave the same answer 3 times, 52 s, on a course
                     # step: 4x6c round 117 seed 510)
                     if n == attempts or late or unreachable:
@@ -1703,6 +2140,7 @@ class CrossingManager(Node):
                 gh.abort()
         finally:
             self.send_vel()
+            self.exit_ai('crossing ended')     # no-op unless STAIRS left the dog in AI
             self.slam_pause(False)
             self.set_state('MANUAL_OVERRIDE' if self.override.engaged else 'IDLE')
             self.busy.release()
@@ -1710,18 +2148,24 @@ class CrossingManager(Node):
 
 
 def main():
-    rclpy.init()
+    # keep the context alive on Ctrl-C / SIGTERM so the AI gait can still be left on shutdown
+    init_keep_context_on_signal()
     node = CrossingManager()
     ex = MultiThreadedExecutor(num_threads=4)
     ex.add_node(node)
     try:
-        ex.spin()
+        # spin_once with a timeout, not spin(): without rclpy's signal handler, a blocking wait
+        # with nothing arriving would never let Python see Ctrl-C / SIGTERM
+        while rclpy.ok():
+            ex.spin_once(timeout_sec=0.2)
     except KeyboardInterrupt:
         pass
     finally:
+        node.shutting_down = True      # a running STAIRS stops at its next move
         try:
             node.send_vel()
         except Exception:
             pass   # context already shut down by Ctrl-C
+        node.exit_ai('node shutting down')
         node.destroy_node()
         rclpy.try_shutdown()

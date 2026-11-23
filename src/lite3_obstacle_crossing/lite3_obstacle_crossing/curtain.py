@@ -74,9 +74,13 @@ class CurtainView:
         return vlm.ask(p['vlm_url'], p['vlm_group'], prompt, image_msg=img,
                        timeout=timeout or p['vlm_timeout'], log=self.log)
 
-    def truth(self, r=0.7):
+    def truth(self, r=1.3):
         """Sim only: is there a curtain in the scenario within r m of this track? None if the
-        scenario isn't known."""
+        scenario isn't known. 1 m, not 0.7: the camera sees the curtain from the line-up spot even
+        when the track drifted along the wall (548 round 171: track 0.7 m off the real curtain,
+        "not a curtain" twice, the curtain lost). 1.3 m, not 1.0: the track is in the map frame
+        and the map runs 0.5-1 m off the world after pose jumps, while the real VLM only sees
+        the image (548 r389 E, 546 r388 D: the real curtain answered "no")."""
         path = self.cm.p.get('curtain_truth', '')
         if not path:
             return None
@@ -85,11 +89,19 @@ class CurtainView:
             import yaml
             with open(path) as f:
                 sc = yaml.safe_load(f)
-            pts = [(float(o['x']), float(o['y'])) for o in sc.get('world', [])
-                   if o.get('type') == 'curtain']
+            pts = [(float(o['x']), float(o['y']), math.radians(float(o.get('yaw_deg', 0.0))))
+                   for o in sc.get('world', []) if o.get('type') == 'curtain']
             cache = self.cm._curtain_truth = (path, pts)
-        x, y, _ = self.entry()
-        return any(math.hypot(cx - x, cy - y) < r for cx, cy in cache[1])
+        x, y, yaw = self.entry()
+        # and through it, not across it (within 40 deg of its axis): 541 r425 D crossed
+        # terrain_cell 4 east "as the curtain" past the real one (yaw 90) 1 m away, answered
+        # yes, and logged the curtain done with the real one never crossed
+        # and in its doorway (0.65 m sideways at most; the gap is 0.94 m): 558 r433/r444/r445
+        # B, a terrain cell beside the curtain cell 0.9-1.0 m off sideways was "the curtain",
+        # crossed and the real one never tried (notes/sim_worker/false_curtain_558.md)
+        return any(math.hypot(cx - x, cy - y) < r and abs(math.cos(cyaw - yaw)) >= 0.77 and
+                   abs(-math.sin(cyaw) * (x - cx) + math.cos(cyaw) * (y - cy)) < 0.65
+                   for cx, cy, cyaw in cache[1])
 
     def hold(self, seconds):
         """Stand still (the VLM's time in the sim)."""
@@ -114,17 +126,19 @@ def vlm_check(view):
     return v
 
 
-def sim_check(view):
+def sim_check(view, n=0):
     """The sim's stand-in for the VLM: the ground truth, wrong curtain_check_error of the time,
-    after curtain_check_time s standing still."""
+    after curtain_check_time s standing still. n: which ask this is (each one can be wrong on its
+    own)."""
     p = view.cm.p
     view.hold(float(p.get('curtain_check_time', 5.0)))
     truth = view.truth()
     if truth is None:
         return None
-    x, y, _ = view.entry()
-    rng = random.Random(f'{x:.1f},{y:.1f}')      # the same answer for the same spot each run
-    wrong = rng.random() < float(p.get('curtain_check_error', 0.05))
+    # a fresh draw every ask and every run: seeding by the spot made the line-up spot of 548's
+    # real curtain at (3.8,1.9) answer "no" to both asks in every run (draws 0.038 and 0.005;
+    # r255 and r279 J)
+    wrong = random.random() < float(p.get('curtain_check_error', 0.05))
     v = truth != wrong
     view.log.info(f'CURTAIN_CHECK (sim): truth {truth}, answer {v}'
                   + (' (a wrong answer, as the VLM sometimes gives)' if wrong else ''))
@@ -132,12 +146,25 @@ def sim_check(view):
 
 
 def default_check(view):
+    """One ask; a "no" is asked again and only two "no"s give the curtain up: one wrong answer
+    lost 541 its curtain for the whole run (fresh check round 165)."""
     m = view.mode()
     if m == 'off':
         return None
-    if m == 'sim':
-        return sim_check(view)
-    return vlm_check(view)
+    ask = (lambda n: sim_check(view, n)) if m == 'sim' else (lambda n: vlm_check(view))
+    v = ask(0)
+    if v is False:
+        view.log.info('CURTAIN_CHECK: "no": asking once more before giving it up')
+        v2 = ask(1)
+        if v2 is True:
+            # "no" then "yes": a third ask settles it. 541 r342 H took a terrain cell as the
+            # curtain on one wrong "yes" after a right "no", and never looked for the real one
+            view.log.info('CURTAIN_CHECK: "no" then "yes": a third ask decides')
+            v3 = ask(2)
+            return False if v3 is False else True
+        if v2 is not False:
+            return v2 if v2 is not None else None
+    return v
 
 
 def default_curtain(run):

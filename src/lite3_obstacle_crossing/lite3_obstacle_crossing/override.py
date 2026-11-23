@@ -28,7 +28,9 @@ from .ros_utils import velocity_qos, simple_cmd_qos
 OVERRIDE_TOPIC = '/manual_override'
 COMMAND_TOPIC = '/mission/command'
 MISSION_STATE_TOPIC = '/mission/state'
-COMMANDS = ('retry', 'skip', 'abort', 'start')
+COMMANDS = ('retry', 'skip', 'abort', 'start', 'stairs_done', 'curtain_done', 'finish')
+# facts the operator tells the mission (after teleoping an obstacle), not hand-back commands
+MARKS = ('stairs_done', 'curtain_done')
 
 
 def latched_qos():
@@ -39,8 +41,9 @@ def latched_qos():
 class OverrideListener:
     """Tracks /manual_override and /mission/command for a node that runs autonomously."""
 
-    def __init__(self, node, callback_group=None, on_change=None):
+    def __init__(self, node, callback_group=None, on_change=None, on_mark=None):
         self.engaged = False
+        self._on_mark = on_mark         # called at once with stairs_done / curtain_done / finish
         self.engaged_count = 0          # goes up every time someone takes over
         self.commands = []              # (monotonic time, command)
         self._on_change = on_change
@@ -66,11 +69,14 @@ class OverrideListener:
             self._log.warn(f'unknown mission command "{msg.data}"')
             return
         self.commands.append((time.monotonic(), c))
+        if self._on_mark is not None and (c in MARKS or c == 'finish'):
+            self._on_mark(c)
 
     def command_since(self, t):
-        """The latest command received after monotonic time t, or None."""
+        """The latest hand-back command (retry / skip / abort / start / finish) received after
+        monotonic time t, or None. Marks (stairs_done, curtain_done) are not hand-backs."""
         for when, c in reversed(self.commands):
-            if when >= t:
+            if when >= t and c not in MARKS:
                 return c
         return None
 
@@ -89,6 +95,7 @@ class OverrideController:
         self.hold = hold
         self.engaged = False
         self.remote_mode = False        # handed to the Lite3 remote (lite3_manual)
+        self.in_ai = False              # Enter AI sent by the operator (stairs only, TA rule)
         self._vel = (0.0, 0.0, 0.0)
         self._vel_until = 0.0
         self._lock = threading.Lock()
@@ -143,6 +150,23 @@ class OverrideController:
         self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, self.gaits[name]))
         self.node.get_logger().info(f'gait -> {name}')
 
+    def set_ai(self, on, settle=1.0):
+        """Operator AI gait for the stairs (TA rule: stairs only, in at most 1 cell before, out
+        at most 1 cell after; switched by command). Stops first, then Enter / Exit AI. Exit
+        also puts the dog back in auto mode (obey /cmd_vel)."""
+        if not self.engaged:
+            self.engage()
+        self.stop()
+        time.sleep(settle)
+        cmds.wait_for_subscriber(self.simple_pub, 2.0, self.node.get_logger(), self.node)
+        self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD,
+                                                cmds.AI_ENTER if on else cmds.AI_EXIT))
+        self.in_ai = bool(on)
+        if not on:
+            time.sleep(2.0)
+            self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, cmds.AUTO_MODE))
+        self.node.get_logger().warn('AI gait ' + ('ON (stairs only)' if on else 'OFF'))
+
     def to_remote(self):
         """Hand driving to the Lite3's physical remote (lite3_manual)."""
         if not self.engaged:
@@ -161,6 +185,8 @@ class OverrideController:
         """Hand control back to the mission, which then retries or skips the step it was on."""
         self.stop()
         self.cmd_pub.publish(Twist())
+        if self.in_ai:
+            self.set_ai(False)          # never hand back in AI
         if self.remote_mode:
             cmds.wait_for_subscriber(self.simple_pub, 2.0, self.node.get_logger(), self.node)
             self.simple_pub.publish(cmds.simple_cmd(MotionSimpleCMD, cmds.AUTO_MODE))

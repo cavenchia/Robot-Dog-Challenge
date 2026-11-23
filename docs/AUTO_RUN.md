@@ -70,7 +70,10 @@ If the drivers stop mid-session (no `/livox/points`, `frame base_link does not e
    facing into the arena. Then measure, in metres, `[behind, ahead, right, left]`, with behind
    and right negative. For example, start 0.5 m from the back wall, an 8 m deep and 8 m wide
    arena, centred: `[-0.5, 8.0, -4.0, 4.0]`. The exit is any open space found **outside** these
-   bounds, so they must follow the walls. Leave out a few cm of slack.
+   bounds, so they must follow the walls. Leave out a few cm of slack. Also check `cell` (the
+   cell size, ~1.1 m) and keep `time_limit: 300` and `depth_first: true`: they switch on the
+   clock-based endgame, the room scan cap and the curtain-then-stairs order the sim was trained
+   with. The 5 minutes count from pressing g.
 5. Put the dog at the start, facing into the arena, **on level floor**. FAST-LIO keeps the tilt
    it starts with.
 6. Stop any `lite3.launch.py` that is running on the VC. Our launch starts the base layer

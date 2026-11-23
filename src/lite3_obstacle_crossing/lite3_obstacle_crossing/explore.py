@@ -443,6 +443,29 @@ def free_distance(g: Grid, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15)
     return max_range
 
 
+def open_run_across(g: Grid, x, y, ox, oy, span=1.0, reach=1.3, step=0.05):
+    """Standing at (x, y) facing out (ox, oy): the open run of the wall ahead, found on the map
+    itself rather than at the outline (which drifts from the map). At offsets t along the wall
+    (-span..span, + to the left of out), a ray straight out is open when nothing occupied is
+    within reach. Returns (t_lo, t_hi) of the open run at or nearest t = 0, or None."""
+    tx, ty = -oy, ox
+    yaw = math.atan2(oy, ox)
+    n = int(round(span / step))
+    ts = [k * step for k in range(-n, n + 1)]
+    opn = [free_distance(g, x + t * tx, y + t * ty, yaw, skip=0.0, max_range=reach,
+                         half_width=0.0) >= reach - 1e-6 for t in ts]
+    runs, start = [], None
+    for k, o in enumerate(opn + [False]):
+        if o and start is None:
+            start = k
+        elif not o and start is not None:
+            runs.append((ts[start], ts[k - 1]))
+            start = None
+    if not runs:
+        return None
+    return min(runs, key=lambda r: 0.0 if r[0] <= 0.0 <= r[1] else min(abs(r[0]), abs(r[1])))
+
+
 def gap_centre(g: Grid, x, y, ox, oy, **kw):
     """The middle of the open stretch of the outline through (x, y) (see gap_stretch)."""
     return gap_stretch(g, x, y, ox, oy, **kw)[:2]
@@ -636,3 +659,137 @@ def seen_exit_gap(g: Grid, bounds: Bounds, exits, min_w=0.5):
         if min(ws) >= min_w and near <= 1.4:
             return True
     return False
+
+
+class CellMap:
+    """The course as a grid of cells (caven 2026-11-14: explore cell by cell, depth-first).
+    Remembers which cells the dog has stood in and when it was last in each, so a target in an
+    unvisited cell next to the most recently visited one is the next branch, and once a branch
+    ends the deepest junction with an untried neighbour comes next (backtracking)."""
+
+    def __init__(self, bounds: Bounds, cell=None):
+        self.bounds = bounds
+        if cell is None:
+            # the start sits in the middle of its cell: xmin = -half a cell
+            cell = -2.0 * bounds.xmin if bounds.xmin < -0.2 else 1.1
+        self.cell = cell
+        self.ni = max(1, int(round((bounds.xmax - bounds.xmin) / cell)))
+        self.nj = max(1, int(round((bounds.ymax - bounds.ymin) / cell)))
+        self.last = {}           # (i, j) -> visit number of the last time the dog was in it
+        self.first = {}          # (i, j) -> visit number of the first time
+        self.n = 0
+        self.current = None
+
+    def of(self, x, y):
+        """Cell (i, j) of a map point, or None outside the outline."""
+        u, v = self.bounds.local(x, y)
+        i = int(math.floor((u - self.bounds.xmin) / self.cell))
+        j = int(math.floor((v - self.bounds.ymin) / self.cell))
+        if 0 <= i < self.ni and 0 <= j < self.nj:
+            return i, j
+        return None
+
+    def visit(self, x, y):
+        """The dog is at (x, y). True if that is a cell it has never stood in."""
+        c = self.of(x, y)
+        if c is None or c == self.current:
+            return False
+        self.current = c
+        self.n += 1
+        new = c not in self.first
+        if new:
+            self.first[c] = self.n
+        self.last[c] = self.n
+        return new
+
+    def neighbours(self, c):
+        i, j = c
+        return [(i + di, j + dj) for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                if 0 <= i + di < self.ni and 0 <= j + dj < self.nj]
+
+    def far(self, c):
+        """Cells (Manhattan) from the start cell."""
+        s = self.of(*self.bounds.start[:2])
+        return 0 if s is None or c is None else abs(c[0] - s[0]) + abs(c[1] - s[1])
+
+    def dist(self, c):
+        """Straight-line distance in cells from the start cell (caven 2026-11-21: at a junction
+        the cell further from the start by distance, not by rows, is the pull)."""
+        s = self.of(*self.bounds.start[:2])
+        if s is None or c is None:
+            return 0.0
+        return math.hypot(c[0] - s[0], c[1] - s[1])
+
+    def ahead(self, c):
+        """Cells from the start cell along the direction with the most course (cells) beyond
+        the start, from the bounds. No claim about where the exit or the stairs are (caven
+        2026-11-21): it only points the far-reaching pulls at the bigger unexplored part."""
+        s = self.of(*self.bounds.start[:2])
+        if s is None or c is None:
+            return 0
+        axis, sign = self.ahead_axis(s)
+        return sign * (c[axis] - s[axis])
+
+    def ahead_axis(self, s=None):
+        """(axis, sign) of ahead(): the side of the start with the most cells. A tie (a start
+        mid-wall or in a T-junction) goes to the way the dog faces at the start, then its
+        left, then its right, then behind it."""
+        if s is None:
+            s = self.of(*self.bounds.start[:2])
+        if s is None:
+            return 0, 1
+        room = [(self.ni - 1 - s[0], 3, 0, 1), (s[0], 0, 0, -1),
+                (self.nj - 1 - s[1], 2, 1, 1), (s[1], 1, 1, -1)]
+        _, _, axis, sign = max(room)
+        return axis, sign
+
+    def along(self, x, y):
+        """Metres from the start along ahead()'s axis and sign, or None
+        when the start is off the grid."""
+        s = self.of(*self.bounds.start[:2])
+        if s is None:
+            return None
+        axis, sign = self.ahead_axis(s)
+        uv = self.bounds.local(x, y)
+        su = self.bounds.local(*self.bounds.start[:2])
+        return sign * (uv[axis] - su[axis])
+
+    def on_outline(self, c):
+        return c is not None and (c[0] in (0, self.ni - 1) or c[1] in (0, self.nj - 1))
+
+    def adjust(self, c, branch=1.5, revisit=3.0):
+        """Cost change (m) for a target leading into cell c, and why:
+        - an unvisited cell next to the dog's own cell: -branch (carry on down this branch)
+        - an unvisited cell next to an earlier visited cell: less, the more recently that cell
+          was visited the more (the deepest junction with an untried way first)
+        - a cell already visited: +revisit (never walk explored cells again but to backtrack)"""
+        if c is None or self.n == 0:
+            return 0.0, 'none'
+        if c in self.last:
+            return (0.0, 'here') if c == self.current else (revisit, 'revisit')
+        seen = [self.last[n] for n in self.neighbours(c) if n in self.last]
+        if not seen:
+            return 0.0, 'unknown'
+        if self.current in self.neighbours(c):
+            return -branch, 'branch'
+        return -branch * 0.8 * max(seen) / self.n, 'backtrack'
+
+
+def cell_centre(cells: CellMap, c):
+    """Map (x, y) of the middle of cell c, and the four map yaws along the cell axes
+    (ahead, left, behind, right in the start frame)."""
+    b = cells.bounds
+    u = b.xmin + (c[0] + 0.5) * cells.cell
+    v = b.ymin + (c[1] + 0.5) * cells.cell
+    sx, sy, syaw = b.start
+    co, si = math.cos(syaw), math.sin(syaw)
+    return (sx + co * u - si * v, sy + si * u + co * v), \
+        [syaw + k * math.pi / 2 for k in range(4)]
+
+
+def dead_end_opening(walls):
+    """walls: free distance from a cell's middle along its 4 axes, True where a wall is within
+    the cell. A dead end (a scene room) has walls on 3 sides: the index of the open side,
+    else None."""
+    open_sides = [k for k, w in enumerate(walls) if not w]
+    return open_sides[0] if len(open_sides) == 1 else None

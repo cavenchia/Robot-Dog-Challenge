@@ -126,9 +126,145 @@ show `/map`, `/scan`, TF and `/livox/points`. Drive two slow laps of the arena.
 **8. Record a bag** of steps 5 and 6, so it can be replayed:
 `ros2 bag record /tf /tf_static /map /scan /livox/points /imu/data /cmd_vel /local_costmap/costmap /camera/depth/points`.
 
+**9. Scene recognition (optional, 10 min).** docs/SCENE_ON_DOG.md, steps 1-3:
+`ros2 launch lite3_obstacle_crossing scene.launch.py` beside the running stack (live spotter +
+mock AI servers), hold a QR code, hazard sign and survivor picture in front of the camera, then
+`ros2 run lite3_obstacle_crossing scene_check --report M02`. With the mission:
+`robot.launch.py ... scene:=true mock_ai:=true`. Note the spotter's `CPU ...` line.
+
 **Send back:** the lab-report output, the twist_mux dump, the preflight report
 (`lite3_logs/check_*.md` on the VC), the measured `base_height`, and anything that surprised you.
 
 **If it goes wrong:** stop with `tools/deploy.sh --stop`, then go back to the old way: the lab
 launch in one terminal, and `tools/deploy.sh --launch dry` (crossing only) on top. That uses the
 lab's Nav2 and SLAM again, with its tilting map.
+
+## Network budget and the cloud relay (since 2026-11-20)
+
+The Livox and Gemini drivers run on the NUC, behind the lab's domain bridge. Everything we run is
+on the VC, and every VC process that subscribes to a NUC topic pulls its own copy over the one
+1 Gbit link:
+
+| Topic | Size | Rate | Per copy |
+|---|---|---|---|
+| `/camera/depth/points` | 3.8 MB | ~15 Hz | 55 MB/s (440 Mbit/s) |
+| `/livox/points` | 0.44 MB | 10 Hz | 4.5 MB/s |
+| `/livox/imu` | tiny | 200 Hz | tiny, but lost first when buffers overflow |
+
+So `robot.launch.py` now starts **`cloud_relay`** (`relay:=true`, default): it alone subscribes to
+the NUC clouds and republishes them on the VC as `/lite3_nav/relay/livox` (as received) and
+`/lite3_nav/relay/camera` (every 4th row and column, within 3 m, 5 Hz: ~1/50 of the traffic). The
+scan slice, costmaps, body_crop, terrain_gate, collision monitor and obstacle detector all read the
+relay topics. Check: `ros2 topic info /livox/points` and `/camera/depth/points` should show
+**1 subscriber** each (FAST-LIO reads `/livox/lidar`, a separate topic).
+
+Launch arguments: `camera:=false` (default since 2026-11-20: no depth cloud at all until the relay
+is proven on the dog), `camera_stride`, `camera_max_range`, `camera_rate`, `relay:=false` (old
+behaviour), `dds_profile:=true` (Fast DDS with 4 MB socket buffers and 8 MB shared memory for every
+process this launch starts, `config/fastdds_large_buffers.xml`; untested on the dog, so opt in and
+watch the checks below).
+
+## IMU gate (since 2026-11-21)
+
+`robot.launch.py` starts nothing (not even the lab base / FAST-LIO) until `/livox/imu` has
+arrived at >= 180 Hz with no gap over 0.05 s for 3 s in a row (`imu_gate`). FAST-LIO fixes gravity
+and level from its first IMU samples; started during a dip (the IMU drops to 60-140 Hz while the dog
+sits, and for up to a minute after it stands up) it settled a metre too low and every costmap
+was useless. The gate logs the rate every 5 s while it waits, and starts anyway after 120 s with an
+error. `imu_gate:=false` skips it.
+
+## FAST-LIO on the body IMU (`fastlio_imu:=body`, since 2026-11-21)
+
+The Livox IMU (`/livox/imu`) can reach the VC at 5-20 Hz and ~1.3 s late for long stretches
+(seen all session on 2026-11-21, also with nothing of ours heavy running), while the dog's body IMU
+(`/imu/data`) arrives at a steady 200 Hz over the same bridge. With `fastlio_imu:=body`,
+`robot.launch.py` drops the lab's FAST-LIO and odom relay and starts:
+
+- `imu_restamp`: `/imu/data` stamped on arrival (its own stamps count from the dog's boot) ->
+  `/lite3_nav/imu_restamped`
+- `fast_lio/fastlio_mapping` with `config/fastlio_body_imu.yaml` (the lab's mid360.yaml, IMU topic
+  and extrinsic changed: the body IMU frame is base_link, LiDAR 0.187 m ahead, 0.125 m up,
+  15 deg down)
+- the lab's `odom_relay.py` with `lidar_frame: base_link` (FAST-LIO now reports base_link itself)
+
+The IMU gate then watches `/imu/data`. Check `/livox/imu` vs `/imu/data` with `ros2 topic hz` to
+decide which one to use.
+
+## Pre-drive checks (2 min, every session)
+
+Run these on the **VC**, not the laptop (a laptop subscriber is one more copy over the link).
+
+1. Dog standing still on flat floor, remote in manual. Launch.
+2. `timeout 6 ros2 topic hz /livox/imu`: ~200 Hz. (With nothing running it is 200 Hz; on
+   2026-11-20 it fell to 55 Hz with our SLAM and 8 Hz with the full stack.)
+3. `timeout 6 ros2 topic delay /livox/imu`: under ~0.05 s and not growing.
+4. Odom stays put while the dog stands, for at least 2 minutes:
+   `for i in $(seq 5); do date +%T; timeout 4 ros2 run tf2_ros tf2_echo odom base_link 2>/dev/null | grep -m1 Translation; sleep 30; done`
+   Within a few cm. A drift of metres means FAST-LIO is losing IMU data: stop and fix that first.
+5. `grep Udp: /proc/net/snmp` twice, 10 s apart: `RcvbufErrors` should not climb.
+6. `ros2 topic info /camera/depth/points` and `/livox/points`: 1 subscriber each (the relay).
+
+## Debugging FAST-LIO drift: what we know
+
+- The lab stack alone (`ros2 launch lite3_launcher lite3.launch.py navigation:=False`) kept odom
+  within 1 cm for 5 min (2026-11-20). Use it as the baseline: if that drifts too, the problem is the
+  NUC/drivers, not us.
+- Signs of IMU starvation, in the order they showed up: LiDAR and IMU arrive ~1 s late
+  (`topic delay`), then the IMU rate falls, FAST-LIO prints `No Effective Points!`, `loc_guard`
+  logs LOCALISATION JUMPs, the global costmap resizes every second, `/map` messages grow to tens
+  of MB. Everything after the first two is a consequence, not a cause.
+- A full power-cycle of the dog clears a backed-up IMU for a while; it is not a fix.
+- CPU and memory are not the limit: 10 cores, ~13 % used and 0.6 of 6 GB with our stack.
+- Even the lab stack alone showed `/livox/imu` at 10-15 Hz on the VC CLI while FAST-LIO stayed
+  stable, so judge FAST-LIO by the odom check, and the IMU rate by comparing to the
+  nothing-running baseline.
+- **Confirmed fix (2026-11-20 evening):** with `cloud_relay` on and the camera off, the full
+  stack ran with `/livox/imu` at ~197 Hz, `/livox/lidar` at 10 Hz, odom steady within 1-3 cm for
+  5+ min, and two 1 m Nav2 goals SUCCEEDED (bags drive_1349, drive_1400): peak 0.36-0.39 m/s,
+  heading within 1 deg, collision monitor passed every command unchanged (PR #16 self-filter works).
+- Obstacle test (bag drive_1413): a bag dropped ~0.6 m ahead of the walking dog. The planner
+  swerved, the collision monitor scaled every command to 60 % (`slowdown_ratio`) for ~3.5 s while
+  the bag was in its slow-down zone, the dog replanned for ~10 s in the cramped space, walked round
+  and the goal SUCCEEDED. No hard stop was needed.
+- The NUC side can still drop out on its own (LiDAR silent, `/simple_cmd` unknown, switch LED for
+  the NUC dark), seen twice that day after ~20 min. A power-cycle brings it back. Check
+  `ros2 topic info /simple_cmd` (1 subscriber) before a drive, and note the time of any dropout.
+- Switch modes with the VC aliases `lite3_auto` / `lite3_manual`. A bare
+  `ros2 topic pub --once /simple_cmd ...` exits before it connects and the dog never gets it
+  (add `-w 1` if you use it).
+- Mode switches can arrive **late**: on 2026-11-20 a `lite3_manual` took effect 15-60 s after it
+  was published (the lab bridge seems slow to forward a new, short-lived publisher). Never use it
+  as a stop; the remote's manual switch is the stop. Wait for the dog to change mode before the
+  next step. Nav2's velocity commands (a long-lived publisher) reached the dog within a fraction of
+  a second.
+- Record bags in a **VC** terminal. A bag recorded on the laptop caught only two topics. Open question for the lab/TA: how the domain bridge on the NUC is
+  configured (QoS, buffers) and whether other groups see IMU loss.
+
+## What not to do (real dog, 2026-11-20)
+
+Learned the hard way in a 3-hour session where FAST-LIO kept drifting and Nav2 never drove.
+
+- **Don't let several nodes subscribe to `/camera/depth/points`.** One copy is 3.8 MB per frame at
+  ~15 Hz, about 55 MB/s (440 Mbit/s). The camera driver runs on the NUC, so every subscriber on
+  the VC gets its own copy over the 1 Gbit link. Our two costmaps plus the collision monitor made
+  ~1.3 Gbit/s: the link saturated, `/livox/imu` arrived seconds late at ~1 Hz, and FAST-LIO
+  drifted while the dog stood still (hundreds of metres, then km). The lab stack alone (no camera
+  subscribers) stayed within 1 cm for 5 min. Until the depth cloud is fetched once and shared
+  downsampled, launch with `camera:=false`.
+- **Don't record big clouds casually.** `/camera/depth/points` in a bag is another 440 Mbit/s copy;
+  `/livox/points` is 4.5 MB/s. `/map` grew to 24-500 MB per message once odom drifted.
+- **Don't start FAST-LIO with the dog sitting or moving.** Stand it still on flat floor first.
+- **Don't drive before checking the inputs.** `ros2 topic delay /livox/imu` should be ~0.01 s
+  (not seconds), and `timeout 4 ros2 run tf2_ros tf2_echo odom base_link` should stay within a few
+  cm over a minute while the dog stands still.
+- **Don't read a steady ~1 s LiDAR delay as a clock offset.** It was link lag; it vanished when
+  nothing heavy was subscribed. (The VC can't set its clock anyway: it is a container.)
+- **Don't trust a FAST-LIO that has run through rough handling** (e.g. a trough crossing): restart it.
+- **Don't blame the laptop, switch or cables first.** The D-Link DGS-105GL in the NUC's path linked at
+  1 Gbit on every port and was not the cause.
+- **Don't expect git on the VC.** Code is copied by `tools/deploy.sh`; over the wired link use
+  `LITE3_HOST=user@192.168.1.84 tools/deploy.sh`. Deploying overwrites whatever was there.
+- **If Nav2 says "Aborting bringup"** (planner `get_state` timeout), just relaunch.
+- **`base_height` is ~0.35 m**, not 0.30: launch with `base_height:=0.35 odom_floor_z:=-0.35`.
+- CLI gotchas on the VC: `tf2_echo` never exits (wrap in `timeout`); `timeout ... ros2 topic delay | tail`
+  prints nothing (output buffering).
