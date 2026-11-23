@@ -2073,6 +2073,11 @@ class MissionRunner(Node):
                  f'{r.result.message if r is not None else "no result"}')
         if ok:
             self.note_crossed(o, r.result.message)
+        if not ok and r is not None and 'on a box tile: no Nav2 leg' in r.result.message:
+            # (the last-resort crossings too: A real_710i "route: cross curtain 2 ... on a box
+            # tile" every time, nothing moved it off)
+            if not self.off_box_towards(o) and not self.align_on_box(o):
+                self.off_box_back()
         if not ok and r is not None and NEEDS_PERSON in r.result.message and \
                 not self.carry_on_after_stall(o, r.result.message):
             raise NeedsOperator(r.result.message)
@@ -2814,6 +2819,43 @@ class MissionRunner(Node):
         if n == here:
             return True         # levelling off already took it there
         return self.enter_cell_square(n, robot, f'off the box towards {o.type} {o.id}')
+
+    def off_box_back(self):
+        """On a box tile with every crossing refused there and off_box_towards spent: a
+        square-on walk back into a visited neighbour cell with no tile in it (the way it
+        came, most recent first), so the next try starts on the floor. A real_710i sat on a
+        box from 68 s to the end, unknown 7 and curtain 2 refused "on a box tile" 26 times.
+        Twice per box cell; never onto another tile."""
+        cells = getattr(self, 'cells', None)
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if cells is None or robot is None or not self.on_box_tile():
+            return False
+        here = cells.of(robot[0], robot[1])
+        tries = self.__dict__.setdefault('off_box_back_tries', {})
+        if here is None or tries.get(here, 0) >= 2:
+            return False
+        tries[here] = tries.get(here, 0) + 1
+        opts = []
+        for n in ((here[0] - 1, here[1]), (here[0] + 1, here[1]),
+                  (here[0], here[1] - 1), (here[0], here[1] + 1)):
+            if n not in cells.first:
+                continue
+            (cx, cy), _ = cell_centre(cells, n)
+            if self.track_under((cx, cy, robot[2])) is not None:
+                continue
+            opts.append((-cells.last.get(n, -1), n))
+        if not opts:
+            self.log(f'explore: on a box tile in {here}: no visited floor cell beside it')
+            return False
+        n = min(opts)[1]
+        self.log(f'explore: on a box tile in {here}, every crossing refused here: a square-on '
+                 f'walk back into floor cell {n}')
+        if self.leaning_steep(10.0) and not self.level_first(f'off the box back into {n}'):
+            return False
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        if cells.of(robot[0], robot[1]) == n:
+            return True
+        return self.enter_cell_square(n, robot, f'off the box back into {n}')
 
     def align_on_box(self, o):
         """The curtain's line-up spot is on the box tile the dog already stands on (the
@@ -7442,8 +7484,8 @@ class MissionRunner(Node):
                     spent = self.__dict__.setdefault('cross_spent', {})
                     spent[o.id] = spent.get(o.id, 0.0) + time.monotonic() - t_cross
                 if not ok and 'on a box tile: no Nav2 leg' in msg:
-                    if not self.off_box_towards(o):
-                        self.align_on_box(o)
+                    if not self.off_box_towards(o) and not self.align_on_box(o):
+                        self.off_box_back()
                 if ok:
                     self.prestage_fails = []
                     # /obstacles says so only on its next message: don't go back for it
