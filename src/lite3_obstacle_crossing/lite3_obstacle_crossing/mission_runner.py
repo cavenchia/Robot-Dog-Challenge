@@ -2522,6 +2522,27 @@ class MissionRunner(Node):
                     continue
             over = self.tile_on_leg(robot, math.atan2(wy - robot[1], wx - robot[0]), d) \
                 if BOX_TILES else None
+            if over is not None and over.type != 'stairs' and BOX_TO_BOX and cells is not None:
+                # the route goes over a tile: onto it square on into its cell (0.10 m/s, the
+                # box gait), then on from there as from any tile (caven 2026-11-23: tile moves
+                # are allowed). Trial 1: the stairs line-up cell is reached only over the
+                # troughs tile and off its open side; "runs over ... not walking it" left the
+                # stairs untried
+                here_c = cells.of(robot[0], robot[1])
+                hd = math.atan2(wy - robot[1], wx - robot[0])
+                ax_ = round(hd / (math.pi / 2)) * (math.pi / 2)
+                n_c = cells.of(robot[0] + 1.02 * math.cos(ax_), robot[1] + 1.02 * math.sin(ax_)) \
+                    if here_c is not None else None
+                if n_c is not None and n_c != here_c and \
+                        abs(n_c[0] - here_c[0]) + abs(n_c[1] - here_c[1]) == 1:
+                    tried = self.__dict__.setdefault('route_tile_tries', {})
+                    if tried.get(n_c, 0) < 2:
+                        tried[n_c] = tried.get(n_c, 0) + 1
+                        self.log(f'{label}: the leg to ({wx:.1f},{wy:.1f}) runs over {over.type} '
+                                 f'{over.id}: a square-on walk into its cell {n_c}')
+                        if self.enter_cell_square(n_c, robot, f'{label} onto a tile'):
+                            continue
+                        return False
             if over is not None:
                 # a route leg is a plain walk in the walk gait: not over a tile (C12), crossed
                 # or not. D tr65 t1: the curtain line-up route's 1.20 m leg ran over the
