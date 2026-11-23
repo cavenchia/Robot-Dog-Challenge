@@ -91,6 +91,21 @@ def lookup_side_lean(buffer, target, source):
     return abs(math.asin(max(-1.0, min(1.0, side))))
 
 
+def lookup_roll_side(buffer, target, source):
+    """Which side `source` rolls to: +1 left (its up axis tips left, the left feet lower),
+    -1 right, with the roll (rad); or None."""
+    try:
+        tf = buffer.lookup_transform(target, source, Time())
+    except Exception:
+        return None
+    q = tf.transform.rotation
+    zx = 2 * (q.x * q.z + q.w * q.y)
+    zy = 2 * (q.y * q.z - q.w * q.x)
+    yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+    side = -zx * math.sin(yaw) + zy * math.cos(yaw)
+    return (1 if side > 0 else -1), abs(math.asin(max(-1.0, min(1.0, side))))
+
+
 def make_pose(x, y, yaw, z=0.0):
     p = Pose()
     p.position.x, p.position.y, p.position.z = float(x), float(y), float(z)

@@ -91,11 +91,16 @@ from .obstacle_types import BOX_STEP, BOX_TILES, STEPUP_SPEED, is_step_up, load_
 # frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
 FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
+# rolled 12+ deg on a tile edge with the back-off refused: one slow side step towards the low
+# side (off the edge). Opt-in until caven decides: it overrides his "no side-step near a step
+# edge" (22 Nov). E tr103 t1: rolled 21 on the triangles edge, frozen 9.7 min
+ROLL_SIDESTEP = os.environ.get('LITE3_ROLL_SIDESTEP', 'false').lower() in ('true', '1', 'yes')
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .step_edges import edge_check, edge_check_back
+from .ros_utils import lookup_roll_side
 from .ros_utils import lookup_xyyaw, lookup_z_tilt, lookup_side_lean, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
 
 ON_FAIL = ('operator', 'skip', 'stop')
@@ -2779,6 +2784,8 @@ class MissionRunner(Node):
                          'along the edge')
                 if robot is not None and self.frozen_on_tile(robot):
                     self.back_off(0.15)
+                if robot is not None:
+                    self.roll_step_down(robot, why)
                 d = None
             if d is not None and d >= 0.1 and robot is not None and \
                     self.move_blocked(robot, robot[2]):
@@ -2914,6 +2921,43 @@ class MissionRunner(Node):
                  f'{" and an edge behind" if need_refused else ""}: one 10 deg stepped turn '
                  f'{"left" if sg > 0 else "right"}')
         self.turn(sg * math.radians(10.0))
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        return True
+
+    def roll_step_down(self, robot, why):
+        """LITE3_ROLL_SIDESTEP (opt-in): rolled 12-30 deg on a tile edge and the back-off just
+        refused: one 0.15 m side step towards the low side at 0.10 m/s in the box gait, so the
+        high feet come off the edge instead of walking along it (D real_702 tipped over that
+        way). Only where the map is clear that side, once per spot. True if it stepped."""
+        if not ROLL_SIDESTEP or self.map is None:
+            return False
+        if time.monotonic() - getattr(self, 'back_refused_edge', -1e9) > 5.0:
+            return False
+        if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3
+               for h in getattr(self, 'roll_steps', [])):
+            return False
+        rs = lookup_roll_side(self.tf_buffer, self.frame, self.robot_frame)
+        if rs is None or rs[1] < math.radians(12.0) or rs[1] > math.radians(30.0):
+            return False
+        sgn = rs[0]
+        heading = robot[2] + sgn * math.pi / 2
+        room = free_distance(Grid.from_msg(self.map), robot[0], robot[1], heading, skip=0.1,
+                             max_range=1.0, half_width=0.25)
+        d = min(0.15, room - 0.17 - 0.05)
+        if d < 0.08 or self.move_blocked(robot, heading):
+            self.log(f'{why}: rolled {math.degrees(rs[1]):.0f} deg, no room to step down to the '
+                     f'{"left" if sgn > 0 else "right"}')
+            return False
+        self.roll_steps = getattr(self, 'roll_steps', []) + [(robot[0], robot[1])]
+        self.box_gait_if_raised('roll step down')
+        self.stop()
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        self.log(f'{why}: rolled {math.degrees(rs[1]):.0f} deg: one slow {d:.2f} m side step '
+                 f'down to the {"left" if sgn > 0 else "right"} (the low side)')
+        t = Twist()
+        t.linear.y = sgn * STEPUP_SPEED
+        self.timed_move(t, d, STEPUP_SPEED, robot, heading)
+        self.stop()
         self.sleep(self.get_parameter('terrain_turn_pause').value)
         return True
 
