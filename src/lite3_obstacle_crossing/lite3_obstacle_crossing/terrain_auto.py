@@ -174,7 +174,11 @@ class TerrainAuto(Node):
             self.last_log = now
             self.get_logger().info(
                 f'guess={guess.kind} ({guess.score:.2f}) edge={guess.features.get("edge_dist")} '
-                f'vote={dec["kind"] if dec else "none yet"}')
+                f'vote={dec["kind"] if dec else "none yet"} | '
+                + ' '.join(f'{k}={guess.features.get(k)}' for k in
+                           ('rough_share', 'ramp_share', 'level_share', 'dips',
+                            'lateral_spread', 'entry_step', 'top_spread', 'coverage'))
+                + f' | scores={ {k: round(v, 2) for k, v in guess.scores.items()} }')
         if self.mode == 'run' and dec and not self.busy:
             self.maybe_run(dec)
 
