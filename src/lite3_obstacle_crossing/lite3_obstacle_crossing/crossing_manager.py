@@ -1827,6 +1827,22 @@ class CrossingManager(Node):
                 self.get_logger().info(f'curtain {o.id}: a tile behind it: on to its far side, '
                                        f'{far:.2f} m, not {total:.2f}')
                 total = far
+            if robot is not None and self.map is not None:
+                # a wall across the tile's far side (trial 1: the blocks tile behind the cloth
+                # ends at the outer wall): stop with the nose 0.15 m off it, the body on the
+                # tile's middle, room for the stepped turn. E tr101 t1 / A tr94 t1 crossed 1.18
+                # m into that wall and wedged at (0.34,3.6), every 30 deg turn stalled. Looked
+                # for past the cloth only (it can read as a wall on the map)
+                half = self.config.robot_length / 2
+                ex, ey, _ = pose_xyyaw(o.entry_pose)
+                along = math.cos(robot[2]) * (ex - robot[0]) + math.sin(robot[2]) * (ey - robot[1])
+                free = free_distance(Grid.from_msg(self.map), *robot,
+                                     skip=max(0.2, along + 0.25), max_range=total + half + 0.5)
+                cap = free - half - 0.15
+                if cap < total and cap >= along + half + 0.1:
+                    self.get_logger().info(f'curtain {o.id}: a wall {free:.2f} m ahead past the '
+                                           f'cloth: crossing {cap:.2f} m, not {total:.2f}')
+                    total = cap
             self.get_logger().info(f'curtain {o.id}: maybe a box tile behind it, crossing '
                                    f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s')
             return [Segment(gait, total, min(STEPUP_SPEED, min(seg.speed for seg in plan)))]
