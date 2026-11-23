@@ -47,6 +47,8 @@ OBJECT_LABELS = ('medical_kit', 'hand_tools', 'food', 'water', 'utensils')
 HAZARD_LABELS = ('high_voltage', 'radioactive', 'chemical', 'biological', 'flammable')
 
 # words a VLM or a QR text may use for the official ones (checked after the exact names)
+# booklet v6.1 has 8 scene types; 'shop'/'store' are NOT mapped to market any more, because
+# clothes_shop and furniture_shop are rooms of their own.
 SYNONYMS = {
     'cleaning room': 'cleaning_room', 'janitor': 'cleaning_room', 'laundry': 'cleaning_room',
     'supermarket': 'market', 'grocery': 'market', 'food shop': 'market', 'market stall': 'market',
