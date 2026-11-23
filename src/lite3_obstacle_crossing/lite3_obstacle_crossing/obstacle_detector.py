@@ -198,6 +198,14 @@ class ObstacleDetector(Node):
         self.snap_used = 0
         self.snap_count = 0
         self.snap_typed = []
+        # the relay's copy (on the VC, published only during a snapshot) is subscribed for good
+        # from the start: subscribing at the trigger lost the first snapshot to discovery
+        # (D tr98: snapshot 1 "0 clouds, nothing typed" in every run)
+        self.snap_keep = self.snapshot_topic.startswith('/lite3_nav/relay/') or \
+            os.environ.get('LITE3_SNAPSHOT_KEEP_SUB', '').lower() in ('1', 'true', 'yes')
+        if self.snapshot_topic and self.snap_keep:
+            self.snap_sub = self.create_subscription(
+                PointCloud2, self.snapshot_topic, self.on_snapshot_cloud, qos_profile_sensor_data)
         self.tall_curtain = bool(gp('tall_curtain').value)
         self.ground_z = None            # the hall floor: the lowest floor seen (not a box top)
         self.floor_fits = collections.deque(maxlen=1000)   # ~3 min: box tops never most of it
@@ -294,10 +302,14 @@ class ObstacleDetector(Node):
             self.latest[self.snapshot_topic] = (time.monotonic(), msg)
 
     def end_snapshot(self):
-        if self.snap_sub is None or time.monotonic() < self.snap_until + 0.3:
+        if self.snap_sub is None or self.snap_until == 0.0 or \
+                time.monotonic() < self.snap_until + 0.3:
             return
-        self.destroy_subscription(self.snap_sub)
-        self.snap_sub = None
+        if self.snap_keep:
+            self.snap_until = 0.0       # (reported once; the subscription stays)
+        else:
+            self.destroy_subscription(self.snap_sub)
+            self.snap_sub = None
         typed = ', '.join(self.snap_typed) or 'nothing typed'
         self.get_logger().info(f'depth snapshot {self.snap_count}: {self.snap_used} clouds, '
                                f'{typed}')
