@@ -3899,6 +3899,7 @@ class MissionRunner(Node):
         gait = self.get_parameter('explore_walk_gait').value
         risky = self.stairs_like_in(n)
         if getattr(self, 'square_stuck', {}).get(n, 0) >= 3:
+            self.log(f'explore: {why}: square-on walks into {n} failed three times already')
             return False
         looked = self.__dict__.setdefault('square_looked', set())
         if risky is not None and n in looked:
@@ -3910,7 +3911,9 @@ class MissionRunner(Node):
             (bx, by), _ = cell_centre(cells, nb)
             near = math.hypot(robot[0] - bx, robot[1] - by) <= 0.25
             if not near and BOX_TILES and cells.of(robot[0], robot[1]) == nb and \
-                    self.track_under(robot) is not None:
+                    (self.track_under(robot) is not None or self.on_box_tile()):
+                # (on_box_tile too: E tr115 t1 read "on a box tile in (2, 1)" with no track
+                # under it, and the walk back into (1, 1) returned at once, every time)
                 # on a tile in nb itself: Nav2 never plans to the tile's middle (B tr97 t1, "no
                 # way to the middle of (2, 1) ... three times"). From here, within 0.3 m of the
                 # nb -> n axis: a square-on walk along that axis
@@ -3919,6 +3922,8 @@ class MissionRunner(Node):
                 if abs(-ay_ / L * (robot[0] - bx) + ax_ / L * (robot[1] - by)) <= 0.3:
                     near = True
             if not near and BOX_TILES and self.on_box_tile():
+                self.log(f'explore: {why}: on a box, {nb} -> {n} not from here: no Nav2 leg '
+                         'across the box top')
                 # never a Nav2 leg across a box top to the middle of nb (C12): E real_719r2,
                 # "off the box towards triangles 13" -> Nav2 to the middle of (1, 2) on the
                 # box, no progress 12 s, tilt 19.9, a fall at 32 deg a second later
