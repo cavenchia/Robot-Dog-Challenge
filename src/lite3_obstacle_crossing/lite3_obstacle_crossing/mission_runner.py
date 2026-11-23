@@ -2458,9 +2458,12 @@ class MissionRunner(Node):
                 # turned leg off its edge at a slant. E real_707f: the curtain line-up route
                 # over the blocks box, legs to (2.4,1.0) then (2.2,0.8), fell at 34 deg
                 here, goal = cells.of(robot[0], robot[1]), cells.of(wx, wy)
-                if goal == here:
+                if goal is None or goal == here:
                     goal = cells.of(gx, gy)
-                di, dj = goal[0] - here[0], goal[1] - here[1]
+                # (None outside the course grid: A tr52 t2's exit-row legs aimed past the
+                # outline and crashed the mission here, TypeError)
+                di, dj = (goal[0] - here[0], goal[1] - here[1]) \
+                    if goal is not None and here is not None else (0, 0)
                 if (di, dj) != (0, 0):
                     n = (here[0] + (1 if di > 0 else -1), here[1]) if abs(di) >= abs(dj) \
                         else (here[0], here[1] + (1 if dj > 0 else -1))
@@ -2820,6 +2823,8 @@ class MissionRunner(Node):
         ex, ey, eyaw = pose_xyyaw(o.entry_pose)
         px, py = ex - 0.6 * math.cos(eyaw), ey - 0.6 * math.sin(eyaw)
         here, goal = cells.of(robot[0], robot[1]), cells.of(px, py)
+        if here is None or goal is None:
+            return False
         di, dj = goal[0] - here[0], goal[1] - here[1]
         if (di, dj) == (0, 0):
             return False
