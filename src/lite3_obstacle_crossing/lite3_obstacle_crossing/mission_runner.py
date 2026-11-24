@@ -9173,6 +9173,14 @@ class MissionRunner(Node):
                     t_rw0 = time.monotonic()
                     self.route_walk(data[1], data[2], 'line-up', max_legs=6, tol=0.3,
                                     stop_if=lambda: time.monotonic() - t_rw0 > 45.0)
+                if getattr(self, 'no_rise_fails', {}).get(o.id, 0) >= 2:
+                    # two crossings with no rise: a wall, not a tile, for the rest of the run
+                    # (I tr308 t1: phantom triangles 11 by the start cell's east wall, marked
+                    # at 379 s, then crossed into the wall again at 391 s from a new explore)
+                    self.log(f'explore: {o.type} {o.id}: two crossings with no rise before: '
+                             'not again')
+                    state['blocked'].add(o.id)
+                    continue
                 self.log(f'explore: crossing {o.type} {o.id}')
                 # cells explored before this crossing: the pose timer marks the ones walked
                 # through during it (r186: every curtain "led to explored cells" that way)
@@ -12114,7 +12122,8 @@ class MissionRunner(Node):
                     self.log(f'exit failed with {self.time_left():.0f} s left: exploring again')
                     # given-up tracks get a second chance, but not a third
                     self.gave_up = {k for k, c in getattr(self, 'gave_up_total', {}).items()
-                                    if c >= 2}
+                                    if c >= 2} | \
+                        {k for k, c in getattr(self, 'no_rise_fails', {}).items() if c >= 2}
                     robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                     if quick and robot is not None and self.track_under(robot) is None:
                         # the last re-explore found nothing to do at once: the map is the same
