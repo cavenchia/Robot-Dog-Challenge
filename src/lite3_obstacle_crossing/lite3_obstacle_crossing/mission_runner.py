@@ -4345,6 +4345,16 @@ class MissionRunner(Node):
         if self.move_blocked(robot, heading):
             self.log('not backing off: a back-off from here went nowhere before')
             return
+        if BOX_TILES and not level_back:
+            # every back-off, the get-loose 0.40 m one too: a hind corner over a tracked tile's
+            # edge at a slant, or the tail onto another tile. H tr343 t2: "backing off 0.40
+            # m" to get loose at (2.5,3.6), "move stopped after 0.23 m: tilt 22", rolled 20 to
+            # the end (the level-floor one checked this already, with 0.10 m to spare)
+            te = self.tile_edge_behind(robot, dist)
+            if te is not None:
+                self.log(f'not backing off {dist:.2f} m: {te}')
+                self.back_refused_edge = time.monotonic()
+                return
         self.log(f'backing off {dist:.2f} m from what stopped the walk')
         t = Twist()
         t.linear.x = -speed
