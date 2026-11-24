@@ -429,7 +429,13 @@ class Tracker:
                 # votes as a confident false stairs at (2.8,0.5) in 3 runs (r366-r370 I)
                 tall = best.inner_height >= 0.27 and named.get('stairs', 0) >= 5 and \
                     named.get('stairs', 0) >= others
-                if best.entry_step_height < STAIRS_MIN_STEP and not tall and \
+                # (nor rail-high, 0.60-0.85, with 10+ stairs votes over all the other named
+                # ones: A tr192 t1's real stairs {unknown 598, stairs 72, triangles 15, cell 14}
+                # h 0.67, averaged step 0.06, became terrain_triangles; a phantom beside them
+                # took the stairs type)
+                rail_keep = 0.60 <= best.max_height <= 0.85 and \
+                    named.get('stairs', 0) >= 10 and named.get('stairs', 0) >= others
+                if best.entry_step_height < STAIRS_MIN_STEP and not tall and not rail_keep and \
                         not (named.get('stairs', 0) >= 8 and named.get('stairs', 0) >= 3 * others):
                     # (not a strong stairs majority: 542 r245 B's real stairs {stairs 12, cell 1,
                     # triangles 1} flipped to terrain_cell when the averaged step dipped)
@@ -495,6 +501,12 @@ class Tracker:
                     # w 0.99, by the west wall, held as stairs 33 for 420 s, 6 wall hits. (540's
                     # real stairs {unknown 10, stairs 7} h 0.4 read 0.7 wide: kept)
                     named.pop('stairs', None)
+                if named and max(named.values()) < 3 and best.face_width > 1.2:
+                    # two named votes on a face wider than a cell (tiles read up to ~1.05): no
+                    # type. D tr194 t2: triangles 16 {triangles 2, unknown 5} w 1.50 h 0.63 in
+                    # front of the trial-2 stairs held the line-up and pre-stage line as
+                    # "on or past" / "runs over" a tile, 4 stairs tries lost
+                    named = {}
                 if named and max(named.values()) < 3 and \
                         best.type_votes.get('unknown', 0) >= 30 * max(named.values()):
                     # one or two named votes in hundreds of unknown looks is noise, not a type:

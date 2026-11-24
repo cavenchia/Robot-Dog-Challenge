@@ -3763,9 +3763,12 @@ class MissionRunner(Node):
                 yaw = math.atan2(y - robot[1], x - robot[0])
                 return free_distance(g, robot[0], robot[1], yaw, skip=0.0, max_range=d,
                                      half_width=0.0) < d - 0.05
+        # (a side step here is on level floor, raised() refused above: only edges on the
+        # stepping side count, caven 2026-11-24 card)
         return edge_check(grid, robot, self.config.robot_length / 2, 0.25, direction,
                           inside=inside, walled=walled,
-                          walked=list(getattr(self, 'walk_trail', [])))
+                          walked=list(getattr(self, 'walk_trail', [])),
+                          stepping_only=direction != 'back')
 
     def frozen_on_tile(self, robot):
         """Under LITE3_BOX_TILES: on a tracked tile (not the stairs) or leaning 10+ deg, and
@@ -8771,6 +8774,19 @@ class MissionRunner(Node):
                                              'on the same spot is the lead now')
                                     break
                         continue
+                    if o.type in ('curtain', 'stairs') and 'half over an edge' in msg:
+                        # refused for the dog's own lean, not for the curtain/stairs: no fail
+                        # mark (that sent it to explore elsewhere first, "failed from here").
+                        # Level off and try it again, 3 times at most. A tr192 t2 / E tr189 t2:
+                        # curtain 1 refused at t35 "leaning 20 deg (half over an edge)", the
+                        # dog left for the west side, froze on a tile and never came back
+                        lr = self.__dict__.setdefault('lean_refusals', {})
+                        lr[o.id] = lr.get(o.id, 0) + 1
+                        if lr[o.id] <= 3:
+                            self.log(f'explore: {o.type} {o.id} refused for the lean, not for '
+                                     f'itself: levelling off, then it again ({lr[o.id]}/3)')
+                            self.level_first('cross')
+                            continue
                     # (no "a wall behind its edge: try it as the curtain" suspects: caven
                     # 2026-11-21)
                     routed = state.setdefault('routed_to_lineup', set())
@@ -9114,6 +9130,13 @@ class MissionRunner(Node):
         if o.type == 'stairs' and getattr(o, 'confirmed', False):
             return True
         if getattr(o, 'face_width', 0.0) > 1.3 or getattr(o, 'depth', 0.0) > 1.2:
+            return False
+        if getattr(o, 'face_width', 0.0) >= 0.98 and \
+                0.0 < float(getattr(o, 'max_height', 0.0) or 0.0) < 0.55:
+            # box-wide (stairs faces read 0.63-0.96) and under rail height: a tile. Trial 2's
+            # blocks tile in (1, 0) read unknown 1 w 1.04 h 0.47 {unknown 352}, "stairs-like:
+            # a look, not walking in blind", and the dog never left the start cell (E tr193
+            # t2 on 04e023b, terrain-profile r3 t2)
             return False
         cells = getattr(self, 'cells', None)
         if cells is None or getattr(o, 'entry_pose', None) is None:
