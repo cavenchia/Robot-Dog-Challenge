@@ -1590,7 +1590,26 @@ class MissionRunner(Node):
         fv = (v - cells.bounds.ymin) / cells.cell
         du = min(fu - math.floor(fu), math.ceil(fu) - fu) * cells.cell
         dv = min(fv - math.floor(fv), math.ceil(fv) - fv) * cells.cell
-        return du >= margin and dv >= margin
+        if du < margin or dv < margin:
+            return False
+        if time.monotonic() - getattr(self, 'loc_jump_t', -1e9) < 30.0:
+            return False        # the map just jumped: its grid may be off the real walls
+        # and the LiDAR measured a low step there (a rim or rib: the detector's step-edge map
+        # marks low edges, not wall faces), within 0.12 m of the mark. A real wall that only
+        # reads mid-cell because the grid is off has no step edge (Pack Leader, 24 Nov)
+        m = self.step_edges
+        if m is None or time.monotonic() - self.step_edges_t > 5.0:
+            return False
+        info = m.info
+        res = info.resolution
+        data = np.asarray(m.data, dtype=np.int16).reshape(info.height, info.width)
+        r = int(math.ceil(0.12 / res))
+        i = int((hx - info.origin.position.x) / res)
+        j = int((hy - info.origin.position.y) / res)
+        if not (0 <= i < info.width and 0 <= j < info.height):
+            return False
+        win = data[max(0, j - r):j + r + 1, max(0, i - r):i + r + 1]
+        return bool(np.any(win == 100))
 
     def track_under(self, robot):
         """(track, how far past its far edge the dog's tail still is short of) if the dog's
