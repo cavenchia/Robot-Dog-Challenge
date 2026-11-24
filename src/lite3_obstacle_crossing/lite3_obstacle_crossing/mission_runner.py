@@ -2851,6 +2851,23 @@ class MissionRunner(Node):
                          f'{over.id}: not walking it')
                 return False
             now = self.face_to_walk(wx, wy, 8.0, 0.5, force=label == 'exit')
+            uw = self.__dict__.setdefault('route_unwall_spots', [])
+            if now is None and not self.raised() and not getattr(self, '_route_unwall', False) \
+                    and sum(math.hypot(q[0] - robot[0], q[1] - robot[1]) < 0.3
+                            for q in uw) < 2:
+                uw.append((robot[0], robot[1]))
+                # the turn refused by a wall beside it: a side step off the wall (towards the
+                # side with more room, edge-guarded), then the turn again, once per leg. H
+                # (a2f88b7) t1: the exit leg to the right gap (0.1,5.1) from (0.2,3.5) by the
+                # west wall, "could not turn towards the route", stuck there 150 s+ to the end
+                self.log(f'{label}: could not turn here: a side step off the wall, then again')
+                self._route_unwall = True
+                try:
+                    self.side_step(robot, 0.3)
+                    robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                    now = self.face_to_walk(wx, wy, 8.0, 0.5, force=label == 'exit')
+                finally:
+                    self._route_unwall = False
             if now is None:
                 self.log(f'{label}: could not turn towards the route here')
                 # not this leg from here again: E tr39 t2 tried the leg to (2.1,4.6) from the
