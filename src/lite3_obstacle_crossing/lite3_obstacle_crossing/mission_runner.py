@@ -1368,6 +1368,12 @@ class MissionRunner(Node):
             # last resort on the way out (challenge round 4, seed 7: stuck 70 s on the last
             # cell of a row, facing the outer wall with its tail still on the cell): turn in
             # small steps with a pause between, never one big turn
+            e2 = self.sweep_ok(robot, err)
+            if e2 is None:
+                self.log(f'stuck on a terrain cell: not turning {math.degrees(err):.0f} deg, '
+                         'both ways sweep a wall here')
+                return
+            err = e2
             self.log(f'stuck on a terrain cell: turning {math.degrees(err):.0f} '
                      f'deg in {math.degrees(step):.0f} deg steps')
             self.forced_deg = getattr(self, 'forced_deg', 0.0) + math.degrees(abs(err))
@@ -1462,6 +1468,12 @@ class MissionRunner(Node):
         if stuck_on and (self.in_turn_cell() or self.may_turn_on(robot)):
             # a terrain cell in a 90 deg turn (caven 2026-11-11: obstacles sit in the turns
             # too): the way on is to the side, so turn in small steps with a pause between
+            e2 = self.sweep_ok(robot, err)
+            if e2 is None:
+                self.log(f'in a turn on a terrain cell: not turning {math.degrees(err):.0f} deg, '
+                         'both ways sweep a wall here')
+                return
+            err = e2
             self.log(f'in a turn on a terrain cell: turning {math.degrees(err):.0f} deg in '
                      f'{math.degrees(step):.0f} deg steps')
             self.turn_cell_deg = getattr(self, 'turn_cell_deg', 0.0) + math.degrees(abs(err))
@@ -1514,6 +1526,21 @@ class MissionRunner(Node):
                     return
         self.turn(err)
         self.sleep(dwell)
+
+    def sweep_ok(self, robot, err):
+        """err, or the long way round, whichever turn's body sweep clears the SLAM map; None if
+        neither (or err as is with no map). E tr166 t2: "stuck on a terrain cell: turning -158
+        deg in 30 deg steps" on a false terrain_cell at trial 2's stairs foot, 6 spin hits."""
+        if self.map is None:
+            return err
+        g = Grid.from_msg(self.map)
+        half = self.config.robot_length / 2
+        if turn_sweep_clear(g, robot[0], robot[1], robot[2], err, half, 0.19):
+            return err
+        other = err - math.copysign(2 * math.pi, err)
+        if turn_sweep_clear(g, robot[0], robot[1], robot[2], other, half, 0.19):
+            return other
+        return None
 
     def stepped_turn(self, robot, err, step, min_deg):
         """Turn err in steps of at most `step` with a settle pause between. A step that turns
