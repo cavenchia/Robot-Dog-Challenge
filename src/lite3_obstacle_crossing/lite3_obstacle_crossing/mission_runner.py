@@ -2505,8 +2505,10 @@ class MissionRunner(Node):
         # (not the stairs when the crossing manager says it crossed something else: A tr212
         # t2, "cross stairs 21: True crossed obstacle 27 (terrain_triangles)", +0.22 m, read
         # "the stairs are done", the real stairs never crossed)
-        other_done = o.type == 'stairs' and done_as is not None and \
-            done_as.group(1) not in ('stairs',)
+        # (a course step too: I tr289 t2, "cross course_step 27: True crossed obstacle 27
+        # (terrain_triangles)", +0.15 m, read "the stairs are done", stairs never crossed)
+        other_done = o.type in ('stairs', 'course_step') and done_as is not None and \
+            done_as.group(1) not in ('stairs', 'course_step')
         ox_, oy_ = pose_xyyaw(o.entry_pose)[:2]
         # an unknown track beside a stairs-typed one, climbed like the stairs (0.12-0.17 m;
         # a 20 cm box reads 0.16-0.20): the stairs under another track. H tr227 t2: the real
@@ -2517,16 +2519,6 @@ class MissionRunner(Node):
                 math.hypot(pose_xyyaw(t.entry_pose)[0] - ox_,
                            pose_xyyaw(t.entry_pose)[1] - oy_) < 0.8
                 for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []))
-        box_ok = (not BOX_TILES or o.type == 'stairs' or unk_stairs or \
-            (o.type == 'course_step' and rise is not None and rise < 0.17 and not other and
-             self.stairs_shaped_crossing(o, now))) and not other_done
-        # o as planned, not the track now: E real_717j's course_step 19 re-fit its entry to
-        # the top step (4.43 from ~3.4) during the climb, and the dog 0.18 m past that read
-        # "did not end across"; or 0.6 m+ along the axis from where the crossing began
-        across = self.ended_across(o, end_pose, start_pose)
-        if not across and rise is not None and 'stairs' not in self.crossed_types:
-            self.log(f'{o.type} {o.id}: rose {rise:+.2f} m but did not end across it along its '
-                     f'axis: no stairs credit')
         # (nor while a remembered "maybe the stairs" track 1.2 m+ away is still uncrossed: C
         # tr225 t2 read triangles 22 at +0.13 m as the stairs at t143 with unknown? 13 at
         # (1.3,3.4) remembered as maybe the stairs since t40, stopped in the final cell with
@@ -2536,6 +2528,16 @@ class MissionRunner(Node):
             t.type in ('unknown', 'stairs') and
             math.hypot(pose_xyyaw(t.entry_pose)[0] - ox_, pose_xyyaw(t.entry_pose)[1] - oy_) > 1.2
             for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []))
+        box_ok = (not BOX_TILES or o.type == 'stairs' or unk_stairs or \
+            (o.type == 'course_step' and rise is not None and rise < 0.17 and not other and
+             not hint_else and self.stairs_shaped_crossing(o, now))) and not other_done
+        # o as planned, not the track now: E real_717j's course_step 19 re-fit its entry to
+        # the top step (4.43 from ~3.4) during the climb, and the dog 0.18 m past that read
+        # "did not end across"; or 0.6 m+ along the axis from where the crossing began
+        across = self.ended_across(o, end_pose, start_pose)
+        if not across and rise is not None and 'stairs' not in self.crossed_types:
+            self.log(f'{o.type} {o.id}: rose {rise:+.2f} m but did not end across it along its '
+                     f'axis: no stairs credit')
         if hint_else and BOX_TILES and not box_ok and rise is not None and 0.10 <= rise < 0.17 \
                 and 'stairs' not in self.crossed_types:
             self.log(f'{o.type} {o.id}: rose {rise:+.2f} m, but a remembered maybe-stairs track '
