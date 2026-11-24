@@ -12260,9 +12260,15 @@ class MissionRunner(Node):
                     # past 3 skips too while the outline in front is not open on the map: E
                     # tr103 t2 stopped at (1.2,4.6), "in a cell on the exit wall" beside a gap
                     # it failed through 4 times, with 216 s left, not the final cell
+                    # both must-dos done: one skip at most, then the stop (each exit retry
+                    # from there pushed walls: L tr330 t2, stairs and curtain done, in trial 2's
+                    # final cell from ~140 s, skipped 4 times "not open in front", 16
+                    # collisions, never stopped, FAIL -115)
+                    musts = self.done_type('stairs') and self.done_curtain()
                     if d is not None and (self.time_left() or 0.0) > 60.0 and \
-                            (skips < 3 or (robot is not None and
-                                           self.final_cell_at(robot) is None)):
+                            (skips < (1 if musts else 3) or
+                             (not musts and robot is not None and
+                              self.final_cell_at(robot) is None)):
                         skipped_stop = True
                         # minutes left: not the stop yet. B tr34 t2 stopped with 300 s left at
                         # (0.4,4.5), the scorer had it 2 cm short of the final cell; local t2 on
