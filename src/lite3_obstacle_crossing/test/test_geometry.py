@@ -8,7 +8,16 @@ import pytest
 
 from lite3_obstacle_crossing.geometry import (DetectorParams, detect_obstacles, find_entry,
                                               min_area_rect)
-from lite3_obstacle_crossing.obstacle_types import Tracker, load_config
+from lite3_obstacle_crossing.obstacle_types import STEPUP_SPEED, Tracker, load_config
+
+
+@pytest.fixture(autouse=True)
+def _no_box_tiles(monkeypatch):
+    # these stairs models have no handrails: the LITE3_BOX_TILES "no rails, step over 14 cm"
+    # rule is tested in test_rail_stairs.py
+    from lite3_obstacle_crossing import obstacle_types
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', False)
+
 
 CONFIG = os.path.join(os.path.dirname(__file__), '..', 'config', 'obstacles.yaml')
 
@@ -142,14 +151,14 @@ def test_tracker_confirms_and_marks_far_side_crossed():
                                              np.arange(-0.45, 0.45, 0.015), yaw, origin)])
     _, cands = detect_obstacles(pts, np.array([0.2, 0.0]), DetectorParams())
     tr = Tracker(confirm_count=3)
-    for k in range(3):
-        tr.update(cands, ['stairs'], float(k))
+    for k in range(10):         # (the stairs confirm on 10 clouds)
+        tr.update(cands, ['stairs'], float(k) * 0.3)
     assert len(tr.tracks) == 1 and tr.confirmed(tr.tracks[0])
     tr.mark_crossed(tr.tracks[0].id)
     # the far side seen from beyond the stairs is a new face pointing back: born crossed
     _, back = detect_obstacles(pts, np.array([2.6, 0.0]), DetectorParams())
     assert len(back) == 1 and back[0].direction[0] < 0
-    tr.update(back, ['stairs'], 5.0)
+    tr.update(back, ['stairs'], 3.5)
     assert len(tr.tracks) == 2 and all(t.crossed for t in tr.tracks)
 
 
@@ -194,7 +203,10 @@ def test_config_plan_auto_distance():
     assert plan[0].distance == pytest.approx(0.45 + 0.5 + 0.61 / 2 + 0.35)
     unknown = cfg.plan('unknown', depth=0.3, entry_step_height=0.08)
     assert unknown[0].gait == 'rug_general'
-    assert cfg.plan('unknown', depth=0.3, entry_step_height=0.19) == []
+    # a ~20 cm box tile is stepped up onto (real test mazes, 2026-11-22); taller is not
+    up = cfg.plan('unknown', depth=0.3, entry_step_height=0.19)[0]
+    assert up.gait == 'rug_general' and up.speed == pytest.approx(STEPUP_SPEED)
+    assert cfg.plan('unknown', depth=0.3, entry_step_height=0.27) == []
 
 
 def _quat(roll, pitch, yaw):
@@ -228,3 +240,24 @@ def test_every_detector_param_is_declared_by_the_node():
     missing = [n for n in DetectorParams.__dataclass_fields__
                if n not in declared and n not in ('floor_bin', 'floor_min_fraction')]
     assert not missing
+
+
+def test_step_up_gait_switch(monkeypatch):
+    from lite3_obstacle_crossing.obstacle_types import step_up_gait
+    assert step_up_gait('rug_general', 0.08) == 'rug_general'
+    assert step_up_gait('rug_general', 0.12) == 'rug_h_step'
+    assert step_up_gait('rug_h_step', 0.20) == 'rug_general'   # caven 2026-11-22
+    monkeypatch.setenv('LITE3_STEPUP_GAIT', 'rug_h_step')
+    assert step_up_gait('rug_general', 0.20) == 'rug_h_step'
+    assert step_up_gait('rug_h_step', 0.15, 'stairs') == 'rug_h_step'
+
+
+def test_course_step_is_a_box_under_box_tiles(monkeypatch):
+    # 3x5_real D real_703: the 20 cm pipe box read course_step (step ~0.12), H-Step, a fall
+    from lite3_obstacle_crossing import obstacle_types
+    from lite3_obstacle_crossing.obstacle_types import is_step_up, step_up_gait
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', True)
+    assert step_up_gait('rug_general', 0.12, 'course_step') == 'rug_general'
+    assert is_step_up(0.12, 'course_step')
+    monkeypatch.setattr(obstacle_types, 'BOX_TILES', False)
+    assert step_up_gait('rug_general', 0.12, 'course_step') == 'rug_h_step'

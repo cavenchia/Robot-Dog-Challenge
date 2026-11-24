@@ -164,6 +164,31 @@ behaviour), `dds_profile:=true` (Fast DDS with 4 MB socket buffers and 8 MB shar
 process this launch starts, `config/fastdds_large_buffers.xml`; untested on the dog, so opt in and
 watch the checks below).
 
+`lidar_once:=true` (opt-in, 2026-11-24; needs `fastlio_imu:=body`, `relay:=true`): the LiDAR
+crosses the NUC link once instead of twice. cloud_relay pulls only `/livox/lidar` (Livox CustomMsg),
+republishes its bytes unchanged on `/lite3_nav/relay/livox_lidar` for our FAST-LIO, and decodes it
+into `/lite3_nav/relay/livox` (x y z intensity) for our nodes; `/livox/points` is not subscribed.
+Off = the old two-copy setup.
+
+`snapshot_frames:=2` (default, 2026-11-24): each depth-snapshot pull unsubscribes after 2 frames
+instead of pulling for the whole ~2 s stop (an image-mode pull left `/imu/data` with gaps up to
+0.76 s and FAST-LIO diverged). `snapshot_frames:=0` restores the time-based pull.
+
+`depth_snapshot:=true` (opt-in, 2026-11-22; needs `camera:=false`, `relay:=true`): the depth cloud
+only during the mission's ~2 s cell stops. The mission publishes `/lite3_nav/depth_snapshot`
+(Float32, seconds) at each stop; cloud_relay subscribes to `/camera/depth/points` for that long
+(stride/range/rate as above) and unsubscribes again, and the detector types obstacles from those
+2-3 still frames (2 snapshot votes on a track set its type alone, mainly to tell stairs from a
+terrain cell). Costmaps stay LiDAR-only. Check on the dog: `ros2 topic info /camera/depth/points`
+shows 0 subscribers while walking, 1 during a stop; the detector logs `depth snapshot N: k clouds`.
+
+`depth_source:=image` (with `depth_snapshot:=true`, opt-in, 2026-11-22): if the 3.8 MB depth cloud
+still drags the IMU/LiDAR rates down, the relay pulls `/camera/depth/image_raw` (0.6 MB, 16UC1 mm
+or 32FC1 m) during the stop instead, reads the intrinsics once from the sibling `camera_info`, and
+projects it on the VC into `/lite3_nav/relay/camera` (optical frame, same stride/range/rate). Check:
+`ros2 topic info /camera/depth/image_raw` shows 1 subscriber only during a stop. Default
+`depth_source:=points`.
+
 ## IMU gate (since 2026-11-21)
 
 `robot.launch.py` starts nothing (not even the lab base / FAST-LIO) until `/livox/imu` has
@@ -189,6 +214,17 @@ The Livox IMU (`/livox/imu`) can reach the VC at 5-20 Hz and ~1.3 s late for lon
 
 The IMU gate then watches `/imu/data`. Check `/livox/imu` vs `/imu/data` with `ros2 topic hz` to
 decide which one to use.
+
+### `floor_level:=true` (opt-in, 2026-11-22, untested on the dog)
+
+On the dog, FAST-LIO's z sank 5-15 cm on each step off a ~20 cm box tile (course_1254: -0.07 m
+before the pipe tile, -0.22 m after stepping back down to the same floor). Every height downstream
+counts from the launch floor, so after a 20 cm sink Nav2 no longer sees a 20 cm box, and the SLAM
+slice sits over the 55 cm walls. With `fastlio_imu:=body floor_level:=true` our `odom_level`
+replaces the lab's `odom_relay.py`. It relays `/fastlio/odometry` to `/odom` and the TF in the same way,
+but it measures the hall floor from the LiDAR (the lowest dense height band 0.6-2.5 m around the
+dog, level scans only) and takes the drift off z. Watch `/lite3_nav/odom_z_drift`: it should stay
+near 0 on the floor and come back to about 0 after a box. It should never follow the dog up onto a box.
 
 ## Pre-drive checks (2 min, every session)
 

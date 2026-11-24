@@ -34,6 +34,9 @@ def generate_launch_description():
         clouds = [t.strip() for t in
                   LaunchConfiguration('cloud_topics').perform(context).split(',') if t.strip()]
         over = {'cloud_topics': clouds} if clouds else {}
+        snap = LaunchConfiguration('snapshot_topic').perform(context).strip()
+        if snap:
+            over['snapshot_topic'] = snap
         return [Node(package='lite3_obstacle_crossing', executable='obstacle_detector',
                      output='screen', parameters=[params, common, sim, over])]
 
@@ -77,6 +80,8 @@ def generate_launch_description():
         DeclareLaunchArgument('cloud_topics', default_value='',
                               description="comma list overriding the detector's cloud_topics "
                                           "('' = robot_params.yaml)"),
+        DeclareLaunchArgument('snapshot_topic', default_value='',
+                              description="depth cloud read only at cell stops ('' = off)"),
         OpaqueFunction(function=detector_node),
         OpaqueFunction(function=driving_nodes),
     ])

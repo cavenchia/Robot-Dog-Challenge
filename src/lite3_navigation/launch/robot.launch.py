@@ -57,6 +57,13 @@ def setup(context):
 
     lab = lc('lab_launch').strip()
     body_imu = lc('fastlio_imu').lower() == 'body'
+    # lidar_once (real dog 2026-11-24): only our own FAST-LIO (fastlio_imu:=body) can be pointed
+    # at the relay's copy of /livox/lidar; the lab's would still pull its own
+    lidar_once = lc('lidar_once').lower() == 'true' and lc('relay').lower() == 'true'
+    if lc('lidar_once').lower() == 'true' and not (lidar_once and body_imu):
+        print('[robot.launch] lidar_once:=true needs relay:=true and fastlio_imu:=body; ignored',
+              flush=True)
+        lidar_once = False
     if lab and lab.lower() != 'none':
         path = resolve_launch_file(lab)
         drop = Rules.split(lc('lab_drop'))
@@ -80,23 +87,42 @@ def setup(context):
                  output='screen', parameters=[{'latency': float(lc('imu_latency'))}]),
             Node(package='fast_lio', executable='fastlio_mapping', name='laser_mapping',
                  output='screen', parameters=[cfg, {'use_sim_time': False}],
-                 remappings=[('/Odometry', '/fastlio/odometry')]),
-            # FAST-LIO now reports base_link itself: the relay's mount is the identity
-            Node(package='lite3_launcher', executable='odom_relay.py', name='odom_relay',
-                 output='screen', parameters=[{
-                     'input_topic': '/fastlio/odometry', 'output_topic': '/odom',
-                     'odom_frame': 'odom', 'base_frame': 'base_link',
-                     'lidar_frame': 'base_link', 'lidar_init_frame': 'lidar_init',
-                     'publish_tf': True}]),
+                 remappings=[('/Odometry', '/fastlio/odometry')] + (
+                     # lidar_once: the relay's copy of /livox/lidar (one copy over the NUC link)
+                     [(lc('livox_custom_topic'), '/lite3_nav/relay/livox_lidar')]
+                     if lidar_once else [])),
         ]
+        if lc('floor_level').lower() == 'true':
+            # our relay instead of the lab's, with z held on the hall floor from the LiDAR
+            # (odom_level.py: FAST-LIO z sank 5-15 cm per box step-down on the real dog)
+            cloud = '/lite3_nav/relay/livox' if lc('relay').lower() == 'true' \
+                else lc('lidar_topic')
+            actions.append(Node(
+                package='lite3_navigation', executable='odom_level', name='odom_level',
+                output='screen', parameters=[{
+                    'input_topic': '/fastlio/odometry', 'output_topic': '/odom',
+                    'odom_frame': 'odom', 'base_frame': 'base_link', 'cloud_topic': cloud,
+                    'odom_floor_z': float(lc('odom_floor_z'))}]))
+        else:
+            # FAST-LIO now reports base_link itself: the relay's mount is the identity
+            actions.append(Node(
+                package='lite3_launcher', executable='odom_relay.py', name='odom_relay',
+                output='screen', parameters=[{
+                    'input_topic': '/fastlio/odometry', 'output_topic': '/odom',
+                    'odom_frame': 'odom', 'base_frame': 'base_link',
+                    'lidar_frame': 'base_link', 'lidar_init_frame': 'lidar_init',
+                    'publish_tf': True}]))
 
     nav_share = get_package_share_directory('lite3_navigation')
     ours = [IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(nav_share, 'launch', 'navigation.launch.py')),
-        launch_arguments={k: lc(k) for k in (
+        launch_arguments=({k: lc(k) for k in (
             'start_slam', 'start_nav2', 'lidar_topic', 'odom_floor_z', 'base_height',
             'cmd_vel_out', 'terrain_gate', 'collision_monitor', 'body_crop', 'camera', 'relay',
-            'camera_stride', 'camera_max_range', 'camera_rate', 'log_level')}.items())]
+            'camera_stride', 'camera_max_range', 'camera_rate', 'depth_snapshot',
+            'depth_source', 'depth_image_topic', 'log_level', 'lidar_once',
+            'livox_custom_topic', 'snapshot_frames')} | {
+                'lidar_once': str(lidar_once).lower()}).items())]
     scene = lc('scene').lower() == 'true'
     mock = lc('mock_ai').lower() == 'true'
     if scene or mock:
@@ -116,6 +142,8 @@ def setup(context):
             cam = ['/lite3_nav/relay/camera'] if lc('camera').lower() == 'true' else []
             clouds = cam + ['/lite3_nav/relay/livox']
             args['cloud_topics'] = ','.join(clouds)
+            if not cam and lc('depth_snapshot').lower() == 'true':
+                args['snapshot_topic'] = '/lite3_nav/relay/camera'
         if scene:
             args.update(scene_reader='dog', scene_image_topic=lc('scene_image_topic'))
         if mock:        # the mission talks to the mock servers on this host
@@ -130,7 +158,8 @@ def setup(context):
             launch_arguments=args.items()))
     if lc('drone').lower() == 'true':
         # docs/DRONE_LAUNCH.md: aim at the drone target in the final cell, launch via the RPi
-        from launch_ros.actions import Node
+        # (Node is imported at the top: a local import here made it local to the whole function,
+        # and fastlio_imu:=body then failed with "local variable 'Node' referenced before assignment")
         drone = {'cmd_vel_topic': lc('cmd_vel_out'), 'target_finder': lc('drone_finder'),
                  'trigger': lc('drone_trigger'), 'confirm': lc('drone_confirm').lower() == 'true'}
         if lc('drone_image_topic'):
@@ -200,11 +229,29 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_stride', default_value='4'),
         DeclareLaunchArgument('camera_max_range', default_value='3.0'),
         DeclareLaunchArgument('camera_rate', default_value='5.0'),
+        DeclareLaunchArgument('depth_snapshot', default_value='false',
+                              description='depth cloud only during the ~2 s cell stops (the relay '
+                                          'pulls it on demand; for stairs typing). Opt-in'),
+        DeclareLaunchArgument('depth_source', default_value='points',
+                              description='with depth_snapshot:=true: points (the depth cloud) '
+                                          'or image (/camera/depth/image_raw, 0.6 MB, projected '
+                                          'on the VC with camera_info). Opt-in fallback'),
+        DeclareLaunchArgument('depth_image_topic', default_value='/camera/depth/image_raw'),
+        DeclareLaunchArgument('lidar_once', default_value='false',
+                              description='true (with fastlio_imu:=body): the LiDAR crosses the '
+                                          'NUC link once; the relay pulls /livox/lidar, passes it '
+                                          'to FAST-LIO and decodes it for our nodes'),
+        DeclareLaunchArgument('livox_custom_topic', default_value='/livox/lidar'),
+        DeclareLaunchArgument('snapshot_frames', default_value='2',
+                              description='depth_snapshot:=true: frames per cell-stop pull '
+                                          '(0 = pull for the whole stop, as before 24 Nov)'),
         DeclareLaunchArgument('imu_gate', default_value='true',
                               description='wait for /livox/imu at full rate before starting the lab '
                                           'base (FAST-LIO); false: start at once'),
         DeclareLaunchArgument('imu_gate_topic', default_value='',
                               description="'' = the IMU FAST-LIO uses (/livox/imu or /imu/data)"),
+        # with fastlio_imu:=body: odom z held on the hall floor from the LiDAR (odom_level.py)
+        DeclareLaunchArgument('floor_level', default_value='false'),
         DeclareLaunchArgument('fastlio_imu', default_value='livox',
                               description="'body': run our FAST-LIO on the dog's body IMU "
                                           '(/imu/data, re-timed) instead of the lab one on /livox/imu'),

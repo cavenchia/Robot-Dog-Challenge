@@ -132,6 +132,45 @@ if [[ "\${ROS_DOMAIN_ID:-}" != "\$DOMAIN" ]]; then
   echo "note: ~/.bashrc on \$(hostname) has ROS_DOMAIN_ID=\${ROS_DOMAIN_ID:-unset}; using \$DOMAIN"
   export ROS_DOMAIN_ID=\$DOMAIN
 fi
+orphans() {
+  # pids matching \$1 whose parent is gone (re-parented to init or a systemd --user subreaper).
+  # Everyone logs into the group computer as the same user, so only ORPHANS are ours to clear:
+  # a launch someone started by hand still has its shell as parent and is left alone.
+  local p pp pc
+  for p in \$(pgrep -u "\$USER" -f "\$1"); do
+    pp=\$(ps -o ppid= -p \$p 2>/dev/null | tr -d ' ') || continue
+    pc=\$(ps -o comm= -p "\$pp" 2>/dev/null)
+    if [[ "\$pp" == 1 || "\$pc" == systemd ]]; then echo \$p; fi
+  done
+}
+kill_leftovers() {
+  # ROS nodes a stopped launch left running (Nav2 respawn, orphans of a killed tmux session):
+  # this user's processes from our workspace, Nav2, SLAM and FAST-LIO. A new launch's lifecycle
+  # manager would otherwise talk to the old, already configured Nav2 servers (22 Nov).
+  local pat="\$WS/install/|/opt/ros/\$ROS_DISTRO/lib/(nav2_|slam_toolbox|twist_mux)|fastlio_mapping|lite3_launcher/lib/"
+  # the launches themselves first: a launch that survived its tmux session keeps respawning
+  # its Nav2 nodes (five robot.launch.py were running at once on 22 Nov)
+  local lpat="ros2 launch (lite3_navigation|lite3_obstacle_crossing|lite3_launcher) "
+  local L N
+  L=\$(orphans "\$lpat")
+  if [[ -n "\$L" ]]; then
+    kill -INT \$L 2>/dev/null || true; sleep 5
+    kill -KILL \$L 2>/dev/null || true
+    echo "    stopped leftover launches (\$(echo \$L | wc -w))"
+  fi
+  N=\$(orphans "\$pat")
+  if [[ -n "\$N" ]]; then
+    kill -INT \$N 2>/dev/null || true; sleep 3
+    kill -KILL \$N 2>/dev/null || true
+    echo "    cleared leftover nodes of the previous launch (\$(echo \$N | wc -w))"
+  fi
+  local others
+  others=\$(pgrep -u "\$USER" -fc "\$lpat" || true)
+  if [[ "\${others:-0}" != 0 ]]; then
+    echo "    note: \$others other launch(es) still running from someone's terminal (not touched):"
+    pgrep -u "\$USER" -af "\$lpat" | cut -c1-120 | sed 's/^/      /'
+  fi
+}
 EOF
 )
 
@@ -161,13 +200,16 @@ case "$ACTION" in
   stop) connect; remote '
     PIDF="$WS/lite3_logs/launch.pid"
     if command -v tmux >/dev/null && tmux has-session -t $SESSION 2>/dev/null; then
-      tmux send-keys -t $SESSION C-c; sleep 3
+      tmux send-keys -t $SESSION C-c
+      for i in $(seq 15); do pgrep -u "$USER" -f "ros2 launch" >/dev/null || break; sleep 1; done
       tmux kill-session -t $SESSION 2>/dev/null || true
+      kill_leftovers
       echo "stopped $SESSION"
     elif [[ -f "$PIDF" ]] && kill -0 "$(cat "$PIDF")" 2>/dev/null; then
       # no tmux: the launch runs in its own process group (setsid), Ctrl-C it as a whole
       kill -INT -- "-$(cat "$PIDF")" 2>/dev/null; sleep 5
       kill -TERM -- "-$(cat "$PIDF")" 2>/dev/null || true
+      kill_leftovers
       rm -f "$PIDF"; echo "stopped the launch"
     else echo "nothing running"; fi'
     exit 0 ;;
@@ -327,7 +369,16 @@ if [[ "$LAUNCH" != none ]]; then
     PIDF=\"\$WS/lite3_logs/launch.pid\"
     CMD=\"export ROS_DOMAIN_ID=\$DOMAIN; source \$WS/install/setup.bash; ros2 launch $PKGFILE $ARGS\"
     if command -v tmux >/dev/null; then
-      tmux kill-session -t \$SESSION 2>/dev/null && echo '    stopped the previous launch' || true
+      if tmux has-session -t \$SESSION 2>/dev/null; then
+        # Ctrl-C first and wait for ros2 launch to end: killing the tmux session straight away
+        # left the old Nav2 nodes running (22 Nov), and the new lifecycle manager then
+        # configured those instead ('Failed to change state for node: controller_server')
+        tmux send-keys -t \$SESSION C-c
+        for i in \$(seq 15); do pgrep -u \"\$USER\" -f 'ros2 launch' >/dev/null || break; sleep 1; done
+        tmux kill-session -t \$SESSION 2>/dev/null || true
+        echo '    stopped the previous launch'
+      fi
+      kill_leftovers
       tmux new-session -d -s \$SESSION -x 200 -y 50
       tmux send-keys -t \$SESSION \"\$CMD 2>&1 | tee \$LOG\" C-m
       sleep 4
@@ -338,6 +389,7 @@ if [[ "$LAUNCH" != none ]]; then
       if [[ -f \"\$PIDF\" ]] && kill -0 \"\$(cat \"\$PIDF\")\" 2>/dev/null; then
         kill -INT -- \"-\$(cat \"\$PIDF\")\" 2>/dev/null; sleep 5; echo '    stopped the previous launch'
       fi
+      kill_leftovers
       setsid nohup bash -c \"\$CMD\" >\"\$LOG\" 2>&1 < /dev/null &
       echo \$! >\"\$PIDF\"
       sleep 4

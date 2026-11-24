@@ -16,6 +16,7 @@ While the dog is on or about to step onto such a cell, Nav2's speed is capped (`
 """
 
 import math
+import os
 import time
 
 import numpy as np
@@ -28,6 +29,7 @@ import tf2_ros
 
 from lite3_obstacle_msgs.msg import ObstacleArray
 
+from .obstacle_types import BOX_TILES
 from .ros_utils import quat_to_matrix
 
 try:
@@ -150,6 +152,14 @@ class TerrainGate(Node):
         self.floor_z = gp('floor_z').value
         self.max_h = gp('max_height').value
         self.passable = set(gp('passable_types').value)
+        if BOX_TILES and os.environ.get('LITE3_GATE_TILES', 'false').lower() not in \
+                ('1', 'true', 'yes', 'on'):
+            # under LITE3_BOX_TILES every tile is a ~20 cm box: Nav2 never plans over one
+            # (CONFIRMED_RULES C12: never walked over with Nav2 at walk speed). Gated, Nav2 drove
+            # onto box edges at a slant and the dog fell (3x5_real trial-1 spot, 5 of 5 runs).
+            # Crossings are the crossing manager's. LITE3_GATE_TILES=true gates them again
+            self.passable = set()
+            self.get_logger().info('LITE3_BOX_TILES: no terrain type is passable for Nav2')
         self.min_period = 1.0 / max(0.5, gp('max_rate').value)
         self.speed = gp('terrain_speed').value
         self.regions = []

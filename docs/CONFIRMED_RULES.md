@@ -19,6 +19,9 @@ Last updated 2026-11-22.
 3. Time-short endgame (time left < walk out + 30 s): exit seen and stairs crossed → exit; exit
    and stairs seen with > 45 s left → stairs; ≤ 45 s left or stairs unseen → exit; stairs seen
    and no exit → cross the stairs; nothing seen → explore. The 45 s cut is confirmed. (12, 14 Nov)
+   "Exit seen" = a way out through a gap whose floor the LiDAR has seen (the exit step's own
+   test). Ways out open only where no wall was seen don't count, nor set the reserve when a
+   seen one exists; with none, explore on, out whatever under 20 s. (22 Nov, sim t1 619/603)
 4. No exit gap seen and stairs never seen → keep exploring, whatever the time. Don't head for
    the exit with no exit gap seen and the stairs unseen. (12 Nov)
 5. Time limit 300 s from pressing g in teleop_override (`wait_for_start: true`). (14 Nov)
@@ -79,14 +82,121 @@ Last updated 2026-11-22.
 8. With the AI stairs gait on there is no H-Step stairs crossing and none of its stall or
    wait-for-a-person conditions. (21 Nov)
 9. No run-wide turn budget on terrain. Minimal turning when stepping up onto terrain. (21 Nov)
-10. Terrain cells are a label, not a crossing (`terrain_cells`, on by default; an A/B decides
-    whether it stays, and caven is told if it loses): walk centre to centre, settle before,
-    the cell's gait, one straight committed move to its middle, settle after, turn there in
-    ≤ 30° bouts only if the route turns. Any side may be entered. Never for the stairs. (21 Nov)
+10. ~~Terrain cells are a label, not a crossing~~: `terrain_cells` is OFF by default since 22 Nov
+    (caven, after 3 sim A/Bs: on 11/66 vs off 16/65, off more points and fewer collisions each
+    time). Terrain is crossed by the crossing manager (square-up, one committed move).
+    `LITE3_TERRAIN_CELLS=true` brings the terrain step back: walk centre to centre, settle,
+    the cell's gait, one straight move to its middle, settle, ≤ 30° bouts. (21, 22 Nov)
 11. Give-ups: `not_cells` (a misread wall foot is never walked onto) and `no_guard` (walks
     don't brake again for a ruled-out obstacle) stay. `gave_up` holds only from the cells it
     failed from: one more go from each other side. No curtain or stairs "suspect" tries.
     (21 Nov)
+
+12. Real test mazes (caven 22 Nov): 3 × 5 cells of 1.02 m, cells on the hall floor, most terrain
+    tiles on ~20 cm boxes stepped up onto from the floor (triangles, troughs, blocks, and a
+    free-spinning pipe: caven 23 Nov, a 10 cm wooden platform with the pipe 24 cm tall on it,
+    its top 34 cm above the floor). Tiles up to 25 cm are crossable (detector
+    `max_entry_step` 0.24, `terrain_triangles` takes a box tile, unknown up to 25 cm stepped up
+    onto). Step-up onto a box tile (entry over 15 cm): rugged General, as the other teams do (less
+    chance of falling over), at 0.20 m/s (was at most 0.10; caven 24 Nov "do more momentum. increase min speed to 0.2m/s for all terrains"), and patient: 20 s without progress before it
+    counts as stalled (8 s elsewhere). Blocks too: one step-up gait for every tile, standardised for
+    now (caven 22 Nov). `LITE3_STEPUP_GAIT=rug_h_step`
+    switches back. Steps of 10-15 cm are never in General. (22 Nov)
+    Every terrain-typed tile, and a course_step (22 Nov: the real course has no base edge, and
+    the 20 cm pipe box read as one was stepped up onto in H-Step and fell in sim, D real_703),
+    counts as on a box (`LITE3_BOX_TILES`, on by default): the measured
+    entry step is not trusted, because a troughs box read 5 cm from the floor and the dog fell at
+    its 20 cm edge in sim. A terrain tile is never walked over with Nav2 at walk speed. It is
+    crossed in the step-up gait at 0.20 m/s. (22 Nov, from caven's "many tiles are 20 cm step ups")
+    Under the same switch the walking gait is rugged General as well, in both the mission and the
+    crossing manager (instead of H-Step). Every H-Step fall in the sim trials of the real mazes
+    was at a 19-20 cm box edge. (22 Nov)
+13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
+    The curtain is crossed with the cloth and the step-up in one committed move in the walking
+    gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
+    Changed under `LITE3_BOX_TILES` (22 Nov): the cross is now in the step-up gait (rugged
+    General) at 0.20 m/s, because in sim H-Step fell at the edge of the pipe box behind the cloth.
+    A terrain tile can also sit right before the curtain, or on both sides of it (caven 23 Nov).
+    Plain cells and rooms are bare hall floor; every terrain tile stands above it (the pipe tile:
+    a 10 cm platform with the pipe across its middle, up, over and down in one crossing). (23 Nov)
+    Tile to tile is allowed (caven 23 Nov: "the trial maze literally has that"): from one tile
+    straight into the next, square on, at 0.20 m/s in rugged General, and through the curtain
+    from a tile onto a tile. `LITE3_BOX_TO_BOX=false` brings back the old refusal. (23 Nov)
+    A step-up crossing (any tile, or the curtain under LITE3_BOX_TILES) that stalls at 0.20 m/s
+    gets one push at 0.3 m/s in the same gait for up to 20 s before giving up (caven 23 Nov: the
+    real dog got over the 34 cm pipe only with ~15 s of full forward). `LITE3_STALL_PUSH=0`
+    turns it off; another value sets the push speed. (23 Nov)
+14. Rooms can open off a terrain tile (test maze 1: two rooms off the triangles tile): room
+    photos may be taken from a tile. (22 Nov)
+15. Never back off or side-step while raised, or with a step edge within ~0.5 m behind, beside or
+    under the body (box_one test on the dog, 22 Nov: a 0.30 m back-off took it backwards off the
+    box). Measured, never keyed off a tile's label ("what if it's labelled incorrectly") or odom z
+    alone (z read +0.019 m on top of a 20 cm box): the detector remembers step edges the LiDAR
+    measured (`/lite3_nav/step_edges`), and floor never seen that way counts as a possible edge,
+    because the Mid-360 can't see low things near the dog (floor the dog itself stood on counts
+    as seen). `LITE3_EDGE_GUARD=false` turns it off.
+    "Raised" by height means 12 cm+ over the start floor (caven 24 Nov, card: the troughs became
+    10 cm ribs, which should not block back-offs and side steps; was 4 cm). Leaning 6+ deg still
+    counts as raised. `LITE3_RAISED_MIN_Z` sets it.
+    No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
+    as on any tile. (22 Nov)
+    One exception (caven 22 Nov, "one slow back-off"): frozen on a tile or leaning 10+ deg
+    (blocked ahead by a wall, no turn clears it or allowed), one 0.15 m back-off at 0.20 m/s in
+    the step-up gait, raised or not, if no measured edge lies under the rear half of the body or
+    on its way back to 0.10 m past the tail (the footprint's width, 0.20 m either side with the
+    legs) and the floor behind is mostly seen. Never towards an edge; an
+    edge beside the body is parallel to the move. At most once per 20 s, 3 times per spot.
+    Second exception (caven 23 Nov, "Sure"): stuck leaning (~20 deg) on a box with that
+    back-off just refused for a step edge behind, one slow walk on (0.20 m/s, the box gait, up
+    to 0.40 m as far as the map is clear ahead) to get level, once per spot. It overrides the
+    18 deg and raised-untracked no-walk cuts for that one walk; never when rolled 12+ deg to the
+    side. `LITE3_FROZEN_WALK_ON=false` turns it off.
+    Frozen the same way with a wall at the nose (no walk on possible): a 10 deg stepped turn
+    away from the wall with the settle pauses, if the body's sweep clears the map, under 25 deg
+    tilt and not rolled 12+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
+    or less stay allowed on box tops" (22 Nov); added 23 Nov (proposed, not yet confirmed).
+    The same 10 deg turn also when leaning 10-12 deg with a wall at the nose and no ramp turn
+    (raised on an untracked cell), without waiting for a refused back-off (E tr101 t2, 506 s
+    frozen at 11.8 deg); added 23 Nov (proposed, not yet confirmed).
+    Rolled 12-30 deg on a tile edge with the back-off refused (or no room behind): one slow
+    0.15 m side step towards the low side (0.20 m/s, box gait), only where the map is clear
+    that side, once per spot. caven 24 Nov chose this on a card ("slow side step down the
+    roll"), an exception to the 22 Nov "no side-step near a step edge".
+    `LITE3_ROLL_SIDESTEP=false` turns it off.
+    Rolled ~20 deg on a tile edge with that side step used: no back-off along the edge; it
+    waits for the teleop HANDOVER. caven 24 Nov chose this on a card ("wait for teleop").
+    `LITE3_ROLL_BACKOFF=true` brings back the 0.15 m back-off (test only).
+    Frozen 18+ deg half up a tile with the nose at a wall and the three 0.15 m back-offs at that
+    spot spent: one more slow back-off (0.20 m/s, box gait) that stops as soon as the tilt is
+    under 8 deg, up to 0.45 m, only with the measured-edge check clear over that whole way
+    back, once per spot. caven 24 Nov chose this on a card ("back off slowly until level").
+    `LITE3_BACK_TO_LEVEL=false` turns it off.
+    Frozen leaning 10+ deg on a tile (every move refused, e.g. the floor behind never seen)
+    for 60 s at one spot: the mission publishes `HANDOVER: ...` on /mission/state and the
+    teleop terminal rings; the operator takes over, teleops it loose (manual recovery, -10)
+    and hands back with r. Detect only, no automatic move. caven 24 Nov chose this on a card
+    ("ask for teleop after 60 s"). `LITE3_HANDOVER_S=0` turns it off.
+    The same HANDOVER (detect only) for any stop at one spot (0.3 m) for 150 s while the
+    mission runs, level or not: E tr156 t1 sat level on the floor in a pocket for 619 s, every
+    move refused (wall 0.28 m left, box behind, floor right never seen), and the leaning one never
+    fired. `LITE3_STUCK_HANDOVER_S=0` turns it off. Added 24 Nov (proposed, not yet confirmed).
+    Speed on terrain (caven 24 Nov, "do more momentum. increase min speed to 0.2m/s for all
+    terrains"): every terrain tile, box step up/down, curtain and the slow frozen moves above go
+    at 0.20 m/s (was 0.10), and no non-stairs crossing plan goes slower than 0.20. The stairs keep
+    their own speeds. `LITE3_TERRAIN_MIN_SPEED=0.10` restores the old speed.
+    A box step-up whose body has not risen (under 0.08 m up and under 6 deg) is never taken as
+    crossed on a stall, and the box face is not a "wall at the nose" then: it keeps pushing
+    (the stall push). Real dog 24 Nov, blocks 23 cm: two false completes. A test course with
+    `stop_when_all_visited` never ends "done" with a cell unvisited: the step fails and waits
+    for the operator. (24 Nov)
+    "On a box tile" (no Nav2 leg off it, square-on walks only) is measured too: a tile track
+    under a dog that is level, not raised and has no measured step edge within 0.6 m of its
+    body is floor (a wrong label, D tr171 t1). With no step-edge map it stays a box. (24 Nov,
+    from rule 15's "never keyed off a tile's label")
+16. The curtain is also found as the one thin sheet standing taller than the walls (a thin line
+    0.55-1.4 m long, 0.62-1.15 m above the hall floor in the LiDAR), because between two box
+    tiles the hanging-panel test can miss it. On by default (A/B 22 Nov: found 4/4 at 6-35 s
+    vs 3/4 at 63-122 s); `LITE3_TALL_CURTAIN=false` turns it off. (caven 22 Nov)
 
 ## D. Rooms, scans and reports
 
@@ -133,6 +243,10 @@ Last updated 2026-11-22.
     ~~45 s per must-do~~ (now 30 s). (21 Nov)
 12. The real competition layout changes on the morning of 27 Nov and can't be pre-mapped: no
     rule may depend on one fixed course.
+13. ~~The cell behind the curtain is flat floor~~ / ~~the curtain hangs mid-cell~~. It hangs on a
+    cell edge and a raised tile can be right behind it. (22 Nov)
+14. ~~Moving out of a touch is always allowed~~: no back-off or side step near a box edge (C15).
+    Frontiers outside the explore bounds never trigger a revisit. (22 Nov)
 
 ## F. Proposed, waiting for caven
 

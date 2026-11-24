@@ -10,6 +10,9 @@ Subscribes
   /obstacle_hints (ObstacleHint)          optional camera/YOLO labels
   /obstacle_crossed (std_msgs/UInt32)     crossing_manager marks a track as crossed
   /crossing_manager/state (String)        detection pauses while a crossing is under way
+  /lite3_nav/depth_snapshot (Float32)     depth snapshot mode (snapshot_topic set): listen to the
+                                          depth cloud for this many seconds (the mission sends it
+                                          at each cell stop). See on_snapshot().
 Publishes
   /obstacles (ObstacleArray)              tracked obstacles in global_frame, 2 Hz
   /obstacles/markers (MarkerArray)        for RViz
@@ -19,8 +22,10 @@ Publishes
 """
 
 import copy
+import os
 import dataclasses
 import json
+import collections
 import math
 import time
 
@@ -30,19 +35,24 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from rclpy.duration import Duration
+from nav_msgs.msg import OccupancyGrid
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
-from std_msgs.msg import String, UInt32
+from std_msgs.msg import Float32, String, UInt32
 from visualization_msgs.msg import Marker, MarkerArray
 import tf2_ros
 
 from lite3_obstacle_msgs.msg import Obstacle, ObstacleArray, ObstacleHint
 
+from . import geometry
 from .geometry import DetectorParams, detect_obstacles, estimate_floor_near, quat_to_yaw
-from .obstacle_types import Tracker, load_config
+from .obstacle_types import BOX_TILES, Tracker, load_config
 from .ros_utils import cloud_to_xyz, make_pose, pose_xyyaw, transform_points
 from .unexplored import UnexploredTracker
 from .rooms import RoomParams, find_rooms
+from .tall_sheet import find_tall_sheets
+from .step_edges import EdgeMap
+from .geometry import Candidate, Rect
 
 
 
@@ -64,6 +74,21 @@ class ObstacleDetector(Node):
         # several clouds: e.g. ['/camera/depth/points', '/livox/points']. Empty = [cloud_topic].
         self.declare_parameter('cloud_topics', [''])
         self.declare_parameter('cloud_max_age', 0.5)      # s; older clouds are skipped
+        # depth snapshot mode (caven 2026-11-22, opt-in): the depth cloud only while the dog
+        # stands still at a cell stop. '' = off. When set, this topic is subscribed only for the
+        # seconds asked on snapshot_trigger, at most snapshot_max_clouds clouds are used, and
+        # each is a primary cloud (types and entries), its type votes worth snapshot_vote_weight
+        # (a 2 s stop gives 2-3 depth clouds against ~10 LiDAR clouds a second while walking)
+        self.declare_parameter('snapshot_topic', '')
+        self.declare_parameter('snapshot_trigger', '/lite3_nav/depth_snapshot')
+        # the curtain as the one thin sheet taller than the walls (caven 2026-11-22: between
+        # two box tiles the hanging-panel test can miss it). On by default since the 22 Nov
+        # A/B (found 4/4 at 6-35 s vs 3/4 at 63-122 s; caven 22 Nov "yes");
+        # LITE3_TALL_CURTAIN=false turns it off
+        self.declare_parameter('tall_curtain', os.environ.get('LITE3_TALL_CURTAIN', 'true').lower()
+                               in ('1', 'true', 'on'))
+        self.declare_parameter('snapshot_max_clouds', 3)
+        self.declare_parameter('snapshot_vote_weight', 3)
         # secondary-cloud candidates inside this part of the primary camera's view are dropped:
         # [range m, half angle deg] around the robot's heading
         self.declare_parameter('primary_view', [3.0, 40.0])
@@ -111,17 +136,24 @@ class ObstacleDetector(Node):
                      'curtain_min_width', 'curtain_max_thickness',
                      'curtain_min_panel_height', 'curtain_view_top_margin',
                      'curtain_end_gap', 'floor_near_max', 'floor_near_halfwidth',
-                     'floor_near_band', 'floor_near_fraction'):
+                     'floor_near_band', 'floor_near_fraction', 'split_cell',
+                     'split_min_length'):
             self.declare_parameter(name, float(getattr(d, name)))
         self.declare_parameter('min_cluster_cells', d.min_cluster_cells)
         self.declare_parameter('min_bin_points', d.min_bin_points)
         self.declare_parameter('floor_near_min_points', d.floor_near_min_points)
+        self.declare_parameter('drop_seen_through', bool(d.drop_seen_through))
         self.stand_height = None        # base above the floor, learnt on flat floor
 
         gp = self.get_parameter
         self.params = DetectorParams(**{
             name: gp(name).value for name in DetectorParams.__dataclass_fields__
             if name not in ('floor_bin', 'floor_min_fraction')})
+        # said once at start-up, so a run's log shows which opt-ins reached the node
+        self.get_logger().info(
+            f'detector: split_cell {self.params.split_cell:.2f} '
+            f'(LITE3_SPLIT_CLUSTERS={os.environ.get("LITE3_SPLIT_CLUSTERS", "")!r}), '
+            f'drop_seen_through {self.params.drop_seen_through}')
         cfg_path = gp('config_file').value
         if not cfg_path:
             raise RuntimeError('config_file parameter (obstacles.yaml) is required')
@@ -135,6 +167,7 @@ class ObstacleDetector(Node):
         self.hint_timeout = gp('hint_timeout').value
         self.tracker = Tracker(alpha=gp('track_alpha').value,
                                confirm_count=gp('confirm_count').value)
+        self.tracker.rail_height = self.config.stairs_rail_height
         self.unexplored = UnexploredTracker()
         self.hints = []
         self.last_proc = 0.0
@@ -142,6 +175,9 @@ class ObstacleDetector(Node):
         self.tf_waits = 0                # clouds held back a tick for their TF
         topics = [t for t in gp('cloud_topics').value if t] or [gp('cloud_topic').value]
         self.cloud_topics = list(dict.fromkeys(topics))
+        self.snapshot_topic = gp('snapshot_topic').value.strip()
+        if self.snapshot_topic in self.cloud_topics and len(self.cloud_topics) > 1:
+            self.cloud_topics.remove(self.snapshot_topic)     # snapshot only, not all the time
         self.cloud_max_age = gp('cloud_max_age').value
         self.self_box = [float(v) for v in gp('self_filter_box').value]
         self.primary_view = [float(v) for v in gp('primary_view').value]
@@ -155,6 +191,28 @@ class ObstacleDetector(Node):
                                      lambda msg, t=topic: self.on_cloud(t, msg),
                                      qos_profile_sensor_data)
         self.create_timer(self.min_period, self.process)
+        self.snap_max = max(1, int(gp('snapshot_max_clouds').value))
+        self.snap_weight = max(1, int(gp('snapshot_vote_weight').value))
+        self.snap_sub = None
+        self.snap_until = 0.0
+        self.snap_used = 0
+        self.snap_count = 0
+        self.snap_typed = []
+        # the relay's copy (on the VC, published only during a snapshot) is subscribed for good
+        # from the start: subscribing at the trigger lost the first snapshot to discovery
+        # (D tr98: snapshot 1 "0 clouds, nothing typed" in every run)
+        self.snap_keep = self.snapshot_topic.startswith('/lite3_nav/relay/') or \
+            os.environ.get('LITE3_SNAPSHOT_KEEP_SUB', '').lower() in ('1', 'true', 'yes')
+        if self.snapshot_topic and self.snap_keep:
+            self.snap_sub = self.create_subscription(
+                PointCloud2, self.snapshot_topic, self.on_snapshot_cloud, qos_profile_sensor_data)
+        self.tall_curtain = bool(gp('tall_curtain').value)
+        self.ground_z = None            # the hall floor: the lowest floor seen (not a box top)
+        self.floor_fits = collections.deque(maxlen=1000)   # ~3 min: box tops never most of it
+        self.sheets_logged = []
+        if self.snapshot_topic:
+            self.create_subscription(Float32, gp('snapshot_trigger').value, self.on_snapshot, 10)
+            self.create_timer(0.2, self.end_snapshot)
         self.create_subscription(ObstacleHint, '/obstacle_hints', self.on_hint, 10)
         self.create_subscription(UInt32, '/obstacle_crossed', self.on_crossed, 10)
         # don't update tracks while the dog is on or right at an obstacle (tilted, too close)
@@ -179,8 +237,17 @@ class ObstacleDetector(Node):
         self.room_path = []
         self.room_pub = self.create_publisher(String, '/lite3_nav/rooms', 10)
         self.create_timer(2.0, self.publish_rooms)
+        # measured step edges (box tiles) and the floor seen round the dog, remembered over
+        # the run, for the mission's back-off / side-step guard (step_edges.py, caven
+        # 2026-11-22: never back off or side-step near a box edge, by measurement not label)
+        self.edges = None
+        self.edge_robot = None
+        self.edge_pub = self.create_publisher(OccupancyGrid, '/lite3_nav/step_edges', 10)
+        self.create_timer(0.5, self.publish_edges)
         self.get_logger().info(
-            f'listening on {self.cloud_topics}, tracking in {self.global_frame}, '
+            f'listening on {self.cloud_topics}'
+            f'{f" (+ {self.snapshot_topic} at cell stops)" if self.snapshot_topic else ""}, '
+            f'tracking in {self.global_frame}, '
             f'types: {[t.name for t in self.config.types]}')
 
     def on_hint(self, msg):
@@ -217,6 +284,36 @@ class ObstacleDetector(Node):
     def on_cloud(self, topic, msg):
         self.latest[topic] = (time.monotonic(), msg)
 
+    def on_snapshot(self, msg):
+        """Depth snapshot: subscribe to the depth cloud for msg.data seconds (one cell stop).
+        On the dog the relay pulls the depth cloud from the NUC only while it is asked for
+        (cloud_relay on_demand), so the link carries it ~2 s per cell, not all the time."""
+        secs = max(0.3, min(5.0, float(msg.data)))
+        self.snap_until = time.monotonic() + secs
+        self.snap_used = 0
+        self.snap_count += 1
+        self.snap_typed = []
+        if self.snap_sub is None:
+            self.snap_sub = self.create_subscription(
+                PointCloud2, self.snapshot_topic, self.on_snapshot_cloud, qos_profile_sensor_data)
+
+    def on_snapshot_cloud(self, msg):
+        if time.monotonic() < self.snap_until and self.snap_used < self.snap_max:
+            self.latest[self.snapshot_topic] = (time.monotonic(), msg)
+
+    def end_snapshot(self):
+        if self.snap_sub is None or self.snap_until == 0.0 or \
+                time.monotonic() < self.snap_until + 0.3:
+            return
+        if self.snap_keep:
+            self.snap_until = 0.0       # (reported once; the subscription stays)
+        else:
+            self.destroy_subscription(self.snap_sub)
+            self.snap_sub = None
+        typed = ', '.join(self.snap_typed) or 'nothing typed'
+        self.get_logger().info(f'depth snapshot {self.snap_count}: {self.snap_used} clouds, '
+                               f'{typed}')
+
     def cloud_in_global(self, msg):
         """(points (N,3) in global_frame, sensor xy, robot xy, robot yaw) for one cloud, all at the
         cloud's own stamp, or None while TF for that stamp is not there yet.
@@ -240,7 +337,8 @@ class ObstacleDetector(Node):
         return (transform_points(pts, tf),
                 np.array([tf.transform.translation.x, tf.transform.translation.y]),
                 np.array([rtf.transform.translation.x, rtf.transform.translation.y]),
-                quat_to_yaw(q.x, q.y, q.z, q.w), rtf.transform.translation.z)
+                quat_to_yaw(q.x, q.y, q.z, q.w), rtf.transform.translation.z,
+                tf.transform.translation.z)
 
     def add_room_points(self, pts, floor_z, robot_xy):
         p = self.room_p
@@ -261,6 +359,23 @@ class ObstacleDetector(Node):
         if not self.room_path or math.hypot(robot_xy[0] - self.room_path[-1][0],
                                             robot_xy[1] - self.room_path[-1][1]) > 0.1:
             self.room_path.append((float(robot_xy[0]), float(robot_xy[1])))
+
+    def publish_edges(self):
+        if self.edges is None or self.edge_robot is None:
+            return
+        w = self.edges.window(self.edge_robot)
+        if w is None:
+            return
+        x0, y0, nx, ny, data = w
+        m = OccupancyGrid()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = self.global_frame
+        m.info.resolution = float(self.edges.res)
+        m.info.width, m.info.height = int(nx), int(ny)
+        m.info.origin.position.x, m.info.origin.position.y = float(x0), float(y0)
+        m.info.origin.orientation.w = 1.0
+        m.data = data.tolist()
+        self.edge_pub.publish(m)
 
     def publish_rooms(self):
         if self.room_grid is None or not self.room_path:
@@ -304,6 +419,20 @@ class ObstacleDetector(Node):
         the entry jump about by 10 cm in the Gazebo runs."""
         now = time.monotonic()
         if self.paused:
+            # paused while crossing, but the floor under the feet is still floor the dog stood
+            # on (C15 "walked floor counts as seen"): sp1 E s_718, up on the tile it had just
+            # crossed onto, the one slow back-off refused for "48% of the floor behind never
+            # seen", the floor it walked over during the crossing, ~50 s pinned
+            if self.edges is not None:
+                try:
+                    rtf = self.tf_buffer.lookup_transform(self.global_frame, self.robot_frame,
+                                                          Time())
+                    q = rtf.transform.rotation
+                    self.edges.mark_walked((rtf.transform.translation.x,
+                                            rtf.transform.translation.y,
+                                            quat_to_yaw(q.x, q.y, q.z, q.w)))
+                except Exception:       # noqa: BLE001
+                    pass
             return
         fresh = [(t, m) for t, (rt, m) in self.latest.items() if now - rt < self.cloud_max_age]
         if not fresh:
@@ -311,10 +440,13 @@ class ObstacleDetector(Node):
         received = {t: rt for t, (rt, _m) in self.latest.items()}
         self.latest = {}                 # each cloud is used once
         self.last_proc = now
-        fresh.sort(key=lambda tm: self.cloud_topics.index(tm[0]))
+        # a depth snapshot first, then the primary, then the rest
+        fresh.sort(key=lambda tm: -1 if tm[0] == self.snapshot_topic
+                   else self.cloud_topics.index(tm[0]))
         floor = float('nan')
         for topic, msg in fresh:
-            primary = topic == self.cloud_topics[0]
+            snap = topic == self.snapshot_topic
+            primary = snap or topic == self.cloud_topics[0]
             r = self.cloud_in_global(msg)
             if r is None:
                 # TF for its stamp not in yet: try again next tick (until cloud_max_age), unless
@@ -322,7 +454,7 @@ class ObstacleDetector(Node):
                 self.latest.setdefault(topic, (received[topic], msg))
                 self.tf_waits += 1
                 continue
-            pts, sensor_xy, robot_xy, robot_yaw, robot_z = r
+            pts, sensor_xy, robot_xy, robot_yaw, robot_z, sensor_z = r
             dx, dy = pts[:, 0] - robot_xy[0], pts[:, 1] - robot_xy[1]
             keep = np.hypot(dx, dy) < (self.max_range if primary else self.secondary_max_range)
             c, s = math.cos(robot_yaw), math.sin(robot_yaw)
@@ -330,8 +462,14 @@ class ObstacleDetector(Node):
             bx0, bx1, by0, by1 = self.self_box
             keep &= ~((u > bx0) & (u < bx1) & (v > by0) & (v < by1))
             pts = pts[keep]
-            if 'depth' not in topic and self.stand_height is not None:
+            if not snap and 'depth' not in topic and self.stand_height is not None:
                 self.add_room_points(pts, robot_z - self.stand_height, robot_xy)
+            if not snap:
+                if self.edges is None:
+                    self.edges = EdgeMap(robot_xy[0] - 12.0, robot_xy[1] - 12.0)
+                self.edges.update(pts, robot_xy)
+                self.edges.mark_walked((robot_xy[0], robot_xy[1], robot_yaw))
+                self.edge_robot = robot_xy
             params = self.params
             if primary and math.isnan(params.fixed_floor_z):
                 # the floor the dog stands on, not the lowest one in view (the lab floor past the
@@ -344,6 +482,23 @@ class ObstacleDetector(Node):
                 near = (uk > 0.0) & (uk < 1.5) & (np.abs(vk) < params.floor_near_halfwidth)
                 low = float(np.percentile(pts[near, 2], 5)) \
                     if np.count_nonzero(near) >= params.floor_near_min_points else float('nan')
+                # a floor at the body's own height is a wall's foot, not the floor: in a dead end
+                # the Mid-360 sees only the walls from z 0.24 up (bag t1 e83c, 2026-11-23), and a
+                # fit there made stand_height ~0 and the walls into low steps
+                def stand_ok(f):
+                    return math.isnan(f) or 0.18 <= robot_z - f <= 0.55
+                if not (stand_ok(fz_near) and stand_ok(low)):
+                    now = time.monotonic()
+                    if now - getattr(self, 'floor_bad_logged', 0.0) > 5.0:
+                        self.floor_bad_logged = now
+                        bad = fz_near if not stand_ok(fz_near) else low
+                        self.get_logger().info(
+                            f'floor fit {bad:.2f} at the body\'s height (base {robot_z:.2f}): '
+                            f'a wall\'s foot, not the floor; keeping the stand height')
+                    if not stand_ok(fz_near):
+                        fz_near = float('nan')
+                    if not stand_ok(low):
+                        low = float('nan')
                 if not math.isnan(fz_near) and not math.isnan(low) and fz_near - low < 0.03:
                     # one flat floor ahead: the one under the feet. Remember how high the body
                     # stands above it, for views that show no floor near the feet
@@ -358,9 +513,23 @@ class ObstacleDetector(Node):
                 # the Mid-360 hardly sees the floor near the dog: use the camera's floor height
                 params = dataclasses.replace(params, fixed_floor_z=floor)
             rejected = []
-            fz, cands = detect_obstacles(pts, sensor_xy, params, rejected)
+            fz, cands = detect_obstacles(pts, sensor_xy, params, rejected, sensor_z=sensor_z)
+            if geometry.SPLITS[0] != getattr(self, 'splits_logged', 0):
+                self.splits_logged = geometry.SPLITS[0]
+                self.get_logger().info(f'split long low clusters: {geometry.SPLITS[0]} extra '
+                                       'parts so far', throttle_duration_sec=10.0)
             if primary:
                 floor = fz
+            if not math.isnan(fz):
+                # a low percentile of the recent floor fits, not the lowest ever: one fit 0.29 m
+                # low (the troughs) put every 0.55 m wall top at 0.84 "above the hall floor" and
+                # 12 false tall-sheet curtains on the tiles (3x5_real tr24 D t1 on c4f0e7c)
+                self.floor_fits.append(fz)
+                if len(self.floor_fits) >= 5:
+                    self.ground_z = float(np.percentile(self.floor_fits, 10))
+            if self.tall_curtain and not snap and 'depth' not in topic and \
+                    'camera' not in topic and self.ground_z is not None:
+                self.add_tall_sheets(pts, robot_xy, now)
             self.unexplored.update(rejected, now, 0.0 if primary else 0.30)
             if primary:
                 dists = [float(np.hypot(*(cd.entry_xy - sensor_xy))) for cd in cands]
@@ -380,13 +549,59 @@ class ObstacleDetector(Node):
                 types = [self.config.classify(cd, self.hint_for(cd.entry_xy, None),
                                               float(np.hypot(*(cd.entry_xy - sensor_xy))))
                          if h else None for cd, h in zip(cands, hang)]
-            self.tracker.update(cands, types, now)
+            if snap:
+                self.snap_used += 1
+                self.snap_typed += [f'{t} ({cd.entry_xy[0]:.1f},{cd.entry_xy[1]:.1f})'
+                                    for cd, t in zip(cands, types) if t]
+            self.tracker.update(cands, types, now, weight=self.snap_weight if snap else 1,
+                                snap=snap)
             self.clouds_processed += 1
             for cnd, t in zip(cands, types):
                 self.get_logger().debug(
                     f'{topic} {t}: entry ({cnd.entry_xy[0]:.2f},{cnd.entry_xy[1]:.2f}) '
                     f'yaw {math.degrees(cnd.yaw):.0f} step {cnd.entry_step_height:.3f} '
                     f'width {cnd.face_width:.2f} depth {cnd.depth:.2f} maxh {cnd.max_height:.2f}')
+
+    def add_tall_sheets(self, pts, robot_xy, now):
+        """Curtain candidates from thin sheets standing above the walls (tall_sheet.py)."""
+        cands = []
+        # the stairs' handrails are thin lines ~0.9 m up too: a sheet on a track with stairs
+        # votes is a rail, not the curtain. D real_717r7: stairs track 26, h 0.91, typed curtain
+        # and never crossed
+        stairs_t = [t for t in self.tracker.tracks
+                    if t.type == 'stairs' or t.type_votes.get('stairs', 0) >= 5]
+
+        def on_stairs(xy):
+            # on the stairs' own footprint (rails at its sides), not a cell edge beside it
+            for t in stairs_t:
+                c_, s_ = math.cos(t.yaw), math.sin(t.yaw)
+                dx, dy = xy[0] - t.x, xy[1] - t.y
+                along, lat = c_ * dx + s_ * dy, -s_ * dx + c_ * dy
+                if -0.1 <= along <= max(t.depth, 0.6) + 0.1 and \
+                        abs(lat) <= max(t.face_width, 0.8) / 2 + 0.15:
+                    return True
+            return False
+        for sh in find_tall_sheets(pts, self.ground_z, robot_xy):
+            if on_stairs(sh.centre):
+                continue
+            nrm = np.array([-sh.along[1], sh.along[0]])
+            if float(nrm @ (sh.centre - np.asarray(robot_xy))) < 0:
+                nrm = -nrm                  # into the curtain, away from the dog
+            cands.append(Candidate(
+                entry_xy=np.asarray(sh.centre, float), direction=nrm, entry_width=sh.length,
+                entry_step_height=0.0, face_width=sh.length, depth=0.05, max_height=sh.top,
+                footprint=Rect(center=np.asarray(sh.centre, float),
+                               axes=np.array([nrm, sh.along]),
+                               half=np.array([0.025, sh.length / 2])),
+                num_points=sh.num_points, clearance=0.3))
+            if not any(math.hypot(sh.centre[0] - a, sh.centre[1] - b) < 0.5
+                       for a, b in self.sheets_logged):
+                self.sheets_logged.append((float(sh.centre[0]), float(sh.centre[1])))
+                self.get_logger().info(f'tall sheet (curtain) at ({sh.centre[0]:.2f},'
+                                       f'{sh.centre[1]:.2f}), {sh.length:.2f} m, top '
+                                       f'{sh.top:.2f} m above the hall floor')
+        if cands:
+            self.tracker.update(cands, ['curtain'] * len(cands), now)
 
     def in_primary_view(self, xy, robot_xy, robot_yaw):
         """Is xy where the primary (forward depth camera) sees well?"""
@@ -436,7 +651,7 @@ class ObstacleDetector(Node):
                     f'{o.id}:{o.type}{"" if o.confirmed else "?"}{" crossed" if o.crossed else ""} '
                     f'({o.entry_pose.position.x:.2f},{o.entry_pose.position.y:.2f}) '
                     f'step {o.entry_step_height:.2f} w {o.face_width:.2f} d {o.depth:.2f} '
-                    f'in {extra[o.id][0]:.2f} cl {extra[o.id][1]:.2f} yaw '
+                    f'h {o.max_height:.2f} in {extra[o.id][0]:.2f} cl {extra[o.id][1]:.2f} yaw '
                     f'{math.degrees(pose_xyyaw(o.entry_pose)[2]):.0f} '
                     f'x{o.observations} {extra[o.id][2]}' for o in out.obstacles),
                 throttle_duration_sec=3.0)
@@ -451,6 +666,9 @@ class ObstacleDetector(Node):
         drove over); tracks of their far side seen afterwards are left out."""
         rects = []          # (x, y, yaw, depth, width) from the entry face
         skip = set(self.get_parameter('footprint_skip_types').value) - {''}
+        if BOX_TILES and os.environ.get('LITE3_GATE_TILES', 'false').lower() not in \
+                ('1', 'true', 'yes', 'on'):
+            skip = set()        # box tiles are never Nav2-passable (terrain_gate.py)
         for o in obstacles:
             if not o.confirmed or o.crossed or o.type in skip:
                 continue

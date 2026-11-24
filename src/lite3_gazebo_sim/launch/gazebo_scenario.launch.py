@@ -11,6 +11,8 @@ nav:=live (default) plans on the Mid-360 + Gemini clouds; nav:=ground_truth uses
 nav:=nav2 runs the real stack from lite3_navigation instead: slam_toolbox mapping from scratch
 (map -> odom comes from SLAM, not the sim) and Nav2 with MPPI, Smac 2D and the collision monitor.
 detector_clouds:=/camera/depth/points,/livox/points (default) feeds the detector both clouds.
+depth_snapshot:=/camera/depth/points (env LITE3_DEPTH_SNAPSHOT) with detector_clouds:=/livox/points:
+the depth cloud only during the mission's cell stops (the real dog's depth snapshot mode).
 mission:=false starts everything except the mission runner (drive it yourself / send actions).
 """
 
@@ -95,6 +97,7 @@ def setup(context):
     actions += [
         Node(package='lite3_obstacle_crossing', executable='obstacle_detector', output='screen',
              parameters=[{'config_file': obstacles, 'cloud_topics': clouds,
+                          'snapshot_topic': lc('depth_snapshot').strip(),
                           **sc.get('detector_params', {})}]),
         Node(package='lite3_obstacle_crossing', executable='crossing_manager', output='screen',
              # CURTAIN_CHECK answers from the scenario's real curtains (no camera picture in
@@ -129,6 +132,11 @@ def generate_launch_description():
         DeclareLaunchArgument('detector_clouds', default_value=os.environ.get(
             # LITE3_DETECTOR_CLOUDS=/livox/points: LiDAR only, as the real dog runs (camera:=false)
             'LITE3_DETECTOR_CLOUDS', '/camera/depth/points,/livox/points')),
+        DeclareLaunchArgument('depth_snapshot', default_value=os.environ.get(
+            # LITE3_DEPTH_SNAPSHOT=/camera/depth/points with LITE3_DETECTOR_CLOUDS=/livox/points:
+            # LiDAR all the time plus the depth cloud only during each cell stop
+            'LITE3_DEPTH_SNAPSHOT', ''),
+                              description="depth cloud read only at cell stops ('' = off)"),
         DeclareLaunchArgument('detector_cloud', default_value='',
                               description='one cloud only (old option); overrides detector_clouds'),
         DeclareLaunchArgument('nav_log_level', default_value='warn'),

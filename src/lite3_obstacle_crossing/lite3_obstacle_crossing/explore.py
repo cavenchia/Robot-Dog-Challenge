@@ -16,6 +16,7 @@ A frontier outside the arena bounds is where the arena opens to the outside: the
 
 from dataclasses import dataclass
 import math
+import os
 
 import numpy as np
 
@@ -443,6 +444,32 @@ def free_distance(g: Grid, x, y, yaw, skip=0.35, max_range=4.0, half_width=0.15)
     return max_range
 
 
+def turn_sweep_clear(g: Grid, x, y, yaw, dyaw, half_len, half_wid, margin=0.03, step_deg=5.0):
+    """Does the body rectangle (half_len x half_wid + margin), turning on the spot at (x, y)
+    from yaw by dyaw, stay off every occupied map cell all the way round? Unknown counts as
+    clear, as in free_distance."""
+    r = math.hypot(half_len, half_wid) + margin + g.res
+    H, W = g.data.shape
+    i0, j0 = g.cell(x - r, y - r)
+    i1, j1 = g.cell(x + r, y + r)
+    i0, j0, i1, j1 = max(0, i0), max(0, j0), min(H - 1, i1), min(W - 1, j1)
+    if i1 < i0 or j1 < j0:
+        return True
+    rows, cols = np.nonzero(g.data[i0:i1 + 1, j0:j1 + 1] >= OCC_MIN)
+    if len(rows) == 0:
+        return True
+    px, py = g.xy(rows + i0, cols + j0)
+    dx, dy = px - x, py - y
+    n = max(1, int(math.ceil(abs(math.degrees(dyaw)) / step_deg)))
+    for k in range(n + 1):
+        a = yaw + dyaw * k / n
+        c, s = math.cos(a), math.sin(a)
+        u, v = c * dx + s * dy, -s * dx + c * dy
+        if np.any((np.abs(u) <= half_len + margin) & (np.abs(v) <= half_wid + margin)):
+            return False
+    return True
+
+
 def open_run_across(g: Grid, x, y, ox, oy, span=1.0, reach=1.3, step=0.05):
     """Standing at (x, y) facing out (ox, oy): the open run of the wall ahead, found on the map
     itself rather than at the outline (which drifts from the map). At offsets t along the wall
@@ -522,7 +549,26 @@ def gap_stretch(g: Grid, x, y, ox, oy, search=0.3, extent=1.5, band=0.3, step=0.
     return x + mid * tx, y + mid * ty, (hi - lo + 1) * step
 
 
-def free_standoff(g: Grid, x, y, yaw, want, least, r=0.15, step=0.05):
+# the floor round the dog the LiDAR never sees (15 deg down from 12.5 cm up: no hits on the floor
+# nearer than ~1.3 m). An unknown map cell that close to the dog is taken as floor, a wall cell
+# never: the real dog's line-up spots in the start cell were "not seen floor" every time
+# (box_one triangles, 24 Nov, launch_20261124-174840 and -180130). LITE3_FLOOR_BLIND_R=0 is off
+FLOOR_BLIND_R = float(os.environ.get('LITE3_FLOOR_BLIND_R', '1.3') or 0.0)
+
+
+def seen_free(g: Grid, patch_i, patch_j, k, near=None):
+    """Is the (2k+1)^2 patch round map cell (patch_i, patch_j) free floor: seen free, or unknown
+    within FLOOR_BLIND_R of near=(x, y) (the dog)?"""
+    patch = g.data[patch_i - k:patch_i + k + 1, patch_j - k:patch_j + k + 1]
+    if np.all((patch >= 0) & (patch < FREE_MAX)):
+        return True
+    if near is None or FLOOR_BLIND_R <= 0 or np.any(patch >= FREE_MAX):
+        return False
+    cx, cy = g.xy(patch_i, patch_j)
+    return math.hypot(cx - near[0], cy - near[1]) <= FLOOR_BLIND_R
+
+
+def free_standoff(g: Grid, x, y, yaw, want, least, r=0.15, step=0.05, near=None):
     """The largest line-up distance from want down to least whose spot (x, y, yaw facing in)
     is seen free floor within r on the map, or None. In a dense grid the full standoff lands in
     the cell behind, often terrain or a wall (4x5 round 22: 'line-up spot is not free floor'
@@ -533,10 +579,8 @@ def free_standoff(g: Grid, x, y, yaw, want, least, r=0.15, step=0.05):
     d = want
     while d >= least - 1e-6:
         i, j = g.cell(x - d * c, y - d * s)
-        if k <= i < H - k and k <= j < W - k:
-            patch = g.data[i - k:i + k + 1, j - k:j + k + 1]
-            if np.all((patch >= 0) & (patch < FREE_MAX)):
-                return d
+        if k <= i < H - k and k <= j < W - k and seen_free(g, i, j, k, near):
+            return d
         d -= step
     return None
 
@@ -582,8 +626,14 @@ def grid_route(g: Grid, start, goal, clearance=0.27, step=0.10, unknown_cost=8.0
     s, t = cell(*start), cell(*goal)
     if not (0 <= s[0] < h2 and 0 <= s[1] < w2 and 0 <= t[0] < h2 and 0 <= t[1] < w2):
         return None
-    # the dog may stand within clearance of a wall (after a crossing): free its own spot
+    # the dog may stand within clearance of a wall (after a crossing): free its own spot, and
+    # the cells within clearance of it that hold no wall, so it can step away. Freeing only
+    # its own spot left B tr83 t2 (pin 5eddbf8) at the foot of the stairs in the exit cell
+    # with "no route on the SLAM map" to anywhere, 300 s, the exit 1 m ahead
     blocked[s] = False
+    ii, jj = np.ogrid[:h2, :w2]
+    near = (ii - s[0]) ** 2 + (jj - s[1]) ** 2 <= r * r
+    blocked &= ~(near & ~occ)
     tol = max(1, int(goal_tol / res))
     moves = [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
              (1, 1, 1.414), (1, -1, 1.414), (-1, 1, 1.414), (-1, -1, 1.414)]

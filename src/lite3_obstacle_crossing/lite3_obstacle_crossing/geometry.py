@@ -26,6 +26,7 @@ Pipeline (see ``detect_obstacles``):
 
 from dataclasses import dataclass, field, replace
 import math
+import os
 
 import numpy as np
 
@@ -37,18 +38,27 @@ class DetectorParams:
     max_consider_height: float = 1.5   # ignore points above this (ceilings, people's heads)
     min_cluster_cells: int = 15        # drop clusters smaller than this
     min_cluster_extent: float = 0.25   # drop clusters whose longer side is smaller (m)
+    # a low cluster this many cells long is several side-by-side obstacles touching (the stairs
+    # and the tile beside them read as one 1.6-2.05 m face in 7 of 9 3x5_real runs): cut into
+    # round(length / split_cell) equal parts along its long side. Opt-in until a sim A/B
+    # (LITE3_SPLIT_CLUSTERS=true; the old booklet cells are 1.6-1.9 m wide), 0 = off
+    split_cell: float = 1.02 if os.environ.get('LITE3_SPLIT_CLUSTERS', '').lower() in \
+        ('1', 'true', 'on') else 0.0
+    split_min_length: float = 1.45
     face_band: float = 0.12            # depth of the strip behind an edge used for its height (m)
     flush_band: float = 0.35           # ... for edge bins with nothing raised in face_band (m)
     profile_bin: float = 0.04          # bin size along the edge (m)
     min_bin_points: int = 3            # bins with fewer points are "unknown"
     edge_percentile: float = 90.0      # percentile of heights in a bin used as the edge height
     min_entry_width: float = 0.50      # dog is 0.37 m wide; this includes margin (m)
-    max_entry_step: float = 0.16       # highest edge the dog can step onto (m)
+    # 0.24, was 0.16 (caven 2026-11-22, real test mazes): most tiles stand on ~20 cm boxes,
+    # stepped up onto from the floor
+    max_entry_step: float = 0.24       # highest edge the dog can step onto (m)
     # ... except an uneven edge (a block field's front row: the tallest of 3-4 blocks across
     # the entry), tried only when no entry under max_entry_step exists. OFF (= max_entry_step)
     # until tried on the real block field: 0.22 lets most block fields in, but in Gazebo it also
     # made the ramp-and-ledge box, seen from some angles, a 20 cm "block field".
-    max_rough_entry_step: float = 0.16
+    max_rough_entry_step: float = 0.24
     rough_entry_min: float = 0.025     # edge_roughness (p90 - p10 across the entry) that counts as uneven
     min_face_support: float = 0.5      # fraction of a side's bins that must have data
     floor_bin: float = 0.02
@@ -64,6 +74,10 @@ class DetectorParams:
     floor_near_min_points: int = 40
     floor_near_fraction: float = 0.25
     tall_height: float = 0.40          # a cell reaching higher than this is a wall/post (m)
+    # low points seen through a gap in a wall (board joints and slots) are left out
+    # (LITE3_SEEN_THROUGH=false keeps them)
+    drop_seen_through: bool = os.environ.get('LITE3_SEEN_THROUGH', 'true').lower() not in \
+        ('0', 'false', 'off')
     hang_min_height: float = 0.16      # a cell with nothing below this is hanging (m); 0.25 until the sim cloth was lowered to 20 cm (caven, 2026-11-12); 0.12 took 13-15 cm box and stairs steps for curtains
     hang_floor_behind: float = 1.5     # ... if floor is seen this close behind it (m)
     hang_occluder_dist: float = 1.2    # ... and nothing raised this close in front of it (m)
@@ -211,6 +225,24 @@ def convex_hull(pts):
             upper.pop()
         upper.append(p)
     return np.array(lower[:-1] + upper[:-1])
+
+
+SPLITS = [0]   # extra parts made by _split_long so far (the detector logs it)
+
+
+def _split_long(xy, idx, p):
+    """[idx] or idx cut into equal parts along the long side of its min-area rectangle."""
+    if len(idx) < 2 * p.min_cluster_cells:
+        return [idx]
+    rect = min_area_rect(xy)
+    a = int(np.argmax(rect.half))
+    length = 2 * rect.half[a]
+    if length < p.split_min_length:
+        return [idx]
+    n = max(2, int(round(length / p.split_cell)))
+    t = (xy - rect.center) @ rect.axes[a] + rect.half[a]
+    part = np.minimum((t / (length / n)).astype(int), n - 1)
+    return [idx[part == q] for q in range(n) if np.any(part == q)]
 
 
 def min_area_rect(pts):
@@ -500,8 +532,56 @@ def _curtain_candidate(cxy, ch, rect, sensor_xy, tall_xy, p, side_touch=0.0,
         inner_height=0.0)
 
 
-def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), rejected=None):
+def _seen_through(cells, cmin, cmax, tall, sensor_xy, sensor_h, p, skip=0.15, near=2,
+                  base=0.10):
+    """For each cell: is it seen through a wall? The ray from the sensor to it passes a tall
+    cell (a wall) between that wall's lowest and highest points, so through a gap in it: the
+    joints and slots of the board walls, which the LiDAR sees through (the samplelayout bag).
+    3x5_real E tr29 t1: the blocks tile behind the dead end's wall, seen through its slots,
+    became two triangles tracks in the flat dead end; the dog went in for them and stuck there.
+    A handrail (nothing low under it) or a wall the ray clears (over its top) does not count.
+    cells (K,2); cmin, cmax (K,) heights over the floor; tall (K,) bool; sensor_h over the floor.
+    Returns a bool (K,) array."""
+    out = np.zeros(len(cells), dtype=bool)
+    if not tall.any() or (~tall).sum() == 0:
+        return out
+    tc = cells[tall]
+    i0, j0 = tc.min(axis=0)
+    i1, j1 = tc.max(axis=0)
+    lo = np.full((i1 - i0 + 1, j1 - j0 + 1), np.inf)
+    hi = np.full((i1 - i0 + 1, j1 - j0 + 1), -np.inf)
+    lo[tc[:, 0] - i0, tc[:, 1] - j0] = cmin[tall]
+    hi[tc[:, 0] - i0, tc[:, 1] - j0] = cmax[tall]
+    idx = np.nonzero(~tall)[0]
+    centres = (cells[idx] + 0.5) * p.cell
+    s = np.asarray(sensor_xy, dtype=float)[:2]
+    d = centres - s
+    n = np.linalg.norm(d, axis=1)
+    u = d / np.maximum(n, 1e-6)[:, None]
+    hz = (cmin[idx] + cmax[idx]) / 2
+    steps = np.arange(skip, float(n.max()) + 1e-9, p.cell)
+    if not len(steps):
+        return out
+    ok = steps[None, :] < (n - near * p.cell)[:, None]               # (M, S)
+    xy = s[None, None, :] + steps[None, :, None] * u[:, None, :]     # (M, S, 2)
+    ij = np.floor(xy / p.cell).astype(int)
+    ii, jj = ij[..., 0] - i0, ij[..., 1] - j0
+    inb = ok & (ii >= 0) & (ii <= i1 - i0) & (jj >= 0) & (jj <= j1 - j0)
+    ii, jj = np.clip(ii, 0, i1 - i0), np.clip(jj, 0, j1 - j0)
+    ray = sensor_h + (hz[:, None] - sensor_h) * (steps[None, :] / np.maximum(n, 1e-6)[:, None])
+    # (a wall stands on the floor: its lowest point within base of it. A handrail, or the
+    # stairs' side under one, starts higher and is never a wall here)
+    lw = lo[ii, jj]
+    through = inb & (lw < base) & (lw + 0.03 < ray) & (ray < hi[ii, jj] - 0.03)
+    out[idx] = through.any(axis=1)
+    return out
+
+
+def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), rejected=None,
+                     sensor_z=None):
     """points (N,3) in a z-up world frame. Returns (floor_z, [Candidate]).
+    sensor_z: the sensor's height in the same frame; given, low points seen through a gap in a
+    wall are left out (_seen_through).
 
     If `rejected` is a list, raised clusters with no usable entry on any side facing the sensor
     (for example the terrain box seen side-on, only its tall side wall visible) are appended to
@@ -539,15 +619,23 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
         hanging[hanging] = ~_hidden_below(cells[hanging], cells[~hanging], sensor_xy, p)
     tall = ~hanging & (cmax > p.tall_height)
     low = ~hanging & ~tall
-    kind = np.where(hanging, 2, np.where(tall, 1, 0))[inv]     # per point
+    kind_c = np.where(hanging, 2, np.where(tall, 1, 0))
+    if sensor_z is not None and p.drop_seen_through:
+        thru = low & _seen_through(cells, cmin, cmax, tall, sensor_xy, sensor_z - floor, p)
+        kind_c = np.where(thru, -1, kind_c)
+    kind = kind_c[inv]     # per point
     sensor_xy = np.asarray(sensor_xy, dtype=float)
     tall_xy = pts[kind == 1, :2]
     tall_cells = cells[tall]
     cands = []
     for k in (0, 2, 1):
         sel = np.nonzero(kind == k)[0]
-        for members in cluster_cells(ij[sel]):
-            idx = sel[members]
+        groups = [sel[members] for members in cluster_cells(ij[sel])]
+        if k == 0 and p.split_cell > 0:
+            n0 = len(groups)
+            groups = [g for grp in groups for g in _split_long(pts[grp, :2], grp, p)]
+            SPLITS[0] += len(groups) - n0
+        for idx in groups:
             if len(np.unique(ij[idx], axis=0)) < p.min_cluster_cells:
                 continue
             cxy, ch = pts[idx, :2], h[idx]
