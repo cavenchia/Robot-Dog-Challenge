@@ -524,12 +524,19 @@ class Tracker:
                     # real stairs {unknown 369, terrain_cell 54, stairs 39}, h 0.64, ended as
                     # terrain_cell, tried twice as a box, 0 points
                     best.type = 'stairs'
-                if best.type == 'terrain_triangles' and \
+                if best.type == 'terrain_triangles' and best.max_height >= 0.55 and \
                         named.get('stairs', 0) >= 0.8 * named['terrain_triangles']:
+                    # (rail-high only, 0.55+: the terrain-profile trial-2 run typed the tile
+                    # past curtain 1 stairs 24 at h 0.49 {triangles 7, stairs 7}, crossed it in
+                    # H-Step and fell at its 18 cm edge)
                     # near a tie the stairs win: the stairs are a must-do and the triangles are not,
                     # and the real stairs went untried as triangles {triangles 27, stairs 22} and
                     # {stairs 23, triangles 22} (4x6c round 117 seed 510, fresh check seed 536)
                     best.type = 'stairs'
+                if best.type == 'stairs' and best.max_height < 0.55 and \
+                        named.get('terrain_triangles', 0) >= named.get('stairs', 0):
+                    # a tie won by the stairs on dict order, under rail height: the tile
+                    best.type = 'terrain_triangles'
                 if best.type == 'terrain_triangles' and best.max_height >= 0.68 and any(
                         t2 is not best and t2.type == 'stairs' and
                         math.hypot(t2.x - best.x, t2.y - best.y) < 0.6 for t2 in self.tracks):
