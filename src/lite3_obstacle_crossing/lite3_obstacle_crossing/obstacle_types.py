@@ -480,6 +480,13 @@ class Tracker:
                     # h 0.20, held as stairs 250 frames and never walked onto. Real stairs read
                     # h 0.55-0.82 with the rails, but down to 0.39 (E tr35 t1): 0.30, not 0.40
                     named.pop('stairs', None)
+                if best.face_width > 0.95 and \
+                        named.get('stairs', 0) < best.type_votes.get('unknown', 0):
+                    # box-wide (a 1.02 m cell; real stairs faces read 0.78-0.82, narrower side-on)
+                    # and an unknown majority: not the stairs. D tr184 t1: track 7 w 1.01 h 0.83
+                    # {unknown 145, stairs 130, terrain_cell 45}, 0.9 m from the real stairs,
+                    # crossed 3 times, 11 collisions, -105 pts
+                    named.pop('stairs', None)
                 if best.max_height < 0.55 and named.get('stairs', 0) < 10 and \
                         best.face_width >= 0.92:
                     # under rail height, box-wide (1.0 m; stairs faces read 0.78-0.82) and few
