@@ -99,9 +99,9 @@ STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
 ROLL_SIDESTEP = os.environ.get('LITE3_ROLL_SIDESTEP', 'true').lower() not in ('false', '0', 'no')
 # frozen 18+ deg half up a tile with the nose at a wall and the three 0.15 m back-offs at that
 # spot spent: one slow back-off until level (tilt under 8 deg), up to 0.45 m, the same measured
-# edge check, once per spot. Proposed 24 Nov for sim trial 1 (3 of 3 runs frozen at tilt 20-23
-# by the troughs/triangles), opt-in until caven says yes
-BACK_TO_LEVEL = os.environ.get('LITE3_BACK_TO_LEVEL', 'false').lower() in ('true', '1', 'yes')
+# edge check, once per spot. Sim trial 1 (3 of 3 runs frozen at tilt 20-23 by the
+# troughs/triangles); caven 2026-11-24 chose it on a card. LITE3_BACK_TO_LEVEL=false turns it off
+BACK_TO_LEVEL = os.environ.get('LITE3_BACK_TO_LEVEL', 'true').lower() not in ('false', '0', 'no')
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
@@ -3560,7 +3560,7 @@ class MissionRunner(Node):
         self.timed_move(t, dist, speed, robot, heading)
 
     def back_to_level(self, robot, why, most=0.45):
-        """LITE3_BACK_TO_LEVEL (opt-in): frozen 18+ deg with the three 0.15 m back-offs at this spot
+        """LITE3_BACK_TO_LEVEL (default on, caven 2026-11-24): frozen 18+ deg with the three 0.15 m back-offs at this spot
         spent, one slow back-off (0.10 m/s, the box gait) that stops as soon as the tilt is
         under 8 deg, up to `most` m, only if no measured edge lies on that whole way back and
         the map is clear behind. Once per spot. True if it moved."""

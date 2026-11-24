@@ -160,6 +160,11 @@ Last updated 2026-11-22.
     that side, once per spot. caven 24 Nov chose this on a card ("slow side step down the
     roll"), an exception to the 22 Nov "no side-step near a step edge".
     `LITE3_ROLL_SIDESTEP=false` turns it off.
+    Frozen 18+ deg half up a tile with the nose at a wall and the three 0.15 m back-offs at that
+    spot spent: one more slow back-off (0.10 m/s, box gait) that stops as soon as the tilt is
+    under 8 deg, up to 0.45 m, only with the measured-edge check clear over that whole way
+    back, once per spot. caven 24 Nov chose this on a card ("back off slowly until level").
+    `LITE3_BACK_TO_LEVEL=false` turns it off.
 16. The curtain is also found as the one thin sheet standing taller than the walls (a thin line
     0.55-1.4 m long, 0.62-1.15 m above the hall floor in the LiDAR), because between two box
     tiles the hanging-panel test can miss it. On by default (A/B 22 Nov: found 4/4 at 6-35 s
