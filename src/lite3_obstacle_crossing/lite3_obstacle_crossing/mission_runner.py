@@ -92,10 +92,11 @@ from .obstacle_types import BOX_STEP, BOX_TILES, STEPUP_SPEED, is_step_up, load_
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
 FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
 # rolled 12+ deg on a tile edge with the back-off refused: one slow side step towards the low
-# side (off the edge). Opt-in until caven decides: it overrides his "no side-step near a step
-# edge" (22 Nov). E tr103 t1: rolled 21 on the triangles edge, frozen 9.7 min
+# side (off the edge). caven 2026-11-24 chose it on a card (an exception to his "no side-step
+# near a step edge", 22 Nov). E tr103 t1: rolled 21 on the triangles edge, frozen 9.7 min.
+# LITE3_ROLL_SIDESTEP=false turns it off
 STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
-ROLL_SIDESTEP = os.environ.get('LITE3_ROLL_SIDESTEP', 'false').lower() in ('true', '1', 'yes')
+ROLL_SIDESTEP = os.environ.get('LITE3_ROLL_SIDESTEP', 'true').lower() not in ('false', '0', 'no')
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
@@ -4059,6 +4060,33 @@ class MissionRunner(Node):
             for _, x, y, n in sorted(options)[:4]:
                 if self.enter_cell_square(n, robot, 'nothing left on the map: walking to an '
                                           'unvisited cell'):
+                    return True
+            # two committed moves through a visited cell next to both: square on into it, then
+            # square on off its far side. Trial 1: (1, 0), the only way on, is reached from the
+            # (2, 1) dead end only back over the troughs tile (1, 1) and off its east side; E
+            # tr131 t1 (12th trial-1 fail in a row) never planned that
+            here = cells.of(robot[0], robot[1])
+            two = self.__dict__.setdefault('two_step_tries', {})
+            for _, x, y, n in sorted(options)[:4]:
+                if here is None:
+                    break
+                for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1),
+                           (n[0], n[1] + 1)):
+                    if nb not in cells.first or nb == here or \
+                            abs(nb[0] - here[0]) + abs(nb[1] - here[1]) != 1 or \
+                            two.get((here, n), 0) >= 2:
+                        continue
+                    if not self.cell_open_to(here, nb) or not self.cell_open_to(nb, n):
+                        continue
+                    two[(here, n)] = two.get((here, n), 0) + 1
+                    self.log(f'explore: nothing left on the map: to unvisited cell {n} by way of '
+                             f'{nb}, square on into each')
+                    if not self.enter_cell_square(nb, robot, f'by way of {nb} to {n}'):
+                        continue
+                    now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                    if cells.of(now[0], now[1]) != nb:
+                        return True         # it moved: pick again from there
+                    self.enter_cell_square(n, now, f'on from {nb} into {n}')
                     return True
         for _, x, y, n in sorted(options)[:4]:
             if self.plan_path(x, y):
