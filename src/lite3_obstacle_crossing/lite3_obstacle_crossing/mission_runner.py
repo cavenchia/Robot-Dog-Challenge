@@ -10695,7 +10695,9 @@ class MissionRunner(Node):
                     # walk to the final cell's middle, not the gap point past it: 546 r227 D
                     # walked a route to (2.7,6.8) outside the outline and was still walking at
                     # 300 s from inside the final cell
-                    self.final_xy = self.final_target(x, y, *self.bounds.outward(x, y))
+                    cx_, cy_ = getattr(self, 'gap_route_cross', {}).get(
+                        (round(x, 2), round(y, 2)), (x, y))
+                    self.final_xy = self.final_target(cx_, cy_, *self.bounds.outward(cx_, cy_))
                     tx, ty = self.final_xy
                 self.set_state('EXIT')
                 self.route_walk(tx, ty, 'exit', max_legs=20, stop_if=self.past_line)
@@ -10797,7 +10799,10 @@ class MissionRunner(Node):
                     self.log(f'exit: Nav2 did not get out; taking the route on the SLAM map to '
                              f'({gx:.1f},{gy:.1f})')
                     if self.final_mode():
-                        self.final_xy = self.final_target(gx, gy, *self.bounds.outward(gx, gy))
+                        cx_, cy_ = getattr(self, 'gap_route_cross', {}).get(
+                            (round(gx, 2), round(gy, 2)), (gx, gy))
+                        self.final_xy = self.final_target(cx_, cy_,
+                                                          *self.bounds.outward(cx_, cy_))
                         gx, gy = self.final_xy
                     rt = grid_route(grid, robot[:2], (gx, gy))
                     if rt:
@@ -11172,6 +11177,12 @@ class MissionRunner(Node):
                 length += seg
                 prev = (wx, wy)
             cross = next(((px, py) for px, py in pts if not self.bounds.inside(px, py)), None)
+            if cross:
+                # where the route leaves the outline: the final cell is next to that, not to
+                # the open area past it (J real_707r11: the route to (0.5,5.7) left through
+                # the real gap at x 1.0-2.0, and the final cell was taken by (0.5,5.7))
+                self.__dict__.setdefault('gap_route_cross', {})[(round(x, 2), round(y, 2))] = \
+                    cross
             if cross and self.slit(grid, *cross):
                 continue
             if crosses_through_gap(pts, self.bounds, grid):
