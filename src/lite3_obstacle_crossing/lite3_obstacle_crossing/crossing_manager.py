@@ -1521,7 +1521,9 @@ class CrossingManager(Node):
         if (climb_profile.enabled() or getattr(self, 'force_climb_profile', False)) and \
                 not reverse and state.startswith('CROSS') and \
                 getattr(self, 'cross_type', '') not in ('stairs', 'curtain'):
-            prof = climb_profile.ClimbProfile(speed, distance, self.tilt[1], self.tilt[0])
+            prof = climb_profile.ClimbProfile(speed, distance, self.tilt[1], self.tilt[0],
+                                              strike=True if getattr(self, 'force_strike', False)
+                                              else None)
             logged = 0
         self.last_prof = prof
         while True:

@@ -69,3 +69,39 @@ def test_doe_row_and_csv(tmp_path):
     path = write_row(row, str(tmp_path / 'doe.csv'))
     write_row(row, path)
     assert open(path).read().count('terrain_troughs') == 2
+
+
+def test_strike_reflex_on_slowdown():
+    from lite3_obstacle_crossing.climb_profile import ClimbProfile
+    p = ClimbProfile(0.20, 2.0, 0.0, 0.0, env={}, strike=True)
+    t, a, dt = 0.0, 0.0, 0.05
+    vs = []
+    while t < 4.0:
+        v = p.speed(t, a, 0.0, 0.0)
+        vs.append((t, v))
+        a += (v if t < 2.0 else 0.02 * v) * dt      # a foot catches at t=2
+        t += dt
+    assert p.strikes >= 1
+    assert any(v > 0.3 for tt, v in vs if 2.0 < tt < 3.5)
+    assert all(abs(v - 0.20) < 1e-9 for tt, v in vs if tt < 2.0)
+
+
+def test_strike_off_by_default():
+    from lite3_obstacle_crossing.climb_profile import ClimbProfile
+    p = ClimbProfile(0.20, 2.0, 0.0, 0.0, env={})
+    for i in range(80):
+        p.speed(i * 0.05, 0.1, 0.0, 0.0)
+    assert p.strikes == 0
+
+
+def test_strike_on_pitch_rate():
+    from lite3_obstacle_crossing.climb_profile import ClimbProfile
+    import math
+    p = ClimbProfile(0.20, 2.0, 0.0, 0.0, env={'LITE3_CLIMB_TRIGGER_DEG': '90'}, strike=True)
+    t, a = 0.0, 0.0
+    while t < 1.5:
+        p.speed(t, a, 0.0, 0.0); a += 0.01; t += 0.05
+    # 20 deg nose up (pitch negative) in 0.25 s
+    for i in range(6):
+        p.speed(t, a, 0.0, -math.radians(4 * i)); a += 0.01; t += 0.05
+    assert p.strikes == 1

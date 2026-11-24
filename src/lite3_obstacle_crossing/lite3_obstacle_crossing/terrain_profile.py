@@ -54,7 +54,8 @@ def mode():
 
 
 def enabled():
-    return mode() == 'climb'
+    """'climb', or 'strike' = climb plus the early-strike reflex (climb_profile.py)."""
+    return mode() in ('climb', 'strike')
 
 
 @dataclass
@@ -161,7 +162,9 @@ def profile_terrain(run):
     settle(run, prof.settle_before, 'before the tile')
     progress, tries, t0 = 0.0, 0, time.monotonic()
     old_force = getattr(cm, 'force_climb_profile', False)
+    old_strike = getattr(cm, 'force_strike', False)
     cm.force_climb_profile = prof.boost or old_force
+    cm.force_strike = mode() == 'strike' or old_strike
     try:
         while True:
             rest = trim_plan(plan, progress)
@@ -199,6 +202,7 @@ def profile_terrain(run):
                              f'{total:.2f} m ({e}); backed up {back:.2f} m, walking at it again')
     finally:
         cm.force_climb_profile = old_force
+        cm.force_strike = old_strike
     settle(run, prof.settle_after, 'after the tile')
 
 
