@@ -848,6 +848,9 @@ class CrossingManager(Node):
                 # anything, under BOX_TILES)
                 if t.type == 'curtain':
                     continue
+                if t.type == 'unknown' and float(t.depth) <= 0.12 and \
+                        float(getattr(t, 'max_height', 0.0)) < 0.40:
+                    continue    # a thin, low unknown: a wall's foot or board, not a tile
             elif not t.confirmed or t.type not in LEDGE_TYPES:
                 continue
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
@@ -1128,7 +1131,11 @@ class CrossingManager(Node):
         # not over another cell: a straight drive sideways across the triangles to the
         # curtain's line-up spot dropped a foot off its 20 cm ledge (4x6b rounds 46 and 49,
         # seed 506, the same spot both times)
-        on = self.track_on_line(o, robot[0], robot[1], heading, d)
+        # (under LITE3_BOX_TILES every tile type, the body's width either side: C tr348 t1
+        # drove 0.37 m straight onto terrain_cell 15 beside the line, not a ledge type, tilt 12,
+        # stuck there from 292 s to the end)
+        on = self.track_on_line(o, robot[0], robot[1], heading, d,
+                                margin=0.20 if BOX_TILES else 0.05, any_type=BOX_TILES)
         if on is not None:
             self.get_logger().info(f'no direct way to the pre-stage pose: the line runs over '
                                    f'{on.type} {on.id}')
