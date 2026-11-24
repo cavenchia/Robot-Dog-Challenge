@@ -4323,7 +4323,11 @@ class MissionRunner(Node):
                 # (and 20 cm clear either side of the legs, 0.40 m from the centre line: C
                 # tr207 t1 backed 0.30 m with an edge 0.61 m beside, put a hind foot on the side
                 # tile, rolled 21 and froze for the rest of the run)
-                if self.edge_guard(robot, 'back', frozen=d_, behind=0.15, side=0.20) is None:
+                if self.edge_guard(robot, 'back', frozen=d_, behind=0.15, side=0.20) is None \
+                        and self.tile_edge_behind(robot, d_ + 0.10) is None:
+                    # (and the hind corners clear of tracked tiles, 0.10 m to spare: G tr338
+                    # t1, "level floor ...: a 0.20 m back-off" onto terrain_cell 1, tilt 25
+                    # roll 22, frozen to the end)
                     self.log(f'level floor ({why}): a {d_:.2f} m back-off, the tail stopping '
                              '15+ cm short of the nearest edge behind')
                     dist, why = d_, None
