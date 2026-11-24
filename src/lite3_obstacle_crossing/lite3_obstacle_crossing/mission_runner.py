@@ -3738,7 +3738,7 @@ class MissionRunner(Node):
         self.step_edges = m
         self.step_edges_t = time.monotonic()
 
-    def edge_guard(self, robot, direction, frozen=None, behind=0.10):
+    def edge_guard(self, robot, direction, frozen=None, behind=0.10, side=0.0):
         """None if a back-off ('back') or side step (+1 left, -1 right) is safe from box edges,
         else why not (caven 2026-11-22, real box_one test: "backing off 0.30 m" took the dog
         backwards off the box, then "side-stepping 0.30 m right"). Measured, never from a
@@ -3778,7 +3778,7 @@ class MissionRunner(Node):
             # (side 0: the footprint itself. tr24 D t2 on fc56b9f, tilted 25 deg at the exit,
             # "a step edge in the way back (-0.00 along, -0.22 beside)" ~60 times)
             return edge_check_back(grid, robot, self.config.robot_length / 2, 0.20, frozen,
-                                   behind=behind, side=0.0, inside=inside,
+                                   behind=behind, side=side, inside=inside,
                                    walked=list(getattr(self, 'walk_trail', [])))
         walled = None
         if self.map is not None:
@@ -3930,6 +3930,7 @@ class MissionRunner(Node):
                 why = None
             else:
                 why = f'{why}; frozen on a tile, but {why2}'
+        level_back = False
         if why is not None and not self.raised():
             # level floor (caven 2026-11-24 card: "Yes, tail stays 15+ cm short"): a short
             # back-off, up to 0.30 m, when the nearest measured edge behind stays 15 cm+ past
@@ -3938,10 +3939,14 @@ class MissionRunner(Node):
             for d_ in (0.30, 0.25, 0.20, 0.15, 0.10):
                 if d_ > dist + 1e-6:
                     continue
-                if self.edge_guard(robot, 'back', frozen=d_, behind=0.15) is None:
+                # (and 20 cm clear either side of the legs, 0.40 m from the centre line: C
+                # tr207 t1 backed 0.30 m with an edge 0.61 m beside, put a hind foot on the side
+                # tile, rolled 21 and froze for the rest of the run)
+                if self.edge_guard(robot, 'back', frozen=d_, behind=0.15, side=0.20) is None:
                     self.log(f'level floor ({why}): a {d_:.2f} m back-off, the tail stopping '
                              '15+ cm short of the nearest edge behind')
                     dist, why = d_, None
+                    level_back = True
                     break
         if why is not None:
             self.log(f'not backing off: {why}')
@@ -3958,7 +3963,8 @@ class MissionRunner(Node):
         self.log(f'backing off {dist:.2f} m from what stopped the walk')
         t = Twist()
         t.linear.x = -speed
-        self.timed_move(t, dist, speed, robot, heading)
+        self.timed_move(t, dist, speed, robot, heading,
+                        max_tilt=self.tilt_cap() if level_back else None)
 
     def back_to_level(self, robot, why, most=0.45):
         """LITE3_BACK_TO_LEVEL (default on, caven 2026-11-24): frozen 18+ deg with the three 0.15 m back-offs at this spot
@@ -4036,7 +4042,13 @@ class MissionRunner(Node):
                    abs(math.atan2(math.sin(b[3] - heading), math.cos(b[3] - heading))) <
                    math.radians(45) for b in self.blind_blocked)
 
-    def timed_move(self, t, dist, speed, robot, heading):
+    def tilt_cap(self):
+        """6 deg, or 4 deg over the tilt now if that is more: a move on level floor that
+        tilts past it has put a foot onto something."""
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        return max(math.radians(6.0), (zt[1] if zt is not None else 0.0) + math.radians(4.0))
+
+    def timed_move(self, t, dist, speed, robot, heading, max_tilt=None):
         """Publish t for dist / speed s, but stop once 2 s pass with under 3 cm of progress
         (pushing a wall: E tr35 t1, 8 of 17 collisions on blind back-offs and side steps
         into walls the map did not show), and remember that way as blocked here."""
@@ -4052,6 +4064,14 @@ class MissionRunner(Node):
                 moved = math.hypot(now[0] - robot[0], now[1] - robot[1])
             if time.monotonic() - t0 > 2.0 and moved < 0.03:
                 break
+            if max_tilt is not None:
+                zt_ = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                if zt_ is not None and zt_[1] > max_tilt:
+                    # a foot onto something the edge map didn't show: stop there
+                    self.stop()
+                    self.log(f'move stopped after {moved:.2f} m: tilt '
+                             f'{math.degrees(zt_[1]):.0f} deg (a foot onto something)')
+                    break
         self.stop()
         if moved < 0.4 * dist:
             self.blind_blocked = getattr(self, 'blind_blocked', []) + \
@@ -4449,7 +4469,8 @@ class MissionRunner(Node):
             # walk off / level-out comes first
             self.log(f'explore: {why}: leaning 10+ deg: no square-on walk into {n} from here')
             return False
-        if getattr(self, 'off_box_back_tries', {}).get(n, 0) >= 2:
+        if getattr(self, 'off_box_back_tries', {}).get(n, 0) >= \
+                (3 if getattr(self, 'off_box_last_resort', False) else 2):
             # walked back off that box twice already, every crossing refused up there: not
             # onto it a third time. B real_707i climbed the (0,0) box again at 268 s and froze
             # at tilt 19 from 309 s to the end (-25)
@@ -4691,6 +4712,14 @@ class MissionRunner(Node):
                 self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
                           timeout=30.0)
                 return True
+        if not getattr(self, 'off_box_last_resort', False) and \
+                any(v >= 2 for v in getattr(self, 'off_box_back_tries', {}).values()):
+            # the only ways on are boxes walked back off twice: one more try at each rather
+            # than locked in. F tr208 t1: (0,1) and (1,1) refused that way, trial 1's start
+            # pocket has no floor way out, "no way to any of 12 unvisited cells" from 538 s
+            self.off_box_last_resort = True
+            self.log('explore: no way on but boxes walked back off twice: one more try at each')
+            return True
         self.log(f'explore: no way to any of {len(options)} unvisited cells from here (no Nav2 '
                  'plan, no square-on way)')
         return False
@@ -6971,6 +7000,14 @@ class MissionRunner(Node):
                     # being the only way to the stairs line-up
                     self.sleep(2.0)
                 self.cw_pick_t = time.monotonic()
+                return 'acted'
+            if BOX_TILES and tgt in getattr(self, 'no_square_cells', set()):
+                # refused before ("no square-on way"): not a Nav2 leg into it the second time
+                # round either. H tr210 t1: (1,1) refused, picked again, the Nav2 leg to
+                # (1.5,1.5) drove onto its troughs and tilted 12
+                self.log(f'walk: no Nav2 way into cell {tgt} and no square-on way before: '
+                         'not walking at it')
+                tries[tgt] = max(tries.get(tgt, 0), 2)
                 return 'acted'
             if BOX_TILES and tgt not in hit:
                 # under LITE3_BOX_TILES never from wherever the dog stands, at a slant: square
