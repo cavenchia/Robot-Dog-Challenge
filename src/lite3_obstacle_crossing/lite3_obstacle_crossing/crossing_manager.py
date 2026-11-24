@@ -919,6 +919,17 @@ class CrossingManager(Node):
                 while time.monotonic() < end:
                     self.check_cancel(gh)
                     time.sleep(0.05)
+                r2 = self.robot(self.p['global_frame'])
+                if r2 is not None and abs(wrap_angle(r2[2] - r[2])) < 0.5 * step:
+                    # a step that went under half: against something the map doesn't show.
+                    # Not on into it (F tr328 t1: "-89 deg in 30 deg steps" on the triangles
+                    # at (1.66,0.41), a collision, after 5 more from the mission's turns there)
+                    self.get_logger().warn(
+                        f'turn on the spot on {t.type} {t.id}: a '
+                        f'{math.degrees(step):.0f} deg step went '
+                        f'{math.degrees(wrap_angle(r2[2] - r[2])):.0f} deg: against something, '
+                        'stopping the turn')
+                    return
         self._turn_to(yaw, gh, speed, tol)
 
     def _turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
