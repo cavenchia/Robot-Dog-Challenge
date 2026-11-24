@@ -2447,9 +2447,14 @@ class MissionRunner(Node):
         # (nor a course step while a confirmed stairs track is still uncrossed elsewhere: A
         # tr203 t2's course_step 16 "climbed 0.15 m: the stairs are done" at t141, the real
         # stairs 21 crossed only later, and the dog walked out of a wrong gap in between)
-        box_ok = not BOX_TILES or o.type == 'stairs' or \
+        # (not the stairs when the crossing manager says it crossed something else: A tr212
+        # t2, "cross stairs 21: True crossed obstacle 27 (terrain_triangles)", +0.22 m, read
+        # "the stairs are done", the real stairs never crossed)
+        other_done = o.type == 'stairs' and done_as is not None and \
+            done_as.group(1) not in ('stairs',)
+        box_ok = (not BOX_TILES or o.type == 'stairs' or \
             (o.type == 'course_step' and rise is not None and rise < 0.17 and not other and
-             self.stairs_shaped_crossing(o, now))
+             self.stairs_shaped_crossing(o, now))) and not other_done
         # o as planned, not the track now: E real_717j's course_step 19 re-fit its entry to
         # the top step (4.43 from ~3.4) during the climb, and the dog 0.18 m past that read
         # "did not end across"; or 0.6 m+ along the axis from where the crossing began
@@ -2457,7 +2462,8 @@ class MissionRunner(Node):
         if not across and rise is not None and 'stairs' not in self.crossed_types:
             self.log(f'{o.type} {o.id}: rose {rise:+.2f} m but did not end across it along its '
                      f'axis: no stairs credit')
-        if BOX_TILES and not box_ok and not other and rise is not None and 0.10 <= rise < 0.17 and \
+        if BOX_TILES and not box_ok and not other and not other_done and rise is not None and \
+                0.10 <= rise < 0.17 and \
                 across and 'stairs' not in self.crossed_types and \
                 self.stairs_shaped_crossing(o, now):
             # the real stairs crossed under another label: 3x5_real sp1 D n_711 (triangles 19,
