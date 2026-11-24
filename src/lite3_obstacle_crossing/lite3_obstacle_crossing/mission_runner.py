@@ -9357,11 +9357,13 @@ class MissionRunner(Node):
                          f'was never faced; looking from ({vx:.1f},{vy:.1f})')
                 self.set_state('EXPLORE:LOOK_WALL')
                 if math.hypot(vx - robot[0], vy - robot[1]) < 0.5:
-                    self.face(cx, cy, min_deg=20.0, dwell=self.get_parameter('wall_look_dwell').value)
+                    self.face(cx, cy, min_deg=20.0, dwell=self.get_parameter('wall_look_dwell').value,
+                              look=True)
                 elif self.goto(vx, vy, yaw, timeout=40.0):
                     self.sleep(self.get_parameter('wall_look_dwell').value)
                 else:
-                    self.face(cx, cy, min_deg=20.0, dwell=self.get_parameter('wall_look_dwell').value)
+                    self.face(cx, cy, min_deg=20.0, dwell=self.get_parameter('wall_look_dwell').value,
+                              look=True)
                 return True
             self.log(f'explore: no spot to look at the wall at ({cx:.1f},{cy:.1f}) from: {why}')
             if math.hypot(cx - robot[0], cy - robot[1]) < 2.5:
@@ -9370,7 +9372,8 @@ class MissionRunner(Node):
                 # nothing above ~45 cm: a curtain right after a cell stayed a wall on the map
                 # (3x6 round 12 seed 104, explore ended at 129 s)
                 self.set_state('EXPLORE:LOOK_WALL')
-                self.face(cx, cy, min_deg=20.0, dwell=0.5)
+                # (look only: D tr152 t1, 2 of 26 spin hits were this turn at a wall)
+                self.face(cx, cy, min_deg=20.0, dwell=0.5, look=True)
                 now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
                 d = math.hypot(cx - now[0], cy - now[1])
                 if d < 0.95:
