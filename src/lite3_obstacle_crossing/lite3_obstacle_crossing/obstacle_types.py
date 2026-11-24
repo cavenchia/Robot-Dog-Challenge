@@ -516,6 +516,15 @@ class Tracker:
                     # track 29 {triangles 26, unknown 22, stairs 3} h 0.75, 0.18 m from stairs
                     # 12, and neither was crossed
                     best.type = 'unknown'
+                if best.type == 'terrain_triangles' and any(
+                        t2 is not best and t2.type == 'stairs' and
+                        t2.type_votes.get('stairs', 0) >= 10 and
+                        math.hypot(t2.x - best.x, t2.y - best.y) < 0.4 for t2 in self.tracks):
+                    # any height within 0.4 m of a firm stairs track (a triangles tile next to
+                    # the stairs sits a cell, ~1 m, off): a piece of the stairs. A tr188 t1
+                    # crossed the stairs as triangles 48 in rug_general, 0.2 m from stairs
+                    # track 3 {stairs 80}, which was never tried
+                    best.type = 'unknown'
                 if best.type in ('terrain_cell', 'course_step') and \
                         named.get('stairs', 0) >= 6 and best.inner_height >= 0.27 and \
                         named['stairs'] >= 0.8 * named[best.type]:
@@ -585,6 +594,13 @@ class Tracker:
             not_rails = not_rails or any(
                 k not in ('stairs', 'unknown') and v >= 100 and v >= 10 * sv_
                 for k, v in best.type_votes.items())
+            # nor with 2 stairs votes or fewer while another track anywhere has 20+: one stairs
+            # a course. A tr188 t1: track 14 {stairs 1, unknown 9, terrain_cell 13} h 0.64 at
+            # (1.67,0.57), facing the outer wall, held as stairs with the real stairs track 3
+            # {stairs 80} 2 m off
+            not_rails = not_rails or (sv_ <= 2 and any(
+                t2 is not best and t2.type == 'stairs' and
+                t2.type_votes.get('stairs', 0) >= 20 for t2 in self.tracks))
             if on_axis and not not_rails and \
                     best.type in ('unknown', 'terrain_cell', 'course_step', 'terrain_triangles') and \
                     best.max_height >= self.rail_height and best.face_width <= STAIRS_MAX_WIDTH and \
