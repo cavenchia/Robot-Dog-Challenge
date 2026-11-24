@@ -9885,6 +9885,11 @@ class MissionRunner(Node):
             # a side cell on a map gone wrong. 547 r233 E "stopped in the final cell" 4.8 m
             # from it with 50 s left and MISSION COMPLETE
             return None
+        if BOX_TILES and self.leaning_steep(10.0):
+            # frozen leaning on a tile is not standing in the final cell: D tr176 t2 froze at
+            # tilt 26 on the SLAM route out, read "in the final cell" by its cell, and ended
+            # the run there (scored not in it); also D tr165 t2 at (0.6,4.5)
+            return None
         cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
         u, v = self.bounds.local(robot[0], robot[1])
         b = self.bounds
