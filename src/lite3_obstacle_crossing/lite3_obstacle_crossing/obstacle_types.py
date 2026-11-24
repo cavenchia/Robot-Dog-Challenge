@@ -475,7 +475,10 @@ class Tracker:
                     # one stairs vote in 17 looks typed the troughs stairs; the dog spent its
                     # last 100 s on them (4x6c round 122 seed 518)
                     named.pop('stairs', None)
-                if best.max_height < 0.23 or (best.max_height < 0.35 and
+                # (0.30, not 0.23, whatever the share: B real_716r9 track 2 h 0.23 {stairs 72,
+                # unknown 71} held as stairs, the real stairs never tracked; the lowest real
+                # stairs read 0.39, today's 0.60-0.85)
+                if best.max_height < 0.30 or (best.max_height < 0.35 and
                         named.get('stairs', 0) < 0.5 * sum(best.type_votes.values())):
                     # (0.35 / a half: E real_716e's triangles tile {stairs 74, unknown 116},
                     # h 0.30, held a cell as stairs-like; the lowest real stairs read 0.39)
