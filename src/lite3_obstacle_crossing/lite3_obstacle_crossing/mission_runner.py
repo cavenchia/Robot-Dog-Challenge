@@ -1325,7 +1325,7 @@ class MissionRunner(Node):
         self.stop()
         return abs(turned)
 
-    def face(self, x, y, min_deg=35.0, dwell=1.0, force=False):
+    def face(self, x, y, min_deg=35.0, dwell=1.0, force=False, look=False):
         """Turn on the spot to face (x, y) and look for dwell s before driving there, so the
         camera has seen the floor on the way. Nav2 turns while it drives, and the camera
         (20 deg down, about 0.3 m blind in front) saw a terrain cell right beside the start
@@ -1462,6 +1462,13 @@ class MissionRunner(Node):
                     self.log(f'turning {math.degrees(other):.0f} deg the long way round: the '
                              f'short way ({math.degrees(err):.0f}) sweeps a wall')
                     err = other
+                elif look:
+                    # only a look, and both ways sweep a wall (the body already at one): not
+                    # worth a hit. Trial 2's exit corner (0.5-0.9,4.3-4.4): "facing its outer
+                    # wall 1.5 s" turned into the wall, 4-27 body hits a run (D tr140, E tr145)
+                    self.log(f'not turning {math.degrees(err):.0f} deg for a look: both ways '
+                             'sweep a wall here')
+                    return
         self.turn(err)
         self.sleep(dwell)
 
@@ -4086,7 +4093,7 @@ class MissionRunner(Node):
                          f'a look from {nb}, not walking in blind')
                 if not near:
                     self.goto(bx, by, yaw, timeout=30.0)
-                self.face(x, y, min_deg=5.0, dwell=3.0)
+                self.face(x, y, min_deg=5.0, dwell=3.0, look=True)
                 return True
             self.log(f'explore: {why}: into cell {n} square on from {nb} (maybe a box tile)')
             if not near and not self.goto(bx, by, yaw, timeout=30.0):
@@ -6662,7 +6669,7 @@ class MissionRunner(Node):
             (lx, ly), _ = cell_centre(cells, tgt)
             self.log(f'walk: plan step {cur} -> {tgt}: {risky.type} {risky.id} there '
                      f'(stairs-like): a look first, no straight walk in')
-            self.face(lx, ly, min_deg=5.0, dwell=3.0)
+            self.face(lx, ly, min_deg=5.0, dwell=3.0, look=True)
             self.cw_pick_t = time.monotonic()
             return 'acted'
         (fx, fy), _ = cell_centre(cells, cur)
@@ -6760,7 +6767,7 @@ class MissionRunner(Node):
             looks.add((cur, n))
             (nx, ny), _ = cell_centre(cells, n)
             self.log(f'plan: edge {cur} -> {n} reads walled: looking at it 1.5 s')
-            self.face(nx, ny, min_deg=10.0, dwell=1.5)
+            self.face(nx, ny, min_deg=10.0, dwell=1.5, look=True)
         return True
 
     def plan_far_wall_look(self, robot, cur):
@@ -6785,7 +6792,7 @@ class MissionRunner(Node):
             for ox, oy in sides:
                 self.log(f'plan: in outline cell {cur}: facing its outer wall 1.5 s for the '
                          'exit gap')
-                self.face(robot[0] + ox, robot[1] + oy, min_deg=10.0, dwell=1.5)
+                self.face(robot[0] + ox, robot[1] + oy, min_deg=10.0, dwell=1.5, look=True)
             return True
         top = max((cells.ahead((i, j)) for i in range(cells.ni) for j in range(cells.nj)),
                   default=0)
