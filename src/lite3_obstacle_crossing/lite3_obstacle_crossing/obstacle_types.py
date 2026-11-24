@@ -570,6 +570,12 @@ class Tracker:
                     # crossed the stairs as triangles 48 in rug_general, 0.2 m from stairs
                     # track 3 {stairs 80}, which was never tried
                     best.type = 'unknown'
+                if str(best.type).startswith('terrain') and best.face_width > 1.10 and \
+                        best.max_height >= 0.70:
+                    # wider than a tile (they read up to ~1.05) and wall-high: a wall or a wall
+                    # corner, not a tile. F/I CLIMB t1: triangles 17/20 w 1.18 h 0.83 on trial
+                    # 1's (2,1) pocket wall, crossed into the wall 3-6 times, 7-11 collisions
+                    best.type = 'unknown'
                 if best.type in ('terrain_cell', 'course_step') and \
                         named.get('stairs', 0) >= 6 and best.inner_height >= 0.27 and \
                         named['stairs'] >= 0.8 * named[best.type]:
