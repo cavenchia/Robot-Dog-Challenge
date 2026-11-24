@@ -3614,6 +3614,13 @@ class MissionRunner(Node):
             spot = self.tile_turn_spot = [robot[0], robot[1], 0.0]
         if spot[2] >= 270.0:
             return False
+        sg0 = 1.0 if err >= 0 else -1.0
+        if any(math.hypot(robot[0] - bx_, robot[1] - by_) < 0.15 and sg0 == bs_
+               for bx_, by_, bs_ in getattr(self, 'tile_turn_blocked', [])):
+            # this way round went nowhere from here before: a wall the map doesn't show. F
+            # tr328 t1: "a -10 deg stepped turn, clear of the walls on the map" at (1.66,0.41)
+            # on the triangles, a collision each, 5 times
+            return False
         g = Grid.from_msg(self.map)
         half = self.config.robot_length / 2
         # 30 deg, else a smaller step that clears (a corner swings out less: 0.32 m to the side
@@ -3633,6 +3640,14 @@ class MissionRunner(Node):
         self.turn(part)
         self.sleep(self.get_parameter('terrain_turn_pause').value)
         spot[2] += abs(math.degrees(part))
+        after = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if after is not None:
+            dyaw = math.atan2(math.sin(after[2] - robot[2]), math.cos(after[2] - robot[2]))
+            if abs(dyaw) < 0.5 * abs(part):
+                self.tile_turn_blocked = getattr(self, 'tile_turn_blocked', []) + \
+                    [(robot[0], robot[1], sg)]
+                self.log(f'the {math.degrees(part):.0f} deg turn went {math.degrees(dyaw):.0f} '
+                         'deg: something the map does not show, not that way round here again')
         return True
 
     def leaning_steep(self, deg=12.0):
