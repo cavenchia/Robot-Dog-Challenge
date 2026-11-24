@@ -98,7 +98,7 @@ class DroneLaunch(Node):
         P('look_dwell', 1.0)                # s still at each look before reading the camera
         P('camera_wait', 1.5)               # s to wait for a fresh image after a look
         P('debug_dir', '')                  # save each looked-at image here ('' = no)
-        P('aim_tol_deg', 2.0)
+        P('aim_tol_deg', 1.0)             # 1 deg = 0.26 m at 15 m (ball radius 0.75)
         P('aim_settle', 1.5)
         P('turn_speed', 0.35)               # rad/s at most
         P('turn_min_speed', 0.12)           # rad/s: slower and the dog does not turn at all
