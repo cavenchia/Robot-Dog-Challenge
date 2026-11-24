@@ -7487,7 +7487,8 @@ class MissionRunner(Node):
                 k = kind_of.get(o.id) or self.obstacle_kind(o)
                 if k == 'tall':
                     return None
-                if (o.crossed and k == 'stairs') or self.on_crossed_stairs(o):
+                if (o.crossed and k == 'stairs') or \
+                        getattr(self, 'on_crossed_stairs', lambda _o: False)(o):
                     # not back over the stairs once crossed: E real_701r9 planned (0, 0) by
                     # (4, 0) (3, 0) (2, 0) back over crossed stairs 8/12, walked into (3, 0)
                     # square on as a plain walk and froze on the steps at tilt 17 for 340 s
