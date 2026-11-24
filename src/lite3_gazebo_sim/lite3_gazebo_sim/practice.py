@@ -137,6 +137,14 @@ def score_arena(sc, report):
                 problems.append(msg)
             continue
         details['stagings'].append(best)
+        if best['type'] == 'stairs' and abs(best['yaw_deg']) > 45.0:
+            # a crossing that started beside the stairs facing across them (yaw ~90 off: a box
+            # tile next to them in rugged General) is not a stairs crossing (3x5 tr282 D t1 and
+            # tr286 E t1 got stairs credit from yaw +90/+85 with no stairs crossing in the log)
+            details.setdefault('warnings', []).append(
+                f'crossing at ({st["x"]:.2f},{st["y"]:.2f}) next to the stairs, yaw '
+                f'{best["yaw_deg"]:+.1f} deg off: not a stairs crossing')
+            continue
         if best['obstacle'] in crossed:
             # a later crossing whose nearest line-up spot is an obstacle already crossed (e.g. the
             # far side of the stairs, then a box tile next to them in rugged General): not a re-cross
