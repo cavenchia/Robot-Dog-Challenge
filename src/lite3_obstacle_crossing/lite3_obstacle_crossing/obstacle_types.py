@@ -500,6 +500,14 @@ class Tracker:
                     # and the real stairs went untried as triangles {triangles 27, stairs 22} and
                     # {stairs 23, triangles 22} (4x6c round 117 seed 510, fresh check seed 536)
                     best.type = 'stairs'
+                if best.type == 'terrain_triangles' and best.max_height >= 0.68 and any(
+                        t2 is not best and t2.type == 'stairs' and
+                        math.hypot(t2.x - best.x, t2.y - best.y) < 0.6 for t2 in self.tracks):
+                    # rail-high (triangles' sides read up to 0.60) right beside a stairs track:
+                    # a piece of those stairs split off, not a triangles tile. D real_715r8:
+                    # track 29 {triangles 26, unknown 22, stairs 3} h 0.75, 0.18 m from stairs
+                    # 12, and neither was crossed
+                    best.type = 'unknown'
                 if best.type in ('terrain_cell', 'course_step') and \
                         named.get('stairs', 0) >= 6 and best.inner_height >= 0.27 and \
                         named['stairs'] >= 0.8 * named[best.type]:
