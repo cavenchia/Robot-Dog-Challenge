@@ -19,7 +19,7 @@ def track(x, y, yaw_deg, typ='terrain_cell'):
 def cm(robot):
     return SimpleNamespace(grid=((0.0, 0.0, 0.0), (-0.51, 4.59, -2.55, 2.55), 1.02),
                            robot=lambda f: robot, p={'global_frame': 'map'},
-                           get_logger=lambda: SimpleNamespace(info=lambda m: None))
+                           get_logger=lambda: SimpleNamespace(info=lambda m, **kw: None))
 
 
 @pytest.mark.skipif(not cmod.BOX_TILES, reason='LITE3_BOX_TILES off')

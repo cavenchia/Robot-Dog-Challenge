@@ -595,9 +595,11 @@ class CrossingManager(Node):
         nyaw = syaw + math.atan2(dj, di)
         if math.hypot(ex - x, ey - y) < 0.15 and abs(wrap_angle(nyaw - yaw)) < math.radians(10):
             return o
+        # (throttled: the real dog logged it ~20x a second through SQUARE_UP, 24 Nov box_0811)
         self.get_logger().info(f'{o.type} {o.id}: crossed through the edge facing the dog, '
                                f'({ex:.2f},{ey:.2f}) yaw {math.degrees(nyaw):.0f} (tracked '
-                               f'({x:.2f},{y:.2f}) yaw {math.degrees(yaw):.0f})')
+                               f'({x:.2f},{y:.2f}) yaw {math.degrees(yaw):.0f})',
+                               throttle_duration_sec=5.0)
         o = copy.deepcopy(o)
         o.entry_pose.position.x, o.entry_pose.position.y = ex, ey
         o.entry_pose.orientation.x = o.entry_pose.orientation.y = 0.0
@@ -1495,7 +1497,7 @@ class CrossingManager(Node):
                 self.send_vel()
                 raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
                                 f'(no progress for {stall_s:.0f} s)', self.last_along)
-            if nose_check and along > 0.3 and now - last_nose > 0.1:
+            if nose_check and along > 0.3 and now - last_nose > 0.1 and not self.below_box():
                 # stop short of a wall across the end of the cell instead of walking into it
                 # (4x6b round 55: every collision in batch B was a 2.2 m blind crossing of a
                 # terrain cell in a turn, nose into its far wall)
@@ -1599,6 +1601,27 @@ class CrossingManager(Node):
             if 0.0 <= along <= 1.5 and abs(lat) <= 0.7:
                 return True
         return False
+
+    def rise(self):
+        """base_link height now minus at the start of this crossing (0 if unknown)."""
+        z0 = getattr(self, 'cross_z0', None)
+        zt = lookup_z_tilt(self.tf_buffer, self.p['global_frame'], self.p['robot_frame'])
+        if z0 is None or zt is None:
+            return 0.0
+        return zt[0] - z0
+
+    def below_box(self):
+        """A box step-up (not the stairs or curtain) whose body has not risen yet: under
+        0.08 m up and under 6 deg tilt since the crossing started (a 20-23 cm box lifts the body
+        ~0.2 m). Unknown height: False (no change from before)."""
+        if not BOX_TILES or not getattr(self, 'stepup', False) or \
+                getattr(self, 'cross_type', '') in ('stairs', 'curtain') or \
+                getattr(self, 'cross_z0', None) is None:
+            return False
+        zt = lookup_z_tilt(self.tf_buffer, self.p['global_frame'], self.p['robot_frame'])
+        if zt is None:
+            return False
+        return zt[0] - self.cross_z0 < 0.08 and zt[1] < math.radians(6.0)
 
     def on_box(self):
         """Under LITE3_BOX_TILES: is the dog on a box tile (its centre on a terrain track's
@@ -2395,6 +2418,8 @@ class CrossingManager(Node):
             # at tilt 25 after the frozen back-offs were spent). Not from here
             raise Aborted(f'{o.type} {o.id}: leaning {lean:.0f} deg at the crossing start '
                           '(half over an edge): not crossing from here')
+        zt0 = lookup_z_tilt(self.tf_buffer, p['global_frame'], p['robot_frame'])
+        self.cross_z0 = zt0[0] if zt0 is not None else None
         for i, seg in enumerate(plan):
             if seg.gait != self.current_gait:
                 self.switch_gait(seg.gait, gh)
@@ -2405,7 +2430,14 @@ class CrossingManager(Node):
                                     timeout, True)
             except Retryable as e:
                 went_in = done + self.last_along
-                if i == len(plan) - 1 and went_in >= total - 0.35:
+                if self.below_box():
+                    # a step-up stalled with the body still on the floor: never "crossed".
+                    # Real dog 24 Nov (box_0811, blocks, 23 cm step): stalled 0.30 m in at the
+                    # box face, "a cell in a turn, taking it as crossed" with the body +0.02 m up,
+                    # and the mission reported complete
+                    self.get_logger().warn(f'{e}: {went_in:.2f} m in but the body rose only '
+                                           f'{self.rise():+.2f} m: not up, not crossed')
+                elif i == len(plan) - 1 and went_in >= total - 0.35:
                     # stalled with the last 35 cm or less to go (a wall or the next cell's edge just
                     # past the end): the body is over it. Done, not a call for a person
                     # (challenge course 1 waited out the clock 12 cm short of the end)
@@ -2420,7 +2452,8 @@ class CrossingManager(Node):
                 # (not the stairs: 546 r301 D stalled 0.52 m into a 0.95 m stairs crossing
                 # with a wall at the nose, took it as crossed, and the scorer had it beside
                 # them; the mission then left without the stairs)
-                if i == len(plan) - 1 and went_in >= least_in and not (t is not None and
+                if not self.below_box() and \
+                        i == len(plan) - 1 and went_in >= least_in and not (t is not None and
                                                                  t.push_through) \
                         and o.type != 'stairs' and self.wall_at_nose():
                     # stalled with the nose at a wall the map didn't show when planning: a cell

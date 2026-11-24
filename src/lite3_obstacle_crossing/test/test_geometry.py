@@ -8,7 +8,7 @@ import pytest
 
 from lite3_obstacle_crossing.geometry import (DetectorParams, detect_obstacles, find_entry,
                                               min_area_rect)
-from lite3_obstacle_crossing.obstacle_types import Tracker, load_config
+from lite3_obstacle_crossing.obstacle_types import STEPUP_SPEED, Tracker, load_config
 
 
 @pytest.fixture(autouse=True)
@@ -205,7 +205,7 @@ def test_config_plan_auto_distance():
     assert unknown[0].gait == 'rug_general'
     # a ~20 cm box tile is stepped up onto (real test mazes, 2026-11-22); taller is not
     up = cfg.plan('unknown', depth=0.3, entry_step_height=0.19)[0]
-    assert up.gait == 'rug_general' and up.speed == pytest.approx(0.10)
+    assert up.gait == 'rug_general' and up.speed == pytest.approx(STEPUP_SPEED)
     assert cfg.plan('unknown', depth=0.3, entry_step_height=0.27) == []
 
 
