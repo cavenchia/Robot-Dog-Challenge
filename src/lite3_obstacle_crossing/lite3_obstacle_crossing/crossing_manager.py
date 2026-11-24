@@ -1413,6 +1413,17 @@ class CrossingManager(Node):
                 blind = True
                 self.square_blind = True
                 fresh = True
+            if BOX_TILES and o is not None and robot is not None and \
+                    abs(eyaw) > math.radians(10.0) and \
+                    max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(8.0):
+                # leaning 8+ deg (on a tile or a step edge): no square-up turn here. F CLIMB t2
+                # squared up +22 deg on the trial-2 stairs' foot with its track lost from
+                # view and fell at 34 deg (caven: turns on terrain in bouts <=30 deg with a
+                # pause, none on the stairs)
+                self.send_vel()
+                raise Retryable(f'square-up {math.degrees(eyaw):+.0f} deg off, leaning '
+                                f'{math.degrees(max(abs(self.tilt[0]), abs(self.tilt[1]))):.0f} '
+                                'deg: no turn here')
             if o is not None and robot is not None and abs(eyaw) > math.radians(120.0):
                 # the line-up faces nearly behind the dog (the track flipped to its other
                 # side after the pre-stage walk): a turn on the spot in a tight cell. 559 r518
