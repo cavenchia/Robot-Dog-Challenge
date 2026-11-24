@@ -532,6 +532,28 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
     def on_scan(m):
         report['scans'].append(scan_event(m.data, report['status'], time.monotonic()))
 
+    def on_drone(m):
+        # drone aim (caven 2026-11-24): the dog's true heading vs the ball when it launches
+        report.setdefault('drone_states', []).append(m.data)
+        st = report.get('status') or {}
+        ball = None
+        if sc_final is not None:
+            from .sdf_world import drone_target
+            ball = drone_target(sc_final)
+        if m.data in ('AIMED', 'LAUNCHED') and ball and st:
+            want = math.degrees(math.atan2(ball[1] - st['y'], ball[0] - st['x']))
+            err = (st['yaw_deg'] - want + 180.0) % 360.0 - 180.0
+            report['drone'] = {'state': m.data, 'x': round(st['x'], 2), 'y': round(st['y'], 2),
+                               'yaw_deg': round(st['yaw_deg'], 1), 'ball_deg': round(want, 1),
+                               'aim_err_deg': round(err, 1)}
+            print(f'  drone {m.data}: at ({st["x"]:.2f},{st["y"]:.2f}) heading '
+                  f'{st["yaw_deg"]:.1f} deg, ball at {want:.1f} deg: aim error {err:+.1f} deg',
+                  flush=True)
+
+    from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+    node.create_subscription(String, '/drone/state', on_drone, QoSProfile(
+        depth=10, reliability=ReliabilityPolicy.RELIABLE,
+        durability=DurabilityPolicy.TRANSIENT_LOCAL))
     node.create_subscription(String, '/mission/scan', on_scan, 10)
     node.create_subscription(String, '/mission/state', on_mission, 10)
     node.create_subscription(String, '/sim/status', on_status, 10)
@@ -566,6 +588,16 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
                         if sc_final is not None and st and \
                                 in_final_cell(sc_final, st.get('x', 0), st.get('y', 0)):
                             wait_final_stop(report, sc_final, timeout=6.0)
+                        # the drone aim runs after the mission: give it its time (90 s)
+                        if report.get('drone_states'):
+                            t_d = time.monotonic()
+                            while proc.poll() is None and time.monotonic() - t_d < 90.0 and \
+                                    report['drone_states'][-1].split(':')[0] not in (
+                                        'LAUNCHED', 'FAILED', 'CANCELLED'):
+                                time.sleep(0.5)
+                            time.sleep(1.0)
+                            print(f'  drone states: {" > ".join(report["drone_states"])}',
+                                  flush=True)
                         break
                     if time_limit and t_mission[0] is not None and \
                             time.monotonic() - t_mission[0] > time_limit:

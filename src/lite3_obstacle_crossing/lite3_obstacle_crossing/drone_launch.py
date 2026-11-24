@@ -58,13 +58,14 @@ class DroneLaunch(Node):
 
     def __init__(self):
         super().__init__('drone_launch')
+        self.cb = ReentrantCallbackGroup()
         P = self.declare_parameter
         P('cmd_vel_topic', '/nav_cmd_vel')
         P('cmd_vel_best_effort', False)
         P('odom_frame', 'odom')
         P('base_frame', 'base_link')
         P('scan_topic', '/scan')
-        P('image_topic', '')                # the dog's front camera topic; '' = no camera
+        P('image_topic', '/lite3_nav/relay/colour/compressed')   # '' = no camera (LiDAR only)
         P('camera_hfov_deg', 69.0)          # Orbbec colour, 640x480
         P('camera_yaw_deg', 0.0)            # camera heading vs the body (+ left)
         # target_finder: 'auto' (default: the lit ball by colour in image_topic when it is in
@@ -73,10 +74,13 @@ class DroneLaunch(Node):
         # image_topic: the dog's own front camera (level, low res), NOT the Orbbec, which
         # looks 20 deg down and can't see a ball 2-3.5 m up at 15 m
         P('target_finder', 'auto')
+        # the colour stream comes through cloud_relay (navigation.launch colour_topic:=...),
+        # which pulls it from the camera only while this node asks on colour_request_topic
+        P('colour_request_topic', '/lite3_nav/colour_request')
         P('cloud_topic', '/lite3_nav/relay/livox')   # cloud_relay's copy of /livox/points
         P('level_frame', 'base_flat')       # level frame on the dog (flat_base)
         P('floor_z', -0.365)                # floor height in level_frame
-        P('ball_bottom', 2.0)               # m above the floor (caven 2026-11-22)
+        P('ball_bottom', 1.25)              # m above the floor: centre 2 m (caven 2026-11-24)
         P('ball_diameter', 1.5)
         P('ball_range', 15.0)               # m, roughly, from the launch box
         P('ball_max_range', 30.0)
@@ -92,7 +96,9 @@ class DroneLaunch(Node):
         P('search_step_deg', 30.0)
         P('search_span_deg', 180.0)
         P('look_dwell', 1.0)                # s still at each look before reading the camera
-        P('aim_tol_deg', 2.0)
+        P('camera_wait', 1.5)               # s to wait for a fresh image after a look
+        P('debug_dir', '')                  # save each looked-at image here ('' = no)
+        P('aim_tol_deg', 1.0)             # 1 deg = 0.26 m at 15 m (ball radius 0.75)
         P('aim_settle', 1.5)
         P('turn_speed', 0.35)               # rad/s at most
         P('turn_min_speed', 0.12)           # rad/s: slower and the dog does not turn at all
@@ -124,7 +130,11 @@ class DroneLaunch(Node):
             'trigger_payload', 'trigger_repeat', 'trigger_url', 'trigger_timeout',
             'trigger_token', 'trigger_token_file', 'cloud_topic', 'level_frame', 'floor_z',
             'ball_bottom', 'ball_diameter', 'ball_range', 'ball_max_range', 'cloud_window',
-            'colour_above_middle')}
+            'colour_above_middle', 'colour_request_topic', 'camera_wait', 'debug_dir')}
+        self.n_saved = 0
+        from std_msgs.msg import Float32
+        self.colour_req_pub = self.create_publisher(Float32, self.p['colour_request_topic'], 10)
+        self.create_timer(1.0, self.ask_colour, callback_group=self.cb)
         if self.p['trigger_token_file'] and not self.p['trigger_token']:
             try:
                 with open(self.p['trigger_token_file']) as f:
@@ -134,7 +144,6 @@ class DroneLaunch(Node):
         self.clouds = []                # (monotonic, Nx3 in level_frame)
         self.cloud_sub = None
         self.fire_lock = threading.Lock()
-        self.cb = ReentrantCallbackGroup()
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
         self.cmd_pub = self.create_publisher(Twist, self.p['cmd_vel_topic'],
@@ -267,6 +276,12 @@ class DroneLaunch(Node):
                  f'{math.degrees(width):.0f} deg wide, clear {mean:.1f} m')
         return b
 
+    def ask_colour(self):
+        """While aiming, keep the relay's colour pull alive (2 s at a time)."""
+        if self.image_sub is not None:
+            from std_msgs.msg import Float32
+            self.colour_req_pub.publish(Float32(data=2.0))
+
     def on_cloud(self, m):
         from .ros_utils import cloud_to_xyz, transform_points
         try:
@@ -292,10 +307,12 @@ class DroneLaunch(Node):
             self.cloud_sub = None
             self.clouds = []
         if on and self.image_sub is None and self.p['image_topic'] and \
-                self.p['target_finder'] in ('aruco', 'colour', 'auto'):
+                self.p['target_finder'] in ('aruco', 'colour', 'auto', 'ball'):
             from sensor_msgs.msg import CompressedImage, Image
             topic = self.p['image_topic']
             self.image = None
+            self.image_sub = True       # ask_colour runs from now
+            self.ask_colour()
             self.image_sub = self.create_subscription(
                 CompressedImage if topic.endswith('compressed') else Image, topic,
                 lambda m: setattr(self, 'image', (time.monotonic(), m)),
@@ -340,15 +357,16 @@ class DroneLaunch(Node):
         seen, no sensor data, or finder 'open_side')."""
         finder = self.p['target_finder']
         if finder == 'auto':
-            b = self.camera_bearing(after, 'colour', wait=0.5) if self.p['image_topic'] \
+            b = self.camera_bearing(after, 'ball', wait=self.p['camera_wait']) \
+                if self.p['image_topic'] \
                 else None
             return b if b is not None else \
                 self.lidar_bearing(after - self.p['cloud_window'] + 0.3, hint)
         if finder == 'lidar':
             return self.lidar_bearing(after - self.p['cloud_window'] + 0.3, hint)
-        if finder not in ('aruco', 'colour'):
+        if finder not in ('aruco', 'colour', 'ball'):
             return None
-        return self.camera_bearing(after, finder)
+        return self.camera_bearing(after, finder, wait=self.p['camera_wait'])
 
     def camera_bearing(self, after, finder, wait=1.5):
         end = time.monotonic() + wait
@@ -361,7 +379,16 @@ class DroneLaunch(Node):
             img = self.bgr(self.image[1])
             if img is None:
                 return None
-            if finder == 'aruco':
+            if self.p['debug_dir']:
+                import cv2
+                import os
+                os.makedirs(self.p['debug_dir'], exist_ok=True)
+                self.n_saved += 1
+                cv2.imwrite(os.path.join(self.p['debug_dir'],
+                                         f'look_{self.n_saved:02d}.jpg'), img)
+            if finder == 'ball':
+                hit = drone_aim.find_ball_image(img)
+            elif finder == 'aruco':
                 ids = tuple(i for i in self.p['aruco_ids'] if i >= 0)
                 hit = drone_aim.find_aruco(img, self.p['aruco_dict'], ids)
             else:
@@ -409,6 +436,8 @@ class DroneLaunch(Node):
                 self.turn_to(y0 + rel, t0)
                 self.still(self.p['look_dwell'], t0)
                 yn = self.yaw_or(y0 + rel)
+                self.log(f'drone: look {math.degrees(rel):+.0f} deg off the start heading, '
+                         f'heading now {math.degrees(yn):.0f} deg (odom)')
                 hint = drone_aim.wrap(y0 + opened - yn) if opened is not None else None
                 b = self.target_bearing(time.monotonic() - 0.3, hint)
                 if b is not None:
@@ -519,6 +548,9 @@ def main():
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        node.stop()
+        try:
+            node.stop()
+        except Exception:               # noqa: BLE001 - the context is gone at ctrl-c
+            pass
         node.destroy_node()
         rclpy.try_shutdown()

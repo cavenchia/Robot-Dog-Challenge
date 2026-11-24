@@ -48,10 +48,38 @@ A pass-through input (stride 1, max_range 0) republishes the message as received
              on outputs[i] for our nodes. The LiDAR then crosses the NUC link once instead of
              twice (/livox/lidar for FAST-LIO and /livox/points for the relay, ~30 Mbit/s each).
   raw_outputs  one per input ('' = none): livox_custom only
+
+  kind 'colour' (drone aim, caven 2026-11-24): a colour camera, sensor_msgs/Image or
+             CompressedImage (topic ending 'compressed'), republished as a JPEG CompressedImage,
+             shrunk by `stride` (2 = half width and height) and at most max_rate Hz. Meant
+             on_demand with its own trigger (triggers[i]): drone_launch asks for it only while
+             it aims in the final cell, so no colour image crosses the NUC link during the run.
+  triggers   one per input ('' = trigger_topic): the Float32 topic that starts that input's pull
 """
 
 from types import SimpleNamespace
 import numpy as np
+
+
+def colour_jpeg(msg, stride=1, quality=80):
+    """JPEG bytes of a sensor_msgs Image or CompressedImage, every stride-th pixel kept."""
+    import cv2
+    if hasattr(msg, 'format'):
+        img = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_COLOR)
+    else:
+        ch = 1 if msg.encoding in ('mono8', '8UC1') else 3
+        img = np.frombuffer(bytes(msg.data), np.uint8).reshape(
+            msg.height, msg.step)[:, :msg.width * ch].reshape(msg.height, msg.width, ch)
+        if msg.encoding in ('rgb8', 'RGB8'):
+            img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+    if img is None:
+        return None
+    stride = max(1, int(stride))
+    if stride > 1:
+        img = cv2.resize(img, (img.shape[1] // stride, img.shape[0] // stride),
+                         interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode('.jpg', img, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+    return buf.tobytes() if ok else None
 
 
 def decimate(rows, xyz, width, height, stride=1, max_range=0.0):
@@ -153,7 +181,7 @@ def main():
     from rclpy.node import Node
     from rclpy.qos import (DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy,
                            qos_profile_sensor_data)
-    from sensor_msgs.msg import CameraInfo, Image, PointCloud2, PointField
+    from sensor_msgs.msg import CameraInfo, CompressedImage, Image, PointCloud2, PointField
 
     from lite3_navigation.body_crop import xyz_view
 
@@ -172,6 +200,7 @@ def main():
             self.declare_parameter('warmup_s', 1.5)
             self.declare_parameter('max_frames', [0])
             self.declare_parameter('raw_outputs', [''])
+            self.declare_parameter('triggers', [''])
             gp = lambda n: list(self.get_parameter(n).value)  # noqa: E731
             ins, outs = gp('inputs'), gp('outputs')
             n = len(ins)
@@ -188,17 +217,25 @@ def main():
             infos = per_input('camera_infos', '')
             frames = [int(v) for v in per_input('max_frames', 0)]
             raws = per_input('raw_outputs', '')
+            trigs = [t or self.get_parameter('trigger_topic').value
+                     for t in per_input('triggers', '')]
             self.demand = []
             assert len(outs) == n, 'one output per input'
             self.counts = {}
             for i, (src, dst) in enumerate(zip(ins, outs)):
-                pub = self.create_publisher(PointCloud2, dst, qos_profile_sensor_data)
+                pub = self.create_publisher(
+                    CompressedImage if kinds[i] == 'colour' else PointCloud2, dst,
+                    qos_profile_sensor_data)
                 cfg = {'pub': pub, 'stride': int(strides[i]), 'range': float(ranges[i]),
                        'period': 1.0 / float(rates[i]) if float(rates[i]) > 0 else 0.0,
                        'last': None, 'src': src, 'kind': kinds[i]}
                 cfg['type'] = Image if cfg['kind'] == 'depth_image' else PointCloud2
                 cfg['cb'] = self.image_cb if cfg['kind'] == 'depth_image' else self.cb
                 cfg['frames'], cfg['got'], cfg['raw'] = max(0, frames[i]), 0, False
+                cfg['trigger'] = trigs[i]
+                if cfg['kind'] == 'colour':
+                    cfg['type'] = CompressedImage if src.endswith('compressed') else Image
+                    cfg['cb'] = self.colour_cb
                 if cfg['kind'] == 'livox_custom':
                     from livox_ros_driver2.msg import CustomMsg
                     cfg.update(type=CustomMsg, cb=self.livox_cb, raw=True, raw_pub=None)
@@ -235,8 +272,9 @@ def main():
                     f'{f", raw copy on {raws[i]}" if raws[i] else ""})')
             if self.demand:
                 from std_msgs.msg import Float32
-                self.create_subscription(Float32, self.get_parameter('trigger_topic').value,
-                                         self.on_trigger, 10)
+                for t in sorted({c['trigger'] for c in self.demand}):
+                    self.create_subscription(Float32, t,
+                                             lambda m, t=t: self.on_trigger(m, t), 10)
                 self.create_timer(0.1, self.expire)
                 # one short pull 5 s after start, so the first real snapshot is not lost to
                 # discovery of the source (D tr98 / tr100: snapshot 1 "0 clouds" in every run,
@@ -249,9 +287,12 @@ def main():
         def mono(self):
             return self.get_clock().now().nanoseconds * 1e-9
 
-        def on_trigger(self, msg):
+        def on_trigger(self, msg, topic=None):
+            topic = topic or self.get_parameter('trigger_topic').value
             until = self.mono() + max(0.3, min(5.0, float(msg.data)))
             for c in self.demand:
+                if c['trigger'] != topic:
+                    continue
                 c['until'] = until
                 c['got'] = 0
                 if c['sub'] is None:
@@ -338,6 +379,31 @@ def main():
             out.row_step = out.point_step * out.width
             out.is_dense = c['range'] > 0 or msg.is_dense
             out.data = keep.tobytes()
+            c['pub'].publish(out)
+            self.counts[c['src']][1] += 1
+
+        def colour_cb(self, msg, c):
+            if not self.counted(c):
+                return
+            self.counts[c['src']][0] += 1
+            if c['period']:
+                now = self.mono()
+                if c['last'] is not None and now - c['last'] < c['period'] * 0.95:
+                    return
+                c['last'] = now
+            if hasattr(msg, 'format') and c['stride'] <= 1:
+                c['pub'].publish(msg)                   # already a JPEG: pass it on
+                self.counts[c['src']][1] += 1
+                return
+            try:
+                data = colour_jpeg(msg, c['stride'])
+            except Exception as e:                      # noqa: BLE001
+                self.get_logger().warn(f'{c["src"]}: {e!r}', throttle_duration_sec=30.0)
+                return
+            if data is None:
+                return
+            out = CompressedImage()
+            out.header, out.format, out.data = msg.header, 'jpeg', data
             c['pub'].publish(out)
             self.counts[c['src']][1] += 1
 
