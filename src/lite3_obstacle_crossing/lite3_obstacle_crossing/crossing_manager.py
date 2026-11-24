@@ -1666,7 +1666,14 @@ class CrossingManager(Node):
                     half = self.config.robot_length / 2
                     free = free_distance(Grid.from_msg(self.map), *g, skip=0.2,
                                          max_range=half + 0.4, half_width=0.15)
-                    if free < half + 0.12 and not self.curtain_at(g, free):
+                    skip_ = getattr(self, 'nose_skip', None)
+                    own = False
+                    if skip_ is not None:
+                        # the hit, along the crossing's start heading from where it began
+                        hx, hy = g[0] + free * math.cos(g[2]), g[1] + free * math.sin(g[2])
+                        own = math.cos(skip_[2]) * (hx - skip_[0]) + \
+                            math.sin(skip_[2]) * (hy - skip_[1]) < skip_[3]
+                    if free < half + 0.12 and not self.curtain_at(g, free) and not own:
                         self.send_vel()
                         raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
                                         f'(a wall {free - half:.2f} m off the nose)',
@@ -2592,7 +2599,21 @@ class CrossingManager(Node):
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         plan = self.cap_at_wall(o, plan)    # the far wall of a corner cell, along the start yaw
-        self.run_terrain(o, plan, gh, start=(x, y, yaw))
+        # under LITE3_BOX_TILES the nose check skips the tile's own full cell: a box tile is a
+        # whole 1.02 m cell, and its far frame or ribs read as "a wall 0.05 m off the nose"
+        # (E tr311 t1: troughs, "wall 1.81 m ahead" when planning, stopped at 1.15 of 1.45 m
+        # with the nose at the tile's far edge, taken as crossed, tilt 21 roll 21 on the ribs)
+        self.nose_skip = None
+        r_ = self.robot(p['global_frame'])
+        if BOX_TILES and r_ is not None and \
+                (str(o.type).startswith('terrain') or o.type == 'course_step'):
+            ex_, ey_, _ = pose_xyyaw(o.entry_pose)
+            ent = math.cos(r_[2]) * (ex_ - r_[0]) + math.sin(r_[2]) * (ey_ - r_[1])
+            self.nose_skip = (r_[0], r_[1], r_[2], max(0.0, ent) + max(float(o.depth), 1.02))
+        try:
+            self.run_terrain(o, plan, gh, start=(x, y, yaw))
+        finally:
+            self.nose_skip = None
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         self.to_flat(gh)
