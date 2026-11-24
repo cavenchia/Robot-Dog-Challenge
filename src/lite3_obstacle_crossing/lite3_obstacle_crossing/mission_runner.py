@@ -105,6 +105,9 @@ BACK_TO_LEVEL = os.environ.get('LITE3_BACK_TO_LEVEL', 'true').lower() not in ('f
 # frozen leaning on a tile this long (s): HANDOVER on /mission/state + the teleop alarm (caven
 # 2026-11-24 chose it on a card). LITE3_HANDOVER_S=0 turns it off
 HANDOVER_AFTER_S = float(os.environ.get('LITE3_HANDOVER_S', '60') or 0.0)
+# z over the start floor (m) that counts as raised (no back-off / side step, C15). 0.04 since
+# 22 Nov; the troughs became 10 cm ribs on 24 Nov (asked caven whether 0.12 should apply)
+RAISED_MIN_Z = float(os.environ.get('LITE3_RAISED_MIN_Z', '0.04') or 0.04)
 # at one spot (0.3 m) this long (s) for any reason, level or not: the same HANDOVER (detect only).
 # E tr156 t1: level on the floor in a pocket, wall 0.28 m left, the box behind, the floor right
 # never seen: every turn, back-off and side step refused for 619 s, no tilt so no HANDOVER
@@ -1714,7 +1717,8 @@ class MissionRunner(Node):
             self.floor_z = zt[0]
             dz = 0.0
             below = False
-        up = (abs(dz) > 0.04 and not lab_floor and not below) or zt[1] > math.radians(6.0)
+        up = (abs(dz) > RAISED_MIN_Z and not lab_floor and not below) or \
+            zt[1] > math.radians(6.0)
         if up:
             self.get_logger().info(f'raised: z {zt[0] - self.floor_z:+.3f} m from the start floor, '
                                    f'tilt {math.degrees(zt[1]):.1f} deg', throttle_duration_sec=5.0)
