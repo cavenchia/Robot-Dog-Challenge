@@ -1815,6 +1815,15 @@ class CrossingManager(Node):
             # on the step down, "raised +0.075, tilt 17", every move after refused; the real
             # wall was 2.3 m on. The stall handling covers a real wall)
             far_off = far + half + 0.05
+            if free >= far + 0.1:
+                # the wall lies past the stairs' far edge: a real wall (the trial-2 stairs go
+                # down into the exit row, its north wall ~1.05 m on). "Anyway" walked the nose
+                # into it, stalled at 0.84-0.95 of 1.30 m at tilt 25, "needs a person" (D tr179
+                # t2, E tr180 t2). Stop with the nose 0.08 m off it instead
+                stop = max(0.3, free - half - 0.08)
+                self.get_logger().warn(f'wall {free:.2f} m ahead, past the stairs\' far edge '
+                                       f'({far:.2f} m): crossing {stop:.2f} m, nose off it')
+                return cap_plan(plan, min(stop, far_off))
             self.get_logger().warn(f'wall {free:.2f} m ahead behind the stairs: crossing the '
                                    f'{far_off:.2f} m off them anyway')
             allowed = max(allowed, far_off)
