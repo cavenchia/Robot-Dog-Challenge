@@ -3171,8 +3171,10 @@ class MissionRunner(Node):
         room = {sg: free_distance(g, robot[0], robot[1], robot[2] + sg * math.pi / 2, skip=0.1,
                                   max_range=1.0, half_width=0.2) for sg in (1, -1)}
         for sg in sorted(room, key=room.get, reverse=True):
-            if turn_sweep_clear(g, robot[0], robot[1], robot[2], sg * math.radians(10.0), half,
-                                0.19):
+            # (0.24 m half width, not 0.19: the legs stick out on a tile; E tr166/tr168 t1 hit
+            # the outer wall with every "clear" 10 deg turn, 11 hits each)
+            if turn_sweep_clear(g, robot[0], robot[1], robot[2], sg * math.radians(10.0),
+                                half + 0.03, 0.24):
                 break
         else:
             self.log(f'{why}: frozen, and no 10 deg turn clears the walls here')
@@ -3186,6 +3188,14 @@ class MissionRunner(Node):
                  f'{"left" if sg > 0 else "right"}')
         self.turn(sg * math.radians(10.0))
         self.sleep(self.get_parameter('terrain_turn_pause').value)
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if now is not None:
+            done = abs(math.atan2(math.sin(now[2] - robot[2]), math.cos(now[2] - robot[2])))
+            if done < math.radians(4.0):
+                # it didn't turn: a wall the map doesn't show (a hit). No more turns at this spot
+                spot[2] = 999.0
+                self.log(f'{why}: the 10 deg turn went {math.degrees(done):.0f} deg: '
+                         'no more turns here')
         return True
 
     def roll_step_down(self, robot, why):
