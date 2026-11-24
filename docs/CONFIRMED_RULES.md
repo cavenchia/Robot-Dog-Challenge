@@ -160,6 +160,9 @@ Last updated 2026-11-22.
     that side, once per spot. caven 24 Nov chose this on a card ("slow side step down the
     roll"), an exception to the 22 Nov "no side-step near a step edge".
     `LITE3_ROLL_SIDESTEP=false` turns it off.
+    Rolled ~20 deg on a tile edge with that side step used: no back-off along the edge; it
+    waits for the teleop HANDOVER. caven 24 Nov chose this on a card ("wait for teleop").
+    `LITE3_ROLL_BACKOFF=true` brings back the 0.15 m back-off (test only).
     Frozen 18+ deg half up a tile with the nose at a wall and the three 0.15 m back-offs at that
     spot spent: one more slow back-off (0.10 m/s, box gait) that stops as soon as the tilt is
     under 8 deg, up to 0.45 m, only with the measured-edge check clear over that whole way
