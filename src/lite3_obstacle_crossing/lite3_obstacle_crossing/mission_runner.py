@@ -2472,8 +2472,21 @@ class MissionRunner(Node):
         if not across and rise is not None and 'stairs' not in self.crossed_types:
             self.log(f'{o.type} {o.id}: rose {rise:+.2f} m but did not end across it along its '
                      f'axis: no stairs credit')
-        if BOX_TILES and not box_ok and not other and not other_done and rise is not None and \
-                0.10 <= rise < 0.17 and \
+        # (nor while a remembered "maybe the stairs" track 1.2 m+ away is still uncrossed: C
+        # tr225 t2 read triangles 22 at +0.13 m as the stairs at t143 with unknown? 13 at
+        # (1.3,3.4) remembered as maybe the stairs since t40, stopped in the final cell with
+        # ~480 s left and the real stairs never crossed)
+        hint_else = any(
+            t.id in getattr(self, 'hint_ids', set()) and t.id != o.id and not t.crossed and
+            t.type in ('unknown', 'stairs') and
+            math.hypot(pose_xyyaw(t.entry_pose)[0] - ox_, pose_xyyaw(t.entry_pose)[1] - oy_) > 1.2
+            for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []))
+        if hint_else and BOX_TILES and not box_ok and rise is not None and 0.10 <= rise < 0.17 \
+                and 'stairs' not in self.crossed_types:
+            self.log(f'{o.type} {o.id}: rose {rise:+.2f} m, but a remembered maybe-stairs track '
+                     'is still uncrossed elsewhere: no stairs credit')
+        if BOX_TILES and not box_ok and not other and not other_done and not hint_else and \
+                rise is not None and 0.10 <= rise < 0.17 and \
                 across and 'stairs' not in self.crossed_types and \
                 self.stairs_shaped_crossing(o, now):
             # the real stairs crossed under another label: 3x5_real sp1 D n_711 (triangles 19,
