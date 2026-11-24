@@ -10832,7 +10832,10 @@ class MissionRunner(Node):
         # 1.9 m and was refused from 68 s left to 25 s, out of time one cell short (x_604 too)
         late = not self.far_wall_only() and self.done_type('stairs') and \
             self.done_curtain() and left is not None and left < 90.0 and min(ws[1:4]) <= 2.5
-        if min(ws[1:4]) > 1.4 and not late and \
+        # 1.6 with both must-dos done: E tr197 t2's real 1.02 m gap read "open for 1.40 m" (thin
+        # post boards unseen) and was refused twice; two cells would read 2.04 m
+        wide_max = 1.6 if self.done_type('stairs') and self.done_curtain() else 1.4
+        if min(ws[1:4]) > wide_max and not late and \
                 not (far and (self.done_type('stairs') or (left is not None and left < 60.0))) and \
                 not (getattr(self, 'unseen_exit_ok', False) and left is not None and left < 30.0):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
