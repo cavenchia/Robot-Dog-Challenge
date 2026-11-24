@@ -445,7 +445,10 @@ class Tracker:
                 # rail-high (0.60+, the walls read 0.55) with 10+ stairs votes: kept up to 15x
                 # unknown. A tr172 t1 (trial 1, the third such run): the real stairs {unknown 160,
                 # stairs 15}, h 0.65, stayed unknown and were never tried
-                rail_ = best.max_height >= 0.60 and ns_ >= 10 and nu_ < 15 * ns_
+                # (0.85 at most: real stairs read h 0.55-0.82 with the rails. D real_700r8 on
+                # 00a3985: the pipe tile merged with something tall, h 0.92, {unknown 108, stairs
+                # 13}, kept as stairs 18, 96 refused crossings, the real stairs never tracked)
+                rail_ = 0.60 <= best.max_height <= 0.85 and ns_ >= 10 and nu_ < 15 * ns_
                 if (ns_ < 3 and nu_ >= 10) or \
                         (nu_ >= (4 if best.max_height >= 0.60 else 3) * ns_ and
                          ns_ < 30 and
