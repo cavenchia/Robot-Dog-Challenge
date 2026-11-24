@@ -7457,7 +7457,23 @@ class MissionRunner(Node):
                 self.sleep(0.5)
                 continue
             g = getattr(self, 'walked_gap', None)
+            left_o = self.time_left() if g is not None else None
+            spare_o = g is not None and left_o is not None and not self.missions_done() and \
+                left_o > self.exit_reserve(state) + 120.0 and \
+                getattr(self, 'cells', None) is not None and \
+                len(self.cells.first) < self.cells.ni * self.cells.nj and \
+                state.get('walk_back_in', 0) < 2
             if g is not None and not bounds.inside(robot[0], robot[1], -0.3) and \
+                    self.done_type('stairs') and self.done_curtain() and spare_o:
+                # both must-dos done but minutes left, scans to do and cells never stood in:
+                # back in for them (caven: the dog should score scans; A1 "room scans along the
+                # way"). E tr142/154/155 t2 walked out here at ~245 s with 395-466 s unused,
+                # 7 of 15 cells visited, 0 rooms looked at. The exit is known now; the reserve
+                # brings it back out in time
+                self.log(f'explore: walked out through the gap at ({g[0]:.1f},{g[1]:.1f}) with '
+                         f'the stairs and the curtain done, but {left_o:.0f} s left and scans to '
+                         'do: back in for the unvisited cells first')
+            elif g is not None and not bounds.inside(robot[0], robot[1], -0.3) and \
                     self.done_type('stairs') and self.done_curtain():
                 # walked out through a gap with both must-dos done: that is the exit, go out
                 # by it now. B tr58 t2 left through it twice chasing no-plan goals, came back
