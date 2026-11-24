@@ -4233,6 +4233,37 @@ class MissionRunner(Node):
                 k += 1
         return best
 
+    def tile_beside(self, robot, sg, d):
+        """Why a side step of d m (sg +1 left, -1 right) would put the stepping side's feet
+        (+-0.30 m along, the flank 0.20 m out) onto a tracked tile they are not on now, else
+        None. E tr346 t2: level-floor back-offs and a 0.11 m side step by the trial-2 stairs
+        (ruled out as a cell), then on the stairs edge at tilt 18-25 to the end."""
+        if self.obstacles is None:
+            return None
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        lx, ly = -s_ * sg, c * sg
+        for t in self.obstacles.obstacles:
+            if t.type.startswith('curtain') or t.id in getattr(self, 'not_cells', ()):
+                continue
+            if t.type == 'unknown' and float(t.depth) <= 0.12 and \
+                    float(getattr(t, 'max_height', 0.0)) < 0.40:
+                continue        # a wall's foot
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            ct, st = math.cos(tyaw), math.sin(tyaw)
+            depth = max(t.depth, 0.3)
+            w = max(t.face_width, t.entry_width) / 2
+
+            def on(px, py):
+                a = ct * (px - tx) + st * (py - ty)
+                b = -st * (px - tx) + ct * (py - ty)
+                return -0.05 < a < depth + 0.05 and abs(b) < w + 0.05
+            for al in (-0.30, 0.0, 0.30):
+                x0 = robot[0] + c * al + lx * 0.20
+                y0 = robot[1] + s_ * al + ly * 0.20
+                if not on(x0, y0) and on(x0 + lx * d, y0 + ly * d):
+                    return f'the feet that side would step onto {t.type} {t.id}'
+        return None
+
     def tile_edge_behind(self, robot, dist):
         """Why a straight back-up of dist m would take one hind corner (tail, +-0.20 m) across a
         tracked tile's edge without the other, or the tail onto another tile, else None. C tr207/tr225/tr292/tr333 t1: the
@@ -4548,6 +4579,8 @@ class MissionRunner(Node):
             if d < 0.05:
                 continue
             why = self.edge_guard(robot, sg)
+            if why is None and BOX_TILES:
+                why = self.tile_beside(robot, sg, d)
             if why is not None:
                 self.log(f'not side-stepping {side}: {why}')
                 continue
