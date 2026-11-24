@@ -1306,6 +1306,14 @@ class MissionRunner(Node):
                      f'{self.get_parameter("settle_after_step").value:.1f} s')
             self.sleep(self.get_parameter('settle_after_step').value)
             zs.clear()
+            if BOX_TILES and self.leaning_steep(10.0) and not self.leaning_steep():
+                # leaning 10-12 deg after the settle: on a box edge too, at a slant. A tr264 t1
+                # resumed Nav2 at tilt 11.8, stopped for a second height change, "no progress
+                # for 12 s", then tilt 21 and rolled, frozen to the end. The mission picks
+                # again with its box rules (square-on walks, no Nav2 over a tile)
+                self.log('goto: still leaning 10+ deg after settling (a box edge at a slant): '
+                         'no more Nav2 on this goal')
+                return False
             if BOX_TILES and self.leaning_steep():
                 # still leaning 12+ deg after the settle: on a box edge Nav2 took at a slant.
                 # Resuming Nav2 rolled the dog 38 deg (3x5_real D tr11 t1, tilt 24 deg after the
