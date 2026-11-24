@@ -10409,6 +10409,17 @@ class MissionRunner(Node):
             left = self.time_left()
         grid = Grid.from_msg(self.map) if self.map is not None else None
         g = getattr(self, 'walked_gap', None)
+        dropped = getattr(self, 'walked_gap_dropped', None)
+        if g is None and dropped is not None and time.monotonic() - dropped[1] > 60.0 and \
+                dropped[2] < 2:
+            # dropped 60 s+ ago: try it again, twice at most. C tr207 t2: the real trial-2 exit
+            # (0.5,5.1) dropped after one try that didn't register as out, then "0 way(s) out
+            # (41 no plan)" and ~100 s on the exit-wall row before getting out there anyway
+            g = self.walked_gap = dropped[0]
+            self.walked_gap_dropped = None
+            self.walked_gap_retries = dropped[2] + 1
+            self.log(f'exit: the walked-out gap at ({g[0]:.1f},{g[1]:.1f}) again (dropped 60 s+ '
+                     'ago)')
         if g is not None:
             # the gap the dog has walked through itself: no map check can beat that
             gx, gy, ox, oy = g
@@ -10459,7 +10470,9 @@ class MissionRunner(Node):
             # 3x5_real E tr29 t2: "walked out at (0.9,5.1)" failed 4 times from 447 s, the real
             # gap at (-1.5,4.6) only at 578 s, the final cell 3 s late
             self.log(f'exit: the walked-out gap at ({gx:.1f},{gy:.1f}) did not get it out: '
-                     'not again, the gaps on the map now')
+                     'not again for now, the gaps on the map now')
+            self.walked_gap_dropped = (g, time.monotonic(),
+                                       getattr(self, 'walked_gap_retries', 0))
             self.walked_gap = None
         self.unseen_exit_ok = False
         for attempt in range(3):
