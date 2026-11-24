@@ -2329,12 +2329,28 @@ class MissionRunner(Node):
         return now is not None and math.hypot(past[0] - now[0], past[1] - now[1]) < 0.3 + \
             (dist - walk)
 
+    def on_crossed_stairs(self, o):
+        """A track (not crossed itself) within 0.6 m of the entry of the track the stairs
+        credit went to: those stairs again under a new id."""
+        sx = getattr(self, 'stairs_credit_xy', None)
+        if sx is None or o is None or getattr(o, 'crossed', False) or \
+                o.id in getattr(self, 'crossed_ids', set()):
+            return False
+        x, y = pose_xyyaw(o.entry_pose)[:2]
+        return math.hypot(x - sx[0], y - sx[1]) < 0.6
+
     def cross_track(self, o):
         """Cross track o with the crossing manager. True if crossed."""
         if not self.track_in_course(o):
             # outside the outer wall (a curtain seen through a gap, E real_718d): not on any
             # route through the course
             self.log(f'route: {o.type} {o.id} is outside the course: not crossing it')
+            return False
+        if self.on_crossed_stairs(o):
+            # a new track on the stairs already crossed: A tr203 t2 crossed the real stairs as
+            # course_step 16, they came back as '21:unknown?' 0.3 m off, and it went back
+            # over them in rug_general (569d967: never back over the stairs once crossed)
+            self.log(f'route: {o.type} {o.id} is on the stairs crossed before: not crossing it')
             return False
         if self.walkable(o) and self.walk_over(o):
             return True
@@ -2398,6 +2414,8 @@ class MissionRunner(Node):
             self.log(f'stairs {o.id} crossed as {done_as.group(1)}: the stairs are not done')
         else:
             self.crossed_types.add(o.type)
+            if o.type == 'stairs':
+                self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
         if 'curtain' not in self.crossed_types and self.walked_through_curtain():
             self.crossed_types.add('curtain')
         if msg:
@@ -2446,6 +2464,7 @@ class MissionRunner(Node):
             self.log(f'{o.type} {o.id}: rose {rise:+.2f} m on a stairs-wide face with '
                      f'rail-high sides: the stairs are done')
             self.crossed_types.add('stairs')
+            self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
         if box_ok and rise is not None and (across or o.type == 'stairs') and \
                 rise >= (0.13 if other or o.type.startswith('terrain') else
                          0.12 if BOX_TILES and o.type == 'course_step' else STAIRS_CLIMB) and \
@@ -2458,6 +2477,7 @@ class MissionRunner(Node):
             # the stairs are done" with the real stairs never tracked)
             self.log(f'{o.type} {o.id}: climbed {rise:.2f} m on that crossing: the stairs are done')
             self.crossed_types.add('stairs')
+            self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
         # only where the pose z is live (an earlier crossing rose 3 cm or more): a robot whose
         # z never moves must not undo its real stairs
         z_live = getattr(self, 'z_live', False)
@@ -5845,6 +5865,16 @@ class MissionRunner(Node):
                     fc = {cells.of(*f.goal), cells.of(*f.centroid)} - {None}
                     # (a stairs-like track there, not any lead: plain unknown? leads fenced off
                     # the middle of the course and the stairs were never reached, e31bed8)
+                    nsq = getattr(self, 'no_square_cells', set()) & fc
+                    if nsq and cells.of(robot[0], robot[1]) not in nsq:
+                        # a cell the walk code refused ("no square-on way: not walking at it"):
+                        # not by a frontier leg either. A tr203 t1: refused (1,1) at t21.6, then
+                        # "frontier at (1.5,1.5)" at t21.8 drove onto its troughs
+                        self.get_logger().info(
+                            f'explore: frontier at ({f.centroid[0]:.1f},{f.centroid[1]:.1f}) '
+                            f'in cell {sorted(nsq)[0]} (no square-on way in): not a Nav2 target',
+                            throttle_duration_sec=10.0)
+                        continue
                     risky = next((c for c in fc if self.stairs_like_in(c) is not None), None)
                     if risky is not None:
                         # maybe the stairs, untyped: Nav2 doesn't block a 15 cm stair and drove
@@ -6950,6 +6980,7 @@ class MissionRunner(Node):
                     self.cw_pick_t = time.monotonic()
                     return 'acted'
                 hit.add(tgt)
+                self.__dict__.setdefault('no_square_cells', set()).add(tgt)
                 self.log(f'walk: no Nav2 way into cell {tgt} and no square-on way: not walking '
                          'at it')
                 tries[tgt] = max(tries.get(tgt, 0), 1)
@@ -7456,7 +7487,7 @@ class MissionRunner(Node):
                 k = kind_of.get(o.id) or self.obstacle_kind(o)
                 if k == 'tall':
                     return None
-                if o.crossed and k == 'stairs':
+                if (o.crossed and k == 'stairs') or self.on_crossed_stairs(o):
                     # not back over the stairs once crossed: E real_701r9 planned (0, 0) by
                     # (4, 0) (3, 0) (2, 0) back over crossed stairs 8/12, walked into (3, 0)
                     # square on as a plain walk and froze on the steps at tilt 17 for 340 s
