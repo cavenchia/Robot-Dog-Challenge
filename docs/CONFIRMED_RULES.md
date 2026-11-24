@@ -140,7 +140,10 @@ Last updated 2026-11-22.
     counts as raised. `LITE3_RAISED_MIN_Z` sets it.
     A side step on level floor (not raised) counts only edges on the stepping side, alongside
     the body: an edge behind the tail or on the other side does not refuse it (caven 24 Nov,
-    card "Only edges on the stepping side"). Back-offs keep the full check.
+    card "Only edges on the stepping side"). Back-offs keep the full check, except:
+    on level floor (not raised) a short back-off of up to 0.30 m is allowed when the nearest
+    measured edge behind stays 15 cm+ past where the tail stops after it (caven 24 Nov, card
+    "Yes, tail stays 15+ cm short").
     No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
     as on any tile. (22 Nov)
     One exception (caven 22 Nov, "one slow back-off"): frozen on a tile or leaning 10+ deg
