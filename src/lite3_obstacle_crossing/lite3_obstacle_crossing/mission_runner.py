@@ -1413,10 +1413,20 @@ class MissionRunner(Node):
                             self.log(f'on a terrain cell, wall {room:.2f} m behind and '
                                      f'{fwd:.2f} m ahead: a side step instead')
                             self.side_step(robot, 0.15)
+                        elif gait and self.move_blocked(robot, robot[2]):
+                            # walked on into a wall the map doesn't show from here before:
+                            # E tr142 t1 rerun, 7 of 12 hits at (1.75,2.6) yaw 103 were this
+                            # 0.2 m walk on, every ~40 s
+                            self.log(f'on a terrain cell, wall {room:.2f} m behind: the walk '
+                                     'on from here went nowhere before, a side step instead')
+                            self.side_step(robot, 0.15)
                         elif gait:
                             self.log(f'on a terrain cell, wall {room:.2f} m behind: '
                                      'walking 0.2 m on')
-                            self.walk_straight(0.2, gait)
+                            went = self.walk_straight(0.2, gait)
+                            if went is not None and went < 0.08:
+                                self.blind_blocked = getattr(self, 'blind_blocked', []) + \
+                                    [(time.monotonic(), robot[0], robot[1], robot[2])]
                     else:
                         self.side_step(robot, 0.15)
                 return
@@ -2929,8 +2939,14 @@ class MissionRunner(Node):
                 elif robot is not None and self.frozen_on_tile(robot):
                     # no walk on and no turn: caven's one slow back-off (C15 exception)
                     self.back_off(0.15)
-                    if not self.frozen_walk_on(robot, why):
-                        self.frozen_turn(robot, why, spot)
+                    if not self.frozen_walk_on(robot, why) and \
+                            not self.frozen_turn(robot, why, spot):
+                        self.back_to_level(robot, why)
+                elif robot is not None and not ramp_only and self.back_to_level(robot, why):
+                    # 18+ deg with the nose at a wall and the back-offs here spent: caven's
+                    # back-off until level (2026-11-24). A tr146 t1: tilt 21, nose 0.17 m from
+                    # a wall, "steeper than a ramp face, no turn here" for 480 s, 0 tries
+                    pass
                 elif ramp_only and robot is not None and self.leaning_steep(10.0):
                     # leaning 10-12 deg, no ramp turn (untracked, or the tilt under the ramp
                     # turn's 10+): frozen_on_tile calls that "a 10 deg turn clears, not frozen",
@@ -3598,6 +3614,9 @@ class MissionRunner(Node):
         the map is clear behind. Once per spot. True if it moved."""
         if not BACK_TO_LEVEL or not BOX_TILES or robot is None or self.map is None:
             return False
+        zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if zt0 is None or zt0[1] < math.radians(18.0):
+            return False            # (caven's card: frozen at ~20 deg, half up a tile)
         if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3
                for h in getattr(self, 'level_backs', [])):
             return False
@@ -4050,6 +4069,19 @@ class MissionRunner(Node):
         (x, y), _ = cell_centre(cells, n)
         gait = self.get_parameter('explore_walk_gait').value
         risky = self.stairs_like_in(n)
+        sq_t = self.__dict__.setdefault('square_stuck_t', {})
+        if n in getattr(self, 'square_stuck', {}) and n not in sq_t:
+            sq_t[n] = time.monotonic()
+        if getattr(self, 'square_stuck', {}).get(n, 0) >= 3 and \
+                time.monotonic() - sq_t.get(n, 0.0) > 120.0 and \
+                self.__dict__.setdefault('square_stuck_resets', {}).get(n, 0) < 2:
+            # not for good: (1, 1) back over the troughs is the only way out of trial 1's
+            # dead end (2, 1); E tr142 t1 rerun refused it "failed three times already" x14
+            # and never left. Two minutes on, three more tries (twice per cell)
+            self.square_stuck_resets[n] = self.square_stuck_resets.get(n, 0) + 1
+            self.square_stuck[n] = 0
+            sq_t.pop(n, None)
+            self.log(f'explore: {why}: square-on walks into {n} failed 2+ min ago: trying again')
         if getattr(self, 'square_stuck', {}).get(n, 0) >= 3:
             self.log(f'explore: {why}: square-on walks into {n} failed three times already')
             return False
@@ -4172,7 +4204,7 @@ class MissionRunner(Node):
             # nearest or not. E tr142 t1 walked the west cells while (1, 0), the only way to
             # its stairs/unknown tracks in the east, stayed unvisited until the end
             for o in self.obstacles.obstacles:
-                if o.type not in ('stairs', 'unknown'):
+                if o.type not in ('stairs', 'unknown') or o.crossed:
                     continue
                 ox, oy, oyaw = pose_xyyaw(o.entry_pose)
                 half = max(0.0, o.depth) / 2
