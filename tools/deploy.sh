@@ -132,6 +132,17 @@ if [[ "\${ROS_DOMAIN_ID:-}" != "\$DOMAIN" ]]; then
   echo "note: ~/.bashrc on \$(hostname) has ROS_DOMAIN_ID=\${ROS_DOMAIN_ID:-unset}; using \$DOMAIN"
   export ROS_DOMAIN_ID=\$DOMAIN
 fi
+orphans() {
+  # pids matching \$1 whose parent is gone (re-parented to init or a systemd --user subreaper).
+  # Everyone logs into the group computer as the same user, so only ORPHANS are ours to clear:
+  # a launch someone started by hand still has its shell as parent and is left alone.
+  local p pp pc
+  for p in \$(pgrep -u "\$USER" -f "\$1"); do
+    pp=\$(ps -o ppid= -p \$p 2>/dev/null | tr -d ' ') || continue
+    pc=\$(ps -o comm= -p "\$pp" 2>/dev/null)
+    if [[ "\$pp" == 1 || "\$pc" == systemd ]]; then echo \$p; fi
+  done
+}
 kill_leftovers() {
   # ROS nodes a stopped launch left running (Nav2 respawn, orphans of a killed tmux session):
   # this user's processes from our workspace, Nav2, SLAM and FAST-LIO. A new launch's lifecycle
@@ -140,15 +151,24 @@ kill_leftovers() {
   # the launches themselves first: a launch that survived its tmux session keeps respawning
   # its Nav2 nodes (five robot.launch.py were running at once on 22 Nov)
   local lpat="ros2 launch (lite3_navigation|lite3_obstacle_crossing|lite3_launcher) "
-  if pgrep -u "\$USER" -f "\$lpat" >/dev/null; then
-    pkill -INT -u "\$USER" -f "\$lpat" || true; sleep 5
-    pkill -KILL -u "\$USER" -f "\$lpat" || true
-    echo "    stopped leftover launches"
+  local L N
+  L=\$(orphans "\$lpat")
+  if [[ -n "\$L" ]]; then
+    kill -INT \$L 2>/dev/null || true; sleep 5
+    kill -KILL \$L 2>/dev/null || true
+    echo "    stopped leftover launches (\$(echo \$L | wc -w))"
   fi
-  if pgrep -u "\$USER" -f "\$pat" >/dev/null; then
-    pkill -INT -u "\$USER" -f "\$pat" || true; sleep 3
-    pkill -KILL -u "\$USER" -f "\$pat" || true
-    echo "    cleared leftover nodes of the previous launch"
+  N=\$(orphans "\$pat")
+  if [[ -n "\$N" ]]; then
+    kill -INT \$N 2>/dev/null || true; sleep 3
+    kill -KILL \$N 2>/dev/null || true
+    echo "    cleared leftover nodes of the previous launch (\$(echo \$N | wc -w))"
+  fi
+  local others
+  others=\$(pgrep -u "\$USER" -fc "\$lpat" || true)
+  if [[ "\${others:-0}" != 0 ]]; then
+    echo "    note: \$others other launch(es) still running from someone's terminal (not touched):"
+    pgrep -u "\$USER" -af "\$lpat" | cut -c1-120 | sed 's/^/      /'
   fi
 }
 EOF
