@@ -5277,8 +5277,12 @@ class MissionRunner(Node):
             here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             want = math.atan2(y - here[1], x - here[0])
             err = abs(math.atan2(math.sin(want - here[2]), math.cos(want - here[2])))
-            if err > math.radians(15.0) and BOX_TILES and not self.raised() and \
-                    not self.leaning_steep(6.0) and self.map is not None:
+            level_ = not self.raised() and not self.leaning_steep(6.0)
+            if err > math.radians(15.0) and BOX_TILES and self.map is not None and \
+                    (level_ or not self.leaning_steep(12.0)):
+                # (leaning under 12 deg too, the turns only (tile_turn_step's own limits, as on
+                # a box top): F tr342 t1, back in the start pocket at tilt 10-14 past
+                # terrain_cell 23, "still 55 deg off facing it" on all 3 tries)
                 # level floor, the one big turn refused for a wall in its sweep: the stepped
                 # 30/20/10 deg turns (each sweep checked), and if none clears, 0.20 m on away
                 # from the tile for room first. F tr329 t1 (and A tr302/tr327 t1): boxed in
@@ -5289,7 +5293,8 @@ class MissionRunner(Node):
                     if abs(e2) <= math.radians(15.0):
                         break
                     if not self.tile_turn_step(here, e2, math.radians(30.0)):
-                        if k == 0 and o.id not in getattr(self, 'back_over_room', set()):
+                        if k == 0 and level_ and \
+                                o.id not in getattr(self, 'back_over_room', set()):
                             free = free_distance(Grid.from_msg(self.map), here[0], here[1],
                                                  here[2], skip=0.0, max_range=1.0,
                                                  half_width=0.22)
