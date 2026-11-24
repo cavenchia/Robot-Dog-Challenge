@@ -2819,7 +2819,8 @@ class MissionRunner(Node):
                          'face: no walk on')
                 if robot is not None and self.frozen_on_tile(robot):
                     self.back_off(0.15)
-                    self.frozen_walk_on(robot, why)
+                    if not self.frozen_walk_on(robot, why):
+                        self.back_to_level(robot, why)
                 elif robot is not None:
                     self.back_to_level(robot, why)
                 d = None
