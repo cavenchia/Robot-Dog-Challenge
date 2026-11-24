@@ -4205,6 +4205,38 @@ class MissionRunner(Node):
                 k += 1
         return best
 
+    def tile_edge_behind(self, robot, dist):
+        """Why a straight back-up of dist m would take one hind corner (tail, +-0.20 m) across a
+        tracked tile's edge without the other, or the tail onto another tile, else None. C tr207/tr225/tr292/tr333 t1: the
+        frozen-tile 0.15 m back-off half on terrain_cell 11 by the triangles, "move stopped after
+        0.02 m: tilt 21 deg", rolled 21 to the end; the step-edge map had no edge there."""
+        if self.obstacles is None:
+            return None
+        half = self.config.robot_length / 2
+        bx, by = -math.cos(robot[2]), -math.sin(robot[2])
+        for t in self.obstacles.obstacles:
+            if t.type.startswith('curtain') or t.id in getattr(self, 'not_cells', ()):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            depth = max(t.depth, 0.3)
+            w = max(t.face_width, t.entry_width) / 2
+
+            def on(d, off):
+                px = robot[0] + bx * (d + half) - by * off
+                py = robot[1] + by * (d + half) + bx * off
+                a = c * (px - tx) + s_ * (py - ty)
+                b = -s_ * (px - tx) + c * (py - ty)
+                return -0.05 < a < depth + 0.05 and abs(b) < w + 0.05
+            crossed = [on(0.0, off) != on(dist, off) for off in (-0.20, 0.20)]
+            if crossed[0] != crossed[1]:
+                # one hind corner over the edge and not the other: the roll that froze them
+                return f'one hind corner would cross the edge of {t.type} {t.id} at a slant'
+            if all(crossed) and not on(0.0, 0.20):
+                return f'the tail would back onto {t.type} {t.id}'
+            # (both corners off its edge together: a square step off, the back-off caven chose)
+        return None
+
     def back_off(self, dist, speed=0.1):
         """Step straight back dist m if the SLAM map is clear behind: pressed against a wall
         the dog can neither turn nor walk on (round 5 seed 3: pinned 0.3 m from the top wall,
@@ -4256,6 +4288,8 @@ class MissionRunner(Node):
                 # (D tr151 t1: back-off at roll 21, fell at 38 deg)
                 why2 = 'rolled 12+ deg to the side (no reading counts as rolled)' \
                     if side_b is None else f'rolled {math.degrees(side_b):.0f} deg to the side'
+            if why2 is None:
+                why2 = self.tile_edge_behind(robot, dist)
             if why2 is None:
                 self.frozen_backs = [h for h in getattr(self, 'frozen_backs', [])
                                      if math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3] + \
