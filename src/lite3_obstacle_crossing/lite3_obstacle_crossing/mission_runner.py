@@ -3601,7 +3601,22 @@ class MissionRunner(Node):
         step edge" x24, "not side-stepping: a step edge" 6/6. At most 270 deg at one spot.
         True if it turned."""
         under = self.track_under(robot)
-        if under is None or under[0].type in NO_TURN_TYPES or self.leaning_steep():
+        if under is None and self.up_on_box() and not any(
+                o.type in ('stairs', 'course_step') and
+                math.hypot(pose_xyyaw(o.entry_pose)[0] - robot[0],
+                           pose_xyyaw(o.entry_pose)[1] - robot[1]) < 1.5
+                for o in (self.obstacles.obstacles if self.obstacles else [])):
+            # measured up on a box (z 0.08+) with no tile tracked under it, nowhere near the
+            # stairs: the same stepped turn (C15: what it stands on is measured, not labelled).
+            # A tr312 t1: through curtain 5 onto the untracked blocks top at (0.6,3.5), z +0.17
+            # tilt 9, west wall 0.28 m off: "with a wall 0.28 m off: not turning here", 88 deg
+            # off the exit cell (4, 2) to the north, 6 min there to the end
+            label = 'an untracked box top'
+        elif under is None or under[0].type in NO_TURN_TYPES:
+            return False
+        else:
+            label = f'{under[0].type} {under[0].id}'
+        if self.leaning_steep():
             return False
         spot = getattr(self, 'tile_turn_spot', None)
         if spot is None or math.hypot(robot[0] - spot[0], robot[1] - spot[1]) > 0.3:
@@ -3622,7 +3637,7 @@ class MissionRunner(Node):
         self.box_gait_if_raised('tile turn')
         self.stop()
         self.sleep(self.get_parameter('terrain_turn_pause').value)
-        self.log(f'on {under[0].type} {under[0].id} by a wall: a {math.degrees(part):.0f} deg '
+        self.log(f'on {label} by a wall: a {math.degrees(part):.0f} deg '
                  'stepped turn, clear of the walls on the map')
         self.turn(part)
         self.sleep(self.get_parameter('terrain_turn_pause').value)
@@ -4889,6 +4904,8 @@ class MissionRunner(Node):
                              f'into {n} three times: not again')
                     return False
                 return True
+            e0 = math.atan2(y - robot[1], x - robot[0]) - robot[2]
+            off0 = abs(math.degrees(math.atan2(math.sin(e0), math.cos(e0))))
             self.face(x, y, min_deg=5.0, dwell=0.5)
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             e_ = math.atan2(y - now[1], x - now[0]) - now[2]
@@ -4917,8 +4934,11 @@ class MissionRunner(Node):
                 # straight walk goes where the nose points, not into n. E tr142 t1, on the
                 # triangles tile in (2, 2) facing north: "into cell (1, 2) square on from
                 # (2, 2)" (south) walked north at curtain 31, again and again to the end
-                fails = self.__dict__.setdefault('square_stuck', {})
-                fails[n] = fails.get(n, 0) + 1
+                # a stepped turn on a box top (30 deg a go) that got 10+ deg closer is not a
+                # failed walk: A tr312 t1 hit "failed three times already" in 2 s that way
+                if off > off0 - 10.0:
+                    fails = self.__dict__.setdefault('square_stuck', {})
+                    fails[n] = fails.get(n, 0) + 1
                 self.log(f'explore: {why}: still {off:.0f} deg off cell {n} after the turn: '
                          'no square-on walk that way')
                 return False
