@@ -904,6 +904,15 @@ class CrossingManager(Node):
             # raised or tilted on a box with no track under it: the same stepped turn
             t = SimpleNamespace(type='box tile', id='?')
         if t is not None and abs(wrap_angle(yaw - r[2])) > step + tol:
+            sg0 = 1.0 if wrap_angle(yaw - r[2]) >= 0 else -1.0
+            if any(math.hypot(r[0] - bx, r[1] - by) < 0.15 and sg0 == bs
+                   for bx, by, bs in getattr(self, 'turn_blocked', [])):
+                # this way round went nowhere from here before: refused before moving. C tr351
+                # t1: "turn on the spot on terrain_triangles 8" at (1.48,0.37), a hit at each
+                # new attempt's first step, 6 collisions
+                self.get_logger().warn(f'turn on the spot on {t.type} {t.id}: this way round '
+                                       'was blocked from here before: not turning')
+                return
             self.get_logger().info(f'turn on the spot on {t.type} {t.id}: '
                                    f'{math.degrees(wrap_angle(yaw - r[2])):.0f} deg in '
                                    f'{self.p["terrain_turn_max_deg"]:.0f} deg steps')
@@ -922,6 +931,8 @@ class CrossingManager(Node):
                     time.sleep(0.05)
                 r2 = self.robot(self.p['global_frame'])
                 if r2 is not None and abs(wrap_angle(r2[2] - r[2])) < 0.5 * step:
+                    self.turn_blocked = getattr(self, 'turn_blocked', []) + \
+                        [(r[0], r[1], 1.0 if err >= 0 else -1.0)]
                     # a step that went under half: against something the map doesn't show.
                     # Not on into it (F tr328 t1: "-89 deg in 30 deg steps" on the triangles
                     # at (1.66,0.41), a collision, after 5 more from the mission's turns there)
