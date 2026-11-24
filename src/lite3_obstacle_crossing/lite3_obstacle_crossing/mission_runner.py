@@ -4452,6 +4452,8 @@ class MissionRunner(Node):
                 self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
                           timeout=30.0)
                 return True
+        self.log(f'explore: no way to any of {len(options)} unvisited cells from here (no Nav2 '
+                 'plan, no square-on way)')
         return False
 
     def back_over_last(self, robot):
