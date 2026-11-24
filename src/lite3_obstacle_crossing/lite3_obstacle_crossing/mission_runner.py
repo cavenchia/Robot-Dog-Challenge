@@ -3498,6 +3498,10 @@ class MissionRunner(Node):
             self.log(f'{why}: frozen, but rolled {math.degrees(side):.0f} deg to the side: no '
                      'walk on')
             return False
+        sh_ = self.stairs_hint_ahead(robot, 1.0)
+        if sh_ is not None:
+            self.log(f'{why}: frozen, but {sh_}: no walk on')
+            return False
         if self.move_blocked(robot, robot[2]):
             # a move this way from here already went nowhere (a wall the map lacks): K tr246 t1
             # walked on into the west outer wall, missing from the SLAM map there
@@ -3770,10 +3774,17 @@ class MissionRunner(Node):
         0-reach m ahead along the heading and within 0.6 m of that line: a log phrase, or None."""
         if self.obstacles is None:
             return None
+        from .obstacle_types import RAIL_MAX
         hints = getattr(self, 'hint_ids', set()) | getattr(self, 'ever_stairs', set())
         c, s_ = math.cos(robot[2]), math.sin(robot[2])
         for t in self.obstacles.obstacles:
-            if t.crossed or not (t.type == 'stairs' or t.id in hints):
+            h_ = float(getattr(t, 'max_height', 0.0) or 0.0)
+            w_ = float(getattr(t, 'face_width', 0.0) or 0.0)
+            # (or rail-high, 0.60 m+, at a stairs width, whatever its label: no tile is that
+            # tall (triangles rim ~10, ledge ~20 cm). B tr263, H tr268, C tr272 t2: the real
+            # stairs typed triangles, h 0.60-0.67, a walk on took the dog up them)
+            tall = 0.60 <= h_ <= RAIL_MAX and 0.6 <= w_ <= 1.1
+            if t.crossed or not (t.type == 'stairs' or t.id in hints or tall):
                 continue
             tx, ty, _ = pose_xyyaw(t.entry_pose)
             along = c * (tx - robot[0]) + s_ * (ty - robot[1])
