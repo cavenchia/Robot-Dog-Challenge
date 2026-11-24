@@ -32,7 +32,7 @@ def _b(name, default):
 
 class ClimbProfile:
 
-    def __init__(self, base_speed, distance, pitch0, roll0=0.0, env=None):
+    def __init__(self, base_speed, distance, pitch0, roll0=0.0, env=None, strike=None):
         g = (lambda n, d: float(env.get(n, d))) if env is not None else _f
         gb = (lambda n, d: str(env.get(n, d)).lower() not in ('false', '0', 'no', '')) \
             if env is not None else _b
@@ -50,6 +50,22 @@ class ClimbProfile:
         self.max_roll = math.radians(g('LITE3_CLIMB_MAX_ROLL_DEG', '12'))
         self.max_tilt = math.radians(g('LITE3_CLIMB_MAX_TILT_DEG', '25'))
         self.boost_down = gb('LITE3_CLIMB_BOOST_DOWN', 'false')
+        # early-strike reflex (caven 24 Nov, LITE3_STRIKE_REFLEX or profile 'strike'): a foot
+        # catching the step shows as the body slowing well under the command, or a sudden
+        # nose-up pitch rate. React: the same push speed for strike_s, then back. Nothing
+        # per foot (the motion computer owns the legs); no gait or body-height change
+        # (never switch gait while moving; no body-height command on /cmd_vel)
+        self.strike = gb('LITE3_STRIKE_REFLEX', 'false') if strike is None else bool(strike)
+        self.strike_ratio = g('LITE3_STRIKE_SLOW_RATIO', '0.4')
+        self.strike_window = g('LITE3_STRIKE_WINDOW_S', '0.5')
+        self.strike_rate = math.radians(g('LITE3_STRIKE_PITCH_RATE', '25'))
+        self.strike_s = g('LITE3_STRIKE_PUSH_S', '1.5')
+        self.strike_cool = g('LITE3_STRIKE_COOLDOWN_S', '2.0')
+        self.strike_until = None
+        self.strike_ready = 0.0
+        self.strikes = 0
+        self._hist = []               # (t, along, pitch, commanded speed)
+        self._cmd = base_speed
         self.boost_since = None       # time the current boost started
         self.level_since = None       # time the pitch came back within settle_deg
         self.boosts = 0               # how many boosts this crossing (for the log)
@@ -91,13 +107,58 @@ class ClimbProfile:
             self.events.append((t, f'boost {self.boost:.2f} m/s at {along:.2f} m: pitch changed '
                                    f'{math.degrees(change):.0f} deg'))
         v = self.boost if self.boost_since is not None else self.base
-        if self.boost_since is None and self.distance - along <= self.centre_m:
+        if self.strike:
+            v = max(v, self._strike(t, along, pitch, rolled or tilted))
+        if self.boost_since is None and self.strike_until is None and \
+                self.distance - along <= self.centre_m:
             v = self.centre_speed
+        self._cmd = v
         return v
+
+    def _strike(self, t, along, pitch, unsafe):
+        """The early-strike reflex's speed (0 when not pushing)."""
+        self._hist.append((t, along, pitch, self._cmd))
+        while self._hist and t - self._hist[0][0] > max(self.strike_window, 0.25) + 0.05:
+            self._hist.pop(0)
+        if self.strike_until is not None:
+            if unsafe:
+                self.events.append((t, 'strike push cut: rolled or tilted'))
+                self.strike_until, self.strike_ready = None, t + self.strike_cool
+            elif t >= self.strike_until:
+                self.events.append((t, f'strike push end at {along:.2f} m'))
+                self.strike_until, self.strike_ready = None, t + self.strike_cool
+            else:
+                return self.boost
+            return 0.0
+        if unsafe or t < self.strike_ready or t < 1.0 or self.boost_since is not None or \
+                self.distance - along <= self.centre_m:
+            return 0.0
+        old = [h for h in self._hist if t - h[0] >= self.strike_window - 1e-3]
+        why = None
+        if old:
+            t1, a1, _, c1 = old[-1]
+            cmd = min(c1, self._cmd)
+            v_meas = (along - a1) / max(t - t1, 1e-3)
+            if cmd >= 0.1 and v_meas < self.strike_ratio * cmd:
+                why = f'speed {v_meas:.2f} of {cmd:.2f} m/s'
+        recent = [h for h in self._hist if t - h[0] >= 0.25 - 1e-3]
+        if why is None and recent:
+            t2, _, p2, _ = recent[-1]
+            rate = -(pitch - p2) / max(t - t2, 1e-3)      # nose-up positive
+            if rate >= self.strike_rate:
+                why = f'nose-up {math.degrees(rate):.0f} deg/s'
+        if why is None:
+            return 0.0
+        self.strikes += 1
+        self.strike_until = t + self.strike_s
+        self.events.append((t, f'strike at {along:.2f} m ({why}): push {self.boost:.2f} m/s '
+                               f'for {self.strike_s:.1f} s'))
+        return self.boost
 
 
     def track(self, t, along, lateral, yaw_err, roll, pitch):
-        if self._last_t is not None and self.boost_since is not None:
+        if self._last_t is not None and (self.boost_since is not None or
+                                         self.strike_until is not None):
             self.boost_time += t - self._last_t
         self._last_t = t
         self.t, self.along, self.lateral, self.yaw_err = t, along, lateral, yaw_err
@@ -114,6 +175,7 @@ class ClimbProfile:
                  yaw_err_deg=round(math.degrees(self.yaw_err), 1),
                  max_pitch_deg=round(math.degrees(self.peak_pitch), 1),
                  max_roll_deg=round(math.degrees(self.peak_roll), 1), boosts=self.boosts,
+                 strikes=self.strikes,
                  boost_time_s=round(self.boost_time, 2))
         r.update(extra)
         return r
