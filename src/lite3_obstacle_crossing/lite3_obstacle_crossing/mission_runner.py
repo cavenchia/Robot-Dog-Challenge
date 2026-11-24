@@ -3451,6 +3451,13 @@ class MissionRunner(Node):
         stalled = any(time.monotonic() - h[0] < 120.0 and
                       math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3
                       for h in getattr(self, 'turn_stalls', []))
+        # the 10 deg frozen turns at this spot spent (90 deg): "a turn clears" is no way out
+        # any more. E tr143 t2: raised at tilt 11.8 on an untracked tile past the curtain, nose
+        # at a wall, the turns spent, the back-off refused as "not frozen" for 593 s
+        lt = getattr(self, 'lean_turn_spot', None)
+        if lt is not None and lt[2] >= 270.0 and \
+                math.hypot(robot[0] - lt[0], robot[1] - lt[1]) <= 0.3:
+            stalled = True
         if not stalled and not self.leaning_steep() and \
                 any(turn_sweep_clear(g, robot[0], robot[1], robot[2], sg * math.radians(10.0),
                                      half, 0.19) for sg in (1, -1)):
