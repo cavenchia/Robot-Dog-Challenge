@@ -1390,6 +1390,29 @@ class CrossingManager(Node):
         tol_yaw = math.radians(p['square_tol_yaw_deg'])
         still_pose, still_since, moving = None, time.monotonic(), False
         prog_best, prog_t = None, time.monotonic()
+        # a square-up that was blocked from this pose before (0.15 m, 15 deg): not again, for
+        # any track. C tr313 t1: 13 collisions at (1.66,0.39), each the same "yaw +22 deg"
+        # square-up for triangles 18 / terrain_cell 1 from the same spot, t68-t602
+        g0 = self.robot(p['global_frame'])
+        if g0 is not None:
+            for b in getattr(self, 'blocked_squares', []):
+                if math.hypot(g0[0] - b[0], g0[1] - b[1]) < 0.15 and \
+                        abs(wrap_angle(g0[2] - b[2])) < math.radians(15.0):
+                    raise Retryable(f'square-up from ({g0[0]:.2f},{g0[1]:.2f}) was blocked '
+                                    'there before: not again')
+        try:
+            return self._square_up_loop(obstacle_id, gh, p, period, start, tol_yaw)
+        except Retryable as e:
+            if 'square-up blocked' in str(e) and g0 is not None:
+                self.__dict__.setdefault('blocked_squares', []).append(g0)
+            raise
+
+    def _square_up_loop(self, obstacle_id, gh, p, period, start, tol_yaw):
+        inside_since, hold_target = None, None
+        seen = blind = False
+        lost_since = None
+        still_pose, still_since, moving = None, time.monotonic(), False
+        prog_best, prog_t = None, time.monotonic()
         while True:
             self.check_cancel(gh)
             # turning and not moving at all: the tail or nose is against a wall. Waiting out the
