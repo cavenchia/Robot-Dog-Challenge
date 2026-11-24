@@ -84,6 +84,23 @@ def setup(context):
     lidar_in = gated[lidar_feed] if gated else lidar_feed
     rewrite(params_in, params, floor_z, base_h, sim, lc('cmd_vel_out'), topic_map,
             {lidar_in: CM_LIDAR} if crop else None)
+    min_obs = os.environ.get('LITE3_COSTMAP_MIN_OBS', '').strip()
+    if min_obs:
+        # A/B switch (24 Nov): the voxel sources' lowest obstacle height, 0.13 m in the yaml.
+        # The troughs became 10 cm ribs: under 0.13 Nav2 plans straight over them (A
+        # real_704r10 walked onto them as floor at 10 s and froze at tilt 21 to the end)
+        with open(params) as f:
+            pr = yaml.safe_load(f)
+        for node, sub in (('local_costmap', 'local_costmap'), ('global_costmap', 'global_costmap')):
+            layer = pr[node][sub]['ros__parameters'].get('voxel_layer', {})
+            for src in str(layer.get('observation_sources', '')).split():
+                o_ = layer.get(src, {})
+                if 'min_obstacle_height' in o_:
+                    # (the yaml's 0.13 above the floor, already shifted into the odom frame)
+                    o_['min_obstacle_height'] = float(o_['min_obstacle_height']) - 0.13 + \
+                        float(min_obs)
+        with open(params, 'w') as f:
+            yaml.safe_dump(pr, f, sort_keys=False)
     if not use_cam:
         # 2026-11-20: no depth-camera subscribers (costmaps, collision monitor). Test whether the
         # depth cloud copies from the NUC starve FAST-LIO's IMU on the shared link.
