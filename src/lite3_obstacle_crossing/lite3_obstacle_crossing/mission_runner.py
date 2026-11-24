@@ -5042,10 +5042,26 @@ class MissionRunner(Node):
                     self.log(f'explore: not past {o.type} {o.id}\'s far end after that leg: '
                              'no walk back over')
                     return True
-            done.add(o.id)
             self.log(f'explore: boxed in past {o.type} {o.id}: walking back over it')
             self.set_state(f'EXPLORE:BACK_OVER:{o.type}')
             self.face(x, y, min_deg=5.0, dwell=0.5, force=True)
+            here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            want = math.atan2(y - here[1], x - here[0])
+            err = abs(math.atan2(math.sin(want - here[2]), math.cos(want - here[2])))
+            if err > math.radians(15.0):
+                # the turn to face it was refused (walls, a tile under it): no walk off its
+                # line. L tr285 t1: "not turning -80 deg", then "walked 0.23 of 1.68 m" 80 deg
+                # off, used up the once-per-tile back-over. Up to 3 tries, other moves between
+                tries = self.__dict__.setdefault('back_over_tries', {})
+                tries[o.id] = tries.get(o.id, 0) + 1
+                if tries[o.id] >= 3:
+                    done.add(o.id)
+                self.log(f'explore: back over {o.type} {o.id}: still {math.degrees(err):.0f} '
+                         f'deg off facing it: no walk (try {tries[o.id]} of 3)')
+                return False
+            done.add(o.id)
+            robot = here
+            along = (robot[0] - x) * ux + (robot[1] - y) * uy
             if BOX_TILES:
                 # a box tile: square on (the face just done), rugged General at the box speed,
                 # one committed move over it (caven 22-24 Nov box rules)
