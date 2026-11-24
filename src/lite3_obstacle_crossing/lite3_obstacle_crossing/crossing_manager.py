@@ -58,6 +58,7 @@ from transfer_interfaces.msg import MotionSimpleCMD
 from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
+from . import climb_profile
 from . import lite3_commands as cmds
 
 LEDGE_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
@@ -1450,6 +1451,14 @@ class CrossingManager(Node):
             getattr(self, 'cross_type', '') not in ('stairs', 'curtain')
         max_tilt = math.radians(p['max_tilt_deg'])
         pushed = False
+        # terrain speed profile (LITE3_CLIMB_PROFILE, off by default): push on an IMU nose-up
+        # change, back to the plan speed once level, slow centring at the end (caven 2026-11-24)
+        prof = None
+        if climb_profile.enabled() and not reverse and state.startswith('CROSS') and \
+                getattr(self, 'cross_type', '') not in ('stairs', 'curtain'):
+            prof = climb_profile.ClimbProfile(speed, distance, self.tilt[1], self.tilt[0])
+            logged = 0
+        self.last_prof = prof
         while True:
             self.check_cancel(gh)
             r = self.robot(p['odom_frame'])
@@ -1464,6 +1473,8 @@ class CrossingManager(Node):
             along = sign * (c * dx + s * dy)
             lateral = -s * dx + c * dy
             self.last_along = max(0.0, along)
+            if prof is not None:
+                prof.track(now - t0, along, lateral, wrap_angle(r[2] - yaw0), *self.tilt)
             if along >= distance:
                 self.send_vel()
                 return
@@ -1515,7 +1526,16 @@ class CrossingManager(Node):
             wz = clamp(p['heading_kp'] * wrap_angle(yaw0 - r[2]), p['max_correction_wz'])
             vy = clamp(-p['lateral_kp'] * lateral, p['max_correction_vy'])
             # slow down over the last 10 cm so the dog stops close to the target
-            v = speed if distance - along > 0.10 else max(0.04, speed * (distance - along) / 0.10)
+            v_now = speed
+            if prof is not None:
+                v_now = prof.speed(now - t0, along, self.tilt[0], self.tilt[1])
+                if pushed:
+                    v_now = max(v_now, speed)
+                while logged < len(prof.events):
+                    self.get_logger().info(f'{state}: climb profile: {prof.events[logged][1]}')
+                    logged += 1
+            v = v_now if distance - along > 0.10 else \
+                max(0.04, v_now * (distance - along) / 0.10)
             self.send_vel(sign * v, vy, wz)
             self.set_state(state, gh, along / max(distance, 1e-3))
             time.sleep(period)
@@ -2426,8 +2446,17 @@ class CrossingManager(Node):
             timeout = seg.distance / max(seg.speed, 0.02) * p['cross_timeout_factor'] \
                 + p['cross_timeout_extra'] + self.climb_extra(seg.gait, seg.speed)
             try:
-                self.drive_straight(seg.distance, seg.speed, gh, f'CROSS:{i + 1}/{len(plan)}',
-                                    timeout, True)
+                self.last_prof = None
+                outcome = 'interrupted'
+                try:
+                    self.drive_straight(seg.distance, seg.speed, gh, f'CROSS:{i + 1}/{len(plan)}',
+                                        timeout, True)
+                    outcome = 'ok'
+                except Exception as e:      # noqa: BLE001 (logged, then raised again)
+                    outcome = f'{type(e).__name__}: {e}'
+                    raise
+                finally:
+                    self.log_climb(o, seg, outcome)
             except Retryable as e:
                 went_in = done + self.last_along
                 if self.below_box():
@@ -2510,6 +2539,21 @@ class CrossingManager(Node):
                 raise Retryable(str(e), went_in)
             done += seg.distance
             self.set_state('CROSS', gh, done / total)
+
+    def log_climb(self, o, seg, outcome):
+        """One row per profiled crossing segment for the climb DOE (LITE3_CLIMB_LOG)."""
+        prof = getattr(self, 'last_prof', None)
+        if prof is None:
+            return
+        try:
+            row = prof.row(stamp=time.strftime('%Y-%m-%d %H:%M:%S'), obstacle=o.type,
+                           obstacle_id=o.id, gait=seg.gait, profile=climb_profile.label(),
+                           rise_m=round(self.rise(), 3),
+                           outcome=outcome.replace(',', ';')[:160])
+            path = climb_profile.write_row(row)
+            self.get_logger().info(f'climb DOE row -> {path}: {row}')
+        except Exception as e:      # noqa: BLE001 (the log must never stop a crossing)
+            self.get_logger().warn(f'climb DOE log failed: {e}')
 
     def vary_retry(self, o, plan, attempt, gh):
         """A retry that changes something (caven 2026-11-11), not the same attempt again: the
