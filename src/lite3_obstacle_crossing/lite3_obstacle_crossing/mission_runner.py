@@ -2422,8 +2422,11 @@ class MissionRunner(Node):
         # 5 and curtain 1 onto the pipe box all "climbed ... the stairs are done")
         # (course_step only on a stairs-shaped track with a stairs-high rise: E real_719d's
         # troughs box crossed as "course_step 5" rose 0.20 m and read "the stairs are done")
+        # (nor a course step while a confirmed stairs track is still uncrossed elsewhere: A
+        # tr203 t2's course_step 16 "climbed 0.15 m: the stairs are done" at t141, the real
+        # stairs 21 crossed only later, and the dog walked out of a wrong gap in between)
         box_ok = not BOX_TILES or o.type == 'stairs' or \
-            (o.type == 'course_step' and rise is not None and rise < 0.17 and
+            (o.type == 'course_step' and rise is not None and rise < 0.17 and not other and
              self.stairs_shaped_crossing(o, now))
         # o as planned, not the track now: E real_717j's course_step 19 re-fit its entry to
         # the top step (4.43 from ~3.4) during the climb, and the dog 0.18 m past that read
