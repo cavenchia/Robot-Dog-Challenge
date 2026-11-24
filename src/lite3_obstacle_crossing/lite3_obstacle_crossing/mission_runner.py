@@ -108,6 +108,8 @@ HANDOVER_AFTER_S = float(os.environ.get('LITE3_HANDOVER_S', '60') or 0.0)
 # z over the start floor (m) that counts as raised (no back-off / side step, C15). 0.12 since
 # 24 Nov (caven chose it: the troughs became 10 cm ribs); 0.04 before
 RAISED_MIN_Z = float(os.environ.get('LITE3_RAISED_MIN_Z', '0.12') or 0.12)
+# the outer wall remembered on the SLAM map (on_map). LITE3_WALL_MEMORY=false turns it off
+WALL_MEMORY = os.environ.get('LITE3_WALL_MEMORY', 'true').lower() not in ('false', '0', 'no')
 # at one spot (0.3 m) this long (s) for any reason, level or not: the same HANDOVER (detect only).
 # E tr156 t1: level on the floor in a pocket, wall 0.28 m left, the box behind, the floor right
 # never seen: every turn, back-off and side step refused for 619 s, no tilt so no HANDOVER
@@ -426,7 +428,7 @@ class MissionRunner(Node):
         self.override = OverrideListener(self, cb, on_mark=self.on_operator_mark)
         self.map = None
         self.create_subscription(
-            OccupancyGrid, gp('map_topic'), lambda m: setattr(self, 'map', m),
+            OccupancyGrid, gp('map_topic'), self.on_map,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                        reliability=ReliabilityPolicy.RELIABLE), callback_group=cb)
         self.costmap = None
@@ -930,6 +932,54 @@ class MissionRunner(Node):
             self.loc_jump = json.loads(m.data)
         except ValueError:
             self.loc_jump = {}
+
+    def on_map(self, m):
+        """The SLAM map, with the outer wall remembered: an outline cell seen as wall in 3+ maps
+        stays wall. A scan from a dog tilted on a tile passes over the 0.55 m boards and marks
+        them free, and the exit then went for trial 1's west wall at y 3.4-3.6 (E tr180 t1,
+        E tr183 t1, A tr181 t1: "stopped in the final cell" on the side wall, 0 points).
+        LITE3_WALL_MEMORY=false turns it off."""
+        b = getattr(self, 'bounds', None)
+        if b is None or not WALL_MEMORY:
+            self.map = m
+            return
+        try:
+            info = m.info
+            res = info.resolution
+            H, W = info.height, info.width
+            data = np.asarray(m.data, dtype=np.int16).reshape(H, W)
+            mem = self.__dict__.setdefault('wall_mem', {})
+            # outline band cells (within 0.15 m of a side), in this map's grid
+            xs = info.origin.position.x + (np.arange(W) + 0.5) * res
+            ys = info.origin.position.y + (np.arange(H) + 0.5) * res
+            X, Y = np.meshgrid(xs, ys)
+            co, si = math.cos(b.start[2]), math.sin(b.start[2])
+            dx, dy = X - b.start[0], Y - b.start[1]
+            u, v = co * dx + si * dy, -si * dx + co * dy
+            near_side = (((np.abs(u - b.xmin) <= 0.15) | (np.abs(u - b.xmax) <= 0.15)) &
+                         (v >= b.ymin - 0.15) & (v <= b.ymax + 0.15)) | \
+                        (((np.abs(v - b.ymin) <= 0.15) | (np.abs(v - b.ymax) <= 0.15)) &
+                         (u >= b.xmin - 0.15) & (u <= b.xmax + 0.15))
+            occ = near_side & (data >= OCC_MIN)
+            for jj, ii in zip(*np.nonzero(occ)):
+                k = (int(math.floor(X[jj, ii] / 0.05)), int(math.floor(Y[jj, ii] / 0.05)))
+                mem[k] = mem.get(k, 0) + 1
+            fix = 0
+            for (kx, ky), n in mem.items():
+                if n < 3:
+                    continue
+                ii = int(math.floor((kx * 0.05 + 0.025 - info.origin.position.x) / res))
+                jj = int(math.floor((ky * 0.05 + 0.025 - info.origin.position.y) / res))
+                if 0 <= ii < W and 0 <= jj < H and data[jj, ii] < OCC_MIN:
+                    data[jj, ii] = 100
+                    fix += 1
+            if fix:
+                m.data = data.astype(np.int8).ravel().tolist()
+                self.get_logger().info(f'map: {fix} outer-wall cells seen as wall before kept '
+                                       'as wall', throttle_duration_sec=30.0)
+        except Exception as e:      # noqa: BLE001 - never lose the map over this
+            self.get_logger().warn(f'wall memory: {e!r}', throttle_duration_sec=30.0)
+        self.map = m
 
     def stop(self):
         if not self.override.engaged:
