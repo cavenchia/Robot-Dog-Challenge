@@ -565,7 +565,25 @@ class ObstacleDetector(Node):
     def add_tall_sheets(self, pts, robot_xy, now):
         """Curtain candidates from thin sheets standing above the walls (tall_sheet.py)."""
         cands = []
+        # the stairs' handrails are thin lines ~0.9 m up too: a sheet on a track with stairs
+        # votes is a rail, not the curtain. D real_717r7: stairs track 26, h 0.91, typed curtain
+        # and never crossed
+        stairs_t = [t for t in self.tracker.tracks
+                    if t.type == 'stairs' or t.type_votes.get('stairs', 0) >= 5]
+
+        def on_stairs(xy):
+            # on the stairs' own footprint (rails at its sides), not a cell edge beside it
+            for t in stairs_t:
+                c_, s_ = math.cos(t.yaw), math.sin(t.yaw)
+                dx, dy = xy[0] - t.x, xy[1] - t.y
+                along, lat = c_ * dx + s_ * dy, -s_ * dx + c_ * dy
+                if -0.1 <= along <= max(t.depth, 0.6) + 0.1 and \
+                        abs(lat) <= max(t.face_width, 0.8) / 2 + 0.15:
+                    return True
+            return False
         for sh in find_tall_sheets(pts, self.ground_z, robot_xy):
+            if on_stairs(sh.centre):
+                continue
             nrm = np.array([-sh.along[1], sh.along[0]])
             if float(nrm @ (sh.centre - np.asarray(robot_xy))) < 0:
                 nrm = -nrm                  # into the curtain, away from the dog
