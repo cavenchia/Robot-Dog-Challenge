@@ -1441,6 +1441,13 @@ class MissionRunner(Node):
         err = math.atan2(math.sin(err), math.cos(err))
         if abs(err) < math.radians(min_deg):
             return
+        if BOX_TILES and self.leaning_steep(12.0):
+            # leaning 12+ deg, on a tracked cell or not: no turn to face anything (F tr319 t1:
+            # rolled 21 half over terrain_cell 6's edge with no track under it, "looking at
+            # unknown 10" turned into the wall 12 times, -120)
+            self.get_logger().info(f'leaning 12+ deg: not turning {math.degrees(err):.0f} deg '
+                                   'to face it', throttle_duration_sec=5.0)
+            return
         step = math.radians(self.get_parameter('terrain_turn_max_deg').value)
         under = self.track_under(robot)
         if force and under is not None and under[0].type in NO_TURN_TYPES:
