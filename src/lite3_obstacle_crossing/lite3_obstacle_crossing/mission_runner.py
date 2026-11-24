@@ -3901,6 +3901,21 @@ class MissionRunner(Node):
             # 552 r565 G side-stepped right 5 times from the start pocket, "pinned here" 3-5
             # times, and never left it
             sgn = -sgn
+        cells = getattr(self, 'cells', None)
+        c_ = cells.of(robot[0], robot[1]) if cells is not None else None
+        if c_ is not None:
+            # towards the cell's middle, as far as it (up to 0.35 m): from there a turn clears
+            # the walls. A tr161 t1: level in trial 1's (2,1) pocket, wall 0.35 m ahead and the
+            # box behind, side steps 0.15 m left/right in turn 31 times, "not turning 178 deg:
+            # both ways sweep a wall", 450 s. caven: stay central (24 Nov proposal)
+            (mx, my), _ = cell_centre(cells, c_)
+            lat = -math.sin(robot[2]) * (mx - robot[0]) + math.cos(robot[2]) * (my - robot[1])
+            if abs(lat) > 0.08:
+                s_c = 1 if lat > 0 else -1
+                if room[s_c] - 0.17 - 0.05 >= 0.05:
+                    sgn = s_c
+                    if not (BOX_TILES and self.on_box_tile()):
+                        dist = max(dist, min(abs(lat), 0.35))   # (on a tile: the usual size)
         self.last_side_step = (robot[0], robot[1], sgn)
         d = min(dist, room[sgn] - 0.17 - 0.05)
         if d < 0.05:
