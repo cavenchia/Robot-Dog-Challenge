@@ -2373,11 +2373,15 @@ class MissionRunner(Node):
                      f'rail-high sides: the stairs are done')
             self.crossed_types.add('stairs')
         if box_ok and rise is not None and (across or o.type == 'stairs') and \
-                rise >= (0.13 if other or o.type.startswith('terrain') else STAIRS_CLIMB) and \
+                rise >= (0.13 if other or o.type.startswith('terrain') else
+                         0.12 if BOX_TILES and o.type == 'course_step' else STAIRS_CLIMB) and \
                 'stairs' not in self.crossed_types:
             # climbed like the stairs, whatever the label: 542 r253 J crossed its real stairs
             # as course_step 27 (the scorer counted them) and went looking for the stairs
             # again with 44 s left; 542 r249 B the same as terrain_cell 58
+            # (a course step under LITE3_BOX_TILES 0.12 m+: the real stairs read +0.12-0.15, the
+            # pipe tile's 10 cm platform +0.10. B real_702r8: "course_step 11: climbed 0.10 m:
+            # the stairs are done" with the real stairs never tracked)
             self.log(f'{o.type} {o.id}: climbed {rise:.2f} m on that crossing: the stairs are done')
             self.crossed_types.add('stairs')
         # only where the pose z is live (an earlier crossing rose 3 cm or more): a robot whose
