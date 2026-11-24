@@ -2865,7 +2865,12 @@ class MissionRunner(Node):
                 self.log(f'{why}: rolled {math.degrees(side):.0f} deg to the side: no walk on '
                          'along the edge')
                 if robot is not None and self.frozen_on_tile(robot):
-                    self.back_off(0.15)
+                    # nor backwards along it: D tr151 t1 backed off 0.15 m at roll 21 ("the way
+                    # back clear of measured edges") and fell at 38 deg. Counts as a refused
+                    # back-off for the side step down the roll (caven 2026-11-24)
+                    self.log(f'{why}: rolled {math.degrees(side):.0f} deg: no back-off along '
+                             'the edge either')
+                    self.back_refused_edge = time.monotonic()
                 pitch_r = lookup_nose_pitch(self.tf_buffer, self.frame, self.robot_frame)
                 if robot is not None and pitch_r is not None and \
                         pitch_r <= -math.radians(10.0):
@@ -3612,6 +3617,12 @@ class MissionRunner(Node):
             # one 0.15 m back-off at 0.10 m/s if no measured edge lies on the way back
             dist = min(dist, 0.15)
             why2 = self.edge_guard(robot, 'back', frozen=dist)
+            side_b = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+            if why2 is None and (side_b is None or side_b > math.radians(12.0)):
+                # rolled 12+ deg: backwards along the edge tips it like walking on along it
+                # (D tr151 t1: back-off at roll 21, fell at 38 deg)
+                why2 = 'rolled 12+ deg to the side (no reading counts as rolled)' \
+                    if side_b is None else f'rolled {math.degrees(side_b):.0f} deg to the side'
             if why2 is None:
                 self.frozen_backs = [h for h in getattr(self, 'frozen_backs', [])
                                      if math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3] + \
@@ -3648,6 +3659,9 @@ class MissionRunner(Node):
         zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         if zt0 is None or zt0[1] < math.radians(18.0):
             return False            # (caven's card: frozen at ~20 deg, half up a tile)
+        side0 = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+        if side0 is None or side0 > math.radians(12.0):
+            return False            # rolled 12+: not backwards along the edge (D tr151 t1)
         if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3
                for h in getattr(self, 'level_backs', [])):
             return False
