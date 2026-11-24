@@ -1,0 +1,14 @@
+# One box tile, then stop (22 Nov real-dog test of ror0jv 35a477b+).
+# Dog at the middle of the start cell, square to the box tile in the cell AHEAD, ~1 m from it.
+# Keep ~1.2 m of clear floor past the far edge of the tile: the crossing goes over the whole
+# tile and steps down the far side. Remote in hand (manual mode = stop).
+# Bounds [behind, ahead, right, left] in metres: the start cell, the tile cell and the floor cell past it
+# (24 Nov: with the bounds ending at the tile cell the crossing read "crosses into the outer wall"
+# and was never tried). Done once the dog has stood in all three (past the tile).
+on_fail: operator
+wait_for_start: true
+steps:
+  - auto_mode: true
+  - gait: rug_general
+  - explore: {bounds: [-0.51, 2.55, -0.51, 0.51], timeout: 150, depth_first: true, cell: 1.02,
+              scan_walls: false, stop_when_all_visited: true}
