@@ -4009,6 +4009,18 @@ class MissionRunner(Node):
                 return True
             self.face(x, y, min_deg=5.0, dwell=0.5)
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            e_ = math.atan2(y - now[1], x - now[0]) - now[2]
+            off = abs(math.degrees(math.atan2(math.sin(e_), math.cos(e_))))
+            if off > 20.0:
+                # face() may refuse the turn (on a tile, a wall in the turning circle): the
+                # straight walk goes where the nose points, not into n. E tr142 t1, on the
+                # triangles tile in (2, 2) facing north: "into cell (1, 2) square on from
+                # (2, 2)" (south) walked north at curtain 31, again and again to the end
+                fails = self.__dict__.setdefault('square_stuck', {})
+                fails[n] = fails.get(n, 0) + 1
+                self.log(f'explore: {why}: still {off:.0f} deg off cell {n} after the turn: '
+                         'no square-on walk that way')
+                return False
             # the tiles in cell n are what this walk steps onto, square on in the step-up gait
             # (C12): not a reason to stop it. 3x5_real D real_706c: "into cell (1, 0) square
             # on", "walk stopped at 0.00 m: terrain_cell 19 0.68 m ahead", 30+ times to the end
