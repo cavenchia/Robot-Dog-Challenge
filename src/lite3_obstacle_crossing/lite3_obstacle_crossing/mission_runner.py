@@ -416,6 +416,10 @@ class MissionRunner(Node):
         self.snapshot_pub = self.create_publisher(Float32, '/lite3_nav/depth_snapshot', 10)
         # the course grid for the crossing manager (curtain entries onto their cell's middle)
         self.grid_pub = self.create_publisher(String, '/mission/grid', latched_qos())
+        # tracks written off as walls (2+ crossings with no rise): crossing_manager no longer
+        # refuses a line-up spot for standing on one (I tr308 t1)
+        self.written_off_pub = self.create_publisher(String, '/mission/written_off',
+                                                     latched_qos())
         self.obstacles = None
         self._hint_lock = threading.RLock()
         self.create_subscription(ObstacleArray, '/obstacles', self.on_obstacles, 10,
@@ -2419,6 +2423,7 @@ class MissionRunner(Node):
                     math.hypot(at_[0] - cf_[0], at_[1] - cf_[1]) < 0.5:
                 nr_ = self.__dict__.setdefault('no_rise_fails', {})
                 nr_[o.id] = nr_.get(o.id, 0) + 1
+                self.publish_written_off()
                 if nr_[o.id] >= 2:
                     self.log(f'route: {o.type} {o.id}: two crossings with no rise and no way '
                              'in: a wall, not a tile, not again')
@@ -4094,6 +4099,13 @@ class MissionRunner(Node):
         if len(hist) >= 3 or (hist and now - hist[-1][0] < 20.0):
             return False
         return True
+
+    def publish_written_off(self):
+        """The ids of tracks with 2+ no-rise crossings, latched on /mission/written_off."""
+        ids = sorted(int(k) for k, c in getattr(self, 'no_rise_fails', {}).items() if c >= 2)
+        if ids != getattr(self, 'written_off_sent', None):
+            self.written_off_sent = ids
+            self.written_off_pub.publish(String(data=json.dumps(ids)))
 
     def stairs_free_behind(self, robot, dist):
         """How far (up to dist) the dog can back up before its tail reaches a stairs track.
@@ -9303,6 +9315,7 @@ class MissionRunner(Node):
                                 and math.hypot(at_[0] - cf_[0], at_[1] - cf_[1]) < 0.4:
                             nr_ = self.__dict__.setdefault('no_rise_fails', {})
                             nr_[o.id] = nr_.get(o.id, 0) + 1
+                            self.publish_written_off()
                             # (and per start spot, any track: G tr232 t1 ran triangles 9 then
                             # triangles 6 from the start cell, 122 s each, no rise, 14 hits)
                             spots_ = self.__dict__.setdefault('no_rise_spots', [])
