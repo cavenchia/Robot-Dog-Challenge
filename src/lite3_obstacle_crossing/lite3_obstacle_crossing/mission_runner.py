@@ -3427,7 +3427,8 @@ class MissionRunner(Node):
                 return free_distance(g, robot[0], robot[1], yaw, skip=0.0, max_range=d,
                                      half_width=0.0) < d - 0.05
         return edge_check(grid, robot, self.config.robot_length / 2, 0.25, direction,
-                          inside=inside, walled=walled)
+                          inside=inside, walled=walled,
+                          walked=list(getattr(self, 'walk_trail', [])))
 
     def frozen_on_tile(self, robot):
         """Under LITE3_BOX_TILES: on a tracked tile (not the stairs) or leaning 10+ deg, and
