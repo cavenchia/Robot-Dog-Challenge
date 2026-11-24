@@ -8796,6 +8796,18 @@ class MissionRunner(Node):
                             self.log(f'explore: {o.type} {o.id} refused for the lean, not for '
                                      f'itself: levelling off, then it again ({lr[o.id]}/3)')
                             self.level_first('cross')
+                            if self.leaning_steep(10.0):
+                                # still leaning: the frozen-tile moves (one slow 0.15 m
+                                # back-off, then back-to-level once those are spent), and a
+                                # settle, not three tries in 5 s (E tr199 t2: 4 refusals t34-t39,
+                                # then off to the west, frozen at tilt 19-23)
+                                here_ = lookup_xyyaw(self.tf_buffer, self.frame,
+                                                     self.robot_frame)
+                                self.back_off(0.15)
+                                if here_ is not None and self.leaning_steep(18.0):
+                                    self.back_to_level(here_, f'{o.type} {o.id} line-up')
+                                self.stop()
+                                self.sleep(4.0)
                             continue
                     # (no "a wall behind its edge: try it as the curtain" suspects: caven
                     # 2026-11-21)
