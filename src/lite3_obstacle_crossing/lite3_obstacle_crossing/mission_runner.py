@@ -8580,7 +8580,9 @@ class MissionRunner(Node):
                 budget_type = None
                 # only after a failed try at it: crossing the cell first cost 540 its pass
                 # (62 s, timed out, r222 G) and failed at the pre-stage in 4 of 9 runs
+                via_o = None
                 if o.type in ('stairs', 'curtain') and o.id not in via and \
+                        o.id not in getattr(self, 'via_failed', set()) and \
                         (state['cross_fail'].get(o.id, 0) > 0 or
                          self.plan_path(data[1], data[2]) is None):
                     # the stairs too when Nav2 has no plan to the line-up spot at all: 540's
@@ -8625,6 +8627,7 @@ class MissionRunner(Node):
                         # the exit reserve) ran out on Nav2's 25 s to its pre-stage, cancelled
                         # 5 s into the drive (540 r571 J, 549 r574 J)
                         budget_type = o.type
+                        via_o = o
                         o = b
                 left0 = self.time_left()
                 if left0 is not None and self.exits and o.type not in ('stairs', 'curtain') and \
@@ -8692,7 +8695,15 @@ class MissionRunner(Node):
                 if not ok and 'on a box tile: no Nav2 leg' in msg:
                     if not self.off_box_towards(o) and not self.align_on_box(o):
                         self.off_box_back()
-                if not ok and 'onto that tile first' in msg:
+                if not ok and via_o is not None:
+                    # the tile before the stairs/curtain line-up failed: not again this run,
+                    # and no chain to a third tile (its own line-up "onto that tile first").
+                    # E tr189 t1: stairs 2 -> course_step 10 -> terrain_cell 27, never done,
+                    # the stairs never got a real try from t176 to the end
+                    self.__dict__.setdefault('via_failed', set()).add(via_o.id)
+                    self.log(f'explore: {o.type} {o.id} before {via_o.type} {via_o.id} failed: '
+                             f'{via_o.type} {via_o.id} straight from now on')
+                elif not ok and 'onto that tile first' in msg:
                     self.onto_lineup_tile(o)
                 if ok:
                     self.prestage_fails = []
