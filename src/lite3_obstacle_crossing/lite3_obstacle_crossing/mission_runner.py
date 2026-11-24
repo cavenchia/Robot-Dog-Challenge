@@ -9116,7 +9116,9 @@ class MissionRunner(Node):
                                              'on the same spot is the lead now')
                                     break
                         continue
-                    if r is None and str(o.type).startswith('terrain'):
+                    # (a stall too: F tr252 t1 stalled twice 0.15-0.20 m into triangles 9, a
+                    # track on the start cell's east wall, rose 0.00, 4 collisions)
+                    if (r is None or 'stalled' in msg) and str(o.type).startswith('terrain'):
                         # a terrain crossing that ran and timed out with no rise and the dog
                         # barely moved: twice is a wall, not a tile. F/I CLIMB t1: a phantom
                         # triangles track on trial 1's (2,1) pocket wall crossed into the wall
