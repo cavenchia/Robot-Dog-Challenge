@@ -8774,6 +8774,19 @@ class MissionRunner(Node):
                                              'on the same spot is the lead now')
                                     break
                         continue
+                    if o.type in ('curtain', 'stairs') and 'half over an edge' in msg:
+                        # refused for the dog's own lean, not for the curtain/stairs: no fail
+                        # mark (that sent it to explore elsewhere first, "failed from here").
+                        # Level off and try it again, 3 times at most. A tr192 t2 / E tr189 t2:
+                        # curtain 1 refused at t35 "leaning 20 deg (half over an edge)", the
+                        # dog left for the west side, froze on a tile and never came back
+                        lr = self.__dict__.setdefault('lean_refusals', {})
+                        lr[o.id] = lr.get(o.id, 0) + 1
+                        if lr[o.id] <= 3:
+                            self.log(f'explore: {o.type} {o.id} refused for the lean, not for '
+                                     f'itself: levelling off, then it again ({lr[o.id]}/3)')
+                            self.level_first('cross')
+                            continue
                     # (no "a wall behind its edge: try it as the curtain" suspects: caven
                     # 2026-11-21)
                     routed = state.setdefault('routed_to_lineup', set())

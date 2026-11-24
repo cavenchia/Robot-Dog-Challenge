@@ -429,7 +429,13 @@ class Tracker:
                 # votes as a confident false stairs at (2.8,0.5) in 3 runs (r366-r370 I)
                 tall = best.inner_height >= 0.27 and named.get('stairs', 0) >= 5 and \
                     named.get('stairs', 0) >= others
-                if best.entry_step_height < STAIRS_MIN_STEP and not tall and \
+                # (nor rail-high, 0.60-0.85, with 10+ stairs votes over all the other named
+                # ones: A tr192 t1's real stairs {unknown 598, stairs 72, triangles 15, cell 14}
+                # h 0.67, averaged step 0.06, became terrain_triangles; a phantom beside them
+                # took the stairs type)
+                rail_keep = 0.60 <= best.max_height <= 0.85 and \
+                    named.get('stairs', 0) >= 10 and named.get('stairs', 0) >= others
+                if best.entry_step_height < STAIRS_MIN_STEP and not tall and not rail_keep and \
                         not (named.get('stairs', 0) >= 8 and named.get('stairs', 0) >= 3 * others):
                     # (not a strong stairs majority: 542 r245 B's real stairs {stairs 12, cell 1,
                     # triangles 1} flipped to terrain_cell when the averaged step dipped)
