@@ -555,7 +555,15 @@ class CrossingManager(Node):
         if want is not None and o.type != want:
             o = copy.deepcopy(o)
             o.type = want
-        return self.curtain_on_cell_line(self.box_face_to_dog(self.square_to_grid(o)))
+        o = self.curtain_on_cell_line(self.box_face_to_dog(self.square_to_grid(o)))
+        nd = getattr(self, 'side_nudge', {}).get(getattr(o, 'id', None))
+        if nd is not None and getattr(o, 'entry_pose', None) is not None:
+            # moved off a side wall for this crossing (side_room_nudge): the same entry for
+            # Nav2's retries and the square-up, not back beside the wall
+            o = copy.deepcopy(o)
+            o.entry_pose.position.x += nd[0]
+            o.entry_pose.position.y += nd[1]
+        return o
 
     def box_face_to_dog(self, o):
         """Under LITE3_BOX_TILES, with the course grid known: a terrain track in the cell next to
@@ -601,6 +609,44 @@ class CrossingManager(Node):
         o.entry_pose.orientation.x = o.entry_pose.orientation.y = 0.0
         o.entry_pose.orientation.z = math.sin(nyaw / 2)
         o.entry_pose.orientation.w = math.cos(nyaw / 2)
+        return o
+
+    def side_room_nudge(self, o, standoff, want=0.32, cap=0.25):
+        """The pre-stage pose with a wall under `want` m off one flank on the SLAM map, and
+        room on the other: o's entry moved sideways (at most `cap`) so both flanks have room,
+        or the middle between them. Goals 0.08-0.23 m from a side wall sit in the costmap's
+        lethal band: B real_703r10, 24 "Nav2 could not reach the pre-stage pose" aborts in a
+        row (curtain 11 at (0.94,2.55) wall 0.08 m, curtain 20 wall 0.15-0.23)."""
+        if self.map is None or o is None or getattr(o, 'entry_pose', None) is None or \
+                o.id in getattr(self, 'side_nudge', {}):
+            return o
+        g = Grid.from_msg(self.map)
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        sx, sy = x - standoff * math.cos(yaw), y - standoff * math.sin(yaw)
+        side = {}
+        for k in (1, -1):
+            a = yaw + k * math.pi / 2
+            side[k] = min(free_distance(g, px, py, a, skip=0.0, max_range=1.0, half_width=0.05)
+                          for px, py in ((sx, sy), (x - 0.05 * math.cos(yaw),
+                                                    y - 0.05 * math.sin(yaw))))
+        left, right = side[1], side[-1]
+        if min(left, right) >= want or left + right < 2 * 0.22:
+            return o
+        if left + right >= 2 * want:
+            shift = (want - left) if left < want else -(want - right)
+        else:
+            shift = (right - left) / 2      # the middle: as much room both sides as there is
+        shift = max(-cap, min(cap, shift))
+        if abs(shift) < 0.03:
+            return o
+        # +shift: towards the right flank (away from a near left wall)
+        nx, ny = x + shift * math.sin(yaw), y - shift * math.cos(yaw)
+        self.get_logger().info(f'{o.type} {o.id}: pre-stage {left:.2f} m off a wall on the left, '
+                               f'{right:.2f} m on the right: entry moved {abs(shift):.2f} m '
+                               f'{"right" if shift > 0 else "left"} to ({nx:.2f},{ny:.2f})')
+        self.__dict__.setdefault('side_nudge', {})[o.id] = (nx - x, ny - y)
+        o = copy.deepcopy(o)
+        o.entry_pose.position.x, o.entry_pose.position.y = nx, ny
         return o
 
     def on_grid(self, msg):
@@ -2048,6 +2094,10 @@ class CrossingManager(Node):
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
         first = self.fitted_standoff(o)
+        o2 = self.side_room_nudge(o, first)
+        if o2 is not o:
+            o = o2
+            first = self.fitted_standoff(o)
         self.standoff = first
         ok = False
         # already in line in front of it (the next cell of a run, just stepped off the last
@@ -2576,6 +2626,7 @@ class CrossingManager(Node):
             self.tile_asked = {req.obstacle_id: req.obstacle_type} \
                 if BOX_TILES and req.obstacle_id and \
                 str(req.obstacle_type).startswith('terrain') else {}
+            self.side_nudge = {}         # side_room_nudge: per crossing
             o = None
             for _ in range(20):          # give /obstacles a moment after start-up
                 o = self.find_track(req.obstacle_id, req.obstacle_type)

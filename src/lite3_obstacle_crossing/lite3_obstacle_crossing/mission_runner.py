@@ -3320,8 +3320,7 @@ class MissionRunner(Node):
             return False
         sgn = rs[0]
         heading = robot[2] + sgn * math.pi / 2
-        room = free_distance(Grid.from_msg(self.map), robot[0], robot[1], heading, skip=0.1,
-                             max_range=1.0, half_width=0.25)
+        room = self.flank_room(Grid.from_msg(self.map), robot, sgn)
         d = min(0.15, room - 0.17 - 0.05)
         if d < 0.08 or self.move_blocked(robot, heading):
             self.log(f'{why}: rolled {math.degrees(rs[1]):.0f} deg, no room to step down to the '
@@ -4024,15 +4023,24 @@ class MissionRunner(Node):
             self.log(f'blind move went {moved:.2f} of {dist:.2f} m: not that way from here again')
         self.sleep(0.5)
 
+    def flank_room(self, g, robot, sgn):
+        """Free room off the dog's left (sgn +1) or right (-1) flank on the SLAM map, over
+        its whole length: rays every 0.1 m from tail to nose (0.35 m each way). The 3 rays at
+        -0.25/0/+0.25 missed a wall corner by the nose: E real_717r10, 5 left side steps into
+        the wall at (2.70,1.16), 6 collisions."""
+        heading = robot[2] + sgn * math.pi / 2
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        return min(free_distance(g, robot[0] + a * c, robot[1] + a * s_, heading, skip=0.1,
+                                 max_range=1.0, half_width=0.05)
+                   for a in (-0.35, -0.25, -0.15, -0.05, 0.05, 0.15, 0.25, 0.35))
+
     def side_step(self, robot, dist, speed=0.1):
         """Step sideways towards the side with more room on the SLAM map: wedged in a corner
         with no room behind either (round 6 seed 6: ended its run there)."""
         if self.map is None:
             return
         g = Grid.from_msg(self.map)
-        room = {sgn: free_distance(g, robot[0], robot[1], robot[2] + sgn * math.pi / 2,
-                                   skip=0.1, max_range=1.0, half_width=0.25)
-                for sgn in (1, -1)}
+        room = {sgn: self.flank_room(g, robot, sgn) for sgn in (1, -1)}
         sgn = max(room, key=room.get)
         last = getattr(self, 'last_side_step', None)
         if last is not None and math.hypot(robot[0] - last[0], robot[1] - last[1]) < 0.3 and \
