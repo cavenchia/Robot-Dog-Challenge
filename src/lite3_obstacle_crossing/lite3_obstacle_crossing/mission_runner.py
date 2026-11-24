@@ -843,7 +843,10 @@ class MissionRunner(Node):
 
     def set_state(self, s):
         self.cur_state = s
-        self.state_pub.publish(String(data=s))
+        try:
+            self.state_pub.publish(String(data=s))
+        except Exception:       # shutting down: the context is gone (real dog 24 Nov, on Ctrl-C)
+            pass
 
     # states whose walks may stand in a new cell on the way (the cell stop inside a goal)
     CELL_STAND_STATES = ('EXPLORE', 'EXPLORE:FRONTIER', 'EXPLORE:WALK', 'EXPLORE:INSPECT',
@@ -6860,6 +6863,16 @@ class MissionRunner(Node):
             # the steps) or the crossing code once it is typed
             looked = self.__dict__.setdefault('square_looked', set())
             if tgt in looked:
+                if BOX_TILES:
+                    # not Nav2 onto it: Nav2 drove at a slant onto the raised tile, stopped on
+                    # the height change and rolled 17 deg (real dog 24 Nov box_0840, an
+                    # "unknown (stairs-like)" troughs/triangles tile). Square on, box gait
+                    self.log(f'walk: plan step {cur} -> {tgt}: {risky.type} {risky.id} still '
+                             'there after the look: a square-on walk in, not a Nav2 leg')
+                    if not self.enter_cell_square(tgt, robot, 'stairs-like cell'):
+                        self.sleep(2.0)     # refused: no tight loop (still never Nav2 onto it)
+                    self.cw_pick_t = time.monotonic()
+                    return 'acted'
                 return None
             looked.add(tgt)
             (lx, ly), _ = cell_centre(cells, tgt)
