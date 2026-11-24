@@ -1450,6 +1450,18 @@ class MissionRunner(Node):
             self.get_logger().info(f'on a terrain cell: not turning {math.degrees(err):.0f} deg '
                                    'here', throttle_duration_sec=5.0)
             return
+        if self.map is not None:
+            # the short way round sweeps the body through a wall on the map, the long way
+            # doesn't: the long way. D tr140 t2: 27 body hits turning in place at (0.69,4.32)
+            # in a corner of the outer walls, 437 s, -235 pts
+            g = Grid.from_msg(self.map)
+            half = self.config.robot_length / 2
+            if not turn_sweep_clear(g, robot[0], robot[1], robot[2], err, half, 0.19):
+                other = err - math.copysign(2 * math.pi, err)
+                if turn_sweep_clear(g, robot[0], robot[1], robot[2], other, half, 0.19):
+                    self.log(f'turning {math.degrees(other):.0f} deg the long way round: the '
+                             f'short way ({math.degrees(err):.0f}) sweeps a wall')
+                    err = other
         self.turn(err)
         self.sleep(dwell)
 
