@@ -259,13 +259,13 @@ def make_handler(state, kind):
                 a = state.args
                 time.sleep(random.uniform(a.delay_min, max(a.delay_min, a.delay_max)))
                 pl = prompt.lower()
-                if 'curtain' in pl:
-                    result = 'no' if random.random() < a.curtain_no else 'yes'
-                elif 'is_warning_sign' in pl:          # scene_agnes: a zoomed sign crop
+                if 'is_warning_sign' in pl:          # scene_agnes: a zoomed sign crop
                     result = json.dumps({'is_warning_sign': True, 'hazard': 'high_voltage',
                                          'symbol': 'lightning bolt', 'confidence': 0.8})
                 elif 'scene_confidence' in pl:         # scene_agnes: its own answer keys
                     result = json.dumps(agnes_answer(state.answers[(k - 1) % len(state.answers)]))
+                elif 'curtain' in pl:
+                    result = 'no' if random.random() < a.curtain_no else 'yes'
                 elif 'qr' in pl and 'scene_type' not in pl:
                     result = json.dumps({'qr_text': KEY['M04']['message']})
                 else:
