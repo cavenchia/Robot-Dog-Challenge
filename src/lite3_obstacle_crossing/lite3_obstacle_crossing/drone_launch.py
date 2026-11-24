@@ -548,6 +548,9 @@ def main():
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        node.stop()
+        try:
+            node.stop()
+        except Exception:               # noqa: BLE001 - the context is gone at ctrl-c
+            pass
         node.destroy_node()
         rclpy.try_shutdown()
