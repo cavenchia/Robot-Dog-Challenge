@@ -8168,8 +8168,15 @@ class MissionRunner(Node):
                 getattr(self, 'cells', None) is not None and \
                 len(self.cells.first) < self.cells.ni * self.cells.nj and \
                 state.get('walk_back_in', 0) < 2
+            if spare_o and state.get('back_in_cells') is not None and \
+                    len(self.cells.first) <= state['back_in_cells']:
+                # the last time back in stood in no new cell: out for good. H tr248 t2 walked
+                # out and back in twice (7 of 15 cells each time, ~65 s stalled at the gap
+                # each round) before heading out at 498 s
+                spare_o = False
             if g is not None and not bounds.inside(robot[0], robot[1], -0.3) and \
                     self.done_type('stairs') and self.done_curtain() and spare_o:
+                state['back_in_cells'] = len(self.cells.first)
                 # both must-dos done but minutes left, scans to do and cells never stood in:
                 # back in for them (caven: the dog should score scans; A1 "room scans along the
                 # way"). E tr142/154/155 t2 walked out here at ~245 s with 395-466 s unused,
