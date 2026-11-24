@@ -4165,12 +4165,20 @@ class MissionRunner(Node):
                 deep = max(deep, 0.95)
             wide = max(t.face_width, t.entry_width) / 2 + 0.15
 
-            def inside(d):
-                px, py = robot[0] + bx * (d + half), robot[1] + by * (d + half)
-                along = c * (px - tx) + s_ * (py - ty)
-                lat = -s_ * (px - tx) + c * (py - ty)
-                return -0.10 < along < deep + 0.10 and abs(lat) < wide
-            if inside(0.0):
+            def inside(d, offs=(-0.20, 0.0, 0.20), m=0.20):
+                # the tail's two corners too, not only its middle, and 0.20 m round the track
+                # (the map sat ~0.1 m off truth there): H tr326 t2, off the crossed stairs 21
+                # at (1.65,4.69), "backing off 0.50 m" with the tail's middle outside the old
+                # 0.10 m margin, a hind foot onto the bottom step at tilt 18, stranded to the end
+                for off in offs:
+                    px = robot[0] + bx * (d + half) - by * off
+                    py = robot[1] + by * (d + half) + bx * off
+                    along = c * (px - tx) + s_ * (py - ty)
+                    lat = -s_ * (px - tx) + c * (py - ty)
+                    if -m < along < deep + m and abs(lat) < wide:
+                        return True
+                return False
+            if inside(0.0, (0.0,), 0.10):
                 continue        # the tail is on it already: not this check's business
             # the first 5 cm step that reaches it, if any within best (a float sum short of
             # best by 1e-17 read every stairs track as "behind": E real_719c, 2 m away)
