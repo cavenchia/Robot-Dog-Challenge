@@ -206,6 +206,54 @@ def TERRAIN_START(cell):
     return default_start(cell)
 
 
+# --- the roller cell (2026-11-24) ------------------------------------------------------
+# A 10 cm cell with a roller lying across it: the roller's top is 25 cm above the ground, 15 cm
+# above the cell floor, which is the most rug_h_step can do. The near side of the roller is
+# 0.438 m (the other side of the cell: 0.45 m) from the cell's entry edge. The default plan is
+# one rug_general segment, so this walks rug_general up to just short of the roller, switches
+# to rug_h_step with the dog standing on the cell, and walks over. Set ROLLER_CELL = True when
+# the cell in front of the dog is the roller cell: the detector has no type for it (it reads
+# as terrain_triangles or terrain_cell), so this is NOT guessed from the cloud.
+ROLLER_CELL = False
+ROLLER_AT_M = 0.438             # entry edge to the near side of the roller (the nearer of 43.8/45)
+ROLLER_SWITCH_BEFORE_M = 0.17   # switch gait with the nose this far short of the roller
+ROLLER_SPEED = 0.10             # m/s over the roller, as the stairs
+
+
+def roller_terrain(run):
+    """General up to the roller, H-Step over it. Keeps trying when it stalls on the roller:
+    backs up to where it switched gait and walks at it again, until it is over, the operator
+    cancels, or the tilt limit aborts (the Lite3 remote is the emergency stop)."""
+    from .crossing_manager import Retryable
+    cm = run.cm
+    total = sum(seg.distance for seg in run.plan)
+    gap = cm.p['cross_standoff'] - cm.config.robot_length / 2     # nose to the edge at the start
+    first = gap + ROLLER_AT_M - ROLLER_SWITCH_BEFORE_M
+    rest = total - first
+    if rest <= 0.1:
+        run.log.warn('roller cell: plan is shorter than the roller spot, default crossing')
+        return default_terrain(run)
+    run.log.info(f'roller cell: rug_general {first:.2f} m, then rug_h_step {rest:.2f} m')
+    run.gait('rug_general')
+    run.walk(first, 0.12)                 # a stall here backs out and retries as usual
+    run.gait('rug_h_step')
+    tries = 0
+    while True:
+        tries += 1
+        try:
+            run.walk(rest, ROLLER_SPEED)
+            return
+        except Retryable as e:
+            back = run.walked()
+            run.log.warn(f'roller try {tries} failed ({e}); backing up {back:.2f} m and '
+                         'trying again')
+            run.stop(cm.p['settle_time'])
+            if back > 0.02:
+                cm.drive_straight(back, cm.p['backout_speed'], run.gh, 'BACK_OUT',
+                                  back / cm.p['backout_speed'] * 3 + 5, True, reverse=True)
+            run.stop(cm.p['settle_time'])
+
+
 def TERRAIN(run):
     """Cross the cell. Called at the TERRAIN_START pose (or squared up at the usual crossing
     start when that returned None), in the flat gait; return once the body is off the far side,
@@ -213,9 +261,11 @@ def TERRAIN(run):
 
     Teammates: replace the body below with your own crossing. Keep default_terrain(run) as
     the fallback until yours passes in the sim and on the dog."""
+    if ROLLER_CELL:
+        return roller_terrain(run)
     default_terrain(run)
 
 
-__all__ = ['TERRAIN', 'TERRAIN_START', 'TerrainCell', 'TerrainRun', 'TERRAIN_TYPES',
+__all__ = ['TERRAIN', 'roller_terrain', 'ROLLER_CELL', 'TERRAIN_START', 'TerrainCell', 'TerrainRun', 'TERRAIN_TYPES',
            'default_start', 'default_terrain', 'inner_corner_start', 'inner_arc_terrain',
            'max_turn_deg']
