@@ -2483,6 +2483,16 @@ class MissionRunner(Node):
                 self.log(f'{o.type} {o.id}: crossed as the stairs but the body rose only '
                          f'{rise:+.2f} m: the stairs are not done')
                 self.crossed_types.discard('stairs')
+        share_ = float(getattr(now or o, 'type_share', 0.0) or 0.0)
+        if BOX_TILES and z_live and rise is not None and rise < 0.12 and share_ < 0.05 and \
+                'stairs' in self.crossed_types and not hasattr(self, 'stairs_t') and \
+                o.type == 'stairs' and not getattr(self, 'big_jump_seen', False):
+            # typed stairs on shape alone (under 5% stairs votes) and a tile's rise, not a
+            # flight's (0.12-0.15): not the stairs. B real_702r9: the troughs typed stairs 11
+            # {unknown 38, course_step 1} h 0.76, "crossed" at +0.10, the real stairs never tried
+            self.log(f'{o.type} {o.id}: {share_:.0%} stairs votes and the body rose only '
+                     f'{rise:+.2f} m: the stairs are not done')
+            self.crossed_types.discard('stairs')
         if 'stairs' in self.crossed_types and not hasattr(self, 'stairs_t') and \
                 'stairs' in (o.type, done_as.group(1) if done_as else ''):
             # a weak stairs track crossed while a much stronger one waits elsewhere: that one
