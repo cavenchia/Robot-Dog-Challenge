@@ -2637,7 +2637,10 @@ class MissionRunner(Node):
         todo = [o for o in self.obstacles.obstacles
                 if not o.crossed and o.confirmed and o.type != 'unknown'
                 and o.id not in state['crossed'] and o.id not in tried and
+                o.id not in getattr(self, 'no_rise_fails', {}) and
                 self.track_in_course(o)]
+        # (not a track whose crossing already stalled or timed out with no rise: K tr255 t1
+        # tried triangles 8, stalled at 0.23 m into a wall, again as a last resort twice)
         # (not a track outside the outer wall: E real_718d tried "curtain 7" at (1.22,-1.34),
         # 1.3 m outside the course, 5 times, "Nav2 could not reach the pre-stage pose")
         if not todo:
