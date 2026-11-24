@@ -239,7 +239,10 @@ def edge_check_back(grid, robot, half_len, half_wid, dist, behind=0.10, side=0.0
         P = np.asarray(walked, dtype=float).reshape(-1, 2)
         near = np.hypot(P[:, 0] - robot[0], P[:, 1] - robot[1]) < r + 0.2
         for px, py in P[near]:
-            unseen = unseen & (np.hypot(X - px, Y - py) > 0.15)
+            # (0.22: the body's own width with the legs, 0.20 either side. At 0.15 the trail
+            # left the strip's outer 5 cm either side "never seen": E tr143 t1, "32% of the
+            # floor behind never seen" x124 on floor it had walked up)
+            unseen = unseen & (np.hypot(X - px, Y - py) > 0.22)
     unk = np.count_nonzero(strip & unseen) / total
     if unk > unknown_max:
         return f'{100 * unk:.0f}% of the floor behind never seen'
