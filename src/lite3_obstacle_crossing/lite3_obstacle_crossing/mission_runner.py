@@ -224,7 +224,7 @@ class MissionRunner(Node):
         self.declare_parameter('explore_walk_gait', step_up_gait('rug_h_step', BOX_STEP, 'terrain')
                                if BOX_TILES else 'rug_h_step')
         self.declare_parameter('explore_walk_speed',
-                               float(os.environ.get('LITE3_EXPLORE_WALK_SPEED', '0.10')))
+                               float(os.environ.get('LITE3_EXPLORE_WALK_SPEED', str(STEPUP_SPEED))))
         self.declare_parameter('explore_walk_max', 6)        # walks per explore step
         # most a turn on the spot may be while the dog stands on a terrain cell (deg)
         self.declare_parameter('terrain_turn_max_deg', 30.0)
@@ -3723,7 +3723,7 @@ class MissionRunner(Node):
         # (3x5_real trial 1 on e507619: backed off the troughs box in rug_h_step and fell at
         # its 20 cm edge)
         self.box_gait_if_raised('back off')
-        speed = min(speed, STEPUP_SPEED) if BOX_TILES else speed
+        speed = STEPUP_SPEED if BOX_TILES else speed
         heading = robot[2] + math.pi
         if self.move_blocked(robot, heading):
             self.log('not backing off: a back-off from here went nowhere before')
@@ -3864,7 +3864,7 @@ class MissionRunner(Node):
             self.log(f'not side-stepping {"left" if sgn > 0 else "right"}: {why}')
             return
         self.box_gait_if_raised('side step')
-        speed = min(speed, STEPUP_SPEED) if BOX_TILES else speed
+        speed = STEPUP_SPEED if BOX_TILES else speed
         heading = robot[2] + sgn * math.pi / 2
         if self.move_blocked(robot, heading):
             self.log(f'not side-stepping {"left" if sgn > 0 else "right"}: a step that way '
@@ -7936,6 +7936,17 @@ class MissionRunner(Node):
                     state['no_plan'].clear()
                     state['failed_goals'].clear()
                     continue
+            if not targets and spec.get('stop_when_all_visited') and cells is not None and \
+                    len(cells.first) < cells.ni * cells.nj:
+                # a test course whose target is every cell: never "done" with one unvisited.
+                # Real dog 24 Nov (box_0813, blocks): backed off the 23 cm box at tilt 25, called
+                # the box cell "a look, not walk in", "exploration done in 14 s" and MISSION
+                # COMPLETE with 1 of 2 cells. A failed step: the operator decides (r / n / k)
+                msg = (f'explore: {len(cells.first)} of {cells.ni * cells.nj} cells visited and '
+                       'nothing left to try: NOT done (stop_when_all_visited)')
+                self.get_logger().error(msg)
+                self.set_state(msg)
+                return False
             if not targets:
                 self.log(f'exploration done in {time.monotonic() - start:.0f} s: no frontier, '
                          f'obstacle or unknown left inside the bounds; exits seen: '

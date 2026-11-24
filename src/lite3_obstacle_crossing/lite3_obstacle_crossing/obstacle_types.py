@@ -165,7 +165,7 @@ class Config:
             margin = t.exit_margin if t else 0.3
             return [Segment(gait, start_offset + depth + self.robot_length / 2 + margin,
                             STEPUP_SPEED if is_step_up(entry_step_height, type_name)
-                            else 0.12)]
+                            else max(0.12, TERRAIN_MIN_SPEED))]
         out = []
         depth = t.extent(depth)
         for s in t.segments:
@@ -173,11 +173,17 @@ class Config:
                 else s.distance
             speed = min(s.speed, STEPUP_SPEED) if is_step_up(entry_step_height, type_name) \
                 else s.speed
+            if type_name != 'stairs':
+                speed = max(speed, TERRAIN_MIN_SPEED)
             out.append(Segment(step_up_gait(s.gait, entry_step_height, type_name), d, speed))
         return out
 
 
-STEPUP_SPEED = 0.10     # m/s at most onto a ~20 cm box tile (caven 2026-11-22: slowly)
+# m/s on every terrain tile, step up/down and the curtain (caven 2026-11-24: "do more momentum.
+# increase min speed to 0.2m/s for all terrains"; was 0.10, caven 2026-11-22 "slowly"). Also the
+# least speed of any non-stairs crossing plan. LITE3_TERRAIN_MIN_SPEED=0.10 restores the old one
+TERRAIN_MIN_SPEED = float(os.environ.get('LITE3_TERRAIN_MIN_SPEED', '0.20') or 0.20)
+STEPUP_SPEED = TERRAIN_MIN_SPEED
 
 
 # Every terrain tile is taken as sitting on a ~20 cm box (caven 2026-11-22: many tiles on the
