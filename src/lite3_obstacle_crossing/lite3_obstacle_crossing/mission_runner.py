@@ -10550,7 +10550,19 @@ class MissionRunner(Node):
                 # into the outer wall with 0 seen gaps (r201)
                 # nor with a gap "seen" but no way out through it chosen: 548 walked east into
                 # a wall missing from the map, 0 ways out through a seen gap (r208)
-                if choice is not None and math.hypot(px - choice[0], py - choice[1]) < 0.6:
+                # no gap chosen (every way out "no plan") but the far wall right here is open
+                # the width of a real gap (0.75-1.0 m read; a wall missing from the map reads
+                # 1.7-2.4): A tr149 t2, down the stairs into the exit cell at (0.9,4.5), the gap
+                # 0.6 m north open [2.25 x3, 1.05, 0.95, 0.95], 29 open areas "no plan", the
+                # SLAM legs clipping the gap's wall end; out only at t714 with 13 wall hits
+                near_gap = choice is None and self.exit_side_ok(ox, oy, px, py) and \
+                    0.7 <= self.open_widths(grid, px, py, ox, oy, seen=True,
+                                            bounds=self.bounds)[0] <= 1.4
+                if near_gap:
+                    self.log(f'exit: the far wall straight out at ({px:.1f},{py:.1f}) is open a '
+                             'gap wide: walking out that way')
+                if near_gap or (choice is not None and
+                                math.hypot(px - choice[0], py - choice[1]) < 0.6):
                     if 0.25 * k + beyond > 0.2:
                         targets.append((robot[0] + (0.25 * k + beyond) * ox,
                                         robot[1] + (0.25 * k + beyond) * oy))
