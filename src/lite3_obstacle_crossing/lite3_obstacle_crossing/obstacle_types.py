@@ -501,6 +501,12 @@ class Tracker:
                     # w 0.99, by the west wall, held as stairs 33 for 420 s, 6 wall hits. (540's
                     # real stairs {unknown 10, stairs 7} h 0.4 read 0.7 wide: kept)
                     named.pop('stairs', None)
+                if named and max(named.values()) < 3 and best.face_width > 1.2:
+                    # two named votes on a face wider than a cell (tiles read up to ~1.05): no
+                    # type. D tr194 t2: triangles 16 {triangles 2, unknown 5} w 1.50 h 0.63 in
+                    # front of the trial-2 stairs held the line-up and pre-stage line as
+                    # "on or past" / "runs over" a tile, 4 stairs tries lost
+                    named = {}
                 if named and max(named.values()) < 3 and \
                         best.type_votes.get('unknown', 0) >= 30 * max(named.values()):
                     # one or two named votes in hundreds of unknown looks is noise, not a type:

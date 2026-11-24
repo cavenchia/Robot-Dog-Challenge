@@ -716,6 +716,18 @@ class CrossingManager(Node):
             # refusing them kept round 50 seed 502 from a curtain it crossed in rounds 47, 49
             if t.id == o.id:
                 continue
+            if o.type == 'stairs' and int(getattr(t, 'observations', 99)) < 20:
+                # a thin track on the stairs' own approach, within 1 m in front of their
+                # entry and on their axis: their riser or rails seen at a slant, not a tile.
+                # D tr194 t2: "the line runs over terrain_triangles 16" (x7) 0.67 m in front
+                # of the trial-2 stairs, x6 refusals
+                ex_, ey_, eyaw_ = pose_xyyaw(o.entry_pose)
+                tx_, ty_, _ = pose_xyyaw(t.entry_pose)
+                ce_, se_ = math.cos(eyaw_), math.sin(eyaw_)
+                al_ = ce_ * (tx_ - ex_) + se_ * (ty_ - ey_)
+                lt_ = -se_ * (tx_ - ex_) + ce_ * (ty_ - ey_)
+                if -1.0 <= al_ <= 0.1 and abs(lt_) < 0.4:
+                    continue
             if any_type:
                 # (every track but a curtain, confirmed or not: a box tile or the stairs typed
                 # anything, under BOX_TILES)
