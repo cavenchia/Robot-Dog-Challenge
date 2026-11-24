@@ -9020,6 +9020,13 @@ class MissionRunner(Node):
                                 here_ = lookup_xyyaw(self.tf_buffer, self.frame,
                                                      self.robot_frame)
                                 self.back_off(0.15)
+                                if here_ is not None and self.leaning_steep(15.0):
+                                    # straddling the box edge, back-off refused: the committed
+                                    # move on up (caven 23 Nov: one slow walk on when stuck
+                                    # ~20 deg with the edge behind; never stop straddling). L
+                                    # tr219 t2: half up the blocks tile before curtain 1,
+                                    # refused 'leaning 19-20 deg' every 6 s for 50 s, HANDOVER
+                                    self.frozen_walk_on(here_, f'{o.type} {o.id} line-up')
                                 if here_ is not None and self.leaning_steep(18.0):
                                     self.back_to_level(here_, f'{o.type} {o.id} line-up')
                                 self.stop()
