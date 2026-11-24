@@ -105,3 +105,14 @@ def test_strike_on_pitch_rate():
     for i in range(6):
         p.speed(t, a, 0.0, -math.radians(4 * i)); a += 0.01; t += 0.05
     assert p.strikes == 1
+
+
+def test_strike_stops_against_a_flat_wall():
+    from lite3_obstacle_crossing.climb_profile import ClimbProfile
+    p = ClimbProfile(0.20, 2.0, 0.0, 0.0, env={}, strike=True)
+    t, a = 0.0, 0.0
+    while t < 30.0:
+        v = p.speed(t, a, 0.0, 0.0)
+        a += (v if t < 1.5 else 0.0) * 0.05
+        t += 0.05
+    assert p.strikes == 2

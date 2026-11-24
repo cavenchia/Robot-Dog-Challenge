@@ -64,6 +64,7 @@ class ClimbProfile:
         self.strike_until = None
         self.strike_ready = 0.0
         self.strikes = 0
+        self.flat_strikes = 0
         self._hist = []               # (t, along, pitch, commanded speed)
         self._cmd = base_speed
         self.boost_since = None       # time the current boost started
@@ -149,6 +150,16 @@ class ClimbProfile:
                 why = f'nose-up {math.degrees(rate):.0f} deg/s'
         if why is None:
             return 0.0
+        if why.startswith('speed') and abs(pitch - self.pitch0) < math.radians(3.0):
+            # slowed with the body flat: a wall or a wedge, not a foot on a step edge. Two of
+            # those and the reflex is off for this crossing (sim A/B E strike_new t1: 25
+            # strikes into a wall, pitch 0, no rise)
+            self.flat_strikes += 1
+            if self.flat_strikes > 2:
+                if self.flat_strikes == 3:
+                    self.events.append((t, 'strike reflex off: slowed twice with the body flat '
+                                           '(a wall, not a step)'))
+                return 0.0
         self.strikes += 1
         self.strike_until = t + self.strike_s
         self.events.append((t, f'strike at {along:.2f} m ({why}): push {self.boost:.2f} m/s '
