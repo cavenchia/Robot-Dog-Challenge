@@ -622,6 +622,12 @@ class CrossingManager(Node):
         if self.map is None or o is None or getattr(o, 'entry_pose', None) is None or \
                 o.id in getattr(self, 'side_nudge', {}):
             return o
+        if o.type != 'curtain':
+            # the curtain only (its line-up spot is in a corridor): a tile's entry is put on its
+            # cell's middle line on purpose, and the tile's own rim reads as the "wall". E tr245
+            # t1: triangles 9 "0.08 m off a wall on the left", entry moved 0.16 m right off the
+            # cell line, the crossing hit the outer wall at (1.67,0.29) and the run ended there
+            return o
         g = Grid.from_msg(self.map)
         x, y, yaw = pose_xyyaw(o.entry_pose)
         sx, sy = x - standoff * math.cos(yaw), y - standoff * math.sin(yaw)
