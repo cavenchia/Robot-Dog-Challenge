@@ -443,7 +443,11 @@ class Tracker:
                     named.pop('curtain', None)
                 if (named.get('stairs', 0) < 3 and best.type_votes.get('unknown', 0) >= 10) or \
                         (best.type_votes.get('unknown', 0) >= 4 * named.get('stairs', 0) and
-                         named.get('stairs', 0) < 30) or \
+                         named.get('stairs', 0) < 30 and
+                         # (not rail-high with 20+ stairs votes: A tr161 t1's real stairs
+                         # {stairs 25, unknown 125}, h 0.69, went back to unknown, never tried;
+                         # the walls read 0.55)
+                         not (best.max_height >= 0.60 and named.get('stairs', 0) >= 20)) or \
                         best.type_votes.get('unknown', 0) >= 10 * named.get('stairs', 0):
                     # (10x unknown drops even 30+ stairs votes: E tr43 t1's dead-end phantom
                     # {stairs 123, unknown 1901} held a flat dead end as stairs all run; the
