@@ -22,9 +22,11 @@ What the real dog showed, and what each part does about it:
     trough. Walking backwards out of the cell in H-Step is allowed (2026-11-20) but risky, so it
     is done slowly. So: H-Step the whole way, the crossing cut into short forward moves with a
     pause after each, no turning while moving, and a settle check (tilt small, body still)
-    after every pause before the next move. A stall on the cell is backed out of by this code,
-    in short slow steps with the same pause and settle check, to the squared-up start pose,
-    instead of the manager's one continuous reverse. The last forward move is slower.
+    after every pause before the next move. A stall anywhere on the way over (2026-11-24, caven):
+    back up 10 cm slowly (Tuning.retry_backup), settle, and walk at it again, with no limit on
+    the tries; this applies to every crossing here (cross_with_retries). Tilt over the limit, a
+    dog that will not settle, and a stall while backing up still stop and wait for a person.
+    The last forward move is slower.
     CLASH WITH THE TEAM RULES: docs/CONFIRMED_RULES.md C1 and C10 (Caven, 21 Nov) say cross in
     one committed move and never stop straddling an edge, and C4 says troughs use General. The
     pauses on the cell and H-Step here come from your real-dog tests (20 Nov). Tuning.committed=True
@@ -38,6 +40,10 @@ What the real dog showed, and what each part does about it:
     in the flat gait to 25 cm before the edge, stands still, switches to H-Step, climbs, and
     pauses. The mission's TERRAIN hook is NOT called for course_step (terrain.TERRAIN_TYPES), so
     only the terrain_auto node uses this one.
+
+The roller cell (a 10 cm cell with a roller 15 cm high across it, 2026-11-24): roller_crossing,
+  H-Step set once on the flat before the edge, the same retry loop as every other crossing here.
+  Off unless Tuning.roller_cell is True (or run.kind() is 'roller'): the detector can not name it.
 
 Blocks have no finding yet: blocks_crossing is a placeholder (H-Step 0.08 m/s, one committed move,
 settle after), like Caven's default. The real triangles cell often reads as terrain_blocks from
@@ -55,7 +61,7 @@ import math
 import time
 from dataclasses import dataclass
 
-from .terrain import default_start, default_terrain
+from .terrain import TERRAIN_TYPES, default_start, default_terrain, gait_for_step
 
 
 @dataclass
@@ -76,6 +82,16 @@ class Tuning:
     settle_timeout: float = 10.0        # s to wait for that before giving up (abort)
     back_chunk: float = 0.15            # m per move while backing out of a trough
     back_speed: float = 0.05            # m/s while backing out
+    # the cell with the roller on it (2026-11-24): a 10 cm cell with a roller lying across it, its
+    # top 15 cm above the cell floor (25 cm above the ground), 0.438 m / 0.45 m from the entry
+    # edge. The detector has no type for it (it reads as terrain_triangles or terrain_cell), so
+    # set roller_cell = True when the cell in front of the dog is that one (or give run.kind()
+    # 'roller', e.g. from a photo classifier). The gait comes from the step height.
+    roller_cell: bool = False
+    roller_step: float = 0.15
+    # a stall anywhere on the way over: back up this far (slowly, then settle) and walk at it
+    # again, with no limit on the tries (the Lite3 remote is the emergency stop)
+    retry_backup: float = 0.10
     block_gait: str = 'rug_h_step'      # no finding yet for blocks: Caven's default, H-Step
     block_speed: float = 0.08
     # True: H-Step on every cell (slopes too), set once while standing still, never changed on
@@ -251,6 +267,64 @@ def walk_with_pauses(run, chunks, speed, pause, tuning=None, last_speed=None, or
         stabilise(run, pause, tuning)
 
 
+def back_up_a_little(run, distance, tuning):
+    """Reverse `distance` m straight back, slowly, then stand still until settled. A stall while
+    reversing, or too much tilt, needs a person."""
+    Retryable = retryable(run)
+    if distance <= 0.01:
+        return
+    try:
+        run.cm.drive_straight(distance, tuning.back_speed, run.gh, 'BACK_UP',
+                              distance / tuning.back_speed * 3.0 + 5.0, True, reverse=True)
+    except Retryable as e:
+        run.abort(f'stalled while backing up ({e}), needs a person')
+    stabilise(run, tuning.pause, tuning)
+
+
+def cross_with_retries(run, total, edge, speed, tuning, chunk=float('inf'), last_speed=None,
+                       pause=None, settle=True):
+    """Walk `total` m straight ahead in moves (first up to `edge` m, then `chunk` m at a time;
+    the default chunk is one move), standing still `pause` s after each (and waiting until
+    settled when `settle`). The last move uses `last_speed` when set.
+
+    A stall anywhere (including trying to climb onto the cell) backs the dog up
+    tuning.retry_backup m (never behind where it started), settles, and walks the rest again,
+    with no limit on the tries. A stall within 0.35 m of the end counts as crossed (the
+    manager's own rule). Too much tilt, a dog that will not settle, and a stall while backing
+    up are not retried: they need a person."""
+    Retryable = retryable(run)
+    pause = tuning.pause if pause is None else pause
+    progress, tries = 0.0, 0                 # progress: metres along the crossing from the start
+    while True:
+        chunks = chunk_plan(total - progress, max(0.0, edge - progress), chunk)
+        stalled = False
+        for i, d in enumerate(chunks):
+            name = f'CROSS:{i + 1}/{len(chunks)}'
+            run.state(name, progress / total if total else 1.0)
+            v = last_speed if (last_speed and i == len(chunks) - 1) else speed
+            try:
+                run.walk(d, v, state=name)
+            except Retryable as e:
+                progress += run.walked()
+                if progress >= total - 0.35:
+                    run.log.warn(f'{e}: {total - progress:.2f} m short of the end, taking it '
+                                 'as crossed')
+                    return
+                tries += 1
+                back = min(tuning.retry_backup, progress)
+                run.log.warn(f'try {tries} stalled at {progress:.2f} of {total:.2f} m ({e}): '
+                             f'backing up {back:.2f} m and trying again')
+                stabilise(run, tuning.pause, tuning)
+                back_up_a_little(run, back, tuning)
+                progress -= back
+                stalled = True
+                break
+            progress += d
+            stabilise(run, pause, tuning if settle else None)
+        if not stalled:
+            return
+
+
 def exit_turn(run, tuning):
     """Optional: turn towards the way out after crossing, alone, with a pause either side."""
     if tuning.exit_turn_deg <= 0 or run.exit not in ('left', 'right') or run.max_turn() <= 0:
@@ -265,29 +339,49 @@ def exit_turn(run, tuning):
 
 def troughs_crossing(run, tuning=TUNING):
     """H-Step all the way, short forward moves, a pause and settle check after each, a slower
-    last move, and a slow stepwise back-out if it stalls on the cell."""
+    last move. A stall backs up retry_backup m and tries again, without a limit."""
     total = sum(seg.distance for seg in run.plan)
     edge = float(run.cm.p.get('cross_standoff', 0.45))
-    chunks = chunk_plan(total, edge, total if tuning.committed else tuning.trough_chunk)
-    if not chunks:
+    if total <= 0:
         return
-    run.log.info(f'troughs: {tuning.trough_gait}, {len(chunks)} moves, {tuning.pause:.0f} s '
-                 'pauses')
+    run.log.info(f'troughs: {tuning.trough_gait}, {tuning.pause:.0f} s pauses')
     run.gait(tuning.trough_gait)
-    origin = run.odom_pose()
-    walk_with_pauses(run, chunks, tuning.trough_speed, tuning.pause, tuning=tuning,
-                     last_speed=tuning.exit_speed, origin=origin, slow_back_out=True)
+    cross_with_retries(run, total, edge, tuning.trough_speed, tuning,
+                       chunk=float('inf') if tuning.committed else tuning.trough_chunk,
+                       last_speed=tuning.exit_speed)
+    exit_turn(run, tuning)
+
+
+def roller_crossing(run, tuning=TUNING):
+    """The cell with the roller: the gait is chosen by the biggest step (gait_for_step: 15 cm is
+    rug_h_step, at its limit) and set ONCE, standing still on the flat before the edge: the 0.61 m
+    dog may not fit on a cell with the roller 0.44 m in, so never switch on the cell. Then the
+    same short, paused, settled moves as the troughs, with the retry loop (a stall backs up 10 cm
+    and tries again, no limit). Nothing here turns while it walks."""
+    gait = gait_for_step(tuning.roller_step)
+    if gait is None:
+        run.abort(f'roller step {tuning.roller_step:.2f} m is beyond the gaits, needs a person')
+    total = sum(seg.distance for seg in run.plan)
+    edge = float(run.cm.p.get('cross_standoff', 0.45))
+    if total <= 0:
+        return
+    run.log.info(f'roller cell: {gait}, {tuning.pause:.0f} s pauses')
+    run.gait(gait)
+    cross_with_retries(run, total, edge, tuning.trough_speed, tuning,
+                       chunk=float('inf') if tuning.committed else tuning.trough_chunk,
+                       last_speed=tuning.exit_speed)
     exit_turn(run, tuning)
 
 
 def blocks_crossing(run, tuning=TUNING):
     """Placeholder until blocks are tested on the real dog: H-Step at 0.08 m/s in one straight
-    committed move, settling after (what Caven's default does)."""
+    committed move, settling after (what Caven's default does). A stall backs up retry_backup m
+    and tries again, without a limit."""
     total = sum(seg.distance for seg in run.plan)
     if total <= 0:
         return
     run.gait(tuning.block_gait)
-    walk_with_pauses(run, [total], tuning.block_speed, tuning.pause, tuning=tuning)
+    cross_with_retries(run, total, 0.0, tuning.block_speed, tuning)
     exit_turn(run, tuning)
 
 
@@ -308,7 +402,7 @@ def slopes_crossing(run, tuning=TUNING):
         speed = min(speed, tuning.step_speed)
         run.log.warn(f'slopes: first step {run.first_step_height():.2f} m, using {gait}')
     run.gait(gait)
-    walk_with_pauses(run, [total], speed, tuning.slope_pause)
+    cross_with_retries(run, total, 0.0, speed, tuning, pause=tuning.slope_pause, settle=False)
     exit_turn(run, tuning)
 
 
@@ -323,8 +417,9 @@ def step_up_crossing(run, tuning=TUNING):
         run.walk(approach, float(run.cm.p.get('approach_speed', 0.10)), state='CROSS:APPROACH')
         run.stop(1.0)
     run.gait(tuning.step_gait)          # stands still before and after the switch
-    walk_with_pauses(run, [max(0.0, total - approach)], tuning.step_speed, tuning.pause,
-                     tuning=tuning)
+    climb = max(0.0, total - approach)
+    if climb > 0:
+        cross_with_retries(run, climb, 0.0, tuning.step_speed, tuning)
 
 
 def custom_start(cell):
@@ -335,7 +430,9 @@ def custom_start(cell):
 def custom_terrain(run, tuning=TUNING):
     """Cross a terrain cell using what the real dog showed, per kind."""
     kind = run.kind()
-    if kind == 'terrain_cell':
+    if kind == 'roller' or (tuning.roller_cell and kind in TERRAIN_TYPES):
+        roller_crossing(run, tuning)
+    elif kind == 'terrain_cell':
         troughs_crossing(run, tuning)
     elif kind == 'terrain_triangles':
         slopes_crossing(run, tuning)
@@ -347,6 +444,6 @@ def custom_terrain(run, tuning=TUNING):
         default_terrain(run)
 
 
-__all__ = ['Tuning', 'TUNING', 'back_out_slowly', 'blocks_crossing', 'chunk_plan', 'retryable', 'custom_start', 'custom_terrain',
+__all__ = ['Tuning', 'TUNING', 'back_out_slowly', 'back_up_a_little', 'cross_with_retries', 'roller_crossing', 'blocks_crossing', 'chunk_plan', 'retryable', 'custom_start', 'custom_terrain',
            'slopes_crossing', 'stabilise', 'step_up_crossing', 'troughs_crossing',
            'turn_in_place', 'wait_settled', 'walk_with_pauses']
