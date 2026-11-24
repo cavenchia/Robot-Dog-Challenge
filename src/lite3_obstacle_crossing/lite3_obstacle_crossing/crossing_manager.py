@@ -1979,6 +1979,15 @@ class CrossingManager(Node):
             total = sum(seg.distance for seg in plan)
             robot = self.robot(self.p['global_frame'])
             far = self.tile_beyond_end(o, robot) if robot is not None else None
+            if far is not None:
+                # the tile starts at the cloth at the earliest: its far side is a full cell past
+                # the cloth whatever its track's entry says. E tr245 t2: the tile track's entry
+                # read 0.02 m ahead of the line-up (the cloth 0.3 m on), 1.44 m left the hind
+                # feet on the pipe tile (it spans the cloth to 1.02 m past it), tilt 12 to the end
+                cx_, cy_, _ = pose_xyyaw(o.entry_pose)
+                cl_ = math.cos(robot[2]) * (cx_ - robot[0]) + math.sin(robot[2]) * (cy_ - robot[1])
+                if cl_ > 0.0:
+                    far = min(max(far, cl_ + 1.02 + self.config.robot_length / 2 + 0.10), 2.4)
             if far is not None and far > total:
                 # a tracked tile behind the cloth: on over all of it in the same move, not a
                 # stop on its middle. A tr80 t2: the 1.16 m crossing onto the pipe tile ended
