@@ -141,7 +141,7 @@ class EdgeMap:
 
 
 def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_max=0.3,
-               inside=None, walled=None):
+               inside=None, walled=None, walked=None):
     """Is a move of the dog safe from box edges? grid = (x0, y0, res, w, h, data int8 array
     row-major); robot (x, y, yaw); direction 'back' or +1/-1 (side step left/right).
     Returns None if clear, else a reason string. An edge anywhere under the body (but its
@@ -190,6 +190,22 @@ def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_ma
     unseen = D == UNKNOWN
     if inside is not None:
         unseen = unseen | ~np.asarray(inside(X, Y), dtype=bool)
+    if walked is not None and len(walked):
+        # floor the dog itself stood on counts as seen (its width with the legs, 0.22 m)
+        P = np.asarray(walked, dtype=float).reshape(-1, 2)
+        P = P[np.hypot(P[:, 0] - robot[0], P[:, 1] - robot[1]) < r + 0.3]
+        for px, py in P:
+            unseen = unseen & (np.hypot(X - px, Y - py) > 0.22)
+    if walled is not None:
+        # floor beyond a mapped wall is no floor the move goes onto: E tr144 t1, on the hall
+        # floor in a dead-end cell beside its wall, "51% of the floor right never seen" x168
+        for jj, ii in zip(*np.nonzero(strip & unseen)):
+            if walled(X[jj, ii], Y[jj, ii]):
+                strip[jj, ii] = False
+                unseen[jj, ii] = False
+        total = np.count_nonzero(strip)
+        if total == 0:
+            return None
     unk = np.count_nonzero(strip & unseen) / total
     if unk > unknown_max:
         return f'{100 * unk:.0f}% of the floor {where} never seen'
