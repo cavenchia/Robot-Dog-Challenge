@@ -16,6 +16,7 @@ A frontier outside the arena bounds is where the arena opens to the outside: the
 
 from dataclasses import dataclass
 import math
+import os
 
 import numpy as np
 
@@ -548,7 +549,26 @@ def gap_stretch(g: Grid, x, y, ox, oy, search=0.3, extent=1.5, band=0.3, step=0.
     return x + mid * tx, y + mid * ty, (hi - lo + 1) * step
 
 
-def free_standoff(g: Grid, x, y, yaw, want, least, r=0.15, step=0.05):
+# the floor round the dog the LiDAR never sees (15 deg down from 12.5 cm up: no hits on the floor
+# nearer than ~1.3 m). An unknown map cell that close to the dog is taken as floor, a wall cell
+# never: the real dog's line-up spots in the start cell were "not seen floor" every time
+# (box_one triangles, 24 Nov, launch_20261124-174840 and -180130). LITE3_FLOOR_BLIND_R=0 is off
+FLOOR_BLIND_R = float(os.environ.get('LITE3_FLOOR_BLIND_R', '1.3') or 0.0)
+
+
+def seen_free(g: Grid, patch_i, patch_j, k, near=None):
+    """Is the (2k+1)^2 patch round map cell (patch_i, patch_j) free floor: seen free, or unknown
+    within FLOOR_BLIND_R of near=(x, y) (the dog)?"""
+    patch = g.data[patch_i - k:patch_i + k + 1, patch_j - k:patch_j + k + 1]
+    if np.all((patch >= 0) & (patch < FREE_MAX)):
+        return True
+    if near is None or FLOOR_BLIND_R <= 0 or np.any(patch >= FREE_MAX):
+        return False
+    cx, cy = g.xy(patch_i, patch_j)
+    return math.hypot(cx - near[0], cy - near[1]) <= FLOOR_BLIND_R
+
+
+def free_standoff(g: Grid, x, y, yaw, want, least, r=0.15, step=0.05, near=None):
     """The largest line-up distance from want down to least whose spot (x, y, yaw facing in)
     is seen free floor within r on the map, or None. In a dense grid the full standoff lands in
     the cell behind, often terrain or a wall (4x5 round 22: 'line-up spot is not free floor'
@@ -559,10 +579,8 @@ def free_standoff(g: Grid, x, y, yaw, want, least, r=0.15, step=0.05):
     d = want
     while d >= least - 1e-6:
         i, j = g.cell(x - d * c, y - d * s)
-        if k <= i < H - k and k <= j < W - k:
-            patch = g.data[i - k:i + k + 1, j - k:j + k + 1]
-            if np.all((patch >= 0) & (patch < FREE_MAX)):
-                return d
+        if k <= i < H - k and k <= j < W - k and seen_free(g, i, j, k, near):
+            return d
         d -= step
     return None
 
