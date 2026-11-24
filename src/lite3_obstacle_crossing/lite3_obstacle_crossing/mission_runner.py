@@ -4054,6 +4054,25 @@ class MissionRunner(Node):
                     continue
                 (x, y), _ = cell_centre(cells, (i, j))
                 options.append((math.hypot(x - robot[0], y - robot[1]), x, y, (i, j)))
+        leads = []
+        if not self.done_type('stairs') and self.obstacles is not None:
+            # the stairs not crossed: an unvisited cell next to a stairs or unknown track first,
+            # nearest or not. E tr142 t1 walked the west cells while (1, 0), the only way to
+            # its stairs/unknown tracks in the east, stayed unvisited until the end
+            for o in self.obstacles.obstacles:
+                if o.type not in ('stairs', 'unknown'):
+                    continue
+                ox, oy, oyaw = pose_xyyaw(o.entry_pose)
+                half = max(0.0, o.depth) / 2
+                leads.append((ox + half * math.cos(oyaw), oy + half * math.sin(oyaw)))
+        if leads:
+            near = [opt for opt in options
+                    if min(math.hypot(opt[1] - lx, opt[2] - ly) for lx, ly in leads) < 1.6]
+            if near:
+                self.log('explore: unvisited cells by a stairs/unknown track first: '
+                         + ', '.join(str(opt[3]) for opt in sorted(near)))
+                options = [(d - 3.0, x, y, n) if (d, x, y, n) in near else (d, x, y, n)
+                           for d, x, y, n in options]
         if BOX_TILES:
             # never let Nav2 pick the way into a cell nobody has typed: it may be a ~20 cm box,
             # and a Nav2 path onto its edge at a slant rolled the dog 34 deg (3x5_real B tr6 t2)
