@@ -960,10 +960,26 @@ class MissionRunner(Node):
                          (v >= b.ymin - 0.15) & (v <= b.ymax + 0.15)) | \
                         (((np.abs(v - b.ymin) <= 0.15) | (np.abs(v - b.ymax) <= 0.15)) &
                          (u >= b.xmin - 0.15) & (u <= b.xmax + 0.15))
+            released = self.__dict__.setdefault('wall_mem_free', set())
             occ = near_side & (data >= OCC_MIN)
             for jj, ii in zip(*np.nonzero(occ)):
                 k = (int(math.floor(X[jj, ii] / 0.05)), int(math.floor(Y[jj, ii] / 0.05)))
-                mem[k] = mem.get(k, 0) + 1
+                if k not in released:
+                    mem[k] = mem.get(k, 0) + 1
+            # seen free from close by (1.5 m) with the dog level on the floor: not wall, for
+            # good. E tr186 t2 kept (0.2,5.0)-(0.8,5.2), inside the real exit gap, as wall 8
+            # times (something in the gap read occupied 3+ times) and walked the exit wall
+            # 200 s. Tilted scans (what this memory is for) never release a cell.
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if robot is not None and mem and not getattr(self, 'crossing', False) and \
+                    not self.raised():
+                near = near_side & (data == 0) & \
+                    ((X - robot[0]) ** 2 + (Y - robot[1]) ** 2 <= 1.5 ** 2)
+                for jj, ii in zip(*np.nonzero(near)):
+                    k = (int(math.floor(X[jj, ii] / 0.05)), int(math.floor(Y[jj, ii] / 0.05)))
+                    if k in mem:
+                        del mem[k]
+                    released.add(k)
             fix = 0
             fxs, fys = [], []
             for (kx, ky), n in mem.items():
