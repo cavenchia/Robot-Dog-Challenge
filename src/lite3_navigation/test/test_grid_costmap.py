@@ -181,3 +181,24 @@ def test_obstacle_cell_under_the_dog_not_drawn():
     d = blank()
     out = render(d, INFO, START, BOUNDS, CELL, {}, robot=(1.5, 1.5), obstacles={(1, 1)})
     assert out[int((1.8 + 1.0) / RES), int((1.8 + 1.0) / RES)] < 100
+
+
+def test_live_cells_from_the_local_costmap():
+    from lite3_navigation.grid_costmap import LiveCells, LIVE_CLEAR_N
+    # a 4 x 4 m local costmap in odom = map, origin (0.5, 0.0): a box filling cell (1, 1)
+    # (x 1.02-2.04, y 1.02-2.04) and a wall line on the edge y = 1.02 under cell (1, 0)
+    cost = np.zeros((80, 80), dtype=np.int16)
+    cinfo = (0.05, 0.5, 0.0)
+
+    def mark(x0, y0, x1, y1):
+        cost[int((y0 - 0.0) / 0.05):int((y1 - 0.0) / 0.05),
+             int((x0 - 0.5) / 0.05):int((x1 - 0.5) / 0.05)] = 100
+    mark(1.10, 1.10, 1.95, 1.95)
+    mark(1.02, 0.98, 2.04, 1.06)
+    live = LiveCells()
+    cells = live.update(cost, cinfo, (0.0, 0.0, 0.0), START, BOUNDS, CELL)
+    assert cells == {(1, 1)}
+    cost[:] = 0
+    for _ in range(LIVE_CLEAR_N):
+        cells = live.update(cost, cinfo, (0.0, 0.0, 0.0), START, BOUNDS, CELL)
+    assert cells == set()

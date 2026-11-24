@@ -20,11 +20,14 @@ trial 1: 712 "no valid path" from a pocket by a wall). Here the SLAM map is only
   whole cells: a cell a quarter or more under footprints is lethal 0.10 m inside its edges, a
   footprint spilling into the next cell doesn't block it, and the cell the dog stands in is
   never drawn (a dog on a tile or by a wrong track can still plan off it);
+- the live LiDAR at cell size: a cell whose middle (0.15 m in from its edges) the local
+  costmap marks 8%+ lethal is an obstacle cell too, before the detector tracks what is there
+  (a box tile, a prop); it clears once seen whole and empty in 3 local maps;
 - outside the arena outline the SLAM map passes through unchanged (the final cell, the way
   out); before the mission publishes its grid (/mission/grid) the whole SLAM map does.
 
-The live LiDAR safety stays in Nav2: the local costmap (MPPI, its voxel and known layers) and
-the collision monitor are unchanged. The global costmap drops its known_layer (drawn here) and
+The live LiDAR safety stays in Nav2 too: the local costmap (MPPI, its voxel and known layers)
+and the collision monitor are unchanged. The global costmap drops its known_layer (drawn here) and
 its voxel layer (LITE3_GRID_LIVE_RANGE=<m> keeps one marking only that close; navigation.launch.py).
 
 Topics: in /map, /mission/grid (latched JSON: start, bounds, cell); out /lite3_nav/grid_map
@@ -181,6 +184,64 @@ def obstacle_cells(points, start, bounds, cell, res=0.05, share=OBST_SHARE):
     return {c for c, n in count.items() if n >= share * per * per}
 
 
+LIVE_INSET = 0.15     # m of a cell's rim left out of the live check (walls stand on the edges)
+LIVE_ON = 0.08        # share of the cell's middle lethal in the local costmap: live-blocked
+LIVE_OFF = 0.03       # under this share, seen whole, LIVE_CLEAR_N times in a row: clear again
+LIVE_CLEAR_N = 3
+
+
+class LiveCells:
+    """Cells the live LiDAR shows something standing in (the local costmap's voxel marks, 13 cm
+    and up: a box tile, a prop, the stairs) before the detector has a track for it. Sim trial 2
+    with only the grid: Nav2 planned straight over the blocks box in front of the start (no
+    track yet) and the dog got stuck rolled on it. Only a cell's middle counts, so a wall on
+    its edge doesn't; a cell clears again once seen whole and empty in LIVE_CLEAR_N maps."""
+
+    def __init__(self):
+        self.cells = set()
+        self.clear = {}
+
+    def update(self, cost, cinfo, odom_to_map, start, bounds, cell):
+        """cost: local costmap values (0-100, -1), cinfo (res, ox, oy) in odom; odom_to_map
+        (x, y, yaw) of odom in the map frame."""
+        res, ox, oy = cinfo
+        H, W = cost.shape
+        xs = ox + (np.arange(W) + 0.5) * res
+        ys = oy + (np.arange(H) + 0.5) * res
+        X, Y = np.meshgrid(xs, ys)
+        tx, ty, tyaw = odom_to_map
+        c, s = math.cos(tyaw), math.sin(tyaw)
+        MX, MY = tx + c * X - s * Y, ty + s * X + c * Y
+        U, V = local_uv(MX, MY, start)
+        xmin, _, ymin, _ = bounds
+        ni, nj = grid_size(bounds, cell)
+        fi, fj = (U - xmin) / cell, (V - ymin) / cell
+        i, j = np.floor(fi).astype(int), np.floor(fj).astype(int)
+        ru, rv = (fi - i) * cell, (fj - j) * cell
+        mid = (ru >= LIVE_INSET) & (ru <= cell - LIVE_INSET) & \
+            (rv >= LIVE_INSET) & (rv <= cell - LIVE_INSET) & \
+            (i >= 0) & (i < ni) & (j >= 0) & (j < nj)
+        if not mid.any():
+            return self.cells
+        side = int((cell - 2 * LIVE_INSET) / res) ** 2
+        key = i[mid] * nj + j[mid]
+        lethal = cost[mid] >= 100
+        tot = np.bincount(key, minlength=ni * nj)
+        hit = np.bincount(key, weights=lethal.astype(float), minlength=ni * nj)
+        for k in np.nonzero(tot)[0]:
+            cc = (int(k) // nj, int(k) % nj)
+            share = hit[k] / max(side, tot[k])
+            if share >= LIVE_ON:
+                self.cells.add(cc)
+                self.clear[cc] = 0
+            elif cc in self.cells and tot[k] >= 0.9 * side and share < LIVE_OFF:
+                self.clear[cc] = self.clear.get(cc, 0) + 1
+                if self.clear[cc] >= LIVE_CLEAR_N:
+                    self.cells.discard(cc)
+                    self.clear[cc] = 0
+        return self.cells
+
+
 def render(data, info, start, bounds, cell, labels, robot=None, lanes=True, obstacles=()):
     """The grid map: int8 array the shape of the SLAM map. Inside the outline (0.06 m past it
     on every side) the cells are free with the lane cost, wall edges lethal (100) lines on the
@@ -311,6 +372,10 @@ def main():
             self.create_subscription(PointCloud2, '/obstacles/footprints', self.on_footprints,
                                      10)
             self.new_map = False
+            # the live layer at cell size: the local costmap's marks (LiveCells)
+            self.live = LiveCells()
+            self.odom = d('odom_frame', 'odom').value
+            self.create_subscription(OccupancyGrid, '/local_costmap/costmap', self.on_local, 1)
             self.create_timer(1.0, self.tick)
             self.dirty = False
             self.get_logger().info('grid costmap: /map + /mission/grid -> /lite3_nav/grid_map')
@@ -323,6 +388,7 @@ def main():
             except (ValueError, KeyError, TypeError):
                 return
             self.labels = EdgeLabels()
+            self.live = LiveCells()
             ni, nj = grid_size(self.grid[1], self.grid[2])
             self.get_logger().info(f'grid costmap: {ni} x {nj} cells of {self.grid[2]:.2f} m')
             self.dirty = True
@@ -331,6 +397,25 @@ def main():
             self.map = m
             self.dirty = True
             self.new_map = True
+
+        def on_local(self, m):
+            if self.grid is None:
+                return
+            try:
+                t = self.buffer.lookup_transform(self.frame, m.header.frame_id or self.odom,
+                                                 Time())
+            except Exception:
+                return
+            r = t.transform.rotation
+            yaw = math.atan2(2.0 * (r.w * r.z + r.x * r.y), 1.0 - 2.0 * (r.y * r.y + r.z * r.z))
+            data, cinfo = grid_of(m)
+            before = set(self.live.cells)
+            start, bounds, cell = self.grid
+            self.live.update(data, cinfo, (t.transform.translation.x, t.transform.translation.y,
+                                           yaw), start, bounds, cell)
+            if self.live.cells != before:
+                self.get_logger().info(f'grid live cells: {sorted(self.live.cells)}')
+                self.dirty = True
 
         def on_footprints(self, m):
             try:
@@ -366,7 +451,7 @@ def main():
                 out, ch = data.astype(np.int8), []
             else:
                 start, bounds, cell = self.grid
-                obst = obstacle_cells(self.footprints, start, bounds, cell)
+                obst = obstacle_cells(self.footprints, start, bounds, cell) | self.live.cells
                 # labels move only on a new SLAM map: REOPEN_N counts maps, not ticks
                 out, ch = build(data, info, start, bounds, cell, self.labels,
                                 robot[:2] if robot else None, self.lanes, obst,
@@ -398,6 +483,8 @@ def main():
                       start=np.array(self.grid[0]), bounds=np.array(self.grid[1]),
                       cell=self.grid[2],
                       obst=np.array(sorted(getattr(self, 'obst', ())) or np.zeros((0, 2)),
+                                    dtype=int).reshape(-1, 2),
+                      live=np.array(sorted(self.live.cells) or np.zeros((0, 2)),
                                     dtype=int).reshape(-1, 2),
                       labels=json.dumps({f'{k[0]},{k[1]},{k[2]}': v
                                          for k, v in self.labels.label.items()}))
