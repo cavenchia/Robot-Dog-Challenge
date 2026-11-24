@@ -4401,6 +4401,14 @@ class MissionRunner(Node):
             return False
         (x, y), _ = cell_centre(cells, n)
         gait = self.get_parameter('explore_walk_gait').value
+        if self.obstacles is not None and any(
+                o.crossed and o.type == 'stairs' and
+                cells.of(*pose_xyyaw(o.entry_pose)[:2]) == n
+                for o in self.obstacles.obstacles):
+            # crossed stairs there: never a plain square-on walk onto them (E real_701r9 froze
+            # on the steps at tilt 17 for 340 s walking back (4, 0) -> (3, 0))
+            self.log(f'explore: {why}: cell {n} holds the crossed stairs: no plain walk in')
+            return False
         risky = self.stairs_like_in(n)
         sq_t = self.__dict__.setdefault('square_stuck_t', {})
         if n in getattr(self, 'square_stuck', {}) and n not in sq_t:
@@ -7383,6 +7391,11 @@ class MissionRunner(Node):
             if o is not None:
                 k = kind_of.get(o.id) or self.obstacle_kind(o)
                 if k == 'tall':
+                    return None
+                if o.crossed and k == 'stairs':
+                    # not back over the stairs once crossed: E real_701r9 planned (0, 0) by
+                    # (4, 0) (3, 0) (2, 0) back over crossed stairs 8/12, walked into (3, 0)
+                    # square on as a plain walk and froze on the steps at tilt 17 for 340 s
                     return None
                 if o.crossed:
                     return 60.0 + extra
