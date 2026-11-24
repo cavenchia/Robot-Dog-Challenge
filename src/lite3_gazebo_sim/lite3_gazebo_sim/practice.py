@@ -115,17 +115,26 @@ def score_arena(sc, report):
     gts = arena_mod.gt_obstacles(sc)
     crossed = set()
     for st in report.get('stagings', []):
-        best = None
+        best, best_yaw = None, None
         for i, kind, ents in gts:
             for e in ents:
                 sx, sy, syaw = staging_spot(e, CROSS_STANDOFF)
                 dx, dy = st['x'] - sx, st['y'] - sy
                 d = math.hypot(dx, dy)
+                cand = dict(obstacle=i, type=kind, gait=st['gait'], dist=d,
+                            along=math.cos(syaw) * dx + math.sin(syaw) * dy,
+                            lateral=-math.sin(syaw) * dx + math.cos(syaw) * dy,
+                            yaw_deg=wrap_deg(st['yaw_deg'] - math.degrees(syaw)))
                 if best is None or d < best['dist']:
-                    best = dict(obstacle=i, type=kind, gait=st['gait'], dist=d,
-                                along=math.cos(syaw) * dx + math.sin(syaw) * dy,
-                                lateral=-math.sin(syaw) * dx + math.cos(syaw) * dy,
-                                yaw_deg=wrap_deg(st['yaw_deg'] - math.degrees(syaw)))
+                    best = cand
+                if abs(cand['yaw_deg']) <= 45.0 and d <= 1.0 and \
+                        (best_yaw is None or d < best_yaw['dist']):
+                    best_yaw = cand
+        if best_yaw is not None:
+            # the obstacle the dog was facing into (within 45 deg) wins over a nearer line-up spot
+            # it was side-on to (3x5 tr268 H t2, tr225 C t2: a stairs crossing started 0.5 m out
+            # was given to the pipe tile's spot at yaw -88)
+            best = best_yaw
         if best is None or best['dist'] > 1.0:
             msg = (f'crossing started at ({st["x"]:.2f},{st["y"]:.2f}) in {st["gait"]}, '
                    'not at any obstacle')
