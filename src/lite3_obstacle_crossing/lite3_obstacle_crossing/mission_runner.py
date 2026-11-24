@@ -88,6 +88,9 @@ from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dea
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers, open_run_across, turn_sweep_clear)
 from .obstacle_types import BOX_STEP, BOX_TILES, STEPUP_SPEED, is_step_up, load_config, step_up_gait
+# caven 2026-11-24 card: the box-centre move's tilt/roll limit, 10 deg. A different value is
+# for sim A/Bs only until caven raises it (card pending: 14)
+BOX_CENTRE_MAX_TILT = float(os.environ.get('LITE3_BOX_CENTRE_MAX_TILT', '10') or 10)
 # frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
 FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
@@ -3734,8 +3737,8 @@ class MissionRunner(Node):
             return False
         zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
-        if zt is None or zt[1] > math.radians(10.0) or side is None or \
-                side > math.radians(10.0):
+        lim = math.radians(BOX_CENTRE_MAX_TILT)
+        if zt is None or zt[1] > lim or side is None or side > lim:
             return False            # (tilt 10 deg or less only, the card's limit)
         if not (self.raised() or self.on_box_tile()):
             return False
