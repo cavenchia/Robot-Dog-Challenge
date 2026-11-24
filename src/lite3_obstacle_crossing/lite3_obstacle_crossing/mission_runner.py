@@ -108,6 +108,10 @@ HANDOVER_AFTER_S = float(os.environ.get('LITE3_HANDOVER_S', '60') or 0.0)
 # walked out with the must-dos done but minutes left and scans wanted: back in for them
 # (d976f35). LITE3_SCAN_BACK_IN=false exits at once as before
 SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'true').lower() not in ('false', '0', 'no')
+# the frozen 0.15 m back-off while rolled 12+ deg: off since e64ca55 (D tr151 t1 fell doing it),
+# but D tr152 t2 then froze 700 s at roll 20 on the blocks (passed with it on older pins).
+# LITE3_ROLL_BACKOFF=true brings it back (asked caven 24 Nov)
+ROLL_BACKOFF = os.environ.get('LITE3_ROLL_BACKOFF', 'false').lower() in ('true', '1', 'yes')
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
@@ -2915,7 +2919,9 @@ class MissionRunner(Node):
                 # stay put
                 self.log(f'{why}: rolled {math.degrees(side):.0f} deg to the side: no walk on '
                          'along the edge')
-                if robot is not None and self.frozen_on_tile(robot):
+                if robot is not None and ROLL_BACKOFF and self.frozen_on_tile(robot):
+                    self.back_off(0.15)
+                elif robot is not None and self.frozen_on_tile(robot):
                     # nor backwards along it: D tr151 t1 backed off 0.15 m at roll 21 ("the way
                     # back clear of measured edges") and fell at 38 deg. Counts as a refused
                     # back-off for the side step down the roll (caven 2026-11-24)
@@ -3669,7 +3675,8 @@ class MissionRunner(Node):
             dist = min(dist, 0.15)
             why2 = self.edge_guard(robot, 'back', frozen=dist)
             side_b = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
-            if why2 is None and (side_b is None or side_b > math.radians(12.0)):
+            if why2 is None and not ROLL_BACKOFF and \
+                    (side_b is None or side_b > math.radians(12.0)):
                 # rolled 12+ deg: backwards along the edge tips it like walking on along it
                 # (D tr151 t1: back-off at roll 21, fell at 38 deg)
                 why2 = 'rolled 12+ deg to the side (no reading counts as rolled)' \
