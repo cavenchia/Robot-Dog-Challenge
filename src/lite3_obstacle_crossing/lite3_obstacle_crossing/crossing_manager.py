@@ -59,6 +59,7 @@ from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
 from . import climb_profile
+from . import terrain_profile
 from . import lite3_commands as cmds
 
 LEDGE_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
@@ -2389,6 +2390,11 @@ class CrossingManager(Node):
             CURTAIN(CurtainRun(self, gh, o, plan))
         elif o.type in TERRAIN_TYPES:
             # TERRAIN (terrain.py), squared up as usual; its default runs this same plan
+            self.run_terrain(o, plan, gh)
+        elif o.type == 'course_step' and terrain_profile.mode():
+            # a terrain profile is on (LITE3_TERRAIN_PROFILE): the box step-ups, which mostly
+            # read as course_step, go through it too (A/B 24 Nov: the tiles were reached by
+            # course_step crossings, so the profile never ran)
             self.run_terrain(o, plan, gh)
         else:
             self.run_plan(o, plan, gh)
