@@ -441,14 +441,21 @@ class Tracker:
                     # one curtain vote in 20 looks typed the hurdles a curtain; the dog spent
                     # most of the run lining up on it (4x6c round 125 seed 518, lower curtain)
                     named.pop('curtain', None)
-                if (named.get('stairs', 0) < 3 and best.type_votes.get('unknown', 0) >= 10) or \
-                        (best.type_votes.get('unknown', 0) >= 4 * named.get('stairs', 0) and
-                         named.get('stairs', 0) < 30 and
+                ns_, nu_ = named.get('stairs', 0), best.type_votes.get('unknown', 0)
+                # rail-high (0.60+, the walls read 0.55) with 10+ stairs votes: kept up to 15x
+                # unknown. A tr172 t1 (trial 1, the third such run): the real stairs {unknown 160,
+                # stairs 15}, h 0.65, stayed unknown and were never tried
+                rail_ = best.max_height >= 0.60 and ns_ >= 10 and nu_ < 15 * ns_
+                if (ns_ < 3 and nu_ >= 10) or \
+                        (nu_ >= (4 if best.max_height >= 0.60 else 3) * ns_ and
+                         ns_ < 30 and
                          # (not rail-high with 20+ stairs votes: A tr161 t1's real stairs
                          # {stairs 25, unknown 125}, h 0.69, went back to unknown, never tried;
                          # the walls read 0.55)
-                         not (best.max_height >= 0.60 and named.get('stairs', 0) >= 20)) or \
-                        best.type_votes.get('unknown', 0) >= 10 * named.get('stairs', 0):
+                         # (3x under rail height, not 4x: A tr172 t1's troughs {stairs 10,
+                         # unknown 37}, h 0.46, held as stairs, two pre-stage give-ups)
+                         not (best.max_height >= 0.60 and ns_ >= 20) and not rail_) or \
+                        (nu_ >= 10 * ns_ and not rail_):
                     # (10x unknown drops even 30+ stairs votes: E tr43 t1's dead-end phantom
                     # {stairs 123, unknown 1901} held a flat dead end as stairs all run; the
                     # tr27 real stairs were 4x)
