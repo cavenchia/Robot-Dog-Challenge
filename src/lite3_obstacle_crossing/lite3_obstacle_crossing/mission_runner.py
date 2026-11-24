@@ -4745,6 +4745,11 @@ class MissionRunner(Node):
                     self.enter_cell_square(n, now, f'on from {nb} into {n}')
                     return True
         for _, x, y, n in sorted(options)[:4]:
+            if BOX_TILES and (n in getattr(self, 'no_square_cells', set()) or
+                              self.terrain_in_cell(cells, n) is not None):
+                # a tile there, or refused for a square-on walk: never a Nav2 goal into it. H
+                # tr227 t1: Nav2 to (1, 1), the troughs cell, rolled 21 and froze to the end
+                continue
             if self.plan_path(x, y):
                 self.log(f'explore: nothing left on the map: walking to '
                          f'unvisited cell {n} at ({x:.1f},{y:.1f})')
