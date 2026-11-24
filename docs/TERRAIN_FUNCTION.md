@@ -2,6 +2,12 @@
 
 Owner: Rithika (uneven terrain). Asked for by caven, 2026-11-13.
 
+> 24 Nov: the hooks below are still called by the crossing manager. Since then the real course
+> uses raised box tiles (`LITE3_BOX_TILES`, rugged General step-ups, every terrain at least
+> 0.20 m/s via `LITE3_TERRAIN_MIN_SPEED`), and the safety rules (no back-off/side step near a
+> measured step edge, 30 deg turn bouts, settle before and after height changes) are in
+> [CONFIRMED_RULES.md](CONFIRMED_RULES.md). Those win where this page differs.
+
 Most of the course is terrain cells, so most of the run's time and most of its falls are on
 them. Turning on terrain is slow and risky, so it should be kept to a minimum. So the
 crossing gets two functions, both in

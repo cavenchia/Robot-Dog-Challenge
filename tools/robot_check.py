@@ -13,7 +13,7 @@ dog stands or while the other group drives.
 
 What it checks (PASS / WARN / FAIL, exit code 1 if anything FAILs):
   * environment: ROS distro, ROS_DOMAIN_ID (expects 14), RMW, message packages installed
-  * the depth cloud, IMU and leg odometry: present, right type, rate, frame_id, timestamp age
+  * the relayed LiDAR cloud, IMU and leg odometry: present, right type, rate, frame_id, timestamp age
   * /cmd_vel and /simple_cmd: the robot driver subscribes, and /cmd_vel QoS matches ours
     (a reliable subscriber never hears a best-effort publisher, and the dog would not move)
   * who else publishes /cmd_vel (the other group, a teleop left running)
@@ -82,7 +82,7 @@ class Report:
 def load_params(path):
     """Merge the ros__parameters of every node in robot_params.yaml into one dict."""
     defaults = {
-        'cloud_topic': '/camera/depth/points', 'global_frame': 'map', 'odom_frame': 'odom',
+        'cloud_topic': '/lite3_nav/relay/livox', 'global_frame': 'map', 'odom_frame': 'odom',
         'robot_frame': 'base_link', 'cmd_vel_topic': '/cmd_vel', 'cmd_vel_best_effort': False,
         'imu_topic': '/imu/data',
     }
@@ -273,11 +273,17 @@ def main():
         rep.add(FAIL, 'graph looks empty',
                 'wrong ROS_DOMAIN_ID, robot drivers down (restart lite3.service on the system computer), or network/firewall')
 
-    clouds = [t for t in (p.get('cloud_topics') or []) if t] or [p['cloud_topic']]
+    # since 20-24 Nov the detector reads the relay (cloud_relay is the one subscriber of the
+    # NUC's clouds) and the camera is off by default: the relayed LiDAR is the required cloud,
+    # the camera's only checked when it's on
+    clouds = ['/lite3_nav/relay/livox']
     p['cloud_topic'] = clouds[0]
     sensors = [
         # topic, expected type, required, min Hz, label
-        *[(c, 'sensor_msgs/msg/PointCloud2', True, 3.0, 'obstacle_detector input') for c in clouds],
+        *[(c, 'sensor_msgs/msg/PointCloud2', True, 3.0, 'obstacle_detector input (relay)')
+          for c in clouds],
+        ('/camera/depth/points', 'sensor_msgs/msg/PointCloud2', False, 3.0,
+         'depth camera (off unless camera:=true)'),
         (p['imu_topic'], 'sensor_msgs/msg/Imu', True, 50.0, 'IMU (tilt abort)'),
         ('/leg_odom2', 'nav_msgs/msg/Odometry', False, 10.0, 'leg odometry'),
         ('/map', 'nav_msgs/msg/OccupancyGrid', False, 0.0, 'Nav2 map'),

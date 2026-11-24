@@ -10,8 +10,8 @@ Group 14's code for the Legged Robot Challenge 2026 (SUTD 30.119, with the drone
 30.114). The dog is a DEEP Robotics Lite3 (unit 07, shared with group 13) with a Livox Mid-360
 LiDAR and an Orbbec Gemini 335 depth camera. The mission and scoring are summarised in
 [notes/challenge-docs/challenge-summary.md](../notes/challenge-docs/challenge-summary.md).
-How the mission decides what to do, and who owns which part, is drawn in
-[MISSION_FLOW.md](MISSION_FLOW.md).
+The mission's confirmed behaviour rules are in [CONFIRMED_RULES.md](CONFIRMED_RULES.md), and
+running it on the dog in [ROBOT_BRINGUP.md](ROBOT_BRINGUP.md) and [AUTO_RUN.md](AUTO_RUN.md).
 
 The repo root is a ROS 2 Humble colcon workspace:
 
