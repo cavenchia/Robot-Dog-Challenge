@@ -820,6 +820,13 @@ class CrossingManager(Node):
                     if not escapes:
                         self.get_logger().warn('turn on the spot: not turning; giving up the turn')
                         break
+                    if BOX_TILES and (self.standing_on(r) is not None or self.on_box()):
+                        # on a tile or a box edge: no blind 0.12 m steps (caven 22 Nov: no
+                        # back-off or side step near a step edge). The real dog stepped about
+                        # on the triangles and was overridden (24 Nov, launch -175759)
+                        self.get_logger().warn('turn on the spot: not turning on a tile; giving '
+                                               'up the turn, no escape steps here')
+                        break
                     vx, vy, way = escapes.pop(0)
                     self.get_logger().warn('turn on the spot: not turning (against something?); '
                                            f'stepping {way} 0.12 m')
@@ -902,8 +909,10 @@ class CrossingManager(Node):
             fit = fit_standoff(g, x, y, yaw, want, 0.2, self.config.robot_length)
         # a curtain hangs mid-cell: 0.5 m of flat floor in front of it, so line up on that
         # rather than on the cell behind (round 57: "line-up spot not free floor")
+        rb = self.robot(self.p['global_frame'])
         free = free_standoff(g, x, y, yaw, fit or want,
-                             0.25 if t is not None and t.push_through else least)
+                             0.25 if t is not None and t.push_through else least,
+                             near=rb[:2] if rb is not None else None)
         if free is not None and free < (fit or want) - 0.01:
             # the spot that far out is in the next cell (terrain, a wall): line up nearer in
             self.get_logger().info(f'line-up spot {fit or want:.2f} m out is not seen floor: '
@@ -2514,7 +2523,11 @@ class CrossingManager(Node):
         gait = 'rug_h_step'
         if is_step_up(o.entry_step_height, o.type) or (BOX_TILES and o.type == 'curtain'):
             gait = step_up_gait(gait, BOX_STEP, 'terrain')   # a box tile: its own gait
-        out = [Segment(gait, seg.distance, seg.speed * 0.75, seg.auto) for seg in plan]
+        # 3/4 speed, but never under TERRAIN_MIN_SPEED off the stairs (caven 24 Nov: 0.20 m/s
+        # least on every terrain; a retry at 0.15 broke that)
+        lo = 0.0 if o.type == 'stairs' else STEPUP_SPEED    # = TERRAIN_MIN_SPEED
+        out = [Segment(gait, seg.distance, max(seg.speed * 0.75, min(seg.speed, lo)), seg.auto)
+               for seg in plan]
         shift = 0.10 if attempt % 2 == 0 else -0.10
         room = o.face_width / 2 - 0.20 - 0.08          # body 40 cm wide, 8 cm to spare
         msg = f'retry {attempt}: {gait} at 3/4 speed'

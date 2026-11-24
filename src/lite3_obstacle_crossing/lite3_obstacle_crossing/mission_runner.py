@@ -84,7 +84,7 @@ from . import location_report
 from .cell_planner import heading_of, next_step, plan_route, times_from
 from .explore import (FREE_MAX, OCC_MIN, Bounds, CellMap, Grid, cell_centre, dead_end_opening, crosses_through_gap, find_frontiers, gap_share,
                       gap_centre, gap_stretch, grid_route, seen_exit_gap, outward_sides,
-                      fit_standoff, free_standoff,
+                      fit_standoff, free_standoff, seen_free,
                       free_distance, near_any, path_inside, path_length, phantom_walls,
                       unseen_barriers, open_run_across, turn_sweep_clear)
 from .obstacle_types import BOX_STEP, BOX_TILES, STEPUP_SPEED, is_step_up, load_config, step_up_gait
@@ -4813,8 +4813,9 @@ class MissionRunner(Node):
         k = max(1, int(round(r / g.res)))
         if i - k < 0 or j - k < 0 or i + k >= g.data.shape[0] or j + k >= g.data.shape[1]:
             return False
-        patch = g.data[i - k:i + k + 1, j - k:j + k + 1]
-        return bool(np.all((patch >= 0) & (patch < FREE_MAX)))
+        # unknown floor in the LiDAR's blind zone round the dog counts (FLOOR_BLIND_R)
+        rb = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        return bool(seen_free(g, i, j, k, rb[:2] if rb is not None else None))
 
     def in_sight(self, vx, vy, x, y, near=0.3):
         """Is no wall on the SLAM map between (vx, vy) and (x, y), up to near m short of it?
@@ -5353,7 +5354,7 @@ class MissionRunner(Node):
                 continue
             if o.type not in ('curtain', 'stairs', 'unknown') and \
                     o.id not in getattr(self, 'curtain_suspects', set()) and \
-                    not bounds.inside(*self.far_side(o, 0.5), 0.0):
+                    not bounds.inside(*self.far_side(o, 0.5, grid=BOX_TILES), 0.0):
                 # a cell crossed out of the course: the outer wall's foot. 558 r448 B
                 # "crossed" terrain_cell 16 at (1.74,0.05) yaw -91 south into the wall, three
                 # attempts stalled at 0.13-0.17 m, 75 s and most of 4 collisions
@@ -5495,8 +5496,8 @@ class MissionRunner(Node):
                     st = fit_standoff(g, x, y, yaw, st, min(st, 0.55),
                                       self.config.robot_length) or st
                     # nearer in still when the spot that far out isn't seen floor
-                    st = free_standoff(g, x, y, yaw, st, 0.25 if t.push_through else 0.45) \
-                        or st
+                    st = free_standoff(g, x, y, yaw, st, 0.25 if t.push_through else 0.45,
+                                       near=robot[:2]) or st
                 sx, sy = x - st * math.cos(yaw), y - st * math.sin(yaw)
                 # a curtain is never last resort: it is a must-do, pushed through from wherever
                 # the dog gets in front of it (round 58 seed 505: seen, never tried)
@@ -6668,8 +6669,12 @@ class MissionRunner(Node):
             # or leading into it first, nearest
             def in_tgt(t):
                 ex, ey, ey_ = pose_xyyaw(t[2][0].entry_pose)
+                # under LITE3_BOX_TILES along the grid axis it is crossed on, 0 margin: in the
+                # one-cell-wide box_one test (y +-0.51) a 0.2 m margin on the fitted yaw left
+                # only |y| < 0.31, and the triangles track was no way in; the dog walked onto
+                # them square on outside the crossing routine (real dog 24 Nov, -174840)
                 if self.bounds is not None and not self.bounds.inside(
-                        ex + 0.5 * math.cos(ey_), ey + 0.5 * math.sin(ey_), 0.2):
+                        *self.far_side(t[2][0], 0.5, grid=BOX_TILES), 0.0 if BOX_TILES else 0.2):
                     # a track pointing out of the course is no way in: 548 r334/r338 E
                     # crossed terrain_cell 7 "into" (0,1) towards the outer wall and stood
                     # wedged there from 108 s to the end, 5-11 collisions
@@ -9301,11 +9306,19 @@ class MissionRunner(Node):
                 self.bounds.inside(*pose_xyyaw(o.entry_pose)[:2], 0.15) and
                 self.bounds.inside(*self.far_side(o, 0.8), 0.0)]
 
-    def far_side(self, o, d):
+    def far_side(self, o, d, grid=False):
         """The point d m past track o's entry along its crossing direction. A curtain whose
         far side is past the outer wall leads nowhere: 548's false curtain 9 at the east wall
         got "curtain first" and 55 s of curtain checks (r266, r275 I)."""
         x, y, yaw = pose_xyyaw(o.entry_pose)
+        b = getattr(self, 'bounds', None)
+        if grid and b is not None:
+            # along the nearest grid axis: the crossing manager crosses a terrain tile square to
+            # the grid (square_to_grid, box_face_to_dog), whatever yaw the track fitted. The
+            # real dog's course_step 2 at (1.1,-0.3) in the one-cell-wide box_one test was
+            # dropped "crosses into the outer wall" on its fitted yaw (24 Nov, -180130)
+            a0 = b.start[2]
+            yaw = a0 + round((yaw - a0) / (math.pi / 2)) * (math.pi / 2)
         return x + d * math.cos(yaw), y + d * math.sin(yaw)
 
     def room_look(self, robot):
@@ -11213,6 +11226,11 @@ def main():
             except (KeyboardInterrupt, ExternalShutdownException):
                 raise
             except Exception as e:      # noqa: BLE001
+                if not rclpy.ok() or 'context is not valid' in str(e):
+                    # Ctrl-C / launch shutdown between rclpy.ok() and spin_once: the real dog
+                    # (24 Nov, launch_20261124-180130) crashed here with RCLError "context is
+                    # not valid". Shutting down, not a callback bug
+                    break
                 # a bug in a callback (record_view, on_items ...): the multi-threaded executor
                 # re-raises it here, which ended the whole node mid-run. Log it, keep spinning
                 node.get_logger().error(f'callback raised {e!r}\n' + traceback.format_exc(),
@@ -11220,8 +11238,10 @@ def main():
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        node.stop()
-        ok = node.success
-        node.destroy_node()
-        rclpy.try_shutdown()
+        ok = getattr(node, 'success', False)
+        for f in (node.stop, node.destroy_node, rclpy.try_shutdown):
+            try:
+                f()
+            except Exception:       # noqa: BLE001 - the context may already be gone
+                pass
     raise SystemExit(0 if ok else 1)
