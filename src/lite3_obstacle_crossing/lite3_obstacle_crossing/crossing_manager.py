@@ -1644,7 +1644,7 @@ class CrossingManager(Node):
     def tile_beyond_end(self, o, robot):
         """How far ahead along the dog's heading the body is clear past the far side of a
         tile-like track lying right beyond o (the tile_beyond test), or None. Depth at least
-        0.9 m (a 1.02 m cell seen from the front reads short), capped at 2.4 m."""
+        1.02 m (a cell seen from the front reads short), capped at 2.4 m."""
         if self.obstacles is None:
             return None
         c, s_ = math.cos(robot[2]), math.sin(robot[2])
@@ -1657,7 +1657,10 @@ class CrossingManager(Node):
             along = c * (tx - robot[0]) + s_ * (ty - robot[1])
             lat = -s_ * (tx - robot[0]) + c * (ty - robot[1])
             if 0.0 <= along <= 1.5 and abs(lat) <= 0.7:
-                end = along + max(float(t.depth or 0.0), 0.9) + half + 0.05
+                # (a full 1.02 m cell and the tail 10 cm past it: 0.9 + half + 0.05 left the
+                # hind feet on the pipe tile's far edge behind curtain 1, tilt 12, frozen to the
+                # end: B tr240 t2, K tr239 t2, D tr230 t2, about half the trial-2 losses)
+                end = along + max(float(t.depth or 0.0), 1.02) + half + 0.10
                 best = end if best is None else min(best, end)
         return None if best is None else min(best, 2.4)
 
