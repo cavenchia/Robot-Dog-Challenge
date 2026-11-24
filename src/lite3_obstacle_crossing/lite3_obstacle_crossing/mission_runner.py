@@ -105,6 +105,10 @@ BACK_TO_LEVEL = os.environ.get('LITE3_BACK_TO_LEVEL', 'true').lower() not in ('f
 # frozen leaning on a tile this long (s): HANDOVER on /mission/state + the teleop alarm (caven
 # 2026-11-24 chose it on a card). LITE3_HANDOVER_S=0 turns it off
 HANDOVER_AFTER_S = float(os.environ.get('LITE3_HANDOVER_S', '60') or 0.0)
+# at one spot (0.3 m) this long (s) for any reason, level or not: the same HANDOVER (detect only).
+# E tr156 t1: level on the floor in a pocket, wall 0.28 m left, the box behind, the floor right
+# never seen: every turn, back-off and side step refused for 619 s, no tilt so no HANDOVER
+STUCK_HANDOVER_S = float(os.environ.get('LITE3_STUCK_HANDOVER_S', '150') or 0.0)
 # walked out with the must-dos done but minutes left and scans wanted: back in for them
 # (d976f35). LITE3_SCAN_BACK_IN=false exits at once as before
 SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'true').lower() not in ('false', '0', 'no')
@@ -500,6 +504,7 @@ class MissionRunner(Node):
         if p is None:
             return
         self.track_walk_out(p)
+        self.stuck_watch(p)
         tr = self.__dict__.setdefault('walk_trail', [])
         if not tr:
             # the whole body's footprint where it stands first (the start)
@@ -3057,6 +3062,27 @@ class MissionRunner(Node):
         tilt = f'{math.degrees(zt[1]):.0f}' if zt is not None else '?'
         msg = (f'HANDOVER: frozen {now - fs[0]:.0f} s at ({robot[0]:.2f},{robot[1]:.2f}) tilt '
                f'{tilt} deg, every move refused: take over (teleop), get it loose, r to hand back')
+        self.get_logger().error(msg)
+        self.set_state(msg)
+
+    def stuck_watch(self, p):
+        """Any stop at one spot (within 0.3 m) for STUCK_HANDOVER_S while the mission runs,
+        level or leaning: HANDOVER on /mission/state, again every 30 s. Detect only, like the
+        60 s leaning one (caven 2026-11-24 card), which stays as it is."""
+        if STUCK_HANDOVER_S <= 0 or getattr(self, 'cells', None) is None or \
+                getattr(self, 'done', False):
+            self.stuck_since = None
+            return
+        now = time.monotonic()
+        ss = getattr(self, 'stuck_since', None)
+        if ss is None or math.hypot(p[0] - ss[1], p[1] - ss[2]) > 0.3:
+            self.stuck_since = (now, p[0], p[1])
+            return
+        if now - ss[0] < STUCK_HANDOVER_S or now - getattr(self, 'handover_t', -1e9) < 30.0:
+            return
+        self.handover_t = now
+        msg = (f'HANDOVER: stuck {now - ss[0]:.0f} s at ({p[0]:.2f},{p[1]:.2f}), every move '
+               'refused: take over (teleop), get it loose, r to hand back')
         self.get_logger().error(msg)
         self.set_state(msg)
 

@@ -170,6 +170,10 @@ Last updated 2026-11-22.
     teleop terminal rings; the operator takes over, teleops it loose (manual recovery, -10)
     and hands back with r. Detect only, no automatic move. caven 24 Nov chose this on a card
     ("ask for teleop after 60 s"). `LITE3_HANDOVER_S=0` turns it off.
+    The same HANDOVER (detect only) for any stop at one spot (0.3 m) for 150 s while the
+    mission runs, level or not: E tr156 t1 sat level on the floor in a pocket for 619 s, every
+    move refused (wall 0.28 m left, box behind, floor right never seen), and the leaning one never
+    fired. `LITE3_STUCK_HANDOVER_S=0` turns it off. Added 24 Nov (proposed, not yet confirmed).
 16. The curtain is also found as the one thin sheet standing taller than the walls (a thin line
     0.55-1.4 m long, 0.62-1.15 m above the hall floor in the LiDAR), because between two box
     tiles the hanging-panel test can miss it. On by default (A/B 22 Nov: found 4/4 at 6-35 s
