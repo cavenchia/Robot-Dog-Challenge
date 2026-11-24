@@ -4158,7 +4158,7 @@ class MissionRunner(Node):
             self.log(f'backing off only {stairs_d:.2f} m: the stairs behind')
             dist = stairs_d
         if dist < 0.08:
-            self.log(f'no room to back off ({dist:.2f} m behind): side-stepping instead')
+            self.log(f'no room to back off ({dist:.2f} m behind): a side step instead, if allowed')
             # no way back counts as a refused back-off for the frozen moves (walk on, 10 deg
             # turn, roll step down). E tr113 t1: rolled 21 at (1.29,2.30) with a wall behind,
             # none of them ran, frozen 628 s
