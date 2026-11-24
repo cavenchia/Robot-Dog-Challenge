@@ -173,7 +173,11 @@ def profile_terrain(run):
     run.log.info(f'terrain profile: {kind} {o.id}, {total:.2f} m at {prof.speed:.2f} m/s in '
                  f'{plan[0].gait}, IMU push {"on" if prof.boost else "off"}, retries for '
                  f'{budget:.0f} s')
-    settle(run, prof.settle_before, 'before the tile')
+    tilt = run.tilt()
+    if tilt is None or max(abs(tilt[0]), abs(tilt[1])) < math.radians(18.0):
+        # (leaning 18+ the crossing manager refuses to start anyway: no 10 s wait for it,
+        # sim A/B G t1)
+        settle(run, prof.settle_before, 'before the tile')
     progress, tries, t0 = 0.0, 0, time.monotonic()
     old_force = getattr(cm, 'force_climb_profile', False)
     old_strike = getattr(cm, 'force_strike', False)
