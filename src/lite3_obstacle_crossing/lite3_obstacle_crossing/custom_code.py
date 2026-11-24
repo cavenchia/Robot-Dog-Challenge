@@ -92,6 +92,18 @@ class Tuning:
     # a stall anywhere on the way over: back up this far (slowly, then settle) and walk at it
     # again, with no limit on the tries (the Lite3 remote is the emergency stop)
     retry_backup: float = 0.10
+    # halfway across a troughs / blocks / slopes cell (not the roller, which is a straight path):
+    # stop, settle, and look at the SLAM map for a wall in front. A wall: turn to look right
+    # (-90), then left (+90, the 180 the other way), then back (+180), in that order, and carry
+    # on towards the first opening. Turns are in bouts of at most 30 deg with a settle between.
+    mid_check: bool = True
+    mid_cell: float = 1.1               # m, the cell's depth when the track gives no better
+    mid_wall_margin: float = 0.25       # a wall within half a cell + this ahead is "a wall"
+    wall_skip: float = 0.20             # m ignored in front of the body (the dog itself)
+    wall_half_width: float = 0.19       # m either side of the line that must be clear (body 0.4)
+    side_exit_margin: float = 0.35      # m past the cell's edge to walk after turning to a side
+    look_order: tuple = (0.0, -90.0, 90.0, 180.0)   # deg from the way in: front, CW, CCW, back
+    turn_bout: float = 30.0             # deg per rotation on a cell (rule C2)
     block_gait: str = 'rug_h_step'      # no finding yet for blocks: Caven's default, H-Step
     block_speed: float = 0.08
     # True: H-Step on every cell (slopes too), set once while standing still, never changed on
@@ -282,15 +294,15 @@ def back_up_a_little(run, distance, tuning):
 
 
 def cross_with_retries(run, total, edge, speed, tuning, chunk=float('inf'), last_speed=None,
-                       pause=None, settle=True):
+                       pause=None, settle=True, end_slack=0.35):
     """Walk `total` m straight ahead in moves (first up to `edge` m, then `chunk` m at a time;
     the default chunk is one move), standing still `pause` s after each (and waiting until
     settled when `settle`). The last move uses `last_speed` when set.
 
     A stall anywhere (including trying to climb onto the cell) backs the dog up
     tuning.retry_backup m (never behind where it started), settles, and walks the rest again,
-    with no limit on the tries. A stall within 0.35 m of the end counts as crossed (the
-    manager's own rule). Too much tilt, a dog that will not settle, and a stall while backing
+    with no limit on the tries. A stall within `end_slack` (0.35) m of the end counts as crossed
+    (the manager's own rule; 0 when `total` is only the middle of a cell). Too much tilt, a dog that will not settle, and a stall while backing
     up are not retried: they need a person."""
     Retryable = retryable(run)
     pause = tuning.pause if pause is None else pause
@@ -306,7 +318,7 @@ def cross_with_retries(run, total, edge, speed, tuning, chunk=float('inf'), last
                 run.walk(d, v, state=name)
             except Retryable as e:
                 progress += run.walked()
-                if progress >= total - 0.35:
+                if end_slack > 0 and progress >= total - end_slack:
                     run.log.warn(f'{e}: {total - progress:.2f} m short of the end, taking it '
                                  'as crossed')
                     return
@@ -323,6 +335,97 @@ def cross_with_retries(run, total, edge, speed, tuning, chunk=float('inf'), last
             stabilise(run, pause, tuning if settle else None)
         if not stalled:
             return
+
+
+def wall_ahead(run, tuning, reach):
+    """Is there a wall within `reach` m straight ahead of the dog, on the SLAM map (the same
+    free_distance strip the main code uses)? None when there is no map or pose to tell by."""
+    m = getattr(run.cm, 'map', None)
+    r = run.pose()
+    if m is None or r is None:
+        return None
+    from .explore import Grid, free_distance
+    free = free_distance(Grid.from_msg(m), r[0], r[1], r[2], skip=tuning.wall_skip,
+                         max_range=reach, half_width=tuning.wall_half_width)
+    return free < reach - 1e-6
+
+
+def turn_by(run, deg, tuning):
+    """Rotate `deg` (left +) on the spot in bouts of at most turn_bout deg, a settle pause and
+    check after each (rule C2), counting what the odometry yaw says was turned so a short bout
+    is made up in the next. Stops within turn_tol_deg; a bout that does not move is not
+    repeated for ever."""
+    bout = min(tuning.turn_bout, run.max_turn())
+    left, tries = deg, 0
+    limit = int(abs(deg) // max(bout, 1.0)) + 4
+    while abs(left) > tuning.turn_tol_deg and tries < limit:
+        tries += 1
+        step = math.copysign(min(abs(left), bout), left)
+        before = run.odom_pose()
+        turn_in_place(run, step, tuning.turn_rate, tol_deg=min(tuning.turn_tol_deg, abs(step) / 2),
+                      timeout=tuning.turn_timeout, strict=False)
+        stabilise(run, tuning.pause, tuning)
+        after = run.odom_pose()
+        left -= step if before is None or after is None else \
+            math.degrees(wrap(after[2] - before[2]))
+    return deg - left
+
+
+def mid_cell_point(run, total, tuning):
+    """How far along the crossing (m from the start) the middle of the cell is, or None when
+    there is nothing to check by (switched off, no map or pose, may not turn here, or the middle
+    is too near the end to matter)."""
+    if not tuning.mid_check or run.max_turn() <= 0:
+        return None
+    if getattr(run.cm, 'map', None) is None or run.pose() is None:
+        return None
+    standoff = float(run.cm.p.get('cross_standoff', 0.45))
+    cell = min(float(getattr(run.obstacle, 'depth', tuning.mid_cell) or tuning.mid_cell),
+               tuning.mid_cell)
+    mid = standoff + cell / 2
+    return mid if total - mid > 0.30 else None
+
+
+def find_opening(run, tuning, reach):
+    """Standing still in the middle of the cell: look in tuning.look_order (front, then 90 deg
+    clockwise, then 180 anticlockwise from there, then 90 more anticlockwise = back) and stop at
+    the first direction with no wall within `reach`, facing it. Returns how far the dog is turned
+    from the way in (deg, left +). A wall on all four sides needs a person."""
+    turned = 0.0
+    for target in tuning.look_order:
+        if abs(target - turned) > 1.0:
+            turned += turn_by(run, target - turned, tuning)
+        wall = wall_ahead(run, tuning, reach)
+        if wall is None:
+            run.abort('no map or pose to look for a wall by in the middle of the cell')
+        run.log.info(f'middle of the cell, {turned:+.0f} deg from the way in: '
+                     f'{"wall" if wall else "open"}')
+        if not wall:
+            return turned
+    run.abort('walls on all four sides in the middle of the cell, needs a person')
+
+
+def cross_cell(run, total, edge, speed, tuning, check=True, **kw):
+    """cross_with_retries, but (when `check`, and a map and pose are there) stopping in the
+    middle of the cell once stable to look for a wall ahead: no wall, carry straight on; a wall,
+    turn on the cell to the first opening (find_opening) and walk out that way."""
+    mid = mid_cell_point(run, total, tuning) if check else None
+    if mid is None:
+        cross_with_retries(run, total, edge, speed, tuning, **kw)
+        return
+    first = {k: v for k, v in kw.items() if k != 'last_speed'}
+    cross_with_retries(run, mid, edge, speed, tuning, end_slack=0.0, **first)
+    stabilise(run, tuning.pause, tuning)
+    cell = min(float(getattr(run.obstacle, 'depth', tuning.mid_cell) or tuning.mid_cell),
+               tuning.mid_cell)
+    reach = cell / 2 + tuning.mid_wall_margin
+    turned = find_opening(run, tuning, reach)
+    if abs(turned) < 1.0:
+        left = total - mid                          # straight on, the rest of the plan
+    else:
+        left = cell / 2 + tuning.side_exit_margin   # out of whichever side is open
+        run.log.info(f'turned {turned:+.0f} deg on the cell: walking {left:.2f} m out')
+    cross_with_retries(run, left, 0.0, speed, tuning, **kw)
 
 
 def exit_turn(run, tuning):
@@ -346,9 +449,9 @@ def troughs_crossing(run, tuning=TUNING):
         return
     run.log.info(f'troughs: {tuning.trough_gait}, {tuning.pause:.0f} s pauses')
     run.gait(tuning.trough_gait)
-    cross_with_retries(run, total, edge, tuning.trough_speed, tuning,
-                       chunk=float('inf') if tuning.committed else tuning.trough_chunk,
-                       last_speed=tuning.exit_speed)
+    cross_cell(run, total, edge, tuning.trough_speed, tuning,
+               chunk=float('inf') if tuning.committed else tuning.trough_chunk,
+               last_speed=tuning.exit_speed)
     exit_turn(run, tuning)
 
 
@@ -381,7 +484,7 @@ def blocks_crossing(run, tuning=TUNING):
     if total <= 0:
         return
     run.gait(tuning.block_gait)
-    cross_with_retries(run, total, 0.0, tuning.block_speed, tuning)
+    cross_cell(run, total, 0.0, tuning.block_speed, tuning)
     exit_turn(run, tuning)
 
 
@@ -402,7 +505,7 @@ def slopes_crossing(run, tuning=TUNING):
         speed = min(speed, tuning.step_speed)
         run.log.warn(f'slopes: first step {run.first_step_height():.2f} m, using {gait}')
     run.gait(gait)
-    cross_with_retries(run, total, 0.0, speed, tuning, pause=tuning.slope_pause, settle=False)
+    cross_cell(run, total, 0.0, speed, tuning, pause=tuning.slope_pause, settle=False)
     exit_turn(run, tuning)
 
 
