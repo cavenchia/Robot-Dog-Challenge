@@ -12014,6 +12014,25 @@ class MissionRunner(Node):
                     robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                     d = self.exit_wall_dir(robot) if self.final_mode() and \
                         self.done_type('stairs') and self.done_curtain() else None
+                    ss_ = getattr(self, 'stuck_since', None)
+                    if d is None and robot is not None and self.final_mode() and \
+                            self.done_type('stairs') and self.done_curtain() and \
+                            (self.time_left() or 99.0) <= 40.0 and ss_ is not None and \
+                            time.monotonic() - ss_[0] >= 120.0 and \
+                            math.hypot(robot[0] - ss_[1], robot[1] - ss_[2]) < 0.3 and \
+                            getattr(self, 'cells', None) is not None:
+                        # stuck 2 min+ in a cell of the exit row, at its inner edge (not "well
+                        # inside" it): it isn't moving anyway, so stop there at time-up. C
+                        # tr300 t2: frozen at (2.64,4.20) in the final cell from t310, both
+                        # must-dos done, never stopped (FAIL 45)
+                        c_ = self.cells.of(robot[0], robot[1])
+                        if c_ is not None:
+                            (cx_, cy_), _ = cell_centre(self.cells, c_)
+                            d = self.exit_wall_dir((cx_, cy_, robot[2]))
+                            if d is not None:
+                                self.log(f'exit: stuck {time.monotonic() - ss_[0]:.0f} s in '
+                                         f'exit-wall cell {c_} with {self.time_left():.0f} s '
+                                         'left: a stop there')
                     # with time left, only beside a way out seen: the far wall has 4 cells and
                     # 548 r358 E stopped at (2.6,5.6) with ~55 s left, one cell east of the
                     # exit (1.53), "not in the final cell"
