@@ -3964,7 +3964,7 @@ class MissionRunner(Node):
             # leaning 12+ deg (likely the stairs, maybe untyped): a side step there rolled the
             # dog over even in rug_general (3x5_real tr9 T2: 18 deg on the stairs, "side-stepping
             # 0.30 m to the right", fell at a 38 deg slope). Straight back only
-            self.log('leaning 12+ deg: no side step here (a side step rolled the dog on the stairs)')
+            self.log('leaning 12+ deg: no side step at this lean (one rolled the dog over)')
             return
         dist0 = dist
         for k, sg in enumerate((sgn, -sgn)):
@@ -8189,7 +8189,10 @@ class MissionRunner(Node):
                 cw = self.curtain_waiting(state)
                 ct = [t for t in targets if t[1] != 'frontier' and t[2][0].id in cw]
                 ct.sort(key=lambda t: (not t[2][0].confirmed, -int(t[2][0].observations)))
-                rest = [t for t in targets if t[2][0].id not in cw] if ct else []
+                # (frontiers too: their t[2] is a Frontier, not a tuple. A real_709r8 crashed
+                # explore here with "'Frontier' object is not subscriptable")
+                rest = [t for t in targets if t[1] == 'frontier' or t[2][0].id not in cw] \
+                    if ct else []
                 if ct and rest and self.zones_hold():
                     # 'zones': this side of the curtain first, the cloth itself left out
                     self.get_logger().info(f'explore: curtain {ct[0][2][0].id} seen: this side '
