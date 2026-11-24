@@ -151,7 +151,8 @@ def depth_image_xyz(data, width, height, step, encoding, K, stride=1, max_range=
 def main():
     import rclpy
     from rclpy.node import Node
-    from rclpy.qos import qos_profile_sensor_data
+    from rclpy.qos import (DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy,
+                           qos_profile_sensor_data)
     from sensor_msgs.msg import CameraInfo, Image, PointCloud2, PointField
 
     from lite3_navigation.body_crop import xyz_view
@@ -202,8 +203,14 @@ def main():
                     from livox_ros_driver2.msg import CustomMsg
                     cfg.update(type=CustomMsg, cb=self.livox_cb, raw=True, raw_pub=None)
                     if raws[i]:
-                        cfg['raw_pub'] = self.create_publisher(CustomMsg, raws[i],
-                                                               qos_profile_sensor_data)
+                        # RELIABLE: FAST-LIO subscribes with a plain depth (reliable), which never
+                        # matches a best-effort publisher (real dog 2026-11-24: no odometry, so
+                        # Nav2 never came up). A reliable publisher serves both kinds.
+                        cfg['raw_pub'] = self.create_publisher(
+                            CustomMsg, raws[i], QoSProfile(
+                                depth=5, reliability=ReliabilityPolicy.RELIABLE,
+                                durability=DurabilityPolicy.VOLATILE,
+                                history=HistoryPolicy.KEEP_LAST))
                 if cfg['kind'] == 'depth_image':
                     # the intrinsics: small, subscribed until the first one arrives
                     info = infos[i] or src.rsplit('/', 1)[0] + '/camera_info'
