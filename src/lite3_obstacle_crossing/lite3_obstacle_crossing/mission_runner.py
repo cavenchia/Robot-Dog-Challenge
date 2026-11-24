@@ -4151,8 +4151,28 @@ class MissionRunner(Node):
                 # nb -> n axis: a square-on walk along that axis
                 ax_, ay_ = (x - bx), (y - by)
                 L = math.hypot(ax_, ay_) or 1.0
-                if abs(-ay_ / L * (robot[0] - bx) + ax_ / L * (robot[1] - by)) <= 0.3:
+                off_ = -ay_ / L * (robot[0] - bx) + ax_ / L * (robot[1] - by)
+                if abs(off_) <= 0.3:
                     near = True
+                elif abs(off_) <= 0.65 and not self.leaning_steep(10.0):
+                    # off the axis on the box, but the nose already points across to it (within
+                    # 30 deg): walk straight on along the box top onto the axis, then square on
+                    # from there. A tr148 t1: "on a box, (1, 1) -> (1, 0) not from here" x31,
+                    # never offered the way east, wedged in the (2, 1) dead end
+                    to_ax = math.atan2(-ax_ / L * math.copysign(1.0, off_),
+                                       ay_ / L * math.copysign(1.0, off_))
+                    dev = abs(math.atan2(math.sin(to_ax - robot[2]), math.cos(to_ax - robot[2])))
+                    if dev <= math.radians(30.0):
+                        d_ = abs(off_) / max(math.cos(dev), 0.5)
+                        self.log(f'explore: {why}: on a box {abs(off_):.2f} m off the {nb} -> {n} '
+                                 f'axis, the nose towards it: walking {d_:.2f} m on along the '
+                                 'box first')
+                        self.walk_straight(d_, self.get_parameter('explore_walk_gait').value,
+                                           speed=STEPUP_SPEED, stall_s=12.0)
+                        robot = lookup_xyyaw(self.tf_buffer, self.frame,
+                                             self.robot_frame) or robot
+                        off_ = -ay_ / L * (robot[0] - bx) + ax_ / L * (robot[1] - by)
+                        near = abs(off_) <= 0.3 and cells.of(robot[0], robot[1]) == nb
             if not near and BOX_TILES and self.on_box_tile():
                 self.log(f'explore: {why}: on a box, {nb} -> {n} not from here: no Nav2 leg '
                          'across the box top')
