@@ -1306,6 +1306,14 @@ class MissionRunner(Node):
                      f'{self.get_parameter("settle_after_step").value:.1f} s')
             self.sleep(self.get_parameter('settle_after_step').value)
             zs.clear()
+            if BOX_TILES and self.leaning_steep(10.0) and not self.leaning_steep():
+                # leaning 10-12 deg after the settle: on a box edge too, at a slant. A tr264 t1
+                # resumed Nav2 at tilt 11.8, stopped for a second height change, "no progress
+                # for 12 s", then tilt 21 and rolled, frozen to the end. The mission picks
+                # again with its box rules (square-on walks, no Nav2 over a tile)
+                self.log('goto: still leaning 10+ deg after settling (a box edge at a slant): '
+                         'no more Nav2 on this goal')
+                return False
             if BOX_TILES and self.leaning_steep():
                 # still leaning 12+ deg after the settle: on a box edge Nav2 took at a slant.
                 # Resuming Nav2 rolled the dog 38 deg (3x5_real D tr11 t1, tilt 24 deg after the
@@ -2359,6 +2367,11 @@ class MissionRunner(Node):
             # over them in rug_general (569d967: never back over the stairs once crossed)
             self.log(f'route: {o.type} {o.id} is on the stairs crossed before: not crossing it')
             return False
+        if getattr(self, 'no_rise_fails', {}).get(o.id, 0) >= 2:
+            # two terrain crossings with no rise already: a wall, not a tile (K tr255_b14 t1:
+            # triangles 8, route and last-resort crossings into the start cell's wall, 8 hits)
+            self.log(f'route: {o.type} {o.id}: two crossings with no rise before: not again')
+            return False
         if self.walkable(o) and self.walk_over(o):
             return True
         self.log(f'route: crossing {o.type} {o.id}')
@@ -2376,6 +2389,23 @@ class MissionRunner(Node):
                  f'{r.result.message if r is not None else "no result"}')
         if ok:
             self.note_crossed(o, r.result.message)
+        msg_ = r.result.message if r is not None else 'no result'
+        if not ok and (r is None or 'stalled' in msg_ or 'needs a person' in msg_) and \
+                str(o.type).startswith('terrain'):
+            # the explore loop's no-rise count, for route and last-resort crossings too
+            cf_ = self.cross_from
+            at_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            rz_ = getattr(self, 'cross_rise', None)
+            if cf_ is not None and at_ is not None and (rz_ is None or rz_ < 0.03) and \
+                    math.hypot(at_[0] - cf_[0], at_[1] - cf_[1]) < 0.5:
+                nr_ = self.__dict__.setdefault('no_rise_fails', {})
+                nr_[o.id] = nr_.get(o.id, 0) + 1
+                if nr_[o.id] >= 2:
+                    self.log(f'route: {o.type} {o.id}: two crossings with no rise and no way '
+                             'in: a wall, not a tile, not again')
+                    self.gave_up = getattr(self, 'gave_up', set()) | {o.id}
+                    tot = self.__dict__.setdefault('gave_up_total', {})
+                    tot[o.id] = max(tot.get(o.id, 0), 2)
         if not ok and r is not None and 'on a box tile: no Nav2 leg' in r.result.message:
             # (the last-resort crossings too: A real_710i "route: cross curtain 2 ... on a box
             # tile" every time, nothing moved it off)
@@ -4901,6 +4931,12 @@ class MissionRunner(Node):
             self.off_box_last_resort = True
             self.log('explore: no way on but boxes walked back off twice: one more try at each')
             return True
+        if not self.raised() and not self.leaning_steep(6.0) and self.back_over_last(robot):
+            # boxed in, level, just past the tile it came in over: back over it, the way it
+            # came. Trial 1's (1.0-2.0, 2.0-3.1) pocket is a dead end reached only over the
+            # troughs; I tr260, L tr265, A tr253, K tr231/239/255, D tr230, I tr237 t1 all sat
+            # there level with "no way to any unvisited cell" to the end
+            return True
         self.log(f'explore: no way to any of {len(options)} unvisited cells from here (no Nav2 '
                  'plan, no square-on way)')
         return False
@@ -4918,13 +4954,19 @@ class MissionRunner(Node):
             ux, uy = math.cos(yaw), math.sin(yaw)
             along = (robot[0] - x) * ux + (robot[1] - y) * uy
             lateral = -(robot[0] - x) * uy + (robot[1] - y) * ux
-            if not (0.2 < along < o.depth + 1.3) or abs(lateral) > 0.6:
+            if not (0.2 < along < max(o.depth, 0.45) + 1.3) or abs(lateral) > 0.6:
                 return False      # not just past the last one: nothing to walk back over
             done.add(o.id)
             self.log(f'explore: boxed in past {o.type} {o.id}: walking back over it')
             self.set_state(f'EXPLORE:BACK_OVER:{o.type}')
             self.face(x, y, min_deg=5.0, dwell=0.5, force=True)
-            went = self.walk_straight(along + 0.6, 'rug_h_step', ignore={o.id}) or 0.0
+            if BOX_TILES:
+                # a box tile: square on (the face just done), rugged General at the box speed,
+                # one committed move over it (caven 22-24 Nov box rules)
+                went = self.walk_straight(along + 0.6, 'rug_general', speed=STEPUP_SPEED,
+                                          ignore={o.id}) or 0.0
+            else:
+                went = self.walk_straight(along + 0.6, 'rug_h_step', ignore={o.id}) or 0.0
             self.log(f'explore: back over {o.type} {o.id}: walked {went:.2f} of '
                      f'{along + 0.6:.2f} m')
             self.clear_global_costmap()
@@ -9133,7 +9175,8 @@ class MissionRunner(Node):
                         continue
                     # (a stall too: F tr252 t1 stalled twice 0.15-0.20 m into triangles 9, a
                     # track on the start cell's east wall, rose 0.00, 4 collisions)
-                    if (r is None or 'stalled' in msg) and str(o.type).startswith('terrain'):
+                    if (r is None or 'stalled' in msg or 'needs a person' in msg) and \
+                            str(o.type).startswith('terrain'):
                         # a terrain crossing that ran and timed out with no rise and the dog
                         # barely moved: twice is a wall, not a tile. F/I CLIMB t1: a phantom
                         # triangles track on trial 1's (2,1) pocket wall crossed into the wall
