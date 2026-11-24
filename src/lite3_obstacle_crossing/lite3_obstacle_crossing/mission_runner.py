@@ -3833,7 +3833,15 @@ class MissionRunner(Node):
             tall = 0.60 <= h_ <= RAIL_MAX and 0.6 <= w_ <= 1.1
             if t.crossed or not (t.type == 'stairs' or t.id in hints or tall):
                 continue
-            tx, ty, _ = pose_xyyaw(t.entry_pose)
+            tx, ty, tyaw_ = pose_xyyaw(t.entry_pose)
+            if t.type != 'stairs' and \
+                    abs(math.atan2(math.sin(tyaw_ - robot[2]), math.cos(tyaw_ - robot[2]))) > \
+                    math.radians(50.0):
+                # untyped: only a face the dog walks into (stairs are climbed head on). H
+                # tr317 t2: at curtain 1's line-up, terrain_cell 12 (trial 2's troughs, yaw
+                # -180, h 0.67-0.83 with the curtain posts) beside the way north read "maybe
+                # the stairs 0.75 m ahead" and refused the walk on for ~120 s
+                continue
             along = c * (tx - robot[0]) + s_ * (ty - robot[1])
             lat = -s_ * (tx - robot[0]) + c * (ty - robot[1])
             # (not typed stairs: only where the body's path, 0.20 m either side, overlaps the
