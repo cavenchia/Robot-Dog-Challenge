@@ -1460,7 +1460,8 @@ class CrossingManager(Node):
         # terrain speed profile (LITE3_CLIMB_PROFILE, off by default): push on an IMU nose-up
         # change, back to the plan speed once level, slow centring at the end (caven 2026-11-24)
         prof = None
-        if climb_profile.enabled() and not reverse and state.startswith('CROSS') and \
+        if (climb_profile.enabled() or getattr(self, 'force_climb_profile', False)) and \
+                not reverse and state.startswith('CROSS') and \
                 getattr(self, 'cross_type', '') not in ('stairs', 'curtain'):
             prof = climb_profile.ClimbProfile(speed, distance, self.tilt[1], self.tilt[0])
             logged = 0
@@ -2434,7 +2435,7 @@ class CrossingManager(Node):
         self.clear_local_costmap()
         return o
 
-    def run_plan(self, o, plan, gh):
+    def run_plan(self, o, plan, gh, keep_z0=False):
         """Drive the crossing plan, one segment per gait, from the crossing start (squared up,
         cross_standoff in front of the entry edge). Raises Retryable (backed off and tried
         again) or Aborted (given up on); returns when the body is over the far side."""
@@ -2448,8 +2449,11 @@ class CrossingManager(Node):
             # at tilt 25 after the frozen back-offs were spent). Not from here
             raise Aborted(f'{o.type} {o.id}: leaning {lean:.0f} deg at the crossing start '
                           '(half over an edge): not crossing from here')
-        zt0 = lookup_z_tilt(self.tf_buffer, p['global_frame'], p['robot_frame'])
-        self.cross_z0 = zt0[0] if zt0 is not None else None
+        if not (keep_z0 and getattr(self, 'cross_z0', None) is not None):
+            # (keep_z0: a terrain profile's next try from part way over keeps the first try's
+            # start height, so below_box() still measures the rise from the floor)
+            zt0 = lookup_z_tilt(self.tf_buffer, p['global_frame'], p['robot_frame'])
+            self.cross_z0 = zt0[0] if zt0 is not None else None
         for i, seg in enumerate(plan):
             if seg.gait != self.current_gait:
                 self.switch_gait(seg.gait, gh)

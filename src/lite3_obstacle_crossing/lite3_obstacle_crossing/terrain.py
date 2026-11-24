@@ -213,6 +213,9 @@ def TERRAIN(run):
 
     Teammates: replace the body below with your own crossing. Keep default_terrain(run) as
     the fallback until yours passes in the sim and on the dog."""
+    from . import terrain_profile
+    if terrain_profile.enabled():         # LITE3_TERRAIN_PROFILE=climb (off by default)
+        return terrain_profile.profile_terrain(run)
     default_terrain(run)
 
 
