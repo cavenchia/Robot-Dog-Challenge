@@ -8976,6 +8976,24 @@ class MissionRunner(Node):
                                              'on the same spot is the lead now')
                                     break
                         continue
+                    if r is None and str(o.type).startswith('terrain'):
+                        # a terrain crossing that ran and timed out with no rise and the dog
+                        # barely moved: twice is a wall, not a tile. F/I CLIMB t1: a phantom
+                        # triangles track on trial 1's (2,1) pocket wall crossed into the wall
+                        # 3-6 times, rise 0.00, 7-11 collisions, ~450 s
+                        cf_ = getattr(self, 'cross_from', None)
+                        at_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                        rz_ = getattr(self, 'cross_rise', None)
+                        if cf_ is not None and at_ is not None and (rz_ is None or rz_ < 0.03) \
+                                and math.hypot(at_[0] - cf_[0], at_[1] - cf_[1]) < 0.4:
+                            nr_ = self.__dict__.setdefault('no_rise_fails', {})
+                            nr_[o.id] = nr_.get(o.id, 0) + 1
+                            if nr_[o.id] >= 2:
+                                self.log(f'explore: {o.type} {o.id}: two crossings with no rise '
+                                         'and no way in: a wall, not a tile, not again')
+                                state['blocked'].add(o.id)
+                                self.gave_up = getattr(self, 'gave_up', set()) | {o.id}
+                                continue
                     if o.type in ('curtain', 'stairs') and 'half over an edge' in msg:
                         # refused for the dog's own lean, not for the curtain/stairs: no fail
                         # mark (that sent it to explore elsewhere first, "failed from here").
