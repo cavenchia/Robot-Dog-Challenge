@@ -502,6 +502,13 @@ class Tracker:
                     # never tried as the stairs
                     named = {}
                 best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
+                if rail_ and 'stairs' in named and \
+                        best.type in ('terrain_cell', 'course_step', 'terrain_blocks'):
+                    # rail-high (0.60-0.85) with 10+ stairs votes kept: the stairs, over a
+                    # cell/step/blocks plurality (real tiles never read 0.60+). D tr187 t1: the
+                    # real stairs {unknown 369, terrain_cell 54, stairs 39}, h 0.64, ended as
+                    # terrain_cell, tried twice as a box, 0 points
+                    best.type = 'stairs'
                 if best.type == 'terrain_triangles' and \
                         named.get('stairs', 0) >= 0.8 * named['terrain_triangles']:
                     # near a tie the stairs win: the stairs are a must-do and the triangles are not,
