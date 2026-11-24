@@ -9585,7 +9585,12 @@ class MissionRunner(Node):
                         self.log(f'exit: map clear {free:.2f} m ahead (0.2 m strip), '
                                  f'{free2:.2f} m (0.12 m strip)')
                         d = d2
-                    if d > 0.1:
+                    he = math.atan2(oy, ox) - here[2]
+                    if d > 0.1 and abs(math.atan2(math.sin(he), math.cos(he))) > math.radians(25):
+                        # the face towards the gap was refused: a walk would go sideways
+                        self.log(f'exit: not facing the gap ({math.degrees(he):.0f} deg off): no '
+                                 'walk on before the stop')
+                    elif d > 0.1:
                         self.log(f'exit: {d:.2f} m on towards the gap before the stop')
                         self.walk_straight(d, gait)
                         robot = lookup_xyyaw(self.tf_buffer, self.frame,
@@ -9801,8 +9806,13 @@ class MissionRunner(Node):
                     # in the final cell, within 0.25 m of its middle (the target sits 0.3 of a
                     # cell in from the gap, nearer the outline): A tr160 t2 stood at (0.6,4.5),
                     # the cell's middle (0.51,4.59), every turn to the target refused
+                    # and well in: the centre 0.45 m+ past the cell's entry edge (d = to the
+                    # outline, under cell - 0.45), within 0.25 m of its middle along the wall.
+                    # D tr165 t2: "stopped in the final cell" at y 4.5 by the 0.25 m-of-middle
+                    # test, settled to 4.33; the scorer wants 0.30 m past the entry edge (4.38)
                     (mx, my), _ = cell_centre(cells_, cells_.of(*fxy))
-                    if math.hypot(robot[0] - mx, robot[1] - my) < 0.25:
+                    lat = abs(-oy * (robot[0] - mx) + ox * (robot[1] - my))
+                    if d <= cell - 0.45 and lat < 0.25:
                         return (px, py, ox, oy)
                 continue
             # no final cell chosen yet: none. Judging it from the map alone took a wall
