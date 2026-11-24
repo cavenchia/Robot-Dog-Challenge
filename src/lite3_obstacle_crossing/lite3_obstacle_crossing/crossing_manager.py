@@ -84,6 +84,39 @@ STAIRS_PUSH = os.environ.get('LITE3_STAIRS_PUSH', 'true').strip().lower() not in
 NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
 
 
+
+def local_wall_axis(grid, x, y, a0, radius=1.5, span_deg=12.0, min_deg=2.0, gain=1.15):
+    """The direction of the walls on the map within radius m of (x, y), as an angle near a0
+    (or a0 + k*90 deg): the one, a0 +- span_deg, along which the occupied cells line up best
+    (sharpest 5 cm histograms across both axes). None if it is under min_deg off a0, or no
+    better than a0 by the factor gain, or there are too few walls."""
+    rows, cols = np.nonzero(grid.data >= 65)
+    if len(rows) == 0:
+        return None
+    X, Y = grid.xy(rows, cols)
+    near = np.hypot(X - x, Y - y) < radius
+    if int(near.sum()) < 30:
+        return None
+    X, Y = X[near] - x, Y[near] - y
+
+    def score(a):
+        c, s_ = math.cos(a), math.sin(a)
+        tot = 0.0
+        for v in (-s_ * X + c * Y, c * X + s_ * Y):
+            h = np.bincount(np.floor((v + radius) / 0.05).astype(int))
+            tot += float(np.sum(h.astype(float) ** 2))
+        return tot
+    base = score(a0)
+    best_a, best = a0, base
+    for k in np.arange(-span_deg, span_deg + 0.01, 1.0):
+        a = a0 + math.radians(float(k))
+        sc = score(a)
+        if sc > best:
+            best_a, best = a, sc
+    if abs(best_a - a0) < math.radians(min_deg) or best < gain * base:
+        return None
+    return best_a
+
 class Aborted(Exception):
     """Stop the crossing. Needs a person (or the mission) to decide what next."""
 
@@ -710,6 +743,22 @@ class CrossingManager(Node):
         a0 = self.grid[0][2] if getattr(self, 'grid', None) is not None else 0.0
         ax = a0 + round((yaw - a0) / (math.pi / 2)) * (math.pi / 2)
         off = abs(math.atan2(math.sin(yaw - ax), math.cos(yaw - ax)))
+        if snap and o.type == 'stairs' and getattr(self, 'map', None) is not None:
+            # the grid's axes where the stairs are, from the walls on the map round them: the
+            # SLAM map turns a few degrees over a run, and a stairs line-up square to the start
+            # heading's axes ran 5-11 deg off the real flight into its rail or the row wall (E
+            # tr299 t2: "square to the grid, yaw 180 (tracked 172)", body collision 0.27 m off
+            # the flight's centre line; G tr296 t1 approach yaw -11, I tr244 t2)
+            ex_, ey_, _ = pose_xyyaw(o.entry_pose)
+            a_loc = local_wall_axis(Grid.from_msg(self.map), ex_, ey_, a0)
+            if a_loc is not None:
+                self.get_logger().info(f'{o.type} {o.id}: the walls round it run '
+                                       f'{math.degrees(wrap_angle(a_loc - a0)):+.0f} deg off '
+                                       'the start axes: squaring to them',
+                                       throttle_duration_sec=5.0)
+                a0 = a_loc
+                ax = a0 + round((yaw - a0) / (math.pi / 2)) * (math.pi / 2)
+                off = abs(math.atan2(math.sin(yaw - ax), math.cos(yaw - ax)))
         if snap:
             # under LITE3_BOX_TILES the stairs and the curtain are crossed square to the grid
             # too, whatever yaw the track fitted: every face on the real course is on a cell
