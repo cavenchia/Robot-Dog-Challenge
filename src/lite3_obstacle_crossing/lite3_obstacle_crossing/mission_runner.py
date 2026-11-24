@@ -3225,6 +3225,14 @@ class MissionRunner(Node):
                 # the nose: a ramp-face turn or the one slow back-off
                 self.log(f'{why}: raised and leaning on an untracked cell: no blind walk on')
                 d = 0.0
+            if d is not None and d >= 0.1 and robot is not None:
+                sh_ = self.stairs_hint_ahead(robot, 1.0)
+                if sh_ is not None:
+                    # maybe the stairs just ahead: a walk on goes up them. A tr264 t2: "walk
+                    # stalled at 0.52 m", "leaning 14+ deg: walking 0.40 m straight on first"
+                    # onto untracked stairs remembered as unknown? 17 seconds before, tilt 25
+                    self.log(f'{why}: {sh_}: no walk on')
+                    d = 0.0
             if d is None:
                 pass                # rolled: no walk on, no turn
             elif d >= 0.1:
@@ -3756,6 +3764,23 @@ class MissionRunner(Node):
         self.stepped_turn(robot, err, step, 5.0)
         self.stop()
         return True
+
+    def stairs_hint_ahead(self, robot, reach):
+        """A stairs track, or one remembered as maybe the stairs, uncrossed, with its entry
+        0-reach m ahead along the heading and within 0.6 m of that line: a log phrase, or None."""
+        if self.obstacles is None:
+            return None
+        hints = getattr(self, 'hint_ids', set()) | getattr(self, 'ever_stairs', set())
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        for t in self.obstacles.obstacles:
+            if t.crossed or not (t.type == 'stairs' or t.id in hints):
+                continue
+            tx, ty, _ = pose_xyyaw(t.entry_pose)
+            along = c * (tx - robot[0]) + s_ * (ty - robot[1])
+            lat = -s_ * (tx - robot[0]) + c * (ty - robot[1])
+            if -0.2 <= along <= reach and abs(lat) <= 0.6:
+                return f'maybe the stairs ({t.type} {t.id}) {max(along, 0.0):.2f} m ahead'
+        return None
 
     def box_centre_move(self, robot, why):
         """caven 2026-11-24 card "Yes, one 0.20 m move to centre": on a nearly level box top
