@@ -29,6 +29,12 @@ the cloth). So in near_cut mode a cut scan that keeps less than min_keep of its 
 dropped instead, and map -> odom is held (republished with fresh stamps, as in drop mode)
 until a scan with enough far returns comes through.
 
+Tilt (24 Nov): a scan from a dog leaning 10+ deg (frozen on a tile) can pass over the 0.55 m
+walls, and the wall stretch read "seen free": D tr176 t2 picked an exit through trial 2's solid
+east wall from a dog frozen at tilt 26 0.5 m from it. While tilted over tilt_drop_deg (from
+imu_topic; back under 0.7 of it) every scan is dropped and map -> odom held, as in drop mode.
+tilt_drop_deg 0 turns it off.
+
 Parameters: mode (near_cut | drop), near_cut (m, 1.2), min_keep (0.3), hold_timeout (s, 120):
 a hold left on longer than this opens the gate anyway, so a
 crashed crossing can't leave SLAM blind for the rest of the run. map_frame / odom_frame.
@@ -44,6 +50,7 @@ from rclpy.time import Time
 import tf2_ros
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import Imu
 from std_msgs.msg import Bool
 
 
@@ -86,11 +93,39 @@ class ScanGate(Node):
         self.tf_pub = tf2_ros.TransformBroadcaster(self)
         self.held_tf = None
         self.create_timer(0.05, self.republish)
+        self.tilt_drop = math.radians(float(self.declare_parameter('tilt_drop_deg', 10.0).value))
+        self.tilted, self.tilt_dropped = False, 0
+        if self.tilt_drop > 0.0:
+            self.create_subscription(Imu, self.declare_parameter('imu_topic', '/imu/data').value,
+                                     self.on_imu, qos_profile_sensor_data)
+
+    def on_imu(self, m):
+        q = m.orientation
+        if q.w == 0.0 and q.x == 0.0 and q.y == 0.0 and q.z == 0.0:
+            return
+        # roll and pitch from the quaternion
+        roll = math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y))
+        pitch = math.asin(max(-1.0, min(1.0, 2 * (q.w * q.y - q.z * q.x))))
+        tilt = max(abs(roll), abs(pitch))
+        if not self.tilted and tilt > self.tilt_drop:
+            self.tilted = True
+            self.tilt_dropped = 0
+            if self.held_tf is None:
+                self.hold_tf()
+            self.get_logger().info(f'tilt {math.degrees(tilt):.0f} deg: SLAM scans held')
+        elif self.tilted and tilt < 0.7 * self.tilt_drop:
+            self.tilted = False
+            if not self.hold:
+                self.held_tf = None
+            self.get_logger().info(f'level again: SLAM scans flowing ({self.tilt_dropped} held '
+                                   'back while tilted)')
 
     def republish(self):
         """While held: the frozen map -> odom with a fresh stamp."""
-        if not (self.mode == 'drop' or self.starved) or not self.hold or self.held_tf is None or \
-                gate_open(self.hold, self.since, time.monotonic(), self.timeout):
+        tilted = getattr(self, 'tilted', False)
+        if self.held_tf is None or (not tilted and (
+                not (self.mode == 'drop' or self.starved) or not self.hold or
+                gate_open(self.hold, self.since, time.monotonic(), self.timeout))):
             return
         t = TransformStamped()
         t.header.frame_id, t.child_frame_id = self.map, self.odom
@@ -103,7 +138,9 @@ class ScanGate(Node):
             return
         self.hold = bool(m.data)
         self.since = time.monotonic() if self.hold else None
-        self.held_tf, self.starved = None, False
+        if not getattr(self, 'tilted', False):
+            self.held_tf = None
+        self.starved = False
         if self.hold and self.mode == 'drop':
             self.hold_tf()
         self.warned = False
@@ -123,6 +160,9 @@ class ScanGate(Node):
             self.get_logger().warn(f'no {self.map} -> {self.odom} to hold: {e!r}')
 
     def on_scan(self, m):
+        if getattr(self, 'tilted', False):
+            self.tilt_dropped += 1
+            return
         if gate_open(self.hold, self.since, time.monotonic(), self.timeout):
             if self.hold and not self.warned:
                 self.warned = True
