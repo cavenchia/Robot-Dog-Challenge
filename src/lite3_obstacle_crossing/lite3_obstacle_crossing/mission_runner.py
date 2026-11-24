@@ -7329,6 +7329,16 @@ class MissionRunner(Node):
         self.log(f'walk: plan step {cur} -> {tgt}: square to the grid, {walk:.2f} m straight')
         self.face(robot[0] + math.cos(yaw), robot[1] + math.sin(yaw), min_deg=5.0, dwell=0.3)
         p0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        e0 = math.atan2(math.sin(yaw - p0[2]), math.cos(yaw - p0[2]))
+        if abs(e0) > math.radians(20.0):
+            # the turn was refused (leaning, a wall in the sweep): the straight walk would go
+            # where the nose points, not into tgt. G CLIMB t1: "not turning 172 deg here", then
+            # the 1.13 m step walked the other way off a 15 cm tile edge, fell at 32 deg
+            self.log(f'walk: plan step {cur} -> {tgt}: still {math.degrees(abs(e0)):.0f} deg '
+                     'off after the turn: no straight walk')
+            self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
+            self.cw_pick_t = time.monotonic()
+            return 'acted'
         kw = {}
         if BOX_TILES and (self.raised() or self.track_under(p0) is not None):
             # up on a tile (often the box a curtain crossing ended on): this step is a step
