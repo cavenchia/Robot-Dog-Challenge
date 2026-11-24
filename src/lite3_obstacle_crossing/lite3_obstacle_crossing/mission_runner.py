@@ -1893,6 +1893,13 @@ class MissionRunner(Node):
             fwd = min(rest, free - self.config.robot_length / 2 - 0.15)
             if free < self.config.robot_length / 2 + 0.08:
                 self.back_off(0.15)           # nose on the wall: its corners hit it turning
+            elif fwd > 0.12 and BOX_TILES and self.on_box_tile() and \
+                    self.box_move_edge(robot, 0.0, fwd) is not None:
+                # up on a box: not over a measured step edge to "turn in the middle". E tr286
+                # t1: level on terrain_cell 1's top (z +0.20), "walking 0.14 m on" went over
+                # its edge, tilt 24, rolled 21, frozen to the end
+                self.log(f'on {t.type} {t.id}: a wall {free:.2f} m ahead, but no {fwd:.2f} m '
+                         f'walk on to the middle: {self.box_move_edge(robot, 0.0, fwd)}')
             elif fwd > 0.12:
                 self.log(f'on {t.type} {t.id}: a wall {free:.2f} m ahead, walking {fwd:.2f} m '
                          'on to turn in the middle of the cell')
@@ -1918,6 +1925,18 @@ class MissionRunner(Node):
         self.walk_straight(rest, gait)
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         return now is not None and self.track_under(now) is None and not self.raised()
+
+    def box_move_edge(self, robot, phi, dist):
+        """None if a straight move of dist m at body angle phi sweeps no measured step edge
+        (the box-centre move's check), else why not. No fresh step-edge map: not clear."""
+        m = self.step_edges
+        if m is None or time.monotonic() - self.step_edges_t > 5.0:
+            return 'no step-edge map'
+        info = m.info
+        grid = (info.origin.position.x, info.origin.position.y, info.resolution,
+                info.width, info.height, np.asarray(m.data, dtype=np.int8))
+        return edge_check_move(grid, robot, self.config.robot_length / 2 + 0.05, 0.20, phi,
+                               dist)
 
     def may_turn_on(self, robot):
         """Turn in small steps on any terrain cell but the stairs (caven 2026-11-11: triangles
