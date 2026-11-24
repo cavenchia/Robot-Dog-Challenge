@@ -16,6 +16,7 @@ It behaves like the course robot as far as our code can tell:
 
 import json
 import math
+import random
 import time
 
 import numpy as np
@@ -43,7 +44,11 @@ GAITS = {
     'flat_medium': (0x21010307, 0.04, 15),
     'flat_fast': (0x21010303, 0.03, 10),
     'flat_crawl': (0x21010406, 0.04, 15),
-    'rug_general': (0x21010401, 0.12, 30),
+    # 22 cm: other teams step up the real test mazes' 20 cm box tiles in rugged General
+    # (caven 2026-11-22); at 12 cm every box tile entry was a sim fall
+    # 25 cm: caven 23 Nov, the real dog gets over the 24 cm pipe (on its 10 cm platform) in
+    # rugged General with ~15 s of persistent full forward
+    'rug_general': (0x21010401, 0.25, 30),
     'rug_grip': (0x21010402, 0.10, 40),
     'rug_h_step': (0x21010407, 0.155, 30),
 }
@@ -88,14 +93,17 @@ def build_world(spec):
         yaw = math.radians(args.pop('yaw_deg', 0.0))
         sides = args.pop('open_sides', None)
         w.open_sides = (args.get('width', 1.1), [OPEN_SIGN[x] for x in sides]) if sides else None
+        w.lift = args.pop('lift', 0.0)
         if kind == 'stairs':
             w.add_stairs(args['x'], args['y'], yaw, base=args.get('base', 0.0))
         elif kind == 'terrain_triangles':
             w.add_terrain_triangles(args['x'], args['y'], yaw, args.get('width', 1.6),
                                     args.get('depth', 1.1))
         elif kind in fills:
+            pt = args.get('pipe_top')
             w.add_terrain_cell(args['x'], args['y'], yaw, fills[kind],
-                               args.get('width', 1.9), args.get('depth', 1.1))
+                               args.get('width', 1.9), args.get('depth', 1.1),
+                               None if pt is None else pt - w.lift)
         elif kind == 'terrain_blocks':
             w.add_terrain_blocks(args['x'], args['y'], yaw, args.get('width', 1.1),
                                  args.get('depth', 1.1), args.get('seed', 0),
@@ -116,6 +124,7 @@ def build_world(spec):
         else:
             raise ValueError(kind)
     w.open_sides = None
+    w.lift = 0.0
     return w
 
 
@@ -134,6 +143,9 @@ class FakeLite3(Node):
         self.declare_parameter('odom_scale_error', 0.0)       # leg odometry under-reads by this
         self.declare_parameter('stall_crossings', 0)
         self.declare_parameter('stall_distance', 0.3)
+        # box climbs in rugged General take 10-45 s on the real dog, not 5 s (caven's teleop bags
+        # 22 Nov: blocks box 11 s, pipe 11-29 s, troughs box 35-46 s, up to 11 s stalled)
+        self.declare_parameter('climb_delay', True)
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         self.world = build_world(json.loads(gp('world')))
         sx, sy, syaw = gp('start')
@@ -165,6 +177,8 @@ class FakeLite3(Node):
         self.last_step = None
         self.stall_crossings = gp('stall_crossings')
         self.stall_distance = gp('stall_distance')
+        self.climb_delay = gp('climb_delay')
+        self.climb = None       # (started, stall_s, speed_factor) while the front feet are up a box
         self.rough_count = 0          # times switched into a rug_* gait
         self.rough_forward = 0.0      # forward distance walked since then
 
@@ -269,6 +283,31 @@ class FakeLite3(Node):
         hx, hy = float(np.mean(xs[m])) - x, float(np.mean(ys[m])) - y
         return dx * hx + dy * hy < -0.5 * math.hypot(dx, dy) * math.hypot(hx, hy)
 
+    def _climb_slow(self, vx):
+        """Front feet up a box edge (front 10+ cm above the back) in rugged General: forward
+        progress stalls for 0-10 s, then goes at 15-50 % of the commanded speed until the back
+        feet are up too. 0.48 m of body at 0.10 m/s: 10-32 s plus the stall, like the real dog."""
+        fh = self.foot_h
+        rise = (fh[0] + fh[1]) / 2 - (fh[2] + fh[3]) / 2
+        if self.gait != 'rug_general' or rise < 0.05:
+            if self.climb is not None and rise < 0.05:
+                self.get_logger().info(f'climb done in {time.monotonic() - self.climb[0]:.0f} s')
+                self.climb = None
+            return vx
+        if self.climb is None:
+            # box edges only (18-22 cm): the 10 cm features inside a tile stay quick, or a
+            # tile was 4 min of climbs (3x5_real tr12 E)
+            if rise < 0.15:
+                return vx
+            self.climb = (time.monotonic(), random.uniform(0.0, 10.0), random.uniform(0.12, 0.5))
+            self.get_logger().info(f'climbing a {rise * 100:.0f} cm edge: stall '
+                                   f'{self.climb[1]:.0f} s, then {self.climb[2] * 100:.0f} % speed')
+        if vx <= 0:
+            return vx
+        if time.monotonic() - self.climb[0] < self.climb[1]:
+            return 0.0
+        return vx * self.climb[2]
+
     def step(self):
         now = time.monotonic()
         self.dt = min(0.1, now - self.last_step) if self.last_step else 0.02
@@ -285,6 +324,8 @@ class FakeLite3(Node):
                                                throttle_duration_sec=2.0)
                     vx = 0.0
                 self.rough_forward += vx * self.dt
+        if self.climb_delay and self.foot_h is not None:
+            vx = self._climb_slow(vx)
         if max(abs(vx), abs(vy), abs(wz)) > 1e-3:
             since = time.monotonic() - self.gait_switched_at
             if since < 1.0 and not self.warned_switch:
@@ -314,7 +355,9 @@ class FakeLite3(Node):
                 if now_c - self.last_collision > 3.0:
                     self.collisions += 1
                     self.warnings.append(f'collision at ({self.x:.2f},{self.y:.2f})')
-                    self.get_logger().warn(f'collision at ({self.x:.2f},{self.y:.2f})')
+                    self.get_logger().warn(f'collision at ({self.x:.2f},{self.y:.2f}) (body, '
+                                           f'yaw {math.degrees(self.yaw) % 360:.0f}, '
+                                           f'cmd vx {vx:+.2f} vy {vy:+.2f} wz {wz:+.2f})')
                 self.last_collision = now_c
                 dx = dy = 0.0
                 vx = vy = wz = 0.0
@@ -335,7 +378,8 @@ class FakeLite3(Node):
                         self.collisions += 1
                         self.warnings.append(f'collision at ({self.x:.2f},{self.y:.2f})')
                         self.get_logger().warn(f'collision at ({self.x:.2f},{self.y:.2f}) '
-                                               '(a foot against a wall)')
+                                               f'(a foot against a wall, yaw '
+                                               f'{math.degrees(self.yaw) % 360:.0f})')
                     self.last_collision = now_c
                     dx = dy = 0.0
                     vx = vy = wz = 0.0
@@ -370,6 +414,11 @@ class FakeLite3(Node):
             self.roll = math.atan2(left - right, 0.26)
             self.z = float(np.mean(new_h)) + BODY_HEIGHT
             slope = math.degrees(max(abs(self.pitch), abs(self.roll)))
+            c, s_ = math.cos(self.yaw), math.sin(self.yaw)
+            fxs = [self.x + c * a - s_ * b for a, b in FEET]
+            fys = [self.y + s_ * a + c * b for a, b in FEET]
+            if bool(np.any(self.world.on_bar(np.array(fxs), np.array(fys)))):
+                max_slope += 12      # a foot on the pipe: a moment's pitch, not a fall
             if slope > max_slope + 1 and self.fault is None:
                 self.fall(f'{slope:.0f} deg slope in gait {self.gait} (limit {max_slope})')
         self.publish_state(vx, vy, wz)

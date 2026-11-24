@@ -127,10 +127,20 @@ def score_arena(sc, report):
                                 lateral=-math.sin(syaw) * dx + math.cos(syaw) * dy,
                                 yaw_deg=wrap_deg(st['yaw_deg'] - math.degrees(syaw)))
         if best is None or best['dist'] > 1.0:
-            problems.append(f'crossing started at ({st["x"]:.2f},{st["y"]:.2f}) in {st["gait"]}, '
-                            'not at any obstacle')
+            msg = (f'crossing started at ({st["x"]:.2f},{st["y"]:.2f}) in {st["gait"]}, '
+                   'not at any obstacle')
+            if st['gait'] == 'rug_general':
+                # box tiles: rugged General is also the walking gait, so a crossing of a misread
+                # tile changes nothing on the floor; a note (falls/collisions are scored anyway)
+                details.setdefault('warnings', []).append(msg)
+            else:
+                problems.append(msg)
             continue
         details['stagings'].append(best)
+        if best['obstacle'] in crossed:
+            # a later crossing whose nearest line-up spot is an obstacle already crossed (e.g. the
+            # far side of the stairs, then a box tile next to them in rugged General): not a re-cross
+            continue
         crossed.add(best['obstacle'])
         tol = ARENA_TOL.get(best['type'], TOL)
         if abs(best['lateral']) > tol['lateral'] or abs(best['along']) > tol['along'] \
@@ -163,7 +173,9 @@ def score_arena(sc, report):
         beyond = sum(1 for x, y in track
                      if 0.3 <= c * (x - fx) + sn * (y - fy) <= 1.0
                      and abs(-sn * (x - fx) + c * (y - fy)) < half)
-        if kind == 'curtain' and beyond >= 2:
+        # one point is enough: the track is sampled every 0.2 m, so a dog that stops 0.3-0.5 m
+        # past the cloth can leave a single point there (3x5 tr94 A t1: truth 0.68 m past, missed)
+        if kind == 'curtain' and beyond >= 1:
             details.setdefault('walked_through', []).append(kind)
             continue
         problems.append(f'{kind} {i} was never crossed')
@@ -204,7 +216,8 @@ def score_arena(sc, report):
     for d in report.get('detections', {}).values():
         if not d['confirmed'] or d['type'] in ('unknown', 'blocked'):
             continue
-        kind = arena_mod.near_obstacle(sc, d['x'], d['y'])
+        kind = arena_mod.near_obstacle(sc, d['x'], d['y'],
+                                       prefer=lambda k, t=d['type']: right_type(k, t))
         if kind is None:
             false.append(d)
         elif not right_type(kind, d['type']):

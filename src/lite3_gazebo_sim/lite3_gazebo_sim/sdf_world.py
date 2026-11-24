@@ -8,6 +8,7 @@ the entry face, y = left along the face, the model origin at the centre of the f
 """
 
 import math
+import os
 import re
 
 from lite3_crossing_sim.world import (CELL_SIDE, TROUGH_TOP, TROUGH_W, block_heights,
@@ -24,7 +25,10 @@ MID360_MOUNT = (0.187, 0.0, 0.125, 15.0)   # dome at the front of the back, tilt
 
 # Orbbec Gemini 335: 90 x 65 deg depth FOV, 0.26 m minimum range. Real stereo depth noise grows
 # with range; a flat 6 mm is about right at 1-2 m where the detector works.
-GEMINI = dict(hfov_deg=90.0, width=200, height=127, near=0.26, far=6.0, rate=10, noise=0.006)
+# rate: 2 Hz by default since 23 Nov (sim machines down to 4 CPUs; LiDAR-only runs never read it and
+# a depth snapshot takes ~4 frames in a 2 s stop). LITE3_SIM_GEMINI_RATE=10 restores the old rate
+GEMINI = dict(hfov_deg=90.0, width=200, height=127, near=0.26, far=6.0,
+              rate=float(os.environ.get('LITE3_SIM_GEMINI_RATE', '2')), noise=0.006)
 # Livox Mid-360: 360 deg x (-7 .. +52 deg), ~200k points/s at 10 Hz, range precision ~2 cm.
 # The real scan pattern is non-repetitive; a 1 deg grid gives about the same point density.
 MID360 = dict(h_samples=360, v_samples=60, v_min_deg=-7.0, v_max_deg=52.0, near=0.1, far=40.0,
@@ -58,12 +62,13 @@ def stairs_parts(width=0.80, base=0.0):
     i = 0
     for pu in (0.18, 0.30):
         for pv in (width / 2 + 0.03, -width / 2 - 0.03):
-            p.append(_box(f'post{i}', (0.03, 0.03, 1.0), (pu + 0.015, pv, b + 0.5, 0, 0, 0), ALU))
+            # 80 cm uprights: the real handrails read 0.70-0.84 m (22 Nov)
+            p.append(_box(f'post{i}', (0.03, 0.03, 0.80), (pu + 0.015, pv, b + 0.40, 0, 0, 0), ALU))
             i += 1
     return ''.join(p)
 
 
-def terrain_triangles_parts(width=1.6, depth=1.1, ramp_deg=15.0):
+def terrain_triangles_parts(width=1.6, depth=1.1, ramp_deg=15.0, wall_h=0.60):
     """OSB box: 10 cm base/rim (3 cm deep), right half a 20 cm ledge, left half a ramp up from rim
     height to the middle and back down, 60 cm side walls. Matches World.add_terrain_triangles."""
     rim, wall = 0.03, 0.03
@@ -84,13 +89,15 @@ def terrain_triangles_parts(width=1.6, depth=1.1, ramp_deg=15.0):
         cx, cz = u_mid - nx * thick / 2, z_top - nz * thick / 2
         p.append(_box(name, (length, core_w, thick), (cx, core_w / 2, cz, 0, -sign * t, 0), OSB))
     for name, sign in (('wall_left', 1.0), ('wall_right', -1.0)):
-        p.append(_box(name, (depth, wall, 0.60), (depth / 2, sign * (width / 2 - wall / 2), 0.30,
+        p.append(_box(name, (depth, wall, wall_h), (depth / 2, sign * (width / 2 - wall / 2), wall_h / 2,
                                                    0, 0, 0), OSB))
     return ''.join(p)
 
 
-def terrain_cell_parts(fill='slats', width=1.9, depth=1.1):
-    """Booklet uneven-terrain cell. Matches World.add_terrain_cell."""
+def terrain_cell_parts(fill='slats', width=1.9, depth=1.1, pipe_top=None):
+    """Booklet uneven-terrain cell. Matches World.add_terrain_cell. pipe_top (m above the
+    model origin): the real pipe tile, a solid board up to a pipe whose top is pipe_top
+    (caven 23 Nov: pipe top 34 cm above the hall floor on a 10 cm platform)."""
     base, slat_h, slat_w, side = 0.06, 0.045, 0.09, 0.02
     p = [_box('floor', (depth, width, base), (depth / 2, 0, base / 2, 0, 0, 0), OSB)]
     if fill == 'slats':
@@ -100,10 +107,17 @@ def terrain_cell_parts(fill='slats', width=1.9, depth=1.1):
                           (u0 + slat_w / 2, 0, base + slat_h / 2, 0, 0, 0), OSB))
     elif fill == 'pipe':
         r = 0.055
-        p.append(f'<visual name="pipe"><pose>{_f(depth / 2, 0, base + r, math.pi / 2, 0, 0)}</pose>'
-                 f'<geometry><cylinder><radius>{r}</radius><length>{width - 2 * side:.3f}</length>'
-                 f'</cylinder></geometry><material><ambient>0.95 0.95 0.95 1</ambient>'
+        zc = base + r if pipe_top is None else pipe_top - r
+        geom = (f'<geometry><cylinder><radius>{r}</radius><length>{width - 2 * side:.3f}</length>'
+                f'</cylinder></geometry>')
+        pose = f'<pose>{_f(depth / 2, 0, zc, math.pi / 2, 0, 0)}</pose>'
+        p.append(f'<visual name="pipe">{pose}{geom}<material><ambient>0.95 0.95 0.95 1</ambient>'
                  f'<diffuse>0.95 0.95 0.95 1</diffuse></material></visual>')
+        if pipe_top is not None:
+            p.append(f'<collision name="pipe_c">{pose}{geom}</collision>')
+            board_h = zc - base
+            p.append(_box('pipe_board', (0.04, width - 2 * side, board_h),
+                          (depth / 2, 0, base + board_h / 2, 0, 0, 0), OSB))
     elif fill == 'diag':
         p.append(_box('mat', (depth - 0.04, width - 2 * side, 0.01),
                       (depth / 2, 0, base + 0.005, 0, 0, 0), '0.85 0.82 0.7 1'))
@@ -306,7 +320,9 @@ def obstacle_model(i, o):
     if kind == 'wall':
         return wall_model(i, o)
     if kind in fills:
-        parts = terrain_cell_parts(fills[kind], o.get('width', 1.9), o.get('depth', 1.1))
+        pt = o.get('pipe_top')
+        parts = terrain_cell_parts(fills[kind], o.get('width', 1.9), o.get('depth', 1.1),
+                                   None if pt is None else pt - o.get('lift', 0.0))
     elif kind == 'terrain_blocks':
         parts = terrain_blocks_parts(o.get('width', 1.1), o.get('depth', 1.1), o.get('seed', 0),
                                      o.get('empty', 0.3), tuple(o.get('heights', (0.09, 0.19))))
@@ -320,7 +336,9 @@ def obstacle_model(i, o):
     elif kind == 'floor_platform':
         parts = platform_parts(o.get('size', 1.0), o.get('height', 0.10))
     elif kind == 'terrain_triangles':
-        parts = terrain_triangles_parts(o.get('width', 1.6), o.get('depth', 1.1))
+        # side walls 60 cm above the floor on a box tile too (lift)
+        parts = terrain_triangles_parts(o.get('width', 1.6), o.get('depth', 1.1),
+                                        wall_h=0.60 - o.get('lift', 0.0))
     else:
         parts = stairs_parts(base=o.get('base', 0.0))
     for side in o.get('open_sides', ()):
@@ -328,8 +346,13 @@ def obstacle_model(i, o):
         for name in SIDE_PARTS[side]:
             parts = re.sub(rf'<visual name="{name}">.*?</visual>(<collision name="{name}_c">'
                            r'.*?</collision>)?', '', parts)
+    lift = o.get('lift', 0.0)
+    if lift:
+        # the tile's OSB box (real test mazes, caven 2026-11-22): the model stands on it
+        depth, width = o.get('depth', 1.1), o.get('width', 1.1)
+        parts += _box('lift_box', (depth, width, lift), (depth / 2, 0, -lift / 2, 0, 0, 0), OSB)
     yaw = math.radians(o.get('yaw_deg', 0.0))
-    return (f'<model name="{kind}_{i}"><static>true</static><pose>{_f(o["x"], o["y"], 0, 0, 0, yaw)}'
+    return (f'<model name="{kind}_{i}"><static>true</static><pose>{_f(o["x"], o["y"], lift, 0, 0, yaw)}'
             f'</pose><link name="link">{parts}</link></model>')
 
 

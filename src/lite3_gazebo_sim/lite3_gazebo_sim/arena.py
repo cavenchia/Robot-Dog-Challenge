@@ -32,7 +32,7 @@ DOOR_GAP = 1.0
 # types count as right for each.
 # A tuple is any of those gaits. H-Step (15 cm) is accepted on every terrain cell: a run of cells
 # back to back is crossed in one go in the highest-step gait (crossing_manager.multi_cell_gait)
-EXPECT_GAIT = {'stairs': 'rug_h_step', 'curtain': ('flat_slow', 'rug_h_step'), 'terrain_blocks': 'rug_h_step',
+EXPECT_GAIT = {'stairs': 'rug_h_step', 'curtain': ('flat_slow', 'rug_h_step', 'rug_general'), 'terrain_blocks': ('rug_h_step', 'rug_general'),
                **{t: ('rug_general', 'rug_h_step') for t in TERRAIN if t != 'terrain_blocks'}}
 # along-path size of each obstacle, from its entry face (for the ground-truth entries)
 DEPTH = {'stairs': 0.50, 'curtain': 0.0,
@@ -254,8 +254,12 @@ def gt_obstacles(sc):
     return out
 
 
-def near_obstacle(sc, x, y, margin=0.6):
-    """Is (x, y) on or next to one of the scored obstacles? (for false detections)"""
+def near_obstacle(sc, x, y, margin=0.6, prefer=None):
+    """Is (x, y) on or next to one of the scored obstacles? (for false detections)
+
+    prefer(kind) -> bool: when several obstacles are that close (a curtain on a tile's cell
+    edge), return one it accepts if there is one, else the first found."""
+    found = []
     for i, kind, ents in gt_obstacles(sc):
         (fx, fy, yaw), (bx, by, _) = ents
         o = sc['world'][i]
@@ -264,8 +268,10 @@ def near_obstacle(sc, x, y, margin=0.6):
         dx, dy = x - fx, y - fy
         a, b = ux * dx + uy * dy, -uy * dx + ux * dy
         if -margin <= a <= DEPTH[kind] + margin and abs(b) <= half_w + margin:
-            return kind
-    return None
+            if prefer is None or prefer(kind):
+                return kind
+            found.append(kind)
+    return found[0] if found else None
 
 
 def main(argv=None):
