@@ -10732,7 +10732,14 @@ class MissionRunner(Node):
         # (r185 542, 0.03 m into the walk back)
         gait = 'rug_h_step'
         dist = (p[0] - x) * ux + (p[1] - y) * uy + 0.75
-        went = self.walk_straight(dist, gait, ignore={c.id}) or 0.0
+        if BOX_TILES:
+            # the box gait under box tiles: the real curtain sits on or beside a tile (D tr191
+            # t2: back through curtain 1 over the pipe tile in H-Step, "FALL: 18 cm edge in
+            # gait rug_h_step (limit 16 cm)")
+            went = self.walk_straight(dist, 'rug_general', ignore={c.id}, speed=STEPUP_SPEED,
+                                      stall_s=12.0) or 0.0
+        else:
+            went = self.walk_straight(dist, gait, ignore={c.id}) or 0.0
         self.log(f'explore: back through curtain {c.id}: walked {went:.2f} of {dist:.2f} m')
         self.clear_global_costmap()
         return True
