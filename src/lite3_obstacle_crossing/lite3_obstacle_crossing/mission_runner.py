@@ -4402,6 +4402,21 @@ class MissionRunner(Node):
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             e_ = math.atan2(y - now[1], x - now[0]) - now[2]
             off = abs(math.degrees(math.atan2(math.sin(e_), math.cos(e_))))
+            cen = self.__dict__.setdefault('square_centred', set())
+            if off > 20.0 and (nb, n) not in cen and math.hypot(now[0] - bx, now[1] - by) > 0.05 \
+                    and self.track_under(now) is None and not self.raised():
+                # the turn swept a wall from off the middle: on floor, to the exact middle of
+                # nb first (Nav2, short), then the turn again. A tr172 t1: "not turning 177 deg:
+                # both ways sweep a wall" in (0, 1), 0.1-0.2 m off its middle, 29 times, never
+                # into (1, 1), HANDOVER
+                cen.add((nb, n))
+                self.log(f'explore: {why}: {off:.0f} deg off cell {n} and the turn swept a wall: '
+                         f'to the middle of {nb} first')
+                self.goto(bx, by, yaw, timeout=15.0)
+                self.face(x, y, min_deg=5.0, dwell=0.5)
+                now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                e_ = math.atan2(y - now[1], x - now[0]) - now[2]
+                off = abs(math.degrees(math.atan2(math.sin(e_), math.cos(e_))))
             if off > 20.0:
                 # face() may refuse the turn (on a tile, a wall in the turning circle): the
                 # straight walk goes where the nose points, not into n. E tr142 t1, on the
