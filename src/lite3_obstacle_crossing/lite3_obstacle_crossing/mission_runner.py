@@ -3081,6 +3081,12 @@ class MissionRunner(Node):
         if BOX_TILES and speed <= STEPUP_SPEED + 1e-6 and (stall_s or 0.0) >= 12.0:
             t_end += 60.0       # a box climb: up to 46 s on the real dog (troughs, teleop 22 Nov)
         ignore = set(ignore or ())
+        # set off up on a box: a stop for a track ahead waits until the body is level again
+        # (caven: never stop straddling an edge). E tr286/tr311 t2: "line-up off a box", then
+        # "walk stopped at 0.72 m: terrain_cell 8 0.63 m ahead" half over the tile's far edge,
+        # tilt 20-22, frozen to the end
+        started_up = BOX_TILES and self.up_on_box()
+        defer_at = None
         while time.monotonic() < t_end:
             self.check_pause()
             cur = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
@@ -3121,6 +3127,14 @@ class MissionRunner(Node):
             # the exit from 479 s to the end, every walk "stopped at 0.00 m: terrain_blocks 11
             # 0.69 m ahead", no turn or side step allowed there)
             o = None if committed else self.typed_ahead(cur, ignore)
+            if o is not None and started_up and self.leaning_steep(6.0) and \
+                    (defer_at is None or along - defer_at < 0.40):
+                # still on the edge: on until level, 0.40 m more at most
+                if defer_at is None:
+                    defer_at = along
+                    self.log(f'explore: {o} at {along:.2f} m, but stepping off a box (leaning '
+                             '6+ deg): on until level first')
+                o = None
             if o is not None:
                 self.log(f'explore: walk stopped at {along:.2f} m: {o}')
                 break
