@@ -100,11 +100,6 @@ def set_cm_cloud_topics(params, mapping):
     return params
 
 
-def cm_topic(params, source):
-    """The topic a collision monitor source reads (after the rewrites)."""
-    return params['collision_monitor']['ros__parameters'][source]['topic']
-
-
 def rewrite(path_in, path_out, odom_floor_z=0.0, base_height=0.30, use_sim_time=False,
             cmd_vel_out=None, cloud_topics=None, cm_topics=None):
     with open(path_in) as f:

@@ -66,9 +66,6 @@ class TerrainCell:
         """Width of the cell's face (m)."""
         return float(getattr(self.obstacle, 'face_width', 0.0) or 0.0)
 
-    def step_height(self):
-        return float(self.obstacle.entry_step_height)
-
     def robot_pose(self):
         """(x, y, yaw) of the dog now (map), or None."""
         return self.cm.robot(self.cm.p['global_frame'])

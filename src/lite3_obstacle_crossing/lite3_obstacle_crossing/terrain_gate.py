@@ -184,7 +184,6 @@ class TerrainGate(Node):
             '/local_costmap/clear_entirely_local_costmap')] if ClearEntireCostmap else []
         self.limit_pub = self.create_publisher(SpeedLimit, 'speed_limit', 10) \
             if SpeedLimit else None
-        self.limited = None
         self.create_timer(0.2, self.tick)
 
     def on_obstacles(self, msg):
@@ -276,7 +275,6 @@ class TerrainGate(Node):
             except Exception:
                 on = False
         # every tick, not only on a change: a restarted controller would miss a one-off message
-        self.limited = on
         m = SpeedLimit()
         m.header.frame_id = self.frame
         m.header.stamp = self.get_clock().now().to_msg()

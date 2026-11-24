@@ -340,7 +340,6 @@ class MissionRunner(Node):
         self.declare_parameter('scan_hold', 3.0)
         self.declare_parameter('scan_detour', 1.2)          # m, straight line to the scan spot (2.0 cost 30-45 s a run, 4x6c r130-131)
         self.declare_parameter('scan_spare', 0.0)           # s on top of the exit reserve (caven 2026-11-21: 0, was 60)
-        self.declare_parameter('scan_budget', 40.0)         # s of scan detours per run at most
         # booklet v5 (2026-11-14): one group id for the VLM and the scoring server, 1.02 m
         # between cell centres, results POSTed to report_url ('' = don't send: the sim).
         # mission_hints: the mission sheet, typed in before the run, e.g.
@@ -708,7 +707,6 @@ class MissionRunner(Node):
                 # runs, while a spot at an angle from the start cell is open floor
                 bad = self.__dict__.setdefault('scan_spot_failed', {}).setdefault(k, [])
                 bad.append((sx, sy))
-                self.scan_cooldown = (robot[0], robot[1], time.monotonic())
                 self.log(f'scan: {o["name"]}: could not reach the scan spot: no scan' +
                          (', another spot later' if len(bad) < 2 else ''))
                 self.scan_tries[k] = 1 if len(bad) < 2 else 2
@@ -2301,18 +2299,7 @@ class MissionRunner(Node):
         start_pose = getattr(self, 'cross_from', None)
         now = next((t for t in (self.obstacles.obstacles if self.obstacles else [])
                     if t.id == o.id), None)
-        tall = max(getattr(o, 'max_height', 0.0), getattr(now, 'max_height', 0.0) or 0.0) > 0.5
-        # Off since r210: of four curtain tracks crossed "as terrain_cell" since r201, three
-        # were the real curtain (540 r206, 542 r210 sent back for it; 540 r210 saved only by
-        # the height check) and one the cell in front (540 r201). Kept for the log line only.
-        if False and o.type == 'curtain' and done_as and done_as.group(1) != 'curtain' and not tall:
-            # (a track over 0.5 m high was the cloth itself, whatever its end label: 540
-            # crossed its real curtain 1 "as terrain_cell" and went back for it, r206)
-            # the curtain track crossed as something else: 540 "cross curtain 2: True crossed
-            # obstacle 2 (terrain_cell)" took the cell in front for the curtain and never went
-            # back for it (r195, r198, r201)
-            self.log(f'curtain {o.id} crossed as {done_as.group(1)}: the curtain is not done')
-        elif o.type == 'stairs' and done_as and done_as.group(1) not in ('stairs', 'curtain'):
+        if o.type == 'stairs' and done_as and done_as.group(1) not in ('stairs', 'curtain'):
             # the crossing manager already reports a stairs track planned as the stairs and
             # relabelled on the way as "(stairs)": anything else was not the stairs. 544 took
             # its triangles cell for the stairs and looked for the exit with the real stairs
@@ -5385,9 +5372,6 @@ class MissionRunner(Node):
                 # 0.85 m ahead" 75 s after ruling it out here, then "stuck here twice"
                 self.__dict__.setdefault('no_guard', set()).add(o.id)
                 continue
-            cm_s = getattr(self, 'cells', None)
-            mx = x + 0.5 * max(o.depth, 0.3) * math.cos(yaw)
-            my = y + 0.5 * max(o.depth, 0.3) * math.sin(yaw)
             if o.type == 'stairs' and self.done_type('stairs'):
                 # one stairs per course: 545 r229 G tried a second, false one (a platform) for
                 # 64 s after crossing the real stairs
@@ -6096,7 +6080,6 @@ class MissionRunner(Node):
                 ex, ey = sx, sy
             lx, ly = ex - 0.85 * math.cos(eyaw), ey - 0.85 * math.sin(eyaw)
             lc, cur0 = cells.of(lx, ly), cells.of(robot[0], robot[1])
-            self.curtain_lineup_cell = lc
             lt = self.__dict__.setdefault('cw_lineup_tries', {})
             # ONE line-up rule (caven 2026-11-21): square up from the cell on its axis. When
             # Nav2 plans to the line-up spot (and no crossing failed yet), the crossing goes
@@ -7034,8 +7017,6 @@ class MissionRunner(Node):
                      'Nav2 from here')
         self.cw_pick_t = time.monotonic()
         return 'acted'
-
-    OBSTACLE_KINDS = ('curtain', 'stairs', 'course_step')
 
     def obstacle_kind(self, o):
         """The planner's kind of a track's cell: 'curtain', 'stairs', 'terrain' or None."""
@@ -10019,12 +10000,6 @@ class MissionRunner(Node):
         v = min(max(v, b.ymin + 0.3 * cell), b.ymax - 0.3 * cell)
         return sx + co * u - si * v, sy + si * u + co * v
 
-    def in_final_cell(self):
-        if not self.final_mode():
-            return False
-        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-        return self.final_cell_at(robot) is not None
-
     def leave_arena(self, spec):
         """Leave the arena through the gap seen during explore."""
         spec = spec if isinstance(spec, dict) else {}
@@ -10123,7 +10098,6 @@ class MissionRunner(Node):
             self.clear_global_costmap()
             self.sleep(2.0)
         ranked = []
-        sy0 = self.start_pose[2] if self.start_pose is not None else 0.0
 
         def far_wall(r):
             # a wall the exit may be in: any outer wall but the start cell's (with exit_far_wall
@@ -10662,7 +10636,6 @@ class MissionRunner(Node):
                 self.log(f'exit: the SLAM route to ({x:.1f},{y:.1f}) leaves through no seen gap')
         # far wall first (the way the dog started facing): 548 r240 E tried three routes
         # out the side and back by the start before its far-wall exit
-        sy = self.start_pose[2] if self.start_pose is not None else 0.0
 
         def side(x, y):
             n = self.bounds.outward(x, y)
@@ -10754,7 +10727,6 @@ class MissionRunner(Node):
             targets.append((choice[0] + beyond * choice[2], choice[1] + beyond * choice[3]))
         # far wall first, then nearest: 548 r242 F walked at the east wall towards (4.1,4.2)
         # with the exit north
-        sy0 = self.start_pose[2] if self.start_pose is not None else 0.0
 
         def side(e):
             n = self.bounds.outward(e[0], e[1])

@@ -45,4 +45,4 @@ def test_run_moves_go_to_the_manager():
     run.walk(1.0, 0.2)
     assert cm.calls == [('gait', 'rug_h_step'), ('walk', 1.0, 0.2, 25.0, True)]
     assert run.pose() == (1.0, 2.0, 0.0) and run.walked() == 0.42
-    assert run.first_step_height() == 0.15 and run.depth() == 0.6
+    assert run.depth() == 0.6
