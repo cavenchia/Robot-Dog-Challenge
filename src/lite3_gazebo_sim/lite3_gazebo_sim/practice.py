@@ -584,9 +584,18 @@ def run(scenario_path, gazebo=True, timeout=600, log_path=None, extra_args=(), t
                     if report.get('mission_state') in ('COMPLETE', 'FAILED'):
                         # the mission's own end: stopped in the final cell (+10) or given up
                         st = report.get('status') or {}
-                        if sc_final is not None and st and \
-                                in_final_cell(sc_final, st.get('x', 0), st.get('y', 0)):
+                        inside = bool(sc_final is not None and st and
+                                      in_final_cell(sc_final, st.get('x', 0), st.get('y', 0)))
+                        if inside:
                             wait_final_stop(report, sc_final, timeout=6.0)
+                        if sc_final is not None:
+                            # why a mission stop did or didn't score (3x5 tr307 H t2: stopped
+                            # leaning on the exit-row tile, scored 'not stopped')
+                            print(f"final stop check: mission {report.get('mission_state')}, "
+                                  f"truth ({st.get('x', float('nan')):.2f},"
+                                  f"{st.get('y', float('nan')):.2f}), final cell "
+                                  f"{final_cell(sc_final)}, 0.3 m inside {inside}, "
+                                  f"still 2 s {bool(report.get('final_stop'))}", flush=True)
                         break
                     if time_limit and t_mission[0] is not None and \
                             time.monotonic() - t_mission[0] > time_limit:
