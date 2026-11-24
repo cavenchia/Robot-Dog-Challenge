@@ -4233,6 +4233,37 @@ class MissionRunner(Node):
                 k += 1
         return best
 
+    def tile_beside(self, robot, sg, d):
+        """Why a side step of d m (sg +1 left, -1 right) would put the stepping side's feet
+        (+-0.30 m along, the flank 0.20 m out) onto a tracked tile they are not on now, else
+        None. E tr346 t2: level-floor back-offs and a 0.11 m side step by the trial-2 stairs
+        (ruled out as a cell), then on the stairs edge at tilt 18-25 to the end."""
+        if self.obstacles is None:
+            return None
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        lx, ly = -s_ * sg, c * sg
+        for t in self.obstacles.obstacles:
+            if t.type.startswith('curtain') or t.id in getattr(self, 'not_cells', ()):
+                continue
+            if t.type == 'unknown' and float(t.depth) <= 0.12 and \
+                    float(getattr(t, 'max_height', 0.0)) < 0.40:
+                continue        # a wall's foot
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            ct, st = math.cos(tyaw), math.sin(tyaw)
+            depth = max(t.depth, 0.3)
+            w = max(t.face_width, t.entry_width) / 2
+
+            def on(px, py):
+                a = ct * (px - tx) + st * (py - ty)
+                b = -st * (px - tx) + ct * (py - ty)
+                return -0.05 < a < depth + 0.05 and abs(b) < w + 0.05
+            for al in (-0.30, 0.0, 0.30):
+                x0 = robot[0] + c * al + lx * 0.20
+                y0 = robot[1] + s_ * al + ly * 0.20
+                if not on(x0, y0) and on(x0 + lx * d, y0 + ly * d):
+                    return f'the feet that side would step onto {t.type} {t.id}'
+        return None
+
     def tile_edge_behind(self, robot, dist):
         """Why a straight back-up of dist m would take one hind corner (tail, +-0.20 m) across a
         tracked tile's edge without the other, or the tail onto another tile, else None. C tr207/tr225/tr292/tr333 t1: the
@@ -4548,6 +4579,8 @@ class MissionRunner(Node):
             if d < 0.05:
                 continue
             why = self.edge_guard(robot, sg)
+            if why is None and BOX_TILES:
+                why = self.tile_beside(robot, sg, d)
             if why is not None:
                 self.log(f'not side-stepping {side}: {why}')
                 continue
@@ -5066,6 +5099,19 @@ class MissionRunner(Node):
                       cells.of(*pose_xyyaw(o.entry_pose)[:2]) in (n, nb) and
                       abs(pose_xyyaw(o.entry_pose)[0] - x) + abs(pose_xyyaw(o.entry_pose)[1] - y)
                       <= 1.0}
+            over_ = self.tile_on_leg(now, now[2], math.hypot(x - now[0], y - now[1])) \
+                if BOX_TILES else None
+            if over_ is not None and over_.id not in ignore and \
+                    float(getattr(over_, 'max_height', 0.0)) >= 0.30:
+                # the walk runs over a tile tracked from another cell (its entry not in n or
+                # nb, so not one this walk steps onto): E tr346 t2, the trial-2 stairs tracked
+                # as triangles 18 from (2.1,5.0) and ruled out as a cell, then "into cell (4, 1)
+                # square on from (4, 0)" walked onto them, tilt 18, frozen to the end
+                fails = self.__dict__.setdefault('square_stuck', {})
+                fails[n] = fails.get(n, 0) + 1
+                self.log(f'explore: {why}: the square-on walk into {n} runs over {over_.type} '
+                         f'{over_.id} (tracked from another cell): not walking it')
+                return False
             went = self.walk_straight(min(math.hypot(x - now[0], y - now[1]), cap or 9.0), gait,
                                       speed=STEPUP_SPEED, stall_s=12.0, ignore=ignore,
                                       push=STALL_PUSH if BOX_TILES and STALL_PUSH > 0 else None)
