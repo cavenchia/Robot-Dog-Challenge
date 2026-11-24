@@ -3196,8 +3196,11 @@ class MissionRunner(Node):
                     self.blind_blocked = getattr(self, 'blind_blocked', []) + \
                         [(time.monotonic(), robot[0], robot[1], robot[2])]
             else:
-                self.log(f'{why}: leaning {deg:.0f}+ deg, a wall {max(d, 0.0) + 0.08:.2f} m '
-                         'off the nose: no walk on')
+                # (d forced to 0 by a refusal above is no wall: say so. K tr246 t1 logged "a
+                # wall 0.08 m off the nose" for the untracked-cell refusal)
+                self.log(f'{why}: leaning {deg:.0f}+ deg, ' +
+                         (f'a wall {max(d, 0.0) + 0.08:.2f} m off the nose' if d != 0.0 else
+                          'no walk on allowed here') + ': no walk on')
                 spot = getattr(self, 'lean_turn_spot', None)
                 if spot is None or math.hypot(robot[0] - spot[0], robot[1] - spot[1]) > 0.3:
                     spot = self.lean_turn_spot = [robot[0], robot[1], 0.0]
@@ -3446,6 +3449,12 @@ class MissionRunner(Node):
         if side is not None and side > math.radians(12.0) and \
                 not (nose_down and side <= math.radians(25.0)):
             self.log(f'{why}: frozen, but rolled {math.degrees(side):.0f} deg to the side: no '
+                     'walk on')
+            return False
+        if self.move_blocked(robot, robot[2]):
+            # a move this way from here already went nowhere (a wall the map lacks): K tr246 t1
+            # walked on into the west outer wall, missing from the SLAM map there
+            self.log(f'{why}: frozen, but a move ahead from here went nowhere before: no '
                      'walk on')
             return False
         d = 0.4
