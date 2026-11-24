@@ -475,7 +475,10 @@ class Tracker:
                     # one stairs vote in 17 looks typed the troughs stairs; the dog spent its
                     # last 100 s on them (4x6c round 122 seed 518)
                     named.pop('stairs', None)
-                if best.max_height < 0.23 or (best.max_height < 0.35 and
+                # (0.30, not 0.23, whatever the share: B real_716r9 track 2 h 0.23 {stairs 72,
+                # unknown 71} held as stairs, the real stairs never tracked; the lowest real
+                # stairs read 0.39, today's 0.60-0.85)
+                if best.max_height < 0.30 or (best.max_height < 0.35 and
                         named.get('stairs', 0) < 0.5 * sum(best.type_votes.values())):
                     # (0.35 / a half: E real_716e's triangles tile {stairs 74, unknown 116},
                     # h 0.30, held a cell as stairs-like; the lowest real stairs read 0.39)
@@ -521,12 +524,19 @@ class Tracker:
                     # real stairs {unknown 369, terrain_cell 54, stairs 39}, h 0.64, ended as
                     # terrain_cell, tried twice as a box, 0 points
                     best.type = 'stairs'
-                if best.type == 'terrain_triangles' and \
+                if best.type == 'terrain_triangles' and best.max_height >= 0.55 and \
                         named.get('stairs', 0) >= 0.8 * named['terrain_triangles']:
+                    # (rail-high only, 0.55+: the terrain-profile trial-2 run typed the tile
+                    # past curtain 1 stairs 24 at h 0.49 {triangles 7, stairs 7}, crossed it in
+                    # H-Step and fell at its 18 cm edge)
                     # near a tie the stairs win: the stairs are a must-do and the triangles are not,
                     # and the real stairs went untried as triangles {triangles 27, stairs 22} and
                     # {stairs 23, triangles 22} (4x6c round 117 seed 510, fresh check seed 536)
                     best.type = 'stairs'
+                if best.type == 'stairs' and best.max_height < 0.55 and \
+                        named.get('terrain_triangles', 0) >= named.get('stairs', 0):
+                    # a tie won by the stairs on dict order, under rail height: the tile
+                    best.type = 'terrain_triangles'
                 if best.type == 'terrain_triangles' and best.max_height >= 0.68 and any(
                         t2 is not best and t2.type == 'stairs' and
                         math.hypot(t2.x - best.x, t2.y - best.y) < 0.6 for t2 in self.tracks):
