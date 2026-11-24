@@ -206,52 +206,82 @@ def TERRAIN_START(cell):
     return default_start(cell)
 
 
+# --- gait by the biggest step (2026-11-24) -----------------------------------------------
+# Choose the gait by the highest single step the feet must climb, not by the cell's name: a
+# 10 cm cell with a roller on it is a "low" cell with a 15 cm step in it.
+GENERAL_MAX_STEP_M = 0.12       # rug_general's limit (obstacles.yaml comments)
+H_STEP_MAX_STEP_M = 0.15        # rug_h_step's limit (README: the 15 cm stairs are right at it)
+
+
+def gait_for_step(step_m):
+    """'rug_general' up to 12 cm, 'rug_h_step' up to 15 cm, None above 15 cm: not for an
+    automatic crossing (a person decides)."""
+    if step_m <= GENERAL_MAX_STEP_M + 1e-9:
+        return 'rug_general'
+    if step_m <= H_STEP_MAX_STEP_M + 1e-9:
+        return 'rug_h_step'
+    return None
+
+
+def largest_step(heights):
+    """The biggest rise (m) between neighbouring samples of a height profile along the dog's
+    line, starting from the floor it stands on (0). `heights` are metres above that floor, in
+    order, None where the camera saw nothing (skipped: the rise is then taken from the last
+    known height, so a gap can hide a step but never invents one). Falls are not steps."""
+    last, best = 0.0, 0.0
+    for h in heights:
+        if h is None:
+            continue
+        best = max(best, h - last)
+        last = h
+    return best
+
+
 # --- the roller cell (2026-11-24) ------------------------------------------------------
 # A 10 cm cell with a roller lying across it: the roller's top is 25 cm above the ground, 15 cm
-# above the cell floor, which is the most rug_h_step can do. The near side of the roller is
-# 0.438 m (the other side of the cell: 0.45 m) from the cell's entry edge. The default plan is
-# one rug_general segment, so this walks rug_general up to just short of the roller, switches
-# to rug_h_step with the dog standing on the cell, and walks over. Set ROLLER_CELL = True when
-# the cell in front of the dog is the roller cell: the detector has no type for it (it reads
-# as terrain_triangles or terrain_cell), so this is NOT guessed from the cloud.
+# above the cell floor, so the biggest step is 15 cm: rug_h_step, at its limit. Its near side is
+# 0.438 m (the other end: 0.45 m) from the cell's entry edge. The dog (0.61 m long) may not be
+# able to stand wholly on the cell before its front feet reach the roller, so the gait is
+# switched ONCE, standing still on the flat before the edge (never on the cell, never moving),
+# and the crossing is H-Step the whole way in custom_code's paused, settled moves.
+# Set ROLLER_CELL = True when the cell in front of the dog is the roller cell: the detector has
+# no type for it (it reads as terrain_triangles or terrain_cell), so this is NOT guessed.
 ROLLER_CELL = False
-ROLLER_AT_M = 0.438             # entry edge to the near side of the roller (the nearer of 43.8/45)
-ROLLER_SWITCH_BEFORE_M = 0.17   # switch gait with the nose this far short of the roller
-ROLLER_SPEED = 0.10             # m/s over the roller, as the stairs
+ROLLER_STEP_M = 0.15            # roller top above the cell floor
 
 
-def roller_terrain(run):
-    """General up to the roller, H-Step over it. Keeps trying when it stalls on the roller:
-    backs up to where it switched gait and walks at it again, until it is over, the operator
-    cancels, or the tilt limit aborts (the Lite3 remote is the emergency stop)."""
-    from .crossing_manager import Retryable
-    cm = run.cm
+def roller_terrain(run, tuning=None):
+    """H-Step over the cell with the roller, using custom_code's crossing moves: short forward
+    moves, a pause and settle check after each, a slow last move. A stall on the cell backs
+    out in small slow steps (H-Step reverse is risky) to the start pose, settles, and walks at
+    it again, with no limit: the operator stops it (the Lite3 remote is the emergency stop,
+    or cancel / manual override). Too much tilt, a dog that will not settle, or a stall while
+    backing out still end the crossing and wait for a person. Moves are one thing at a time:
+    nothing here turns while it walks."""
+    from .custom_code import TUNING, chunk_plan, retryable, stabilise, walk_with_pauses
+    tuning = tuning or TUNING
+    Retryable = retryable(run)
+    gait = gait_for_step(ROLLER_STEP_M)
+    if gait is None:
+        run.abort(f'roller step {ROLLER_STEP_M:.2f} m is beyond the gaits, needs a person')
     total = sum(seg.distance for seg in run.plan)
-    gap = cm.p['cross_standoff'] - cm.config.robot_length / 2     # nose to the edge at the start
-    first = gap + ROLLER_AT_M - ROLLER_SWITCH_BEFORE_M
-    rest = total - first
-    if rest <= 0.1:
-        run.log.warn('roller cell: plan is shorter than the roller spot, default crossing')
-        return default_terrain(run)
-    run.log.info(f'roller cell: rug_general {first:.2f} m, then rug_h_step {rest:.2f} m')
-    run.gait('rug_general')
-    run.walk(first, 0.12)                 # a stall here backs out and retries as usual
-    run.gait('rug_h_step')
+    edge = float(run.cm.p.get('cross_standoff', 0.45))
+    chunks = chunk_plan(total, edge, total if tuning.committed else tuning.trough_chunk)
+    if not chunks:
+        return
+    run.log.info(f'roller cell: {gait}, {len(chunks)} moves, {tuning.pause:.0f} s pauses')
+    run.gait(gait)                        # standing still on the flat, before the edge
     tries = 0
     while True:
         tries += 1
+        origin = run.odom_pose()
         try:
-            run.walk(rest, ROLLER_SPEED)
+            walk_with_pauses(run, chunks, tuning.trough_speed, tuning.pause, tuning=tuning,
+                             last_speed=tuning.exit_speed, origin=origin, slow_back_out=True)
             return
         except Retryable as e:
-            back = run.walked()
-            run.log.warn(f'roller try {tries} failed ({e}); backing up {back:.2f} m and '
-                         'trying again')
-            run.stop(cm.p['settle_time'])
-            if back > 0.02:
-                cm.drive_straight(back, cm.p['backout_speed'], run.gh, 'BACK_OUT',
-                                  back / cm.p['backout_speed'] * 3 + 5, True, reverse=True)
-            run.stop(cm.p['settle_time'])
+            run.log.warn(f'roller try {tries} failed ({e}): trying again from the start pose')
+            stabilise(run, tuning.pause, tuning)
 
 
 def TERRAIN(run):
@@ -266,6 +296,6 @@ def TERRAIN(run):
     default_terrain(run)
 
 
-__all__ = ['TERRAIN', 'roller_terrain', 'ROLLER_CELL', 'TERRAIN_START', 'TerrainCell', 'TerrainRun', 'TERRAIN_TYPES',
+__all__ = ['TERRAIN', 'roller_terrain', 'ROLLER_CELL', 'gait_for_step', 'largest_step', 'TERRAIN_START', 'TerrainCell', 'TerrainRun', 'TERRAIN_TYPES',
            'default_start', 'default_terrain', 'inner_corner_start', 'inner_arc_terrain',
            'max_turn_deg']
