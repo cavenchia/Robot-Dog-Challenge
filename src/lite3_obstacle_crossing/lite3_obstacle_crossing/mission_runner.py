@@ -3960,7 +3960,7 @@ class MissionRunner(Node):
             # leaning 12+ deg (likely the stairs, maybe untyped): a side step there rolled the
             # dog over even in rug_general (3x5_real tr9 T2: 18 deg on the stairs, "side-stepping
             # 0.30 m to the right", fell at a 38 deg slope). Straight back only
-            self.log('leaning 12+ deg: no side step here (maybe the stairs)')
+            self.log('leaning 12+ deg: no side step here (a side step rolled the dog on the stairs)')
             return
         dist0 = dist
         for k, sg in enumerate((sgn, -sgn)):
