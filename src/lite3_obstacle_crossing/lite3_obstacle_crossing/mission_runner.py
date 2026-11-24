@@ -2532,18 +2532,13 @@ class MissionRunner(Node):
                 math.hypot(pose_xyyaw(t.entry_pose)[0] - ox_,
                            pose_xyyaw(t.entry_pose)[1] - oy_) < 0.8
                 for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []))
-        # (nor while a remembered "maybe the stairs" track 1.2 m+ away is still uncrossed: C
-        # tr225 t2 read triangles 22 at +0.13 m as the stairs at t143 with unknown? 13 at
-        # (1.3,3.4) remembered as maybe the stairs since t40, stopped in the final cell with
-        # ~480 s left and the real stairs never crossed)
-        hint_else = any(
-            t.id in getattr(self, 'hint_ids', set()) and t.id != o.id and not t.crossed and
-            t.type in ('unknown', 'stairs') and
-            math.hypot(pose_xyyaw(t.entry_pose)[0] - ox_, pose_xyyaw(t.entry_pose)[1] - oy_) > 1.2
-            for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []))
+        # (no "remembered maybe-stairs track elsewhere" veto: C tr225 t2, H tr268 t2, G tr296
+        # t2, G tr315 t2 all crossed the real stairs at (1.6,4.7) +0.13-0.15 m with the same
+        # 22 cm box edge at (1.1,3.4) remembered; the scorer's "stairs no" in tr225/tr268 was
+        # the stairs crossing put on the pipe's line-up spot, not a missed crossing)
         box_ok = (not BOX_TILES or o.type == 'stairs' or unk_stairs or \
             (o.type == 'course_step' and rise is not None and rise < 0.17 and not other and
-             not hint_else and self.stairs_shaped_crossing(o, now))) and not other_done
+             self.stairs_shaped_crossing(o, now))) and not other_done
         # o as planned, not the track now: E real_717j's course_step 19 re-fit its entry to
         # the top step (4.43 from ~3.4) during the climb, and the dog 0.18 m past that read
         # "did not end across"; or 0.6 m+ along the axis from where the crossing began
@@ -2551,11 +2546,7 @@ class MissionRunner(Node):
         if not across and rise is not None and 'stairs' not in self.crossed_types:
             self.log(f'{o.type} {o.id}: rose {rise:+.2f} m but did not end across it along its '
                      f'axis: no stairs credit')
-        if hint_else and BOX_TILES and not box_ok and rise is not None and 0.10 <= rise < 0.17 \
-                and 'stairs' not in self.crossed_types:
-            self.log(f'{o.type} {o.id}: rose {rise:+.2f} m, but a remembered maybe-stairs track '
-                     'is still uncrossed elsewhere: no stairs credit')
-        if BOX_TILES and not box_ok and not other and not other_done and not hint_else and \
+        if BOX_TILES and not box_ok and not other and not other_done and \
                 rise is not None and 0.10 <= rise < 0.17 and \
                 across and 'stairs' not in self.crossed_types and \
                 self.stairs_shaped_crossing(o, now):
