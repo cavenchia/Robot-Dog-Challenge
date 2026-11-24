@@ -480,11 +480,12 @@ class Tracker:
                     # h 0.20, held as stairs 250 frames and never walked onto. Real stairs read
                     # h 0.55-0.82 with the rails, but down to 0.39 (E tr35 t1): 0.30, not 0.40
                     named.pop('stairs', None)
-                if best.max_height < 0.55 and named.get('stairs', 0) < 10:
-                    # under rail height with few stairs votes: not the stairs. E real_713r8: the
-                    # west wall's foot {unknown 18, stairs 7}, h 0.41, held as stairs 33 for
-                    # 420 s, 6 wall hits. Real stairs read 0.62-0.77 (24 Nov reports), the
-                    # lowest seen 0.39 (E tr35 t1), so a low read needs 10+ votes
+                if best.max_height < 0.55 and named.get('stairs', 0) < 10 and \
+                        best.face_width >= 0.92:
+                    # under rail height, box-wide (1.0 m; stairs faces read 0.78-0.82) and few
+                    # stairs votes: not the stairs. E real_713r8: {unknown 18, stairs 7}, h 0.41,
+                    # w 0.99, by the west wall, held as stairs 33 for 420 s, 6 wall hits. (540's
+                    # real stairs {unknown 10, stairs 7} h 0.4 read 0.7 wide: kept)
                     named.pop('stairs', None)
                 if named and max(named.values()) < 3 and \
                         best.type_votes.get('unknown', 0) >= 30 * max(named.values()):
