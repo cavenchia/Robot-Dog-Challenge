@@ -1159,6 +1159,19 @@ class MissionRunner(Node):
                     prog['t'], prog['p'] = now, p
                 elif now - prog['t'] > 12.0:
                     return 'no progress for 12 s'
+                elif now - prog['t'] > 3.0 and p is not None and self.map is not None and \
+                        now - prog.get('wall_t', 0.0) > 1.0:
+                    # not moving for 3 s with a wall within 0.10 m of the body on the map:
+                    # pressing on it, a collision each time. H tr353 t2: 13 collisions with
+                    # Nav2-sized commands on two walls, 130 points
+                    prog['wall_t'] = now
+                    g_ = Grid.from_msg(self.map)
+                    half_ = self.config.robot_length / 2
+                    # (nose or tail only: a 1.02 m cell leaves ~0.3 m beside the body anyway)
+                    for k_ in (0, 4):
+                        if free_distance(g_, p[0], p[1], p[2] + k_ * math.pi / 4, skip=0.0,
+                                         max_range=half_ + 0.3, half_width=0.15) < half_ + 0.08:
+                            return 'no progress for 3 s against a wall on the map'
                 return outer() if outer is not None else None
 
         def cancel():
