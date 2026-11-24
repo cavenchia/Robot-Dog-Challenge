@@ -2452,7 +2452,17 @@ class MissionRunner(Node):
         # "the stairs are done", the real stairs never crossed)
         other_done = o.type == 'stairs' and done_as is not None and \
             done_as.group(1) not in ('stairs',)
-        box_ok = (not BOX_TILES or o.type == 'stairs' or \
+        ox_, oy_ = pose_xyyaw(o.entry_pose)[:2]
+        # an unknown track beside a stairs-typed one, climbed like the stairs (0.12-0.17 m;
+        # a 20 cm box reads 0.16-0.20): the stairs under another track. H tr227 t2: the real
+        # stairs tracked as unknown 15, crossed +0.13 m (scorer: stairs yes), no credit, and
+        # stairs 10/12/16 chased to the end
+        unk_stairs = o.type == 'unknown' and rise is not None and 0.12 <= rise < 0.17 and \
+            any(t.type == 'stairs' and t.id != o.id and
+                math.hypot(pose_xyyaw(t.entry_pose)[0] - ox_,
+                           pose_xyyaw(t.entry_pose)[1] - oy_) < 0.8
+                for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []))
+        box_ok = (not BOX_TILES or o.type == 'stairs' or unk_stairs or \
             (o.type == 'course_step' and rise is not None and rise < 0.17 and not other and
              self.stairs_shaped_crossing(o, now))) and not other_done
         # o as planned, not the track now: E real_717j's course_step 19 re-fit its entry to
@@ -2476,7 +2486,8 @@ class MissionRunner(Node):
             self.crossed_types.add('stairs')
             self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
         if box_ok and rise is not None and (across or o.type == 'stairs') and \
-                rise >= (0.13 if other or o.type.startswith('terrain') else
+                rise >= (0.12 if unk_stairs else
+                         0.13 if other or o.type.startswith('terrain') else
                          0.12 if BOX_TILES and o.type == 'course_step' else STAIRS_CLIMB) and \
                 'stairs' not in self.crossed_types:
             # climbed like the stairs, whatever the label: 542 r253 J crossed its real stairs
@@ -8999,7 +9010,13 @@ class MissionRunner(Node):
                                 and math.hypot(at_[0] - cf_[0], at_[1] - cf_[1]) < 0.4:
                             nr_ = self.__dict__.setdefault('no_rise_fails', {})
                             nr_[o.id] = nr_.get(o.id, 0) + 1
-                            if nr_[o.id] >= 2:
+                            # (and per start spot, any track: G tr232 t1 ran triangles 9 then
+                            # triangles 6 from the start cell, 122 s each, no rise, 14 hits)
+                            spots_ = self.__dict__.setdefault('no_rise_spots', [])
+                            near_ = sum(math.hypot(q[0] - cf_[0], q[1] - cf_[1]) < 0.5
+                                        for q in spots_)
+                            spots_.append((cf_[0], cf_[1]))
+                            if nr_[o.id] >= 2 or near_ >= 1:
                                 self.log(f'explore: {o.type} {o.id}: two crossings with no rise '
                                          'and no way in: a wall, not a tile, not again')
                                 state['blocked'].add(o.id)
