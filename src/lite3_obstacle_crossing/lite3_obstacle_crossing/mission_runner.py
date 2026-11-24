@@ -4991,7 +4991,31 @@ class MissionRunner(Node):
             along = (robot[0] - x) * ux + (robot[1] - y) * uy
             lateral = -(robot[0] - x) * uy + (robot[1] - y) * ux
             if not (0.2 < along < max(o.depth, 0.45) + 1.3) or abs(lateral) > 0.6:
-                return False      # not just past the last one: nothing to walk back over
+                # one cell off the way it came out: to the floor spot past the tile's far end
+                # first (level floor, Nav2), then back over. G tr284 t1: over triangles 4 into
+                # (1,2), then on into (0,2), level and boxed in 1.0 m beside the tile's line
+                # for the last 300 s, this walk never tried
+                ox = x + ux * (max(o.depth, 0.45) + 0.5)
+                oy = y + uy * (max(o.depth, 0.45) + 0.5)
+                if o.id in self.__dict__.setdefault('back_over_tried', set()) or \
+                        math.hypot(robot[0] - ox, robot[1] - oy) > 1.6 or \
+                        self.raised() or self.leaning_steep(6.0):
+                    return False  # not just past the last one: nothing to walk back over
+                self.back_over_tried.add(o.id)
+                self.log(f'explore: boxed in beside {o.type} {o.id}: to ({ox:.1f},{oy:.1f}) '
+                         'past its far end first, then back over it')
+                self.goto(ox, oy, math.degrees(yaw + math.pi), timeout=20.0)
+                here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                if here is None:
+                    return False
+                robot = here
+                along = (robot[0] - x) * ux + (robot[1] - y) * uy
+                lateral = -(robot[0] - x) * uy + (robot[1] - y) * ux
+                if not (0.2 < along < max(o.depth, 0.45) + 1.3) or abs(lateral) > 0.6 or \
+                        self.raised() or self.leaning_steep(6.0):
+                    self.log(f'explore: not past {o.type} {o.id}\'s far end after that leg: '
+                             'no walk back over')
+                    return True
             done.add(o.id)
             self.log(f'explore: boxed in past {o.type} {o.id}: walking back over it')
             self.set_state(f'EXPLORE:BACK_OVER:{o.type}')
