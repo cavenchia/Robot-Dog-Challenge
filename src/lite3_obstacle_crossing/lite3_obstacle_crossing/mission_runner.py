@@ -4584,7 +4584,11 @@ class MissionRunner(Node):
             off = abs(math.degrees(math.atan2(math.sin(e_), math.cos(e_))))
             cen = self.__dict__.setdefault('square_centred', set())
             if off > 20.0 and (nb, n) not in cen and math.hypot(now[0] - bx, now[1] - by) > 0.05 \
-                    and self.track_under(now) is None and not self.raised():
+                    and self.track_under(now) is None and not self.raised() and \
+                    not (BOX_TILES and self.terrain_in_cell(cells, nb) is not None):
+                # (not under LITE3_BOX_TILES with a tile tracked in nb: A real_704r10M, "to the
+                # middle of (0, 1) first" by Nav2 walked onto the troughs ribs at x 1.53,
+                # raised 7 s later, frozen at tilt 21 to the end)
                 # the turn swept a wall from off the middle: on floor, to the exact middle of
                 # nb first (Nav2, short), then the turn again. A tr172 t1: "not turning 177 deg:
                 # both ways sweep a wall" in (0, 1), 0.1-0.2 m off its middle, 29 times, never
