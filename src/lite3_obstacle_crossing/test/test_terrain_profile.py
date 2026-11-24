@@ -34,12 +34,13 @@ class Retryable(Exception):
 
 
 class FakeCM:
+    p = {"backout_max_dist": 0.6}
     def __init__(self, stalls, risen):
         self.stalls, self.risen = list(stalls), risen
         self.calls, self.backs = [], []
         self.last_along = 0.0
 
-    def run_plan(self, o, plan, gh, keep_z0=False):
+    def run_plan(self, o, plan, gh, keep_z0=False, retry_far=False):
         self.calls.append((sum(s.distance for s in plan), keep_z0, self.force_climb_profile))
         if self.stalls:
             raise Retryable('stalled', self.stalls.pop(0))
@@ -82,6 +83,7 @@ class FakeRun:
 def fake_cm_module(monkeypatch):
     mod = types.ModuleType('lite3_obstacle_crossing.crossing_manager')
     mod.Retryable = Retryable
+    mod.Aborted = Exception
     monkeypatch.setitem(sys.modules, 'lite3_obstacle_crossing.crossing_manager', mod)
     monkeypatch.setattr(tp, 'SETTLE_TIMEOUT_S', 0.0)
 

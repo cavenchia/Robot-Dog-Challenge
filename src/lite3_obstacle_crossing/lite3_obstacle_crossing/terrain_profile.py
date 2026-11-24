@@ -162,7 +162,7 @@ def profile_terrain(run):
             if not rest:
                 break
             try:
-                cm.run_plan(o, rest, gh, keep_z0=tries > 0)
+                cm.run_plan(o, rest, gh, keep_z0=tries > 0, retry_far=True)
                 break
             except Retryable as e:
                 went = float(getattr(e, 'backout', 0.0) or 0.0)
@@ -172,6 +172,10 @@ def profile_terrain(run):
                 if budget > 0 and spent > budget:
                     run.log.warn(f'terrain profile: {tries} tries in {spent:.0f} s: handing '
                                  'back to the crossing manager')
+                    if progress > float(cm.p.get('backout_max_dist', 0.6)):
+                        from .crossing_manager import Aborted
+                        raise Aborted(f'{e}; {progress:.2f} m onto the obstacle after {tries} '
+                                      'profile tries, needs a person')
                     raise Retryable(f'{e} (terrain profile: {tries} tries)', progress)
                 settle(run, 1.0, f'stall {tries}')
                 back = min(prof.retry_backup, progress)

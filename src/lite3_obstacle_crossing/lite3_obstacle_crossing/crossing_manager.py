@@ -2435,7 +2435,7 @@ class CrossingManager(Node):
         self.clear_local_costmap()
         return o
 
-    def run_plan(self, o, plan, gh, keep_z0=False):
+    def run_plan(self, o, plan, gh, keep_z0=False, retry_far=False):
         """Drive the crossing plan, one segment per gait, from the crossing start (squared up,
         cross_standoff in front of the entry edge). Raises Retryable (backed off and tried
         again) or Aborted (given up on); returns when the body is over the far side."""
@@ -2547,7 +2547,8 @@ class CrossingManager(Node):
                     # curtain weighted down. Back out and never try this one again.
                     self.back_out(went_in, gh)
                     raise Aborted(f'{o.type} {o.id} {NOT_PASSABLE} ({e})')
-                if went_in > p['backout_max_dist']:
+                if went_in > p['backout_max_dist'] and not retry_far:
+                    # (retry_far: the terrain profile walks at it again from where it stands)
                     raise Aborted(f'{e}; {went_in:.2f} m onto the obstacle, too far to back '
                                   'out on its own, needs a person')
                 raise Retryable(str(e), went_in)
