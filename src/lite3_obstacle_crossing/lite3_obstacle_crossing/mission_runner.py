@@ -2694,6 +2694,18 @@ class MissionRunner(Node):
             if not route:
                 self.log(f'{label}: no route on the SLAM map to ({gx:.1f},{gy:.1f})')
                 return False
+            if self.bounds is not None and self.bounds.inside(gx, gy, 0.0):
+                # a goal inside: not round the outside of the arena. A tr185 t2 stood outside
+                # by the exit gap, and its exit-row route to (0.5,0.5) went down the outside
+                # of the west wall to the start (5 collisions, stopped at (-0.7,0.2)). Points
+                # outside near the dog are its way back in.
+                far_out = [p for p in route
+                           if not self.bounds.inside(p[0], p[1], -0.5) and
+                           math.hypot(p[0] - robot[0], p[1] - robot[1]) > 1.5]
+                if far_out:
+                    self.log(f'{label}: the route to ({gx:.1f},{gy:.1f}) runs outside the '
+                             f'arena at ({far_out[0][0]:.1f},{far_out[0][1]:.1f}): not taken')
+                    return False
             wx, wy = route[0]
             if math.hypot(wx - robot[0], wy - robot[1]) < 0.2 and len(route) > 1:
                 wx, wy = route[1]
@@ -10211,6 +10223,16 @@ class MissionRunner(Node):
                     self.back_off(min(along_, 0.9))
                     if self.out_of_bounds():
                         return True
+                now_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                if now_ is not None and not self.bounds.inside(now_[0], now_[1], 0.0) and \
+                        math.hypot(gx - now_[0], gy - now_[1]) < 2.0:
+                    # outside and not facing out: back in through the gap on the SLAM route
+                    # first, Nav2 has no way from outside (A tr185 t2 at (1.4,5.7): "no way
+                    # there", then "did not get it out" and walked round the arena)
+                    self.log('exit: outside beside the walked-out gap: back in through it on '
+                             'the SLAM route')
+                    self.route_walk(gx - 0.35 * ox, gy - 0.35 * oy, 'exit back in',
+                                    max_legs=4, tol=0.3)
             if (self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout,
                           stop_if=at_target) or at_target()) and self.out_of_bounds():
                 return True
