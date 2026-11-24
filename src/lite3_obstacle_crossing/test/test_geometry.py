@@ -151,14 +151,14 @@ def test_tracker_confirms_and_marks_far_side_crossed():
                                              np.arange(-0.45, 0.45, 0.015), yaw, origin)])
     _, cands = detect_obstacles(pts, np.array([0.2, 0.0]), DetectorParams())
     tr = Tracker(confirm_count=3)
-    for k in range(3):
-        tr.update(cands, ['stairs'], float(k))
+    for k in range(10):         # (the stairs confirm on 10 clouds)
+        tr.update(cands, ['stairs'], float(k) * 0.3)
     assert len(tr.tracks) == 1 and tr.confirmed(tr.tracks[0])
     tr.mark_crossed(tr.tracks[0].id)
     # the far side seen from beyond the stairs is a new face pointing back: born crossed
     _, back = detect_obstacles(pts, np.array([2.6, 0.0]), DetectorParams())
     assert len(back) == 1 and back[0].direction[0] < 0
-    tr.update(back, ['stairs'], 5.0)
+    tr.update(back, ['stairs'], 3.5)
     assert len(tr.tracks) == 2 and all(t.crossed for t in tr.tracks)
 
 

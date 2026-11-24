@@ -336,7 +336,11 @@ class Tracker:
         # about a metre; the LiDAR merges it with the posts): sightings 10-20 s apart were each
         # dropped after 5 s and it never reached 5 (5x6 seed 230: four 'curtain?' tracks at the
         # same spot, explore turned in front of it for 90 s). Keep them longer, confirm sooner.
-        self.confirm_by_type = {'curtain': 3} if confirm_by_type is None else confirm_by_type
+        # the stairs on 10 clouds, not 5: a type that sends the dog over in H-Step. E real_716r5
+        # (the pipe as '26:stairs' on x5) and D tr150 t2 (a triangles box as 'stairs 15' on 5
+        # looks {stairs 2, triangles 2, unknown 1}) were crossed or tried as the stairs
+        self.confirm_by_type = {'curtain': 3, 'stairs': 10} if confirm_by_type is None \
+            else confirm_by_type
         self.hold_by_type = {'curtain': 60.0} if hold_by_type is None else hold_by_type
         self.match_yaw = match_yaw
         self.alpha = alpha
