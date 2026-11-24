@@ -39,6 +39,7 @@ class FakeCM:
         self.stalls, self.risen = list(stalls), risen
         self.calls, self.backs = [], []
         self.last_along = 0.0
+        self.last_prof = types.SimpleNamespace(peak_pitch=0.2, peak_roll=0.0)
 
     def run_plan(self, o, plan, gh, keep_z0=False, retry_far=False):
         self.calls.append((sum(s.distance for s in plan), keep_z0, self.force_climb_profile))
@@ -110,3 +111,11 @@ def test_budget_hands_back(fake_cm_module, monkeypatch):
     cm = FakeCM([0.4], risen=False)
     with pytest.raises(Retryable):
         tp.profile_terrain(FakeRun(cm))
+
+
+def test_no_retry_into_a_wall(fake_cm_module):
+    cm = FakeCM([0.15, 0.15], risen=False)
+    cm.last_prof = types.SimpleNamespace(peak_pitch=0.0, peak_roll=0.0)
+    with pytest.raises(Retryable):
+        tp.profile_terrain(FakeRun(cm))
+    assert len(cm.calls) == 1 and cm.backs == []

@@ -130,6 +130,20 @@ def settle(run, seconds, why):
     return False
 
 
+def climbed(cm):
+    """Did the last try show any climbing: the body up 3 cm+, or pitch/roll 4 deg+ at some
+    point (the IMU push's log)? Unknown (no log, no height): True, keep trying as before."""
+    prof = getattr(cm, 'last_prof', None)
+    lean = None if prof is None else max(prof.peak_pitch, prof.peak_roll)
+    try:
+        rise = abs(cm.rise())
+    except Exception:            # noqa: BLE001
+        rise = None
+    if lean is None and rise is None:
+        return True
+    return (lean is not None and lean >= math.radians(4.0)) or (rise is not None and rise >= 0.03)
+
+
 def may_back_up(run):
     """Backing up is only safe while the body has not risen onto the tile (the stall is at the
     box face, the step edge is ahead of the nose) and it is level (C15)."""
@@ -178,6 +192,13 @@ def profile_terrain(run):
                 progress = min(total, progress + max(0.0, went))
                 tries += 1
                 spent = time.monotonic() - t0
+                if not climbed(cm):
+                    # no rise, no lean on the whole try: a wall, not a step (sim A/B 24 Nov, F t1:
+                    # a phantom tile track on a wall, 3 profile tries into it in 133 s, 11
+                    # collisions). Hand back at once, as without the profile
+                    run.log.warn(f'terrain profile: try {tries} stalled with no climb seen '
+                                 '(no rise, no lean): not trying again')
+                    raise Retryable(str(e), progress)
                 if budget > 0 and spent > budget:
                     run.log.warn(f'terrain profile: {tries} tries in {spent:.0f} s: handing '
                                  'back to the crossing manager')
