@@ -8189,7 +8189,10 @@ class MissionRunner(Node):
                 cw = self.curtain_waiting(state)
                 ct = [t for t in targets if t[1] != 'frontier' and t[2][0].id in cw]
                 ct.sort(key=lambda t: (not t[2][0].confirmed, -int(t[2][0].observations)))
-                rest = [t for t in targets if t[2][0].id not in cw] if ct else []
+                # (frontiers too: their t[2] is a Frontier, not a tuple. A real_709r8 crashed
+                # explore here with "'Frontier' object is not subscriptable")
+                rest = [t for t in targets if t[1] == 'frontier' or t[2][0].id not in cw] \
+                    if ct else []
                 if ct and rest and self.zones_hold():
                     # 'zones': this side of the curtain first, the cloth itself left out
                     self.get_logger().info(f'explore: curtain {ct[0][2][0].id} seen: this side '
