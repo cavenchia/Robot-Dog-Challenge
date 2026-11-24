@@ -58,7 +58,9 @@ class CurtainView:
 
     def image(self, max_age=1.0):
         """The latest camera image (sensor_msgs/Image), or None if none is newer than max_age."""
-        got = getattr(self.cm, 'curtain_image', None)
+        cam = getattr(self.cm, 'camera', None)
+        got = cam.get(max_age=max_age, wait=2.0) if cam is not None else \
+            getattr(self.cm, 'curtain_image', None)
         if got is None or time.monotonic() - got[0] > max_age:
             return None
         return got[1]

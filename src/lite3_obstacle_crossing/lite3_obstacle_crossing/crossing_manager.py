@@ -273,13 +273,9 @@ class CrossingManager(Node):
         self.curtain_image = None
         self.curtain_verdicts = {}      # (x, y) rounded to 0.5 m -> CURTAIN_CHECK's answer
         if self.p['curtain_check'] == 'vlm' and self.p['curtain_image_topic']:
-            from sensor_msgs.msg import CompressedImage, Image
-            topic = self.p['curtain_image_topic']
-            self.create_subscription(
-                CompressedImage if topic.endswith('compressed') else Image, topic,
-                lambda m: setattr(self, 'curtain_image', (time.monotonic(), m)),
-                QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
-                callback_group=self.cb)
+            # only while a photo is wanted (the curtain check): see camera_feed
+            from .camera_feed import CameraFeed
+            self.camera = CameraFeed(self, self.p['curtain_image_topic'], self.cb)
         self.tilt = (0.0, 0.0)
         self.busy = threading.Lock()
         self.state = 'IDLE'
