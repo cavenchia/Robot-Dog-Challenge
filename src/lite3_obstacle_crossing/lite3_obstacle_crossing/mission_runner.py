@@ -7762,6 +7762,17 @@ class MissionRunner(Node):
                 self.log(f'explore: outside the arena at ({robot[0]:.1f},{robot[1]:.1f}): back '
                          f'in through the gap at ({g[0]:.1f},{g[1]:.1f}) to ({bx:.1f},{by:.1f})')
                 self.set_state('EXPLORE:BACK_IN')
+                he_ = math.atan2(g[3], g[2]) - robot[2]
+                along_ = -(g[2] * (bx - robot[0]) + g[3] * (by - robot[1]))
+                if abs(math.atan2(math.sin(he_), math.cos(he_))) < math.radians(40.0) and \
+                        0.15 < along_ < 1.2:
+                    # still facing out through the gap: straight back in the way it came, no
+                    # turn outside and no Nav2 leg (Nav2 has no map out there). A tr178 t2:
+                    # "back in ... to (0.5,4.8)", Nav2 no progress, 3 recoveries, a 162 deg
+                    # turn refused, 300 s outside at (0.66,5.60) before the final cell
+                    self.log(f'explore: facing out: backing {along_:.2f} m straight in')
+                    self.back_off(min(along_, 0.9))
+                    continue
                 self.goto(bx, by, math.degrees(math.atan2(-g[3], -g[2])), timeout=40.0)
                 continue
             left = self.time_left()
@@ -10111,6 +10122,20 @@ class MissionRunner(Node):
                         math.hypot(p[0] - tx, p[1] - ty) < 0.15:
                     return 'in the final cell'
                 return None
+            if self.final_mode() and robot is not None and self.bounds is not None and \
+                    not self.bounds.inside(robot[0], robot[1], 0.0):
+                he_ = math.atan2(oy, ox) - robot[2]
+                along_ = -(ox * (tx - robot[0]) + oy * (ty - robot[1]))
+                if abs(math.atan2(math.sin(he_), math.cos(he_))) < math.radians(40.0) and \
+                        0.15 < along_ < 1.2:
+                    # outside, still facing out: straight back into the final cell, nose to
+                    # the drone target (A tr178 t2: Nav2 "no way there" from outside, 300 s
+                    # at (0.66,5.60))
+                    self.log(f'exit: outside facing out: backing {along_:.2f} m into the final '
+                             'cell')
+                    self.back_off(min(along_, 0.9))
+                    if self.out_of_bounds():
+                        return True
             if (self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout,
                           stop_if=at_target) or at_target()) and self.out_of_bounds():
                 return True
