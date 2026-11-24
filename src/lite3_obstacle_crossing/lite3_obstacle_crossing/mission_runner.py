@@ -6140,7 +6140,11 @@ class MissionRunner(Node):
                     skipped.add(o.id)
                     self.log(f'explore: {o.type} {o.id} at ({x:.1f},{y:.1f}) crosses into the '
                              'outer wall: not a cell to cross')
-                self.__dict__.setdefault('no_guard', set()).add(o.id)
+                if float(getattr(o, 'max_height', 0.0)) < 0.30:
+                    # (a wall's foot: no walk stops for it. 0.30 m+ tall stays a walk guard,
+                    # only not a crossing target: E tr346 t2's triangles 18 at (2.1,5.0) "crosses
+                    # into the outer wall" was the trial-2 stairs, then walked onto at tilt 25)
+                    self.__dict__.setdefault('no_guard', set()).add(o.id)
                 continue
             if self.stairs_in_wall(o, bounds):
                 skipped = self.__dict__.setdefault('stairs_wall_skips', set())
