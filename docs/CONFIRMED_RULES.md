@@ -186,6 +186,10 @@ Last updated 2026-11-22.
     (the stall push). Real dog 24 Nov, blocks 23 cm: two false completes. A test course with
     `stop_when_all_visited` never ends "done" with a cell unvisited: the step fails and waits
     for the operator. (24 Nov)
+    "On a box tile" (no Nav2 leg off it, square-on walks only) is measured too: a tile track
+    under a dog that is level, not raised and has no measured step edge within 0.6 m of its
+    body is floor (a wrong label, D tr171 t1). With no step-edge map it stays a box. (24 Nov,
+    from rule 15's "never keyed off a tile's label")
 16. The curtain is also found as the one thin sheet standing taller than the walls (a thin line
     0.55-1.4 m long, 0.62-1.15 m above the hall floor in the LiDAR), because between two box
     tiles the hanging-panel test can miss it. On by default (A/B 22 Nov: found 4/4 at 6-35 s

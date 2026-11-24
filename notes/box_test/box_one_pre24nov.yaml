@@ -1,0 +1,6 @@
+on_fail: operator
+wait_for_start: true
+steps:
+  - auto_mode: true
+  - gait: rug_general
+  - explore: {bounds: [-0.51, 1.53, -0.51, 0.51], timeout: 150, depth_first: true, cell: 1.02, scan_walls: false, stop_when_all_visited: true}

@@ -3526,7 +3526,35 @@ class MissionRunner(Node):
         if self.raised():
             return True
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-        return robot is not None and self.track_under(robot) is not None
+        if robot is None or self.track_under(robot) is None:
+            return False
+        # the label alone doesn't make it a box (C15: measured, never keyed off a tile's
+        # label): level, not raised and no step edge the LiDAR measured within 0.6 m of the
+        # body is floor. D tr171 t1: a false tile track over trial 1's (2,1) pocket held a
+        # level dog "on a box tile" 460 s, every leg a refused square-on walk. No step-edge
+        # map: still a box
+        return self.step_edge_near(robot, 0.6) is not False
+
+    def step_edge_near(self, robot, r):
+        """True if the step-edge map has an EDGE within r m of the body's footprint (half a body
+        length either way along the heading), False if none, None with no fresh map."""
+        m = self.step_edges
+        if m is None or time.monotonic() - self.step_edges_t > 5.0:
+            return None
+        info = m.info
+        res = info.resolution
+        data = np.asarray(m.data, dtype=np.int16).reshape(info.height, info.width)
+        hl = self.config.robot_length / 2
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        for k in (-1.0, -0.5, 0.0, 0.5, 1.0):
+            x, y = robot[0] + k * hl * c, robot[1] + k * hl * s_
+            rr = int(math.ceil(r / res))
+            i = int((x - info.origin.position.x) / res)
+            j = int((y - info.origin.position.y) / res)
+            win = data[max(0, j - rr):max(0, j + rr + 1), max(0, i - rr):max(0, i + rr + 1)]
+            if win.size and np.any(win == 100):
+                return True
+        return False
 
     def box_gait_if_raised(self, why):
         """Under LITE3_BOX_TILES, on a box tile: switch to the step-up gait standing still
