@@ -11032,6 +11032,29 @@ class MissionRunner(Node):
                 # t2: "walking 0.28 m straight out towards (0.5,4.8)" (north) went west into
                 # the outer wall, the turn having been refused
                 self.log(f'exit: could not turn towards ({tx:.1f},{ty:.1f}): no straight walk')
+                here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                cm_ = getattr(self, 'cells', None)
+                fxy_ = getattr(self, 'final_xy', None)
+                if self.final_mode() and cm_ is not None and fxy_ is not None and \
+                        cm_.of(here[0], here[1]) is not None and \
+                        cm_.of(here[0], here[1]) == cm_.of(*fxy_):
+                    # in the final cell already, off its middle, facing roughly along it: walk
+                    # on as it faces, no turn. A tr200 t2 stood at (0.9,4.6) in the final cell
+                    # facing west off the stairs, every turn to (0.5,4.8) refused, and walked
+                    # the exit-wall row for 170 s
+                    hd = math.atan2(fxy_[1] - here[1], fxy_[0] - here[0]) - here[2]
+                    hd = math.atan2(math.sin(hd), math.cos(hd))
+                    along = math.hypot(fxy_[0] - here[0], fxy_[1] - here[1]) * math.cos(hd)
+                    fr = free_distance(grid, here[0], here[1], here[2], skip=0.35,
+                                       max_range=1.2, half_width=0.22)
+                    w_ = min(along, fr - self.config.robot_length / 2 - 0.1)
+                    if abs(hd) < math.radians(60.0) and w_ > 0.1:
+                        self.log(f'exit: in the final cell facing {math.degrees(hd):.0f} deg off '
+                                 f'its middle: {w_:.2f} m on as it faces')
+                        self.walk_straight(w_, gait, ignore=self.edge_tracks())
+                        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                        if now is not None and self.final_cell_at(now) is not None:
+                            return True
                 continue
             self.walk_straight(d, gait, ignore=self.edge_tracks())
             now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
