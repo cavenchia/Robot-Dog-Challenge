@@ -2337,7 +2337,11 @@ class MissionRunner(Node):
                 o.id in getattr(self, 'crossed_ids', set()):
             return False
         x, y = pose_xyyaw(o.entry_pose)[:2]
-        return math.hypot(x - sx[0], y - sx[1]) < 0.6
+        # 1.2 m for a step-like track (the flight's own steps or landing re-tracked: L tr217
+        # t2 crossed course_step 24 at the stairs' foot after the credit and froze at tilt 17
+        # to the end), 0.6 m for anything else
+        reach = 1.2 if o.type in ('stairs', 'course_step', 'unknown') else 0.6
+        return math.hypot(x - sx[0], y - sx[1]) < reach
 
     def cross_track(self, o):
         """Cross track o with the crossing manager. True if crossed."""
@@ -11075,7 +11079,12 @@ class MissionRunner(Node):
         # 546 r560 D had its real far-wall gap refused 3 times as "never seen" with 83 s left
         # and stopped on the exit wall; "never seen" cost 30-60 s in 3 of 4 546 passes in set
         # 42, and 540 r558 E twice. The side walls keep the rule (511, round 147).
-        if sw < 0.3 and not getattr(self, 'unseen_exit_ok', False) and \
+        # (nor a one-cell-wide opening with both must-dos done, on any wall: A tr203 t1 rerun's
+        # real trial-1 gap (0.8,5.1) read open [0.95, 1.0, 1.0, 1.0] and was refused "never
+        # seen" to time-up; the false side-wall areas read 1.5-3 m)
+        one_cell = self.done_type('stairs') and self.done_curtain() and \
+            0.7 <= min(ws[1:4]) <= 1.2
+        if sw < 0.3 and not getattr(self, 'unseen_exit_ok', False) and not one_cell and \
                 not (far and (self.done_type('stairs') or (left is not None and left < 60.0))):
             self.unseen_rejected = getattr(self, 'unseen_rejected', 0) + 1
             self.get_logger().info(
@@ -11153,8 +11162,12 @@ class MissionRunner(Node):
             return False
         # not again from where one stalled: the exit retries walked into the same wall 4 times
         # (4x6 round 38 seed 402, 7 collisions)
-        stalled = getattr(self, 'walk_out_stalled', [])
-        if near_any(robot[:2], stalled, 0.5):
+        # (for 90 s: A tr203 t1 rerun had the real trial-1 gap (0.8,5.1) refused "stalled here
+        # before" to time-up, the stall from a tilted start 60 s earlier)
+        stalled = [q for q in getattr(self, 'walk_out_stalled', [])
+                   if len(q) < 3 or time.monotonic() - q[2] < 90.0]
+        self.walk_out_stalled = stalled
+        if near_any(robot[:2], [q[:2] for q in stalled], 0.5):
             self.log('exit: a walk out stalled here before: not again')
             return False
         targets = []
@@ -11294,7 +11307,7 @@ class MissionRunner(Node):
             # against the outer wall, read outside on a drifted pose and logged MISSION
             # COMPLETE inside with 56 s left (r194)
             if now is not None and math.hypot(now[0] - robot[0], now[1] - robot[1]) < 0.3:
-                self.walk_out_stalled = stalled + [robot[:2]]
+                self.walk_out_stalled = stalled + [(robot[0], robot[1], time.monotonic())]
                 return False
             if now is not None and (not self.bounds.inside(now[0], now[1], 0.0) or
                                     self.final_cell_at(now) is not None):
@@ -11326,7 +11339,7 @@ class MissionRunner(Node):
                     now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                     if now is not None and math.hypot(now[0] - robot[0],
                                                       now[1] - robot[1]) < 0.3:
-                        self.walk_out_stalled = stalled + [robot[:2]]
+                        self.walk_out_stalled = stalled + [(robot[0], robot[1], time.monotonic())]
                         return False
                     if now is not None and (not self.bounds.inside(now[0], now[1], 0.0) or
                                             self.final_cell_at(now) is not None):
