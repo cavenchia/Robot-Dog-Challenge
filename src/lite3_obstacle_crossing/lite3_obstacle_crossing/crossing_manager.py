@@ -2611,6 +2611,12 @@ class CrossingManager(Node):
                for seg in plan]
         shift = 0.10 if attempt % 2 == 0 else -0.10
         room = o.face_width / 2 - 0.20 - 0.08          # body 40 cm wide, 8 cm to spare
+        if o.type == 'stairs':
+            # no side shift on the stairs: the landing past them is a 1.02 m cell. G tr232 t2's
+            # retry 2 went 10 cm left, drifted to yaw 186 on the way down, hit the landing's
+            # side wall (1.19,4.32), stalled at 0.99 of 1.30 m with the hind feet on the step
+            # (tilt 17) and froze there for the last 280 s
+            room = 0.0
         msg = f'retry {attempt}: {gait} at 3/4 speed'
         if room >= abs(shift):
             msg += f', {abs(shift) * 100:.0f} cm to the {"left" if shift > 0 else "right"}'
