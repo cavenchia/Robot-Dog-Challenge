@@ -4829,7 +4829,11 @@ class MissionRunner(Node):
                 continue
             if o.type in ('stairs', 'course_step') or \
                     float(getattr(o, 'max_height', 0.0)) >= 0.5 or \
-                    (o.type == 'unknown' and self.stairs_shaped(o)):
+                    (o.type == 'unknown' and (self.stairs_shaped(o) or
+                                              float(getattr(o, 'max_height', 0.0)) >= 0.42)):
+                # (an unknown 0.42 m+ tall too: A tr327 t2, the trial-2 stairs seen from the
+                # exit end as unknown 15, h 0.45, "plan step (4, 0) -> (4, 1): square to the
+                # grid" walked onto them, tilt 18, frozen to the end)
                 return o
         return None
 
@@ -4879,9 +4883,31 @@ class MissionRunner(Node):
             self.log(f'explore: {why}: square-on walks into {n} failed three times already')
             return False
         looked = self.__dict__.setdefault('square_looked', set())
+        cap = None
         if risky is not None and n in looked:
-            # looked at once and still not typed: not walked blind (it may be the stairs)
-            return False
+            # looked at once and still not typed: not walked blind (it may be the stairs).
+            # Except as a last resort off a box top: stuck 90 s+ within 0.3 m on a box, the
+            # nose already square on to n, then only far enough to get the body off the box.
+            # K tr332 t1: on the triangles top at (0.44,1.56), z +0.18 tilt 8, turns and the
+            # back-off refused, the only way ahead "has unknown 2 (stairs-like)", 500 s idle
+            ss_ = getattr(self, 'stuck_since', None)
+            (cx_, cy_), _ = cell_centre(cells, n)
+            e_ = math.atan2(cy_ - robot[1], cx_ - robot[0]) - robot[2]
+            if BOX_TILES and self.on_box_tile() and ss_ is not None and \
+                    time.monotonic() - ss_[0] >= 90.0 and \
+                    math.hypot(robot[0] - ss_[1], robot[1] - ss_[2]) < 0.3 and \
+                    abs(math.atan2(math.sin(e_), math.cos(e_))) <= math.radians(15.0) and \
+                    not getattr(self, 'risky_box_exit', set()) & {(n, round(robot[0], 1),
+                                                                   round(robot[1], 1))}:
+                self.risky_box_exit = getattr(self, 'risky_box_exit', set()) | \
+                    {(n, round(robot[0], 1), round(robot[1], 1))}
+                cap = 0.85
+                self.log(f'explore: {why}: stuck 90 s+ on a box, facing {n} with '
+                         f'{risky.type} {risky.id} in it: one {cap:.2f} m walk off the box '
+                         'that way (last resort)')
+                risky = None
+            else:
+                return False
         for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
             if nb not in cells.first or not self.cell_open_to(nb, n):
                 continue
@@ -4998,7 +5024,7 @@ class MissionRunner(Node):
                       cells.of(*pose_xyyaw(o.entry_pose)[:2]) in (n, nb) and
                       abs(pose_xyyaw(o.entry_pose)[0] - x) + abs(pose_xyyaw(o.entry_pose)[1] - y)
                       <= 1.0}
-            went = self.walk_straight(math.hypot(x - now[0], y - now[1]), gait,
+            went = self.walk_straight(min(math.hypot(x - now[0], y - now[1]), cap or 9.0), gait,
                                       speed=STEPUP_SPEED, stall_s=12.0, ignore=ignore,
                                       push=STALL_PUSH if BOX_TILES and STALL_PUSH > 0 else None)
             if went is not None and went < 0.05:
