@@ -92,6 +92,12 @@ class TeleopOverride(Node):
     def _set(self, attr, value):
         if getattr(self, attr) != value:
             setattr(self, attr, value)
+            if attr == 'mission_state' and str(value).startswith('HANDOVER'):
+                # the mission is frozen and asks for a person (caven 2026-11-24): ring the bell
+                # three times and print it on its own line
+                sys.stdout.write('\a\a\a')
+                self.say(f'*** {value} ***')
+                return
             self.status()
 
     def status(self):

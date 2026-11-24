@@ -102,6 +102,9 @@ ROLL_SIDESTEP = os.environ.get('LITE3_ROLL_SIDESTEP', 'true').lower() not in ('f
 # edge check, once per spot. Sim trial 1 (3 of 3 runs frozen at tilt 20-23 by the
 # troughs/triangles); caven 2026-11-24 chose it on a card. LITE3_BACK_TO_LEVEL=false turns it off
 BACK_TO_LEVEL = os.environ.get('LITE3_BACK_TO_LEVEL', 'true').lower() not in ('false', '0', 'no')
+# frozen leaning on a tile this long (s): HANDOVER on /mission/state + the teleop alarm (caven
+# 2026-11-24 chose it on a card). LITE3_HANDOVER_S=0 turns it off
+HANDOVER_AFTER_S = float(os.environ.get('LITE3_HANDOVER_S', '60') or 0.0)
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
@@ -2963,9 +2966,37 @@ class MissionRunner(Node):
             self._leveling = False
         if self.leaning_steep(deg):
             self.log(f'{why}: still leaning {deg:.0f}+ deg: not setting off from here')
+            self.frozen_handover()
             self.sleep(1.0)
             return False
+        self.frozen_since = None
         return True
+
+    def frozen_handover(self):
+        """caven 2026-11-24 (card): frozen leaning on a tile for 60 s (every move refused) ->
+        publish HANDOVER on /mission/state and ring the operator's teleop terminal; the
+        operator takes over (any key), teleops it loose (manual recovery, -10) and hands back
+        with r. Detect only: the mission keeps trying its own moves meanwhile. Again every 30 s
+        while still frozen there."""
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is None:
+            return
+        now = time.monotonic()
+        fs = getattr(self, 'frozen_since', None)
+        if fs is None or math.hypot(robot[0] - fs[1], robot[1] - fs[2]) > 0.2:
+            self.frozen_since = (now, robot[0], robot[1])
+            return
+        if now - fs[0] < HANDOVER_AFTER_S or HANDOVER_AFTER_S <= 0:
+            return
+        if now - getattr(self, 'handover_t', -1e9) < 30.0:
+            return
+        self.handover_t = now
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        tilt = f'{math.degrees(zt[1]):.0f}' if zt is not None else '?'
+        msg = (f'HANDOVER: frozen {now - fs[0]:.0f} s at ({robot[0]:.2f},{robot[1]:.2f}) tilt '
+               f'{tilt} deg, every move refused: take over (teleop), get it loose, r to hand back')
+        self.get_logger().error(msg)
+        self.set_state(msg)
 
     def step_walked(self, t_step, p_step):
         """Did the step that started at t_step / p_step walk: 10 s+ and 0.5 m+ moved (unknown

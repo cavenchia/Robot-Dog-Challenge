@@ -165,6 +165,11 @@ Last updated 2026-11-22.
     under 8 deg, up to 0.45 m, only with the measured-edge check clear over that whole way
     back, once per spot. caven 24 Nov chose this on a card ("back off slowly until level").
     `LITE3_BACK_TO_LEVEL=false` turns it off.
+    Frozen leaning 10+ deg on a tile (every move refused, e.g. the floor behind never seen)
+    for 60 s at one spot: the mission publishes `HANDOVER: ...` on /mission/state and the
+    teleop terminal rings; the operator takes over, teleops it loose (manual recovery, -10)
+    and hands back with r. Detect only, no automatic move. caven 24 Nov chose this on a card
+    ("ask for teleop after 60 s"). `LITE3_HANDOVER_S=0` turns it off.
 16. The curtain is also found as the one thin sheet standing taller than the walls (a thin line
     0.55-1.4 m long, 0.62-1.15 m above the hall floor in the LiDAR), because between two box
     tiles the hanging-panel test can miss it. On by default (A/B 22 Nov: found 4/4 at 6-35 s
