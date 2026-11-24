@@ -10910,8 +10910,20 @@ class MissionRunner(Node):
             # anywhere, and past it the floor is often unseen
             ws = self.open_widths(grid, r[1], r[2], *n, seen=True, bounds=self.bounds)[1]
             return min(ws[2:4]) >= 0.7
+        def seen_short(r):
+            # an "other" way out open only where the wall was never seen (under 0.3 m of seen
+            # floor on the outline) after the ones with seen floor: K tr278_b14 t1 took the
+            # west-wall hole at (-0.0,3.6), "0.10 m seen floor", the nearest of 11 on the last
+            # pass, stairs and curtain done, the real far-wall exit 3 m on
+            if grid is None:
+                return False
+            n = self.bounds.outward(r[1], r[2])
+            sw_ = max(gap_stretch(grid, r[1] + k * n[0], r[2] + k * n[1], n[0], n[1],
+                                  band=0.05, seen=True, bounds=self.bounds)[2]
+                      for k in (0.0, 0.05))
+            return sw_ < 0.3
         for r in sorted(good, key=lambda r: (not far_wall(r), not wide(r), r)) + \
-                sorted(other, key=lambda r: (not far_wall(r), r)):
+                sorted(other, key=lambda r: (not far_wall(r), seen_short(r), r)):
             # one goal per gap: 4x6 round 38 seed 401 sent the same one twice, 47 s each
             if not near_any(r[1:], [q[1:] for q in ranked], 0.6):
                 ranked.append(r)
