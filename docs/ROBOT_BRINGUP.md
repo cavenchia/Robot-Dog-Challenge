@@ -9,6 +9,21 @@ ros2 launch lite3_navigation robot.launch.py crossing:=true        # + detector 
 
 or from the laptop: `tools/deploy.sh --launch nav` and `tools/deploy.sh --robot --launch dry`.
 
+**What runs on the real dog (24 Nov).** The defaults are now the settings that work there:
+FAST-LIO on the body IMU (`fastlio_imu:=body`), the LiDAR over the NUC link once
+(`lidar_once:=true`), no Nav2 through terrain cells (`terrain_gate:=false`), no depth snapshots,
+and the colour camera subscribed only while a photo is taken. A mission from the laptop, wired:
+
+```bash
+LITE3_HOST=user@192.168.1.84 tools/deploy.sh --robot --launch mission:notes/box_test/box_one.yaml \
+  --launch-args "floor_level:=false depth_snapshot:=false"
+```
+
+The NUC to VC link tops out around 92 Mbit/s; this stack uses about 35. Wait until
+`ros2 topic hz /imu/data` is steady at 200 Hz before pressing g (the first 20-40 s after a
+launch can dip). Don't launch with `scene:=true` yet: the scene spotter holds the raw depth
+(~150 Mbit/s) and colour streams all run, which does not fit on the link.
+
 ## What it does
 
 1. **Lab base layer.** It runs the lab's own `lite3.launch.py` with the same arguments
@@ -123,14 +138,19 @@ show `/map`, `/scan`, TF and `/livox/points`. Drive two slow laps of the arena.
 `/obstacles` and the markers in front of each obstacle, then do one crossing with a spotter
 (main README, "First session on the robot", steps 2 and 4).
 
-**8. Record a bag** of steps 5 and 6, so it can be replayed:
-`ros2 bag record /tf /tf_static /map /scan /livox/points /imu/data /cmd_vel /local_costmap/costmap /camera/depth/points`.
+**8. Record a bag** of steps 5 and 6, so it can be replayed (on the VC, LiDAR via the relay's copy):
+`ros2 bag record /tf /tf_static /odom /obstacles /lite3_nav/relay/livox /imu/data /cmd_vel`.
+Never add `/camera/depth/points` (440 Mbit/s) or the raw camera images: each is another full
+copy over the NUC link and starves the IMU.
 
 **9. Scene recognition (optional, 10 min).** docs/SCENE_ON_DOG.md, steps 1-3:
 `ros2 launch lite3_obstacle_crossing scene.launch.py` beside the running stack (live spotter +
 mock AI servers), hold a QR code, hazard sign and survivor picture in front of the camera, then
 `ros2 run lite3_obstacle_crossing scene_check --report M02`. With the mission:
 `robot.launch.py ... scene:=true mock_ai:=true`. Note the spotter's `CPU ...` line.
+Network warning (24 Nov): the spotter subscribes to the raw depth image (~150 Mbit/s) and the
+colour stream for the whole run, more than the link carries. Only try this with the dog
+standing still and check `/imu/data` at 200 Hz while it runs; not for driving yet.
 
 **Send back:** the lab-report output, the twist_mux dump, the preflight report
 (`lite3_logs/check_*.md` on the VC), the measured `base_height`, and anything that surprised you.
@@ -231,14 +251,16 @@ near 0 on the floor and come back to about 0 after a box. It should never follow
 Run these on the **VC**, not the laptop (a laptop subscriber is one more copy over the link).
 
 1. Dog standing still on flat floor, remote in manual. Launch.
-2. `timeout 6 ros2 topic hz /livox/imu`: ~200 Hz. (With nothing running it is 200 Hz; on
-   2026-11-20 it fell to 55 Hz with our SLAM and 8 Hz with the full stack.)
-3. `timeout 6 ros2 topic delay /livox/imu`: under ~0.05 s and not growing.
+2. `timeout 12 ros2 topic hz /imu/data -w 400`: ~200 Hz, max gap under 0.05 s. FAST-LIO runs on
+   this body IMU since 21 Nov (`/livox/imu` reached the VC at 5-20 Hz, ~1.3 s late).
+3. Link load, 10 s: `a=$(awk '/eth1:/{print $2}' /proc/net/dev); sleep 10; b=$(awk '/eth1:/{print $2}' /proc/net/dev); echo $(( (b-a)*8/10/1000000 )) Mbit/s`
+   About 35 with this stack; near 90 means something extra is pulling a big topic.
 4. Odom stays put while the dog stands, for at least 2 minutes:
    `for i in $(seq 5); do date +%T; timeout 4 ros2 run tf2_ros tf2_echo odom base_link 2>/dev/null | grep -m1 Translation; sleep 30; done`
    Within a few cm. A drift of metres means FAST-LIO is losing IMU data: stop and fix that first.
 5. `grep Udp: /proc/net/snmp` twice, 10 s apart: `RcvbufErrors` should not climb.
-6. `ros2 topic info /camera/depth/points` and `/livox/points`: 1 subscriber each (the relay).
+6. `ros2 topic info -v /camera/color/image_raw/compressed` and `/camera/depth/image_raw`: no
+   subscribers between photos. `/livox/lidar`: 1 subscriber (the relay).
 
 ## Debugging FAST-LIO drift: what we know
 

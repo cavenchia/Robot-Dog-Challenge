@@ -215,8 +215,10 @@ def generate_launch_description():
         # joystick on top and leaves /cmd_vel with one publisher.
         DeclareLaunchArgument('cmd_vel_out', default_value='/nav_cmd_vel',
                               description='topic Nav2 and the crossing code drive the dog on'),
-        DeclareLaunchArgument('terrain_gate', default_value='true',
-                              description='Nav2 walks through confirmed low terrain cells'),
+        DeclareLaunchArgument('terrain_gate', default_value='false',
+                              description='true: Nav2 walks through confirmed low terrain cells '
+                                          '(off on the real dog since 24 Nov: box tiles are crossed '
+                                          'square on by the crossing manager)'),
         DeclareLaunchArgument('collision_monitor', default_value='true',
                               description='false: field fallback if it stops the dog for no reason'),
         DeclareLaunchArgument('body_crop', default_value='true',
@@ -237,8 +239,8 @@ def generate_launch_description():
                                           'or image (/camera/depth/image_raw, 0.6 MB, projected '
                                           'on the VC with camera_info). Opt-in fallback'),
         DeclareLaunchArgument('depth_image_topic', default_value='/camera/depth/image_raw'),
-        DeclareLaunchArgument('lidar_once', default_value='false',
-                              description='true (with fastlio_imu:=body): the LiDAR crosses the '
+        DeclareLaunchArgument('lidar_once', default_value='true',
+                              description='true (default, needs fastlio_imu:=body): the LiDAR crosses the '
                                           'NUC link once; the relay pulls /livox/lidar, passes it '
                                           'to FAST-LIO and decodes it for our nodes'),
         DeclareLaunchArgument('livox_custom_topic', default_value='/livox/lidar'),
@@ -252,8 +254,8 @@ def generate_launch_description():
                               description="'' = the IMU FAST-LIO uses (/livox/imu or /imu/data)"),
         # with fastlio_imu:=body: odom z held on the hall floor from the LiDAR (odom_level.py)
         DeclareLaunchArgument('floor_level', default_value='false'),
-        DeclareLaunchArgument('fastlio_imu', default_value='livox',
-                              description="'body': run our FAST-LIO on the dog's body IMU "
+        DeclareLaunchArgument('fastlio_imu', default_value='body',
+                              description="'body' (default): run our FAST-LIO on the dog's body IMU "
                                           '(/imu/data, re-timed) instead of the lab one on /livox/imu'),
         DeclareLaunchArgument('imu_latency', default_value='0.005',
                               description='s subtracted from the body IMU arrival time'),

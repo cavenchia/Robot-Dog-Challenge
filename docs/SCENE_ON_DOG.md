@@ -114,6 +114,11 @@ field like the practice server. `curl localhost:8001/results` shows what it has.
 
 **4. The whole mission with it:**
 
+> Network warning (24 Nov): with `scene:=true` the spotter holds the raw depth image
+> (~150 Mbit/s) and the colour stream (~19 Mbit/s) for the whole run. The NUC to VC link tops out
+> around 92 Mbit/s and the driving stack already uses ~35, so this starves the IMU and FAST-LIO
+> drifts. Don't drive with it until the spotter subscribes only around photo stops.
+
 ```bash
 ros2 launch lite3_navigation robot.launch.py lab_drop:=nav2_container cmd_vel_out:=/nav_cmd_vel \
   crossing:=true mission:=$HOME/ros2_ws/install/lite3_obstacle_crossing/share/lite3_obstacle_crossing/config/mission_auto.yaml \
