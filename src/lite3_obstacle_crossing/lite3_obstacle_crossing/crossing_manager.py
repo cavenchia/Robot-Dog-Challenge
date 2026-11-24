@@ -2708,6 +2708,15 @@ class CrossingManager(Node):
                     # and the mission reported complete
                     self.get_logger().warn(f'{e}: {went_in:.2f} m in but the body rose only '
                                            f'{self.rise():+.2f} m: not up, not crossed')
+                    if went_in < 0.15 and self.rise() < 0.02 and \
+                            o.type not in ('stairs', 'curtain'):
+                        # stopped dead at the line-up, nothing climbed: a wall, not a tile face
+                        # (the face is 0.3 m+ on from the line-up spot). No 3/4-speed retry
+                        # into it. E tr322 t1: phantom triangles 9/8 on trial 1's start-cell
+                        # walls, stalled 0.09 m in, retried, 8 collisions, ~8 min
+                        self.send_vel()
+                        raise Aborted(f'{o.type} {o.id}: stalled {went_in:.2f} m in with no '
+                                      'rise: a wall, not a tile')
                 elif i == len(plan) - 1 and went_in >= total - 0.35:
                     # stalled with the last 35 cm or less to go (a wall or the next cell's edge just
                     # past the end): the body is over it. Done, not a call for a person

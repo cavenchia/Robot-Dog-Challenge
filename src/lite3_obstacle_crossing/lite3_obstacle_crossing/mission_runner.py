@@ -2429,7 +2429,8 @@ class MissionRunner(Node):
             if cf_ is not None and at_ is not None and (rz_ is None or rz_ < 0.03) and \
                     math.hypot(at_[0] - cf_[0], at_[1] - cf_[1]) < 0.5:
                 nr_ = self.__dict__.setdefault('no_rise_fails', {})
-                nr_[o.id] = nr_.get(o.id, 0) + 1
+                nr_[o.id] = nr_.get(o.id, 0) + \
+                    (2 if r is not None and 'a wall, not a tile' in r.result.message else 1)
                 self.publish_written_off()
                 if nr_[o.id] >= 2:
                     self.log(f'route: {o.type} {o.id}: two crossings with no rise and no way '
@@ -9343,7 +9344,10 @@ class MissionRunner(Node):
                         if cf_ is not None and at_ is not None and (rz_ is None or rz_ < 0.03) \
                                 and math.hypot(at_[0] - cf_[0], at_[1] - cf_[1]) < 0.4:
                             nr_ = self.__dict__.setdefault('no_rise_fails', {})
-                            nr_[o.id] = nr_.get(o.id, 0) + 1
+                            # (stopped dead at the line-up with no rise: a wall at once, E
+                            # tr322 t1)
+                            nr_[o.id] = nr_.get(o.id, 0) + \
+                                (2 if 'a wall, not a tile' in msg else 1)
                             self.publish_written_off()
                             # (and per start spot, any track: G tr232 t1 ran triangles 9 then
                             # triangles 6 from the start cell, 122 s each, no rise, 14 hits)
