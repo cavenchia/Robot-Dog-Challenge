@@ -97,6 +97,11 @@ FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in (
 # LITE3_ROLL_SIDESTEP=false turns it off
 STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
 ROLL_SIDESTEP = os.environ.get('LITE3_ROLL_SIDESTEP', 'true').lower() not in ('false', '0', 'no')
+# frozen 18+ deg half up a tile with the nose at a wall and the three 0.15 m back-offs at that
+# spot spent: one slow back-off until level (tilt under 8 deg), up to 0.45 m, the same measured
+# edge check, once per spot. Proposed 24 Nov for sim trial 1 (3 of 3 runs frozen at tilt 20-23
+# by the troughs/triangles), opt-in until caven says yes
+BACK_TO_LEVEL = os.environ.get('LITE3_BACK_TO_LEVEL', 'false').lower() in ('true', '1', 'yes')
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
@@ -2815,6 +2820,8 @@ class MissionRunner(Node):
                 if robot is not None and self.frozen_on_tile(robot):
                     self.back_off(0.15)
                     self.frozen_walk_on(robot, why)
+                elif robot is not None:
+                    self.back_to_level(robot, why)
                 d = None
             elif d >= 0.1 and side is not None and side > math.radians(12.0):
                 # rolled sideways 12+ deg: a foot off the side of a box, and walking on along
@@ -3551,6 +3558,67 @@ class MissionRunner(Node):
         t = Twist()
         t.linear.x = -speed
         self.timed_move(t, dist, speed, robot, heading)
+
+    def back_to_level(self, robot, why, most=0.45):
+        """LITE3_BACK_TO_LEVEL (opt-in): frozen 18+ deg with the three 0.15 m back-offs at this spot
+        spent, one slow back-off (0.10 m/s, the box gait) that stops as soon as the tilt is
+        under 8 deg, up to `most` m, only if no measured edge lies on that whole way back and
+        the map is clear behind. Once per spot. True if it moved."""
+        if not BACK_TO_LEVEL or not BOX_TILES or robot is None or self.map is None:
+            return False
+        if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3
+               for h in getattr(self, 'level_backs', [])):
+            return False
+        hist = [h for h in getattr(self, 'frozen_backs', [])
+                if math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3]
+        if len(hist) < 3:
+            return False
+        half = self.config.robot_length / 2
+        behind = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2] + math.pi,
+                               skip=half, max_range=most + half + 0.1, half_width=0.15)
+        dist = min(most, behind - half - 0.03, self.stairs_free_behind(robot, most))
+        if dist < 0.15:
+            self.log(f'{why}: back-offs spent here, and only {max(dist, 0.0):.2f} m behind: no '
+                     'back-off to level')
+            return False
+        why2 = self.edge_guard(robot, 'back', frozen=dist)
+        if why2 is not None:
+            self.log(f'{why}: back-offs spent here, and {why2}: no back-off to level')
+            return False
+        heading = robot[2] + math.pi
+        if self.move_blocked(robot, heading):
+            return False
+        self.level_backs = getattr(self, 'level_backs', []) + [(robot[0], robot[1])]
+        self.log(f'{why}: frozen 18+ deg, back-offs spent: one slow back-off until level, up '
+                 f'to {dist:.2f} m (LITE3_BACK_TO_LEVEL)')
+        self.box_gait_if_raised('back to level')
+        speed = STEPUP_SPEED
+        t = Twist()
+        t.linear.x = -speed
+        t_end = time.monotonic() + dist / speed
+        t0 = time.monotonic()
+        moved = 0.0
+        while time.monotonic() < t_end:
+            self.check_pause()
+            self.cmd_pub.publish(t)
+            time.sleep(0.05)
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if now is not None:
+                moved = math.hypot(now[0] - robot[0], now[1] - robot[1])
+            zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if zt is not None and zt[1] < math.radians(8.0) and moved > 0.05:
+                break
+            if time.monotonic() - t0 > 2.0 and moved < 0.03:
+                break
+        self.stop()
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        self.log(f'{why}: backed {moved:.2f} m, tilt now '
+                 f'{"?" if zt is None else f"{math.degrees(zt[1]):.0f}"} deg')
+        if moved < 0.03:
+            self.blind_blocked = getattr(self, 'blind_blocked', []) + \
+                [(time.monotonic(), robot[0], robot[1], heading)]
+        self.sleep(1.0)
+        return moved >= 0.03
 
     def move_blocked(self, robot, heading):
         """A blind back-off or side step this way from within 0.3 m went nowhere in the last
