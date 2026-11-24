@@ -11030,9 +11030,21 @@ class MissionRunner(Node):
                 near_gap = choice is None and self.exit_side_ok(ox, oy, px, py) and \
                     0.7 <= self.open_widths(grid, px, py, ox, oy, seen=True,
                                             bounds=self.bounds)[0] <= 1.4
+                tries_ = [q for q in getattr(self, 'near_gap_tries', [])
+                          if math.hypot(q[0] - robot[0], q[1] - robot[1]) < 0.5]
+                if near_gap and len(tries_) >= 2:
+                    # twice from here already and still inside: the "gap" is a wall the map
+                    # lacks. D tr204 t1: the west wall at (-0.2,3.7) "open a gap wide" 8 times
+                    # from (0.5,3.7), every walk blocked or refused, the real exit north
+                    # unvisited, time up there
+                    self.log(f'exit: the outer wall straight out at ({px:.1f},{py:.1f}) read '
+                             'open, but 2 walks out from here got nowhere: not again')
+                    near_gap = False
                 if near_gap:
-                    self.log(f'exit: the far wall straight out at ({px:.1f},{py:.1f}) is open a '
-                             'gap wide: walking out that way')
+                    self.near_gap_tries = getattr(self, 'near_gap_tries', []) + \
+                        [(robot[0], robot[1])]
+                    self.log(f'exit: the outer wall straight out at ({px:.1f},{py:.1f}) is open '
+                             'a gap wide: walking out that way')
                     if self.final_mode():
                         # its final cell, not the one a far route's gap point gave: A tr160 t2
                         # stood in the exit cell (0.6,4.5) by the gap, final_xy (1.5,4.8) on the
