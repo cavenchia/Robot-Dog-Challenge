@@ -3659,6 +3659,9 @@ class MissionRunner(Node):
         zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         if zt0 is None or zt0[1] < math.radians(18.0):
             return False            # (caven's card: frozen at ~20 deg, half up a tile)
+        side0 = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+        if side0 is None or side0 > math.radians(12.0):
+            return False            # rolled 12+: not backwards along the edge (D tr151 t1)
         if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3
                for h in getattr(self, 'level_backs', [])):
             return False
