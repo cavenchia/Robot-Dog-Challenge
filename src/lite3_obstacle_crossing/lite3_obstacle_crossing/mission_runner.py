@@ -3086,12 +3086,24 @@ class MissionRunner(Node):
         # tilt 20-22, frozen to the end
         started_up = BOX_TILES and self.up_on_box()
         defer_at = None
+        fz0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame) \
+            if getattr(self, '_frozen_walk', False) else None
         while time.monotonic() < t_end:
             self.check_pause()
             cur = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             if cur is None:
                 self.sleep(0.05)
                 continue
+            if fz0 is not None:
+                fz = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                if fz is not None and (fz[1] >= math.radians(24.0) or
+                                       fz[1] >= fz0[1] + math.radians(4.0)):
+                    # the frozen walk on is to get level: tilting more means it is going up a
+                    # face, not off an edge. Stop and hold. D tr331 t1 (and tr214 t1): frozen at
+                    # tilt 20 on the triangles, "one slow 0.40 m walk on", tilt 24, fell at 32
+                    self.log(f'walk: frozen walk on tilting more ({math.degrees(fz0[1]):.0f} -> '
+                             f'{math.degrees(fz[1]):.0f} deg): stopping and holding')
+                    break
             along = c * (cur[0] - start[0]) + s * (cur[1] - start[1])
             lateral = -s * (cur[0] - start[0]) + c * (cur[1] - start[1])
             if along >= dist:
