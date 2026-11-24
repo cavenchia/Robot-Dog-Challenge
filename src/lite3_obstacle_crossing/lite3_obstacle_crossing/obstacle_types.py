@@ -529,6 +529,15 @@ class Tracker:
                 t is not best and t.type == 'curtain' and self.confirmed(t) and
                 t.observations >= 20 and
                 math.hypot(t.x - best.x, t.y - best.y) < 0.75 for t in self.tracks)
+            # a track that is firmly something else: 100+ votes for one other named type and
+            # 10x the stairs votes. D tr139 t1: a box tile {course_step 254, unknown 22,
+            # triangles 19, cell 4, stairs 1} h 0.66 was made stairs, crossed in H-Step and fell
+            # at its 20 cm edge. The sim stairs' other named votes stay under 30 (R5: course_step
+            # 18, terrain_cell 20, triangles 28)
+            sv_ = best.type_votes.get('stairs', 0)
+            not_rails = not_rails or any(
+                k not in ('stairs', 'unknown') and v >= 100 and v >= 10 * sv_
+                for k, v in best.type_votes.items())
             if on_axis and not not_rails and \
                     best.type in ('unknown', 'terrain_cell', 'course_step', 'terrain_triangles') and \
                     best.max_height >= self.rail_height and best.face_width <= STAIRS_MAX_WIDTH and \
