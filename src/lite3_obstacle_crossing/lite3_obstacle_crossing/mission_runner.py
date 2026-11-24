@@ -3867,9 +3867,14 @@ class MissionRunner(Node):
             X = ox + (occ_j + 0.5) * res
             Y = oy + (occ_i + 0.5) * res
             near = np.hypot(X - robot[0], Y - robot[1]) < half + dist + 0.5
-            if near.any() and swept_points(robot, half + 0.03, 0.24, phi, dist,
-                                           X[near], Y[near]).any():
-                self.log(f'{why}: no move to the box centre: a wall on the map that way')
+            hit_ = swept_points(robot, half + 0.03, 0.24, phi, dist, X[near], Y[near]) \
+                if near.any() else None
+            if hit_ is not None and hit_.any():
+                hx, hy = X[near][hit_], Y[near][hit_]
+                k = int(np.argmin(np.hypot(hx - robot[0], hy - robot[1])))
+                self.log(f'{why}: no move to the box centre ({math.degrees(phi):+.0f} deg off '
+                         f'the nose, {dist:.2f} m): a wall on the map that way at '
+                         f'({hx[k]:.2f},{hy[k]:.2f})')
                 return False
         done.append((robot[0], robot[1]))
         self.box_gait_if_raised('move to the box centre')
