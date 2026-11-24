@@ -3376,6 +3376,14 @@ class MissionRunner(Node):
         if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3
                for h in getattr(self, 'frozen_walks', [])):
             return False
+        if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.5
+               for h in getattr(self, 'roll_steps', [])):
+            # the roll side step down was used here and it is still frozen leaning: wait for
+            # the teleop HANDOVER (caven 24 Nov card, C15). D tr214 t1: side step down to the
+            # right (tilt 22 -> 28), then this 0.40 m walk on at tilt 19 and a fall at 31 deg
+            self.log(f'{why}: frozen after the roll side step here: no walk on, waiting for '
+                     'teleop')
+            return False
         side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
         pitch = lookup_nose_pitch(self.tf_buffer, self.frame, self.robot_frame)
         nose_down = pitch is not None and pitch <= -math.radians(10.0)
