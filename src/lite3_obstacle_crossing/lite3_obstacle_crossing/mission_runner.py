@@ -4200,7 +4200,11 @@ class MissionRunner(Node):
         self.log(f'side-stepping {d:.2f} m to the {"left" if sgn > 0 else "right"}')
         t = Twist()
         t.linear.y = sgn * speed
-        self.timed_move(t, d, speed, robot, heading)
+        # on level floor: stop if the step tilts the dog (a foot onto a tile the edge map
+        # missed). C tr225 t1: a 0.30 m route-unwall side step right, then "raised: z +0.025,
+        # tilt 12.4" with no stop
+        self.timed_move(t, d, speed, robot, heading,
+                        max_tilt=None if self.raised() else self.tilt_cap())
 
     def typed_ahead(self, robot, ignore):
         """A confirmed, typed, uncrossed track with its entry within guard_ahead in front, as
