@@ -588,7 +588,14 @@ class Tracker:
                     0.70 <= best.face_width <= 0.90 and \
                     0.05 <= best.entry_step_height <= 0.22 and best.clearance <= 0.0 and \
                     best.depth <= 0.6 and best.observations >= 10 and \
-                    (best.max_height < 0.83 or best.type_votes.get('stairs', 0) >= 1):
+                    (best.max_height < 0.83 or best.type_votes.get('stairs', 0) >= 1) and \
+                    not (best.type_votes.get('stairs', 0) == 0 and any(
+                        t2 is not best and t2.type == 'stairs' and
+                        t2.type_votes.get('stairs', 0) >= 10 and
+                        math.hypot(t2.x - best.x, t2.y - best.y) < 1.2 for t2 in self.tracks)):
+                # (not with no stairs vote of its own beside a voted stairs track: one stairs a
+                # course, that is their far side or rail. E tr177 t1: track 35 {unknown 42,
+                # terrain_cell 9}, h 0.71 w 0.81, 0.6 m past the real stairs 2 {stairs 170})
                 # (0.90, not 0.95, stairs votes or not: A tr56 t1's '8:stairs' w 0.93 h 0.80
                 # step 0.06 {unknown 83, stairs 4} was crossed twice in rug_h_step and stalled
                 # 0.38 m on. With no stairs vote, B h-set
