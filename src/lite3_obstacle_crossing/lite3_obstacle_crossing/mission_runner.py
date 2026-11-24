@@ -3394,6 +3394,10 @@ class MissionRunner(Node):
         or the floor that way never seen (the Mid-360 is blind to low things near the dog)."""
         if not self.edge_guard_on:
             return None
+        if lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame) is None:
+            # no tilt reading: "raised" and "leaning" read False then, and a side step went
+            # at tilt 24 rolled 21 and fell at 34 deg (B real_707r5, a TF-heavy run)
+            return 'no tilt reading (TF)'
         if frozen is None and self.raised():
             return 'raised (maybe on a box tile)'
         m = self.step_edges

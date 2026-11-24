@@ -61,11 +61,32 @@ def lookup_xyyaw(buffer, target, source, time=None, timeout=0.0):
     return t.x, t.y, quat_to_yaw(q.x, q.y, q.z, q.w)
 
 
+_LAST_TF = {}
+
+
+def _lookup_cached(buffer, target, source, max_age=3.0):
+    """lookup_transform at the latest time; when it fails, the last good one from the past
+    max_age s (wall clock), else raises. The tilt and roll guards read None as "level" and let
+    a side step through: B real_707r5 (a TF-heavy run) side-stepped at tilt 24, rolled 21,
+    and fell at 34 deg."""
+    import time as _time
+    key = (id(buffer), target, source)
+    try:
+        tf = buffer.lookup_transform(target, source, Time())
+    except Exception:
+        hit = _LAST_TF.get(key)
+        if hit is not None and _time.monotonic() - hit[0] <= max_age:
+            return hit[1]
+        raise
+    _LAST_TF[key] = (_time.monotonic(), tf)
+    return tf
+
+
 def lookup_z_tilt(buffer, target, source):
     """(z, tilt in rad) of `source` in `target`: height and how far the body leans from level
     (the bigger of pitch and roll), or None."""
     try:
-        tf = buffer.lookup_transform(target, source, Time())
+        tf = _lookup_cached(buffer, target, source)
     except Exception:
         return None
     q = tf.transform.rotation
@@ -80,7 +101,7 @@ def lookup_side_lean(buffer, target, source):
     """How far `source` leans sideways (roll, rad, from the body z axis across its heading),
     or None. A slope taken head-on (a ramp) leans along the heading, not across it."""
     try:
-        tf = buffer.lookup_transform(target, source, Time())
+        tf = _lookup_cached(buffer, target, source)
     except Exception:
         return None
     q = tf.transform.rotation
@@ -109,7 +130,7 @@ def lookup_roll_side(buffer, target, source):
 def lookup_nose_pitch(buffer, target, source):
     """Signed pitch of `source` (rad): + nose up, - nose down; or None."""
     try:
-        tf = buffer.lookup_transform(target, source, Time())
+        tf = _lookup_cached(buffer, target, source)
     except Exception:
         return None
     q = tf.transform.rotation
