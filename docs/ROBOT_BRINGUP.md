@@ -164,6 +164,16 @@ behaviour), `dds_profile:=true` (Fast DDS with 4 MB socket buffers and 8 MB shar
 process this launch starts, `config/fastdds_large_buffers.xml`; untested on the dog, so opt in and
 watch the checks below).
 
+`lidar_once:=true` (opt-in, 2026-11-24; needs `fastlio_imu:=body`, `relay:=true`): the LiDAR
+crosses the NUC link once instead of twice. cloud_relay pulls only `/livox/lidar` (Livox CustomMsg),
+republishes its bytes unchanged on `/lite3_nav/relay/livox_lidar` for our FAST-LIO, and decodes it
+into `/lite3_nav/relay/livox` (x y z intensity) for our nodes; `/livox/points` is not subscribed.
+Off = the old two-copy setup.
+
+`snapshot_frames:=2` (default, 2026-11-24): each depth-snapshot pull unsubscribes after 2 frames
+instead of pulling for the whole ~2 s stop (an image-mode pull left `/imu/data` with gaps up to
+0.76 s and FAST-LIO diverged). `snapshot_frames:=0` restores the time-based pull.
+
 `depth_snapshot:=true` (opt-in, 2026-11-22; needs `camera:=false`, `relay:=true`): the depth cloud
 only during the mission's ~2 s cell stops. The mission publishes `/lite3_nav/depth_snapshot`
 (Float32, seconds) at each stop; cloud_relay subscribes to `/camera/depth/points` for that long
