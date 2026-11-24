@@ -48,6 +48,9 @@ def generate_launch_description():
               for k in ('scene_reader', 'scene_image_topic', 'vlm_url', 'report_url')}
         sc = {k: v for k, v in sc.items() if v}
         vlm = {k: v for k, v in sc.items() if k == 'vlm_url'}
+        if sc.get('scene_reader') == 'agnes' and sc.get('scene_image_topic'):
+            # the scene node is the one camera subscriber: the curtain check reads its copy too
+            vlm['curtain_image_topic'] = sc['scene_image_topic']
         return [
             Node(package='lite3_obstacle_crossing', executable='crossing_manager', output='screen',
                  parameters=[params, common, cmd, sim, vlm,

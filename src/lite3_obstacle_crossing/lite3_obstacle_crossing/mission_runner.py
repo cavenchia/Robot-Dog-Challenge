@@ -481,6 +481,21 @@ class MissionRunner(Node):
                                          cb)
             except ImportError:
                 pass
+        # scene_agnes (scene_reader 'agnes', robot.launch.py scene:=true): Agnes's node judges
+        # every view and reports M01-M05 itself; the mission asks it to judge room photos first
+        # and waits for the answer (caven 2026-11-21: wait for the VLM, cap ~8 s)
+        self.scene_judged, self.scene_status = [], None
+        if not self.has_parameter('scene_reader'):
+            self.declare_parameter('scene_reader', 'none')
+        if self.get_parameter('scene_reader').value == 'agnes':
+            from rclpy import qos as _qos
+            self.scene_look_pub = self.create_publisher(String, '/scene/look', 10)
+            self.create_subscription(String, '/scene/judged', self.on_scene_judged, 20,
+                                     callback_group=cb)
+            self.create_subscription(
+                String, '/scene/status', self.on_scene_status,
+                _qos.QoSProfile(depth=1, durability=_qos.DurabilityPolicy.TRANSIENT_LOCAL,
+                                reliability=_qos.ReliabilityPolicy.RELIABLE), callback_group=cb)
         self.create_timer(0.5, self.record_view, callback_group=cb)
         self.start_pose = None
         self.exits = []            # frontier goals outside the arena bounds (the way out)
@@ -628,8 +643,62 @@ class MissionRunner(Node):
             return done.count('qr_code') < int(m.get('qr', 1))
         return True
 
+    def on_scene_judged(self, m):
+        try:
+            d = json.loads(m.data)
+        except ValueError:
+            return
+        d['rx'] = time.monotonic()
+        self.scene_judged = (self.scene_judged + [d])[-20:]
+
+    def on_scene_status(self, m):
+        try:
+            st = json.loads(m.data)
+        except ValueError:
+            return
+        tasks = st.get('tasks') or {}
+        # reported = the server took it (practice/competition), or a dry run would have sent it
+        done = sorted(t for t, d in tasks.items()
+                      if d.get('payload') and d.get('status') not in ('rejected', 'error'))
+        if done != (self.scene_status or {}).get('done'):
+            self.log(f'scene: tasks reported {done or "none"} (brain {st.get("brain")})')
+        self.scene_status = {'done': done, 'brain': st.get('brain')}
+
+    def scene_look(self, why, wait=8.0):
+        """Ask scene_agnes to judge the view in front of the dog now; with wait > 0, stand
+        still until its answer (or wait s). The answer dict, or None."""
+        pub = getattr(self, 'scene_look_pub', None)
+        if pub is None:
+            return None
+        lid = f'{why} {time.monotonic():.1f}'
+        pub.publish(String(data=json.dumps({'id': lid})))
+        if wait <= 0:
+            return None
+        t0 = time.monotonic()
+        self.log(f'scene: {why}: photo to the VLM, waiting for its answer (cap {wait:.0f} s)')
+        while time.monotonic() - t0 < wait:
+            for d in list(self.scene_judged):
+                if d.get('look') == lid:
+                    self.log(f'scene: {why}: answer in {time.monotonic() - t0:.1f} s: '
+                             f'{d.get("scene_type")} objects {d.get("objects")} hazard '
+                             f'{d.get("hazard")} survivor {d.get("survivor")}'
+                             + (f' ({d["error"]})' if d.get('error') else '')
+                             + (' (no VLM)' if d.get('brain') == 'none' else ''))
+                    return d
+            self.stop()
+            time.sleep(0.1)
+        self.log(f'scene: {why}: no answer in {wait:.0f} s, walking on')
+        return None
+
+    def scene_tasks_done(self):
+        """scene_agnes has reported all five missions: further rooms score nothing."""
+        st = getattr(self, 'scene_status', None)
+        return bool(st) and len(st.get('done') or []) >= 5
+
     def missions_done(self):
         """Every mission's item scanned: no more room visits."""
+        if self.scene_tasks_done():
+            return True
         m = getattr(self, 'missions', None)
         if not m:
             return False
@@ -5950,6 +6019,9 @@ class MissionRunner(Node):
                                        if abs(r[0] - cur[0]) + abs(r[1] - cur[1]) != 1
                                        else 'not open to ' + str(cur)))
                 continue
+            if self.scene_tasks_done():
+                skip.append(f'{r} all five missions reported')
+                continue
             done.add(r)
             (cx, cy), _ = cell_centre(cells, cur)
             (rx, ry), _ = cell_centre(cells, r)
@@ -5964,6 +6036,15 @@ class MissionRunner(Node):
                 self.face(cx + 2.0 * math.cos(a), cy + 2.0 * math.sin(a), min_deg=5.0,
                           dwell=1.0)
                 self.sleep(1.0)
+                ans = self.scene_look(f'room {r} {off:+.0f} deg') \
+                    if getattr(self, 'scene_look_pub', None) is not None else None
+                if off == 0.0 and ans and ans.get('scene_type') not in (None, '', 'none') and \
+                        (ans.get('survivor') or ans.get('objects') or
+                         ans.get('hazard') not in (None, '', 'none')):
+                    # caven 2026-11-21 13:05: skip the side photos if the straight one
+                    # already covers the room
+                    self.log(f'room {r}: the straight photo covered it: no side photos')
+                    break
                 for k, o in list((getattr(self, 'items', None) or {}).items()):
                     if k not in self.scanned and self.item_in_view(k):
                         self.do_scan(o)

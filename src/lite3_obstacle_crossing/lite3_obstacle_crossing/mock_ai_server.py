@@ -30,8 +30,10 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SCENE_TYPES = ('kitchen', 'market', 'workshop', 'clinic', 'cleaning_room')
-LABELS = ('medical_kit', 'hand_tools', 'food', 'water', 'utensils',
+# + the rules of 2026-11-24 (Agnes's scene_new3+): 8 scene types, medical_equipment
+SCENE_TYPES = ('kitchen', 'market', 'workshop', 'clinic', 'cleaning_room', 'clothes_shop',
+               'fitness_centre', 'furniture_shop')
+LABELS = ('medical_kit', 'medical_equipment', 'hand_tools', 'food', 'water', 'utensils',
           'high_voltage', 'radioactive', 'chemical', 'biological', 'flammable')
 TASK_TYPES = {'M01': 'object', 'M02': 'hazard', 'M03': 'survivor', 'M04': 'qr',
               'M05': 'survivor'}
@@ -60,6 +62,20 @@ SCENES = [
     {'scene_type': 'none', 'objects': [], 'hazards': [], 'survivor': False, 'qr_text': '',
      'confidence': 0.6},
 ]
+
+
+def agnes_answer(a):
+    """A cycle answer in the keys scene_agnes's VLM prompt asks for."""
+    objs = ['medical_equipment' if o == 'medical_kit' else o for o in a.get('objects') or []]
+    hz = (a.get('hazards') or ['none'])[0]
+    surv = bool(a.get('survivor'))
+    return {'scene_type': a.get('scene_type', 'none'),
+            'scene_confidence': a.get('confidence', 0.7), 'objects': objs,
+            'object_boxes': {o: [0.3, 0.5, 0.5, 0.8] for o in objs}, 'hazard': hz,
+            'hazard_box': [0.6, 0.3, 0.7, 0.45] if hz != 'none' else None,
+            'hazard_symbol': 'lightning bolt' if hz == 'high_voltage' else '',
+            'survivor': surv, 'survivor_box': [0.4, 0.2, 0.6, 0.7] if surv else None,
+            'survivor_qr': None, 'evidence': 'mock'}
 
 
 def jpeg_size(data):
@@ -245,6 +261,11 @@ def make_handler(state, kind):
                 pl = prompt.lower()
                 if 'curtain' in pl:
                     result = 'no' if random.random() < a.curtain_no else 'yes'
+                elif 'is_warning_sign' in pl:          # scene_agnes: a zoomed sign crop
+                    result = json.dumps({'is_warning_sign': True, 'hazard': 'high_voltage',
+                                         'symbol': 'lightning bolt', 'confidence': 0.8})
+                elif 'scene_confidence' in pl:         # scene_agnes: its own answer keys
+                    result = json.dumps(agnes_answer(state.answers[(k - 1) % len(state.answers)]))
                 elif 'qr' in pl and 'scene_type' not in pl:
                     result = json.dumps({'qr_text': KEY['M04']['message']})
                 else:
