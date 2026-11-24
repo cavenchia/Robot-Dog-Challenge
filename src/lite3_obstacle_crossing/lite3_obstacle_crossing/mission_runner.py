@@ -7044,7 +7044,20 @@ class MissionRunner(Node):
         self.log(f'walk: plan step {cur} -> {tgt}: square to the grid, {walk:.2f} m straight')
         self.face(robot[0] + math.cos(yaw), robot[1] + math.sin(yaw), min_deg=5.0, dwell=0.3)
         p0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
-        self.walk_straight(walk, gait, ignore=None)
+        kw = {}
+        if BOX_TILES and (self.raised() or self.track_under(p0) is not None):
+            # up on a tile (often the box a curtain crossing ended on): this step is a step
+            # down, so a pause first, then the box gait at STEPUP_SPEED in one committed move
+            # (caven 21 Nov height changes). A real_705r8: curtain 9 ended on the box (+0.22),
+            # the plan step to (2, 2) walked off it in the walking gait and froze at tilt 22,
+            # rolled 20, for 600 s; E real_704r7 and real_719r6 the same
+            gait = step_up_gait(gait, BOX_STEP, 'terrain')
+            kw = dict(speed=STEPUP_SPEED, stall_s=12.0)
+            self.log(f'walk: plan step {cur} -> {tgt} starts up on a tile: a step down, '
+                     f'{gait} at {STEPUP_SPEED:.2f} m/s after a pause')
+            self.stop()
+            self.sleep(self.get_parameter('terrain_turn_pause').value)
+        self.walk_straight(walk, gait, ignore=None, **kw)
         p1 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or p0
         moved = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
         if moved < min(0.35, 0.6 * walk):

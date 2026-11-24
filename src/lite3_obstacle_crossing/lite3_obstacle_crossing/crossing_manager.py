@@ -666,7 +666,8 @@ class CrossingManager(Node):
             if off < math.radians(3):
                 return o
             self.get_logger().info(f'{o.type} {o.id}: crossed square to the grid, yaw '
-                                   f'{math.degrees(ax):.0f} (tracked {math.degrees(yaw):.0f})')
+                                   f'{math.degrees(ax):.0f} (tracked {math.degrees(yaw):.0f})',
+                                   throttle_duration_sec=5.0)
         elif off < math.radians(15) or off > math.radians(40):
             return o
         # turned about its entry, which stays put, and the depth what the track covers along
