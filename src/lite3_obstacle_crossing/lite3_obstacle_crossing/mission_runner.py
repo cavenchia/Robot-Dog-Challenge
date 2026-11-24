@@ -10282,10 +10282,19 @@ class MissionRunner(Node):
                 self.bounds is None or self.start_pose is None:
             return
         left = self.time_left()
-        if left is None or left > 6.0 or not self.done_type('stairs') or \
-                not self.done_curtain():
+        if left is None or left > 6.0:
             return
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame, timeout=0.2)
+        if not self.done_type('stairs') or not self.done_curtain():
+            # must-dos not both counted, but beside a gap the dog walked out through: stop
+            # there anyway, the last seconds are worth nothing else. H tr227 t2 stood 0.4 m
+            # from its walked-out gap (0.6,5.1), the stairs credited by the scorer but not
+            # the mission, and the run ended there unstopped
+            wg = getattr(self, 'walked_gap', None) or \
+                (getattr(self, 'walked_gap_dropped', None) or (None,))[0]
+            if robot is None or wg is None or math.hypot(wg[0] - robot[0],
+                                                         wg[1] - robot[1]) > 1.2:
+                return
         d = self.exit_wall_dir(robot)
         if d is not None:
             # (set only when stopping: set on the first check, a dog walking into the exit row
