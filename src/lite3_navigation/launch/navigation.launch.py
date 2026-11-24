@@ -48,6 +48,7 @@ CM_LIDAR = '/lite3_nav/cm/livox'
 
 GATED = '/lite3_nav/gated/'
 RELAY = '/lite3_nav/relay/'
+LIVOX_RAW = RELAY + 'livox_lidar'     # the relayed Livox CustomMsg (lidar_once:=true)
 RAW_CMD = '/lite3_nav/cmd_vel_raw'
 SMOOTH_CMD = '/lite3_nav/cmd_vel_smoothed'
 # no smoother_server or waypoint_follower (caven 2026-11-22): the mission only sends
@@ -107,6 +108,12 @@ def setup(context):
         strides, ranges, rates = [1], [0.0], [0.0]          # LiDAR: pass-through, one copy
         demand = [False]
         kinds = ['cloud']
+        raws, frames = [''], [0]
+        if lc('lidar_once').lower() == 'true':
+            # real dog 2026-11-24: pull only the Livox CustomMsg (what FAST-LIO reads), pass its
+            # bytes on for FAST-LIO (robot.launch.py remaps it) and decode it for our nodes:
+            # the LiDAR crosses the NUC link once instead of twice
+            ins[0], kinds[0], raws[0] = lc('livox_custom_topic'), 'livox_custom', LIVOX_RAW
         # depth_snapshot:=true without camera:=true: the relay pulls the depth cloud only at the
         # mission's cell stops (/lite3_nav/depth_snapshot), for the detector alone
         snap = not use_cam and lc('depth_snapshot').lower() == 'true'
@@ -122,12 +129,17 @@ def setup(context):
             ranges.append(float(lc('camera_max_range')))
             rates.append(float(lc('camera_rate')))
             demand.append(snap)
+            raws.append('')
+            # snapshot pulls end after this many frames (real dog 2026-11-24: a 2 s image pull
+            # left /imu/data with gaps up to 0.76 s); 0 = the whole pull time
+            frames.append(int(lc('snapshot_frames')) if snap else 0)
         actions.append(Node(
             package='lite3_navigation', executable='cloud_relay', name='cloud_relay',
             output='screen', parameters=[{**common, 'inputs': ins, 'outputs': outs,
                                           'strides': strides, 'max_ranges': ranges,
                                           'max_rates': rates, 'on_demand': demand,
-                                          'kinds': kinds}]))
+                                          'kinds': kinds, 'raw_outputs': raws,
+                                          'max_frames': frames}]))
     if lc('start_slam').lower() == 'true':
         actions += [
             Node(package='lite3_navigation', executable='flat_base', name='flat_base',
@@ -243,6 +255,14 @@ def generate_launch_description():
                               description='depth_snapshot source: points (/camera/depth/points) '
                                           'or image (depth_image_topic, projected on the VC)'),
         DeclareLaunchArgument('depth_image_topic', default_value='/camera/depth/image_raw'),
+        DeclareLaunchArgument('lidar_once', default_value='false',
+                              description='with relay:=true: pull only the Livox CustomMsg '
+                                          '(livox_custom_topic), relay it for FAST-LIO and decode '
+                                          'it for our nodes, instead of also pulling lidar_topic'),
+        DeclareLaunchArgument('livox_custom_topic', default_value='/livox/lidar'),
+        DeclareLaunchArgument('snapshot_frames', default_value='2',
+                              description='depth_snapshot: unsubscribe after this many frames '
+                                          '(0 = keep pulling for the whole stop)'),
         DeclareLaunchArgument('relay', default_value='false',
                               description='true: pull each NUC cloud once (cloud_relay) and share it'),
         DeclareLaunchArgument('camera_stride', default_value='4',
