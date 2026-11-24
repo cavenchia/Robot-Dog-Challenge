@@ -190,9 +190,11 @@ def render(data, info, start, bounds, cell, labels, robot=None, lanes=True):
             out[m] = 100
             out[m & near] = NEAR_LETHAL
         else:
-            # unseen: unknown, like the SLAM map's unseen space (Nav2 allow_unknown plans it)
-            # except where the edge already reads free on the map
-            out[m & (data < 0)] = -1
+            # unseen (not enough of it seen to say): the SLAM map's own unknown and occupied
+            # bits on the edge line stay (a half-seen wall is still drawn where it was seen)
+            keep = m & ((data < 0) | (data >= OCC_MIN))
+            out[keep] = np.where(data[keep] >= OCC_MIN, 100, -1)
+            out[keep & near & (data >= OCC_MIN)] = NEAR_LETHAL
     return out.astype(np.int8)
 
 
