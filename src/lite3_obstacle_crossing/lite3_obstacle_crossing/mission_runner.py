@@ -105,9 +105,9 @@ BACK_TO_LEVEL = os.environ.get('LITE3_BACK_TO_LEVEL', 'true').lower() not in ('f
 # frozen leaning on a tile this long (s): HANDOVER on /mission/state + the teleop alarm (caven
 # 2026-11-24 chose it on a card). LITE3_HANDOVER_S=0 turns it off
 HANDOVER_AFTER_S = float(os.environ.get('LITE3_HANDOVER_S', '60') or 0.0)
-# z over the start floor (m) that counts as raised (no back-off / side step, C15). 0.04 since
-# 22 Nov; the troughs became 10 cm ribs on 24 Nov (asked caven whether 0.12 should apply)
-RAISED_MIN_Z = float(os.environ.get('LITE3_RAISED_MIN_Z', '0.04') or 0.04)
+# z over the start floor (m) that counts as raised (no back-off / side step, C15). 0.12 since
+# 24 Nov (caven chose it: the troughs became 10 cm ribs); 0.04 before
+RAISED_MIN_Z = float(os.environ.get('LITE3_RAISED_MIN_Z', '0.12') or 0.12)
 # at one spot (0.3 m) this long (s) for any reason, level or not: the same HANDOVER (detect only).
 # E tr156 t1: level on the floor in a pocket, wall 0.28 m left, the box behind, the floor right
 # never seen: every turn, back-off and side step refused for 619 s, no tilt so no HANDOVER
@@ -3949,27 +3949,37 @@ class MissionRunner(Node):
                     sgn = s_c
                     if not (BOX_TILES and self.on_box_tile()):
                         dist = max(dist, min(abs(lat), 0.35))   # (on a tile: the usual size)
-        self.last_side_step = (robot[0], robot[1], sgn)
-        d = min(dist, room[sgn] - 0.17 - 0.05)
-        if d < 0.05:
-            return
         if self.leaning_steep():
             # leaning 12+ deg (likely the stairs, maybe untyped): a side step there rolled the
             # dog over even in rug_general (3x5_real tr9 T2: 18 deg on the stairs, "side-stepping
             # 0.30 m to the right", fell at a 38 deg slope). Straight back only
             self.log('leaning 12+ deg: no side step here (maybe the stairs)')
             return
-        why = self.edge_guard(robot, sgn)
-        if why is not None:
-            self.log(f'not side-stepping {"left" if sgn > 0 else "right"}: {why}')
+        dist0 = dist
+        for k, sg in enumerate((sgn, -sgn)):
+            # the chosen side, else the other one: E tr173_rz12 t1 had the left side (the cell
+            # middle) "went nowhere before" 26 times by a wall in the start area and never tried
+            # the open right side again, 350 s to the end
+            d = min(dist if k == 0 else min(dist0, 0.15), room[sg] - 0.17 - 0.05)
+            side = "left" if sg > 0 else "right"
+            if d < 0.05:
+                continue
+            why = self.edge_guard(robot, sg)
+            if why is not None:
+                self.log(f'not side-stepping {side}: {why}')
+                continue
+            heading = robot[2] + sg * math.pi / 2
+            if self.move_blocked(robot, heading):
+                self.log(f'not side-stepping {side}: a step that way from here went nowhere '
+                         'before')
+                continue
+            sgn = sg
+            break
+        else:
             return
+        self.last_side_step = (robot[0], robot[1], sgn)
         self.box_gait_if_raised('side step')
         speed = STEPUP_SPEED if BOX_TILES else speed
-        heading = robot[2] + sgn * math.pi / 2
-        if self.move_blocked(robot, heading):
-            self.log(f'not side-stepping {"left" if sgn > 0 else "right"}: a step that way '
-                     'from here went nowhere before')
-            return
         self.log(f'side-stepping {d:.2f} m to the {"left" if sgn > 0 else "right"}')
         t = Twist()
         t.linear.y = sgn * speed

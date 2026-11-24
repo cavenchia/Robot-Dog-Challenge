@@ -135,6 +135,9 @@ Last updated 2026-11-22.
     measured (`/lite3_nav/step_edges`), and floor never seen that way counts as a possible edge,
     because the Mid-360 can't see low things near the dog (floor the dog itself stood on counts
     as seen). `LITE3_EDGE_GUARD=false` turns it off.
+    "Raised" by height means 12 cm+ over the start floor (caven 24 Nov, card: the troughs became
+    10 cm ribs, which should not block back-offs and side steps; was 4 cm). Leaning 6+ deg still
+    counts as raised. `LITE3_RAISED_MIN_Z` sets it.
     No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
     as on any tile. (22 Nov)
     One exception (caven 22 Nov, "one slow back-off"): frozen on a tile or leaning 10+ deg
