@@ -105,6 +105,9 @@ BACK_TO_LEVEL = os.environ.get('LITE3_BACK_TO_LEVEL', 'true').lower() not in ('f
 # frozen leaning on a tile this long (s): HANDOVER on /mission/state + the teleop alarm (caven
 # 2026-11-24 chose it on a card). LITE3_HANDOVER_S=0 turns it off
 HANDOVER_AFTER_S = float(os.environ.get('LITE3_HANDOVER_S', '60') or 0.0)
+# walked out with the must-dos done but minutes left and scans wanted: back in for them
+# (d976f35). LITE3_SCAN_BACK_IN=false exits at once as before
+SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'true').lower() not in ('false', '0', 'no')
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
@@ -7458,7 +7461,8 @@ class MissionRunner(Node):
                 continue
             g = getattr(self, 'walked_gap', None)
             left_o = self.time_left() if g is not None else None
-            spare_o = g is not None and left_o is not None and not self.missions_done() and \
+            spare_o = SCAN_BACK_IN and g is not None and left_o is not None and \
+                not self.missions_done() and \
                 left_o > self.exit_reserve(state) + 120.0 and \
                 getattr(self, 'cells', None) is not None and \
                 len(self.cells.first) < self.cells.ni * self.cells.nj and \
