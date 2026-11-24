@@ -1933,6 +1933,13 @@ class MissionRunner(Node):
                 why.append(f'({gx:.1f},{gy:.1f}) wall {free:.2f} m')
                 blocked.append((gx, gy, yaw, free))
                 continue
+            if BOX_TILES and self.leaning_steep(10.0):
+                # leaning 10+ deg (up on a tile): not a blind 0.9 m walk at a far goal, which
+                # leaves the tile over its edge into whatever is next. E tr173_rz12 t2: at
+                # tilt 17 in (4, 0), "walking 0.90 m straight at it" into (3, 0), stalled at
+                # 0.64 m at tilt 29 / roll 20 against a wall, frozen to the end
+                why.append(f'({gx:.1f},{gy:.1f}) leaning 10+ deg')
+                continue
             state['walked'].append((gx, gy))
             self.log(f'explore: no plan to ({gx:.1f},{gy:.1f}); walking {dist:.2f} m straight '
                      f'at it in {gait} (the SLAM map is clear that way)')
