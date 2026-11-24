@@ -141,7 +141,7 @@ class EdgeMap:
 
 
 def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_max=0.3,
-               inside=None, walled=None, walked=None):
+               inside=None, walled=None, walked=None, stepping_only=False):
     """Is a move of the dog safe from box edges? grid = (x0, y0, res, w, h, data int8 array
     row-major); robot (x, y, yaw); direction 'back' or +1/-1 (side step left/right).
     Returns None if clear, else a reason string. An edge anywhere under the body (but its
@@ -168,6 +168,12 @@ def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_ma
     u = c * (X - robot[0]) + s * (Y - robot[1])
     v = -s * (X - robot[0]) + c * (Y - robot[1])
     near = (u >= -(half_len + reach)) & (u <= half_len - 0.10) & (np.abs(v) <= half_wid + reach)
+    if stepping_only and direction != 'back':
+        # a side step on level floor: only edges on the stepping side, alongside the body
+        # (caven 2026-11-24, card: an edge behind the tail or on the other side is never
+        # stepped over by a sideways move)
+        sv_ = v * (1 if direction > 0 else -1)
+        near = (sv_ >= 0.0) & (sv_ <= half_wid + reach) & (np.abs(u) <= half_len)
     hit = near & (D == EDGE)
     if hit.any() and walled is not None:
         for jj, ii in zip(*np.nonzero(hit)):

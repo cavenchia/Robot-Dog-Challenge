@@ -3763,9 +3763,12 @@ class MissionRunner(Node):
                 yaw = math.atan2(y - robot[1], x - robot[0])
                 return free_distance(g, robot[0], robot[1], yaw, skip=0.0, max_range=d,
                                      half_width=0.0) < d - 0.05
+        # (a side step here is on level floor, raised() refused above: only edges on the
+        # stepping side count, caven 2026-11-24 card)
         return edge_check(grid, robot, self.config.robot_length / 2, 0.25, direction,
                           inside=inside, walled=walled,
-                          walked=list(getattr(self, 'walk_trail', [])))
+                          walked=list(getattr(self, 'walk_trail', [])),
+                          stepping_only=direction != 'back')
 
     def frozen_on_tile(self, robot):
         """Under LITE3_BOX_TILES: on a tracked tile (not the stairs) or leaning 10+ deg, and
