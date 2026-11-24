@@ -5099,6 +5099,19 @@ class MissionRunner(Node):
                       cells.of(*pose_xyyaw(o.entry_pose)[:2]) in (n, nb) and
                       abs(pose_xyyaw(o.entry_pose)[0] - x) + abs(pose_xyyaw(o.entry_pose)[1] - y)
                       <= 1.0}
+            over_ = self.tile_on_leg(now, now[2], math.hypot(x - now[0], y - now[1])) \
+                if BOX_TILES else None
+            if over_ is not None and over_.id not in ignore and \
+                    float(getattr(over_, 'max_height', 0.0)) >= 0.30:
+                # the walk runs over a tile tracked from another cell (its entry not in n or
+                # nb, so not one this walk steps onto): E tr346 t2, the trial-2 stairs tracked
+                # as triangles 18 from (2.1,5.0) and ruled out as a cell, then "into cell (4, 1)
+                # square on from (4, 0)" walked onto them, tilt 18, frozen to the end
+                fails = self.__dict__.setdefault('square_stuck', {})
+                fails[n] = fails.get(n, 0) + 1
+                self.log(f'explore: {why}: the square-on walk into {n} runs over {over_.type} '
+                         f'{over_.id} (tracked from another cell): not walking it')
+                return False
             went = self.walk_straight(min(math.hypot(x - now[0], y - now[1]), cap or 9.0), gait,
                                       speed=STEPUP_SPEED, stall_s=12.0, ignore=ignore,
                                       push=STALL_PUSH if BOX_TILES and STALL_PUSH > 0 else None)
