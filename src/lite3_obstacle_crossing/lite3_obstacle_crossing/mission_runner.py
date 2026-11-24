@@ -12069,8 +12069,11 @@ class MissionRunner(Node):
                     d = self.exit_wall_dir(robot) if self.final_mode() and \
                         self.done_type('stairs') and self.done_curtain() else None
                     ss_ = getattr(self, 'stuck_since', None)
+                    # (the must-dos not required here: stuck with 40 s left, a stop costs
+                    # nothing. G tr315 t2: the real stairs crossed as triangles 18 got no credit
+                    # for a remembered maybe-stairs track, frozen in the final cell, never
+                    # stopped)
                     if d is None and robot is not None and self.final_mode() and \
-                            self.done_type('stairs') and self.done_curtain() and \
                             (self.time_left() or 99.0) <= 40.0 and ss_ is not None and \
                             time.monotonic() - ss_[0] >= 120.0 and \
                             math.hypot(robot[0] - ss_[1], robot[1] - ss_[2]) < 0.3 and \
