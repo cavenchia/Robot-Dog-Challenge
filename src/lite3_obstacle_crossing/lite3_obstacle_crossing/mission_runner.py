@@ -1494,6 +1494,21 @@ class MissionRunner(Node):
                     self.log(f'not turning {math.degrees(err):.0f} deg for a look: both ways '
                              'sweep a wall here')
                     return
+                elif not force:
+                    # a turn the body can't make without a hit, either way: not at all. D tr162
+                    # t2: 10 spin hits at (0.51,4.39) in trial 2's exit corner, turning to the
+                    # SLAM route's 0.24 m legs. The caller sees it didn't turn
+                    self.log(f'not turning {math.degrees(err):.0f} deg: both ways sweep a wall '
+                             'here')
+                    return
+                else:
+                    # forced (the exit): in 30 deg steps, which stop at a stall and give up
+                    # after 3 stalls here, not one long spin into the wall
+                    self.log(f'turning {math.degrees(err):.0f} deg with a wall in both sweeps: '
+                             '30 deg steps')
+                    self.stepped_turn(robot, err, math.radians(30.0), min_deg)
+                    self.sleep(dwell)
+                    return
         self.turn(err)
         self.sleep(dwell)
 
@@ -10609,6 +10624,9 @@ class MissionRunner(Node):
             free = free_distance(grid, robot[0], robot[1], yaw, skip=0.35, max_range=d + 0.5,
                                  half_width=0.22)
             if free < d:
+                self.get_logger().info(f'exit: straight out to ({tx:.1f},{ty:.1f}) blocked '
+                                       f'{free:.2f} of {d:.2f} m on the map',
+                                       throttle_duration_sec=3.0)
                 continue
             if d > 3.0 or (self.final_mode() and not self.bounds.inside(tx, ty)):
                 # a final cell outside the course or across it is a map gone wrong: 540 r521 E
