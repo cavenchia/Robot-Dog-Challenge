@@ -2337,7 +2337,11 @@ class MissionRunner(Node):
                 o.id in getattr(self, 'crossed_ids', set()):
             return False
         x, y = pose_xyyaw(o.entry_pose)[:2]
-        return math.hypot(x - sx[0], y - sx[1]) < 0.6
+        # 1.2 m for a step-like track (the flight's own steps or landing re-tracked: L tr217
+        # t2 crossed course_step 24 at the stairs' foot after the credit and froze at tilt 17
+        # to the end), 0.6 m for anything else
+        reach = 1.2 if o.type in ('stairs', 'course_step', 'unknown') else 0.6
+        return math.hypot(x - sx[0], y - sx[1]) < reach
 
     def cross_track(self, o):
         """Cross track o with the crossing manager. True if crossed."""
