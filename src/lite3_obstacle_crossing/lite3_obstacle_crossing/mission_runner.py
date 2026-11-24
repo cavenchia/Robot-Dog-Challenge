@@ -92,10 +92,11 @@ from .obstacle_types import BOX_STEP, BOX_TILES, STEPUP_SPEED, is_step_up, load_
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
 FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
 # rolled 12+ deg on a tile edge with the back-off refused: one slow side step towards the low
-# side (off the edge). Opt-in until caven decides: it overrides his "no side-step near a step
-# edge" (22 Nov). E tr103 t1: rolled 21 on the triangles edge, frozen 9.7 min
+# side (off the edge). caven 2026-11-24 chose it on a card (an exception to his "no side-step
+# near a step edge", 22 Nov). E tr103 t1: rolled 21 on the triangles edge, frozen 9.7 min.
+# LITE3_ROLL_SIDESTEP=false turns it off
 STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
-ROLL_SIDESTEP = os.environ.get('LITE3_ROLL_SIDESTEP', 'false').lower() in ('true', '1', 'yes')
+ROLL_SIDESTEP = os.environ.get('LITE3_ROLL_SIDESTEP', 'true').lower() not in ('false', '0', 'no')
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
