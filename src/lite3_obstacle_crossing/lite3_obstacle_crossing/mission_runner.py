@@ -3254,14 +3254,6 @@ class MissionRunner(Node):
             self.log(f'{why}: frozen, but rolled {math.degrees(side):.0f} deg to the side: no '
                      'walk on')
             return False
-        if side is not None and side > math.radians(12.0):
-            # nose down 10+ deg: the hind feet up on the edge behind (rims, one foot in a
-            # trough) and the front on the floor ahead - the roll comes from the rims, not a
-            # foot off the side. Walking on is off the edge, not along it. E tr113-118 / B:
-            # straddling the troughs' north edge at (1.76,2.30), tilt 24 roll 21, "rolled 21:
-            # no walk on along the edge" x82
-            self.log(f'{why}: rolled {math.degrees(side):.0f} deg but nose down '
-                     f'{-math.degrees(pitch):.0f} deg: the edge is behind, walking off it')
         d = 0.4
         if self.map is not None:
             half = self.config.robot_length / 2
@@ -3272,6 +3264,15 @@ class MissionRunner(Node):
             self.log(f'{why}: frozen, but a wall {max(d, 0.0) + 0.08:.2f} m off the nose: no '
                      'walk on')
             return False
+        if side is not None and side > math.radians(12.0):
+            # nose down 10+ deg: the hind feet up on the edge behind (rims, one foot in a
+            # trough) and the front on the floor ahead - the roll comes from the rims, not a
+            # foot off the side. Walking on is off the edge, not along it. E tr113-118 / B:
+            # straddling the troughs' north edge at (1.76,2.30), tilt 24 roll 21, "rolled 21:
+            # no walk on along the edge" x82. (Logged only when it walks: D real_717r7 logged
+            # it 30 times with the wall 0.08 m off the nose refusing every walk)
+            self.log(f'{why}: rolled {math.degrees(side):.0f} deg but nose down '
+                     f'{-math.degrees(pitch):.0f} deg: the edge is behind, walking off it')
         self.frozen_walks = getattr(self, 'frozen_walks', []) + [(robot[0], robot[1])]
         zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         tilt = f'{math.degrees(zt[1]):.0f}' if zt is not None else '?'
