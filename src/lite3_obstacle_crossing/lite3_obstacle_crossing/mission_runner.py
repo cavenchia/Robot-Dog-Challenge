@@ -4452,6 +4452,8 @@ class MissionRunner(Node):
                 self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
                           timeout=30.0)
                 return True
+        self.log(f'explore: no way to any of {len(options)} unvisited cells from here (no Nav2 '
+                 'plan, no square-on way)')
         return False
 
     def back_over_last(self, robot):
@@ -9786,6 +9788,15 @@ class MissionRunner(Node):
                 # 0.3 m past the cell's side when it stopped near the edge on its own map
                 if abs(u - fu) < 0.2 and abs(v - fv) < 0.2:
                     return (px, py, ox, oy)
+                cells_ = getattr(self, 'cells', None)
+                if cells_ is not None and cells_.of(*fxy) is not None and \
+                        cells_.of(robot[0], robot[1]) == cells_.of(*fxy):
+                    # in the final cell, within 0.25 m of its middle (the target sits 0.3 of a
+                    # cell in from the gap, nearer the outline): A tr160 t2 stood at (0.6,4.5),
+                    # the cell's middle (0.51,4.59), every turn to the target refused
+                    (mx, my), _ = cell_centre(cells_, cells_.of(*fxy))
+                    if math.hypot(robot[0] - mx, robot[1] - my) < 0.25:
+                        return (px, py, ox, oy)
                 continue
             # no final cell chosen yet: none. Judging it from the map alone took a wall
             # missing from the map for the final cell and stopped 2.6 m from the real one
@@ -10609,6 +10620,7 @@ class MissionRunner(Node):
         # that side's crossing point is at the gap: otherwise it walks into the outer wall
         # (r191-192 548). Then the chosen gap itself.
         ox, oy = self.bounds.outward(robot[0], robot[1])
+        near_final = None
         for k in range(1, 20):
             if not self.bounds.inside(robot[0] + 0.25 * k * ox, robot[1] + 0.25 * k * oy):
                 px, py = robot[0] + 0.25 * k * ox, robot[1] + 0.25 * k * oy
@@ -10627,6 +10639,12 @@ class MissionRunner(Node):
                 if near_gap:
                     self.log(f'exit: the far wall straight out at ({px:.1f},{py:.1f}) is open a '
                              'gap wide: walking out that way')
+                    if self.final_mode():
+                        # its final cell, not the one a far route's gap point gave: A tr160 t2
+                        # stood in the exit cell (0.6,4.5) by the gap, final_xy (1.5,4.8) on the
+                        # stairs next door from a route out at (1.3,5.7), 7 "could not turn
+                        # towards (1.5,4.8)", time up there
+                        near_final = self.final_target(px, py, ox, oy)
                 if near_gap or (choice is not None and
                                 math.hypot(px - choice[0], py - choice[1]) < 0.6):
                     if 0.25 * k + beyond > 0.2:
@@ -10636,6 +10654,12 @@ class MissionRunner(Node):
         if self.final_mode():
             # only the final cell's middle (the nearest-side walk can be the wrong cell)
             targets = []
+            if near_final is not None:
+                self.final_xy = near_final
+                if self.final_cell_at(robot) is not None:
+                    self.log(f'exit: already in the final cell by the gap at '
+                             f'({robot[0]:.2f},{robot[1]:.2f})')
+                    return True
             if getattr(self, 'final_xy', None) is not None:
                 targets.append(self.final_xy)
         elif choice is not None:
