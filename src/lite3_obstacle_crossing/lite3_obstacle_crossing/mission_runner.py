@@ -9977,7 +9977,17 @@ class MissionRunner(Node):
             # first otherwise. 541 r504 D walked 3 boarded cells from the west end (81 s) and
             # saw the gap at the east end at 314 s
             here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
-            todo.sort(key=lambda c: (walled(c), math.hypot(c[1] - here[0], c[2] - here[1])))
+            # the far wall's cells (facing the way the dog started) before the side walls':
+            # both real test mazes exit there. D tr201 t1 (trial 1, both must-dos done, 271 s
+            # left, no gap seen) ended in a west-wall cell, scored not the final cell
+            sp_ = self.start_pose
+
+            def far_(c):
+                if sp_ is None:
+                    return True
+                return math.cos(sp_[2]) * c[3][0] + math.sin(sp_[2]) * c[3][1] > 0.7
+            todo.sort(key=lambda c: (walled(c), not far_(c),
+                                     math.hypot(c[1] - here[0], c[2] - here[1])))
             _, cx, cy, _ = todo.pop(0)
             left = self.time_left()
             if left is not None and left < 6.0:
