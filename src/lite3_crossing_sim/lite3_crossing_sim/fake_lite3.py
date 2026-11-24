@@ -355,7 +355,9 @@ class FakeLite3(Node):
                 if now_c - self.last_collision > 3.0:
                     self.collisions += 1
                     self.warnings.append(f'collision at ({self.x:.2f},{self.y:.2f})')
-                    self.get_logger().warn(f'collision at ({self.x:.2f},{self.y:.2f})')
+                    self.get_logger().warn(f'collision at ({self.x:.2f},{self.y:.2f}) (body, '
+                                           f'yaw {math.degrees(self.yaw) % 360:.0f}, '
+                                           f'cmd vx {vx:+.2f} vy {vy:+.2f} wz {wz:+.2f})')
                 self.last_collision = now_c
                 dx = dy = 0.0
                 vx = vy = wz = 0.0
@@ -376,7 +378,8 @@ class FakeLite3(Node):
                         self.collisions += 1
                         self.warnings.append(f'collision at ({self.x:.2f},{self.y:.2f})')
                         self.get_logger().warn(f'collision at ({self.x:.2f},{self.y:.2f}) '
-                                               '(a foot against a wall)')
+                                               f'(a foot against a wall, yaw '
+                                               f'{math.degrees(self.yaw) % 360:.0f})')
                     self.last_collision = now_c
                     dx = dy = 0.0
                     vx = vy = wz = 0.0
