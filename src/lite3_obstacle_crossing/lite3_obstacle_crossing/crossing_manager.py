@@ -1296,6 +1296,12 @@ class CrossingManager(Node):
                 o = self.track_by_id(obstacle_id)
                 if o is None or not o.confirmed:
                     raise Retryable('square-up: obstacle not in view from the pre-stage pose')
+                if o.type == 'stairs' and o.observations < 10:
+                    # stairs typed on a handful of clouds and not in view now: not crossed blind
+                    # in H-Step. E real_716r5: the pipe tile typed '26:stairs' on x5 {stairs 2,
+                    # unknown 3}, squared up on its last-seen pose, fell at its 18 cm edge
+                    raise Aborted(f'stairs {o.id} seen in only {o.observations} clouds and not in '
+                                  'view from the pre-stage pose: not crossing it blind')
                 # Confirmed earlier but not seen from here (grid course seed 3: a 1.1 m
                 # triangles cell 0.6 m in front of the camera gave no detection at all). Line
                 # up on where it was seen; SLAM is paused, so the map pose holds still.
