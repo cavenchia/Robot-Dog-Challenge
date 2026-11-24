@@ -3810,7 +3810,12 @@ class MissionRunner(Node):
             tx, ty, _ = pose_xyyaw(t.entry_pose)
             along = c * (tx - robot[0]) + s_ * (ty - robot[1])
             lat = -s_ * (tx - robot[0]) + c * (ty - robot[1])
-            if -0.2 <= along <= reach and abs(lat) <= 0.6:
+            # (not typed stairs: only where the body's path, 0.20 m either side, overlaps the
+            # track's own face. H tr294_b14 / tr288 t2: at curtain 1's line-up on the blocks
+            # tile, remembered terrain_cell 6 (w 0.57) 0.57 m to the side refused the walk on
+            # that used to clear the lean; stranded the whole run)
+            lat_max = 0.6 if t.type == 'stairs' else min(0.6, max(w_, 0.3) / 2 + 0.20)
+            if -0.2 <= along <= reach and abs(lat) <= lat_max:
                 return f'maybe the stairs ({t.type} {t.id}) {max(along, 0.0):.2f} m ahead'
         return None
 
