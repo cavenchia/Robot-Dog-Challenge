@@ -2367,6 +2367,11 @@ class MissionRunner(Node):
             # over them in rug_general (569d967: never back over the stairs once crossed)
             self.log(f'route: {o.type} {o.id} is on the stairs crossed before: not crossing it')
             return False
+        if getattr(self, 'no_rise_fails', {}).get(o.id, 0) >= 2:
+            # two terrain crossings with no rise already: a wall, not a tile (K tr255_b14 t1:
+            # triangles 8, route and last-resort crossings into the start cell's wall, 8 hits)
+            self.log(f'route: {o.type} {o.id}: two crossings with no rise before: not again')
+            return False
         if self.walkable(o) and self.walk_over(o):
             return True
         self.log(f'route: crossing {o.type} {o.id}')
@@ -2384,6 +2389,23 @@ class MissionRunner(Node):
                  f'{r.result.message if r is not None else "no result"}')
         if ok:
             self.note_crossed(o, r.result.message)
+        msg_ = r.result.message if r is not None else 'no result'
+        if not ok and (r is None or 'stalled' in msg_ or 'needs a person' in msg_) and \
+                str(o.type).startswith('terrain'):
+            # the explore loop's no-rise count, for route and last-resort crossings too
+            cf_ = self.cross_from
+            at_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            rz_ = getattr(self, 'cross_rise', None)
+            if cf_ is not None and at_ is not None and (rz_ is None or rz_ < 0.03) and \
+                    math.hypot(at_[0] - cf_[0], at_[1] - cf_[1]) < 0.5:
+                nr_ = self.__dict__.setdefault('no_rise_fails', {})
+                nr_[o.id] = nr_.get(o.id, 0) + 1
+                if nr_[o.id] >= 2:
+                    self.log(f'route: {o.type} {o.id}: two crossings with no rise and no way '
+                             'in: a wall, not a tile, not again')
+                    self.gave_up = getattr(self, 'gave_up', set()) | {o.id}
+                    tot = self.__dict__.setdefault('gave_up_total', {})
+                    tot[o.id] = max(tot.get(o.id, 0), 2)
         if not ok and r is not None and 'on a box tile: no Nav2 leg' in r.result.message:
             # (the last-resort crossings too: A real_710i "route: cross curtain 2 ... on a box
             # tile" every time, nothing moved it off)
@@ -9141,7 +9163,8 @@ class MissionRunner(Node):
                         continue
                     # (a stall too: F tr252 t1 stalled twice 0.15-0.20 m into triangles 9, a
                     # track on the start cell's east wall, rose 0.00, 4 collisions)
-                    if (r is None or 'stalled' in msg) and str(o.type).startswith('terrain'):
+                    if (r is None or 'stalled' in msg or 'needs a person' in msg) and \
+                            str(o.type).startswith('terrain'):
                         # a terrain crossing that ran and timed out with no rise and the dog
                         # barely moved: twice is a wall, not a tile. F/I CLIMB t1: a phantom
                         # triangles track on trial 1's (2,1) pocket wall crossed into the wall
