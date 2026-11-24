@@ -1330,6 +1330,7 @@ class CrossingManager(Node):
         self.square_blind = False
         tol_yaw = math.radians(p['square_tol_yaw_deg'])
         still_pose, still_since, moving = None, time.monotonic(), False
+        prog_best, prog_t = None, time.monotonic()
         while True:
             self.check_cancel(gh)
             # turning and not moving at all: the tail or nose is against a wall. Waiting out the
@@ -1505,6 +1506,19 @@ class CrossingManager(Node):
                     moving, still_since = True, time.monotonic()
                 elif not big:
                     moving = False
+                # no progress on the error for 6 s (pressing a wall and jittering 1 cm+, so
+                # the still-pose check never fires): K tr255 t1 drove vy +0.10 into a wall for
+                # 162 square-up lines, 10 collisions, from 395 s to 689 s
+                err_ = math.hypot(ex, ey) + 0.3 * abs(eyaw)
+                if big:
+                    if prog_best is None or err_ < prog_best - 0.03:
+                        prog_best, prog_t = err_, time.monotonic()
+                    elif time.monotonic() - prog_t > 6.0:
+                        self.send_vel()
+                        raise Retryable(f'square-up blocked: no progress for 6 s (x {ex:+.2f} '
+                                        f'y {ey:+.2f} m)')
+                else:
+                    prog_best = None
                 self.send_vel(clamp(p['square_kx'] * ex, p['square_max_vx']),
                               clamp(p['square_ky'] * ey, p['square_max_vy']),
                               clamp(p['square_kyaw'] * eyaw, p['square_max_wz']))
