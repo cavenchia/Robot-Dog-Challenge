@@ -5189,6 +5189,35 @@ class MissionRunner(Node):
             here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             want = math.atan2(y - here[1], x - here[0])
             err = abs(math.atan2(math.sin(want - here[2]), math.cos(want - here[2])))
+            if err > math.radians(15.0) and BOX_TILES and not self.raised() and \
+                    not self.leaning_steep(6.0) and self.map is not None:
+                # level floor, the one big turn refused for a wall in its sweep: the stepped
+                # 30/20/10 deg turns (each sweep checked), and if none clears, 0.20 m on away
+                # from the tile for room first. F tr329 t1 (and A tr302/tr327 t1): boxed in
+                # level at (1.43,2.65) past terrain_cell 8, "not turning -72 deg, both ways
+                # sweep a wall" on all 3 tries, 300 s+ to the end
+                for k in range(8):
+                    e2 = math.atan2(math.sin(want - here[2]), math.cos(want - here[2]))
+                    if abs(e2) <= math.radians(15.0):
+                        break
+                    if not self.tile_turn_step(here, e2, math.radians(30.0)):
+                        if k == 0 and o.id not in getattr(self, 'back_over_room', set()):
+                            free = free_distance(Grid.from_msg(self.map), here[0], here[1],
+                                                 here[2], skip=0.0, max_range=1.0,
+                                                 half_width=0.22)
+                            if free - self.config.robot_length / 2 >= 0.35:
+                                self.back_over_room = getattr(self, 'back_over_room', set()) | {o.id}
+                                self.log(f'explore: back over {o.type} {o.id}: no stepped turn '
+                                         'clears here: 0.20 m on away from it for room first')
+                                self.walk_straight(0.20, 'rug_general', speed=STEPUP_SPEED)
+                                here = lookup_xyyaw(self.tf_buffer, self.frame,
+                                                    self.robot_frame) or here
+                                want = math.atan2(y - here[1], x - here[0])
+                                continue
+                        break
+                    here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or here
+                    want = math.atan2(y - here[1], x - here[0])
+                err = abs(math.atan2(math.sin(want - here[2]), math.cos(want - here[2])))
             if err > math.radians(15.0):
                 # the turn to face it was refused (walls, a tile under it): no walk off its
                 # line. L tr285 t1: "not turning -80 deg", then "walked 0.23 of 1.68 m" 80 deg
