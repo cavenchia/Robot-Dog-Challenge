@@ -144,6 +144,10 @@ Last updated 2026-11-22.
     on level floor (not raised) a short back-off of up to 0.30 m is allowed when the nearest
     measured edge behind stays 15 cm+ past where the tail stops after it (caven 24 Nov, card
     "Yes, tail stays 15+ cm short").
+    On a nearly level box top (raised or on a measured box, tilt and roll 10 deg or less) with
+    walls blocking every 10 deg turn: one slow move of up to 0.20 m toward the cell's middle,
+    only if no measured step edge lies in the body's sweep that way and the map shows no wall
+    there; then the turn. Once per spot (caven 24 Nov, card "Yes, one 0.20 m move to centre").
     No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
     as on any tile. (22 Nov)
     One exception (caven 22 Nov, "one slow back-off"): frozen on a tile or leaning 10+ deg

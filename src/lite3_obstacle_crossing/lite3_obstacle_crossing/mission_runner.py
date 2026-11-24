@@ -125,7 +125,7 @@ ROLL_BACKOFF = os.environ.get('LITE3_ROLL_BACKOFF', 'false').lower() in ('true',
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
-from .step_edges import edge_check, edge_check_back
+from .step_edges import edge_check, edge_check_back, edge_check_move, swept_points
 from .ros_utils import lookup_roll_side, lookup_nose_pitch
 from .ros_utils import lookup_xyyaw, lookup_z_tilt, lookup_side_lean, make_pose_stamped, pose_xyyaw, velocity_qos, simple_cmd_qos
 
@@ -3357,6 +3357,11 @@ class MissionRunner(Node):
                 break
         else:
             self.log(f'{why}: frozen, and no 10 deg turn clears the walls here')
+            # (caven 2026-11-24 card: one slow move toward the box centre, then the turn)
+            if self.box_centre_move(robot, why):
+                return self.frozen_turn(lookup_xyyaw(self.tf_buffer, self.frame,
+                                                     self.robot_frame) or robot,
+                                        why, spot, need_refused=False)
             return False
         spot[2] = max(spot[2], 180.0) + 10.0
         self.box_gait_if_raised('frozen turn')
@@ -3702,6 +3707,80 @@ class MissionRunner(Node):
         err = math.atan2(math.sin(eyaw - robot[2]), math.cos(eyaw - robot[2]))
         self.stepped_turn(robot, err, step, 5.0)
         self.stop()
+        return True
+
+    def box_centre_move(self, robot, why):
+        """caven 2026-11-24 card "Yes, one 0.20 m move to centre": on a nearly level box top
+        (raised or on a measured box, tilt 10 deg or less, not rolled) with walls blocking every
+        turn, one slow move of up to 0.20 m toward the cell's middle, only if no measured step
+        edge lies that way and the map shows no wall in the body's sweep. Once per spot (0.3
+        m). B tr213/222/224/233 t1, I tr228 t1, A tr241 t1: frozen nearly level on the box tile
+        in trial 1's west-column exit corner, nose at a wall, every turn sweeping a wall. True
+        if it moved."""
+        if not BOX_TILES or robot is None or self.map is None:
+            return False
+        cells = getattr(self, 'cells', None)
+        c_ = cells.of(robot[0], robot[1]) if cells is not None else None
+        if c_ is None:
+            return False
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+        if zt is None or zt[1] > math.radians(10.0) or side is None or \
+                side > math.radians(10.0):
+            return False            # (tilt 10 deg or less only, the card's limit)
+        if not (self.raised() or self.on_box_tile()):
+            return False
+        done = self.__dict__.setdefault('box_centre_spots', [])
+        if any(math.hypot(robot[0] - q[0], robot[1] - q[1]) < 0.3 for q in done):
+            return False
+        (mx, my), _ = cell_centre(cells, c_)
+        d_c = math.hypot(mx - robot[0], my - robot[1])
+        if d_c < 0.05:
+            self.log(f'{why}: already at the cell middle: no move to the centre')
+            return False
+        dist = min(0.20, d_c)
+        phi = math.atan2(my - robot[1], mx - robot[0]) - robot[2]
+        phi = math.atan2(math.sin(phi), math.cos(phi))
+        half = self.config.robot_length / 2
+        m = self.step_edges
+        if m is None or time.monotonic() - self.step_edges_t > 5.0:
+            self.log(f'{why}: no move to the box centre: no step-edge map')
+            return False
+        info = m.info
+        grid = (info.origin.position.x, info.origin.position.y, info.resolution,
+                info.width, info.height, np.asarray(m.data, dtype=np.int8))
+        # (the body with the legs, 0.20 m either side, and 5 cm past the nose and tail:
+        # marked cells are the near side of a step)
+        e = edge_check_move(grid, robot, half + 0.05, 0.20, phi, dist)
+        if e is not None:
+            self.log(f'{why}: no move to the box centre: {e}')
+            return False
+        g = Grid.from_msg(self.map)
+        H, W = g.data.shape
+        occ_i, occ_j = np.nonzero(g.data >= OCC_MIN)
+        if len(occ_i):
+            # cell (row i, col j) -> world, near the dog only
+            ox, oy, res = g.ox, g.oy, g.res
+            X = ox + (occ_j + 0.5) * res
+            Y = oy + (occ_i + 0.5) * res
+            near = np.hypot(X - robot[0], Y - robot[1]) < half + dist + 0.5
+            if near.any() and swept_points(robot, half + 0.03, 0.24, phi, dist,
+                                           X[near], Y[near]).any():
+                self.log(f'{why}: no move to the box centre: a wall on the map that way')
+                return False
+        done.append((robot[0], robot[1]))
+        self.box_gait_if_raised('move to the box centre')
+        self.stop()
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        self.log(f'{why}: nearly level on a box (tilt {math.degrees(zt[1]):.0f} deg), walls '
+                 f'block every turn: one slow {dist:.2f} m move toward the cell middle '
+                 f'({math.degrees(phi):+.0f} deg off the nose)')
+        t = Twist()
+        t.linear.x = STEPUP_SPEED * math.cos(phi)
+        t.linear.y = STEPUP_SPEED * math.sin(phi)
+        self.timed_move(t, dist, STEPUP_SPEED, robot, robot[2] + phi,
+                        max_tilt=self.tilt_cap())
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
         return True
 
     def on_box_tile(self):
