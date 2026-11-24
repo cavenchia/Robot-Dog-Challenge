@@ -295,6 +295,11 @@ class CrossingManager(Node):
             String, '/mission/grid', self.on_grid,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                        reliability=ReliabilityPolicy.RELIABLE), callback_group=self.cb)
+        self.written_off = set()        # tracks the mission wrote off as walls
+        self.create_subscription(
+            String, '/mission/written_off', self.on_written_off,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       reliability=ReliabilityPolicy.RELIABLE), callback_group=self.cb)
         self.t_goal = time.monotonic()
         self.create_subscription(
             OccupancyGrid, self.p['map_topic'], lambda m: setattr(self, 'map', m),
@@ -687,6 +692,13 @@ class CrossingManager(Node):
         o = copy.deepcopy(o)
         o.entry_pose.position.x, o.entry_pose.position.y = nx, ny
         return o
+
+    def on_written_off(self, msg):
+        try:
+            import json
+            self.written_off = {int(v) for v in json.loads(msg.data)}
+        except (ValueError, TypeError):
+            pass
 
     def on_grid(self, msg):
         try:
@@ -2329,6 +2341,13 @@ class CrossingManager(Node):
                 if not (0.0 <= a_ <= float(on_t.depth) + 0.1 and
                         abs(b_) < on_t.face_width / 2):
                     on_t = None
+            if on_t is not None and on_t.id in getattr(self, 'written_off', set()):
+                # written off by the mission as a wall (2+ crossings with no rise): not a tile
+                # to get onto first (I tr308 t1: phantom triangles 11 refused 3 other crossings)
+                self.get_logger().info(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
+                                       f'{on_t.id}, written off as a wall: not a tile, lining '
+                                       'up anyway')
+                on_t = None
             if on_t is not None and on_t.id != o.id and on_t.type != 'stairs':
                 raise Retryable(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
                                 f'{on_t.id}: onto that tile first', 0.0)
