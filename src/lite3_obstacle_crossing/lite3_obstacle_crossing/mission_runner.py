@@ -3086,6 +3086,7 @@ class MissionRunner(Node):
         # tilt 20-22, frozen to the end
         started_up = BOX_TILES and self.up_on_box()
         defer_at = None
+        defer_tilt = None
         fz0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame) \
             if getattr(self, '_frozen_walk', False) else None
         while time.monotonic() < t_end:
@@ -3138,11 +3139,26 @@ class MissionRunner(Node):
             # the exit from 479 s to the end, every walk "stopped at 0.00 m: terrain_blocks 11
             # 0.69 m ahead", no turn or side step allowed there)
             o = None if committed else self.typed_ahead(cur, ignore)
-            if o is not None and started_up and self.leaning_steep(6.0) and \
-                    (defer_at is None or along - defer_at < 0.40):
-                # still on the edge: on until level, 0.40 m more at most
+            m_ = re.search(r'([0-9.]+) m ahead', o) if isinstance(o, str) else None
+            ahead_ = float(m_.group(1)) if m_ else 9.0
+            rising = False
+            if defer_at is not None and defer_tilt is not None and o is None:
+                # past a deferred stop: the tilt rising 3+ deg instead of falling is onto the
+                # next tile, not off this one. Stop
+                zt_d = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                if zt_d is not None and zt_d[1] >= defer_tilt + math.radians(3.0):
+                    o = (f'tilt rising ({math.degrees(defer_tilt):.0f} -> '
+                         f'{math.degrees(zt_d[1]):.0f} deg) past the deferred stop')
+                    rising = True
+            if o is not None and not rising and started_up and self.leaning_steep(6.0) and \
+                    ahead_ >= 0.5 and (defer_at is None or along - defer_at < 0.40):
+                # still on the edge: on until level, 0.40 m more at most. Not with the next
+                # tile under 0.5 m ahead (K tr339 t1: triangles 3 0.35 m ahead, on onto it,
+                # tilt 22.6, frozen half over terrain_cell 4's edge to the end)
                 if defer_at is None:
                     defer_at = along
+                    zt_0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                    defer_tilt = zt_0[1] if zt_0 is not None else None
                     self.log(f'explore: {o} at {along:.2f} m, but stepping off a box (leaning '
                              '6+ deg): on until level first')
                 o = None
