@@ -101,6 +101,29 @@ def setup(context):
                         float(min_obs)
         with open(params, 'w') as f:
             yaml.safe_dump(pr, f, sort_keys=False)
+    grid_mode = os.environ.get('LITE3_GRID_COSTMAP', '').strip().lower() in ('1', 'true', 'yes', 'on')
+    grid_dump = os.environ.get('LITE3_GRID_DUMP', '').strip()
+    if grid_mode:
+        # grid costmap (caven 2026-11-24, opt-in): the global costmap's map is drawn from the
+        # cell grid's edge labels (grid_costmap.py) instead of the raw SLAM map, and its live
+        # LiDAR layer only marks within LITE3_GRID_LIVE_RANGE m (1.0; 0 drops it). The local
+        # costmap and the collision monitor are unchanged: they stay the live safety layer.
+        with open(params) as f:
+            pr = yaml.safe_load(f)
+        gc = pr['global_costmap']['global_costmap']['ros__parameters']
+        gc['static_layer']['map_topic'] = '/lite3_nav/grid_map'
+        gc['static_layer']['trinary_costmap'] = False      # keep the lane cost (0-100)
+        live = float(os.environ.get('LITE3_GRID_LIVE_RANGE', '1.0') or 1.0)
+        if live <= 0.0:
+            gc['plugins'] = [p_ for p_ in gc['plugins'] if p_ != 'voxel_layer']
+        else:
+            layer = gc.get('voxel_layer', {})
+            for src in str(layer.get('observation_sources', '')).split():
+                if 'obstacle_max_range' in layer.get(src, {}):
+                    layer[src]['obstacle_max_range'] = min(
+                        float(layer[src]['obstacle_max_range']), live)
+        with open(params, 'w') as f:
+            yaml.safe_dump(pr, f, sort_keys=False)
     if not use_cam:
         # 2026-11-20: no depth-camera subscribers (costmaps, collision monitor). Test whether the
         # depth cloud copies from the NUC starve FAST-LIO's IMU on the shared link.
@@ -199,6 +222,11 @@ def setup(context):
                                               'inputs': list(gated.keys()),
                                               'outputs': list(gated.values())}],
                 remappings=[('speed_limit', '/speed_limit')]))
+        if grid_mode or grid_dump:
+            # LITE3_GRID_DUMP alone: the grid map is drawn (and saved) but Nav2 doesn't read it,
+            # for the side-by-side pictures from a normal run
+            actions.append(Node(package='lite3_navigation', executable='grid_costmap',
+                                name='grid_costmap', output='screen', parameters=[common]))
         actions += [
             Node(package='nav2_controller', executable='controller_server', respawn=True, respawn_delay=2.0, output='screen',
                  parameters=[params], remappings=remap_cmd, arguments=args),

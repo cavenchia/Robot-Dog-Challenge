@@ -32,6 +32,7 @@ setup(
             'imu_gate = lite3_navigation.imu_gate:main',
             'imu_restamp = lite3_navigation.imu_restamp:main',
             'lab_launch_report = lite3_navigation.lab_launch_report:main',
+            'grid_costmap = lite3_navigation.grid_costmap:main',
         ],
     },
 )
