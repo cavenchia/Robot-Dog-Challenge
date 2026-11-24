@@ -2939,8 +2939,14 @@ class MissionRunner(Node):
                 elif robot is not None and self.frozen_on_tile(robot):
                     # no walk on and no turn: caven's one slow back-off (C15 exception)
                     self.back_off(0.15)
-                    if not self.frozen_walk_on(robot, why):
-                        self.frozen_turn(robot, why, spot)
+                    if not self.frozen_walk_on(robot, why) and \
+                            not self.frozen_turn(robot, why, spot):
+                        self.back_to_level(robot, why)
+                elif robot is not None and not ramp_only and self.back_to_level(robot, why):
+                    # 18+ deg with the nose at a wall and the back-offs here spent: caven's
+                    # back-off until level (2026-11-24). A tr146 t1: tilt 21, nose 0.17 m from
+                    # a wall, "steeper than a ramp face, no turn here" for 480 s, 0 tries
+                    pass
                 elif ramp_only and robot is not None and self.leaning_steep(10.0):
                     # leaning 10-12 deg, no ramp turn (untracked, or the tilt under the ramp
                     # turn's 10+): frozen_on_tile calls that "a 10 deg turn clears, not frozen",
@@ -3608,6 +3614,9 @@ class MissionRunner(Node):
         the map is clear behind. Once per spot. True if it moved."""
         if not BACK_TO_LEVEL or not BOX_TILES or robot is None or self.map is None:
             return False
+        zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if zt0 is None or zt0[1] < math.radians(18.0):
+            return False            # (caven's card: frozen at ~20 deg, half up a tile)
         if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3
                for h in getattr(self, 'level_backs', [])):
             return False
