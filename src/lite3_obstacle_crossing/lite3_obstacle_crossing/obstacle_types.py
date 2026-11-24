@@ -517,12 +517,28 @@ class Tracker:
                     # never tried as the stairs
                     named = {}
                 best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
-                if rail_ and 'stairs' in named and \
-                        best.type in ('terrain_cell', 'course_step', 'terrain_blocks'):
+                if best.type == 'stairs' and best.max_height < 0.55 and \
+                        named.get('stairs', 0) < 10 and any(
+                            t2 is not best and 0.60 <= t2.max_height <= 0.85 and
+                            t2.type_votes.get('stairs', 0) >= 10 and
+                            t2.type_votes.get('stairs', 0) > named.get('stairs', 0) and
+                            math.hypot(t2.x - best.x, t2.y - best.y) < 1.0
+                            for t2 in self.tracks):
+                    # low and thin beside a rail-high track with 10+ stairs votes: that one is
+                    # the stairs. E tr199 t1 tried track 14 (h 0.42, {unknown 8, stairs 5}) twice,
+                    # 0.6 m from the real stairs track 2 (h 0.80, stairs 17), never tried
+                    named.pop('stairs', None)
+                    best.type = max(named.items(), key=lambda kv: kv[1])[0] if named \
+                        else 'unknown'
+                if rail_ and 'stairs' in named and (
+                        best.type in ('terrain_cell', 'course_step', 'terrain_blocks') or
+                        (best.type == 'terrain_triangles' and best.max_height >= 0.68)):
                     # rail-high (0.60-0.85) with 10+ stairs votes kept: the stairs, over a
                     # cell/step/blocks plurality (real tiles never read 0.60+). D tr187 t1: the
                     # real stairs {unknown 369, terrain_cell 54, stairs 39}, h 0.64, ended as
-                    # terrain_cell, tried twice as a box, 0 points
+                    # terrain_cell, tried twice as a box, 0 points. Triangles too at 0.68+
+                    # (their sides read up to 0.60): E tr199 t1's real stairs {unknown 238,
+                    # triangles 40, stairs 17} h 0.80 were never tried
                     best.type = 'stairs'
                 if best.type == 'terrain_triangles' and best.max_height >= 0.55 and \
                         named.get('stairs', 0) >= 0.8 * named['terrain_triangles']:
