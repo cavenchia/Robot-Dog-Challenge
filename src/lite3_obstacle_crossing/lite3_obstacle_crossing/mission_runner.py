@@ -9094,6 +9094,21 @@ class MissionRunner(Node):
                                 self.two_step_into(pc_, here_, f'explore: {o.type} {o.id} line-up'):
                             continue
                     n = state['cross_fail'].get(o.id, 0) + 1
+                    if 'faces behind the dog' in msg and here_ is not None:
+                        # the line-up behind the dog again from the same spot, over the whole
+                        # mission (a re-explore starts cross_fail afresh): give it up for good.
+                        # E tr234 t1: terrain_cell 9 from the box top at (0.41,1.56), one
+                        # "staging again" fail per re-explore, 19 times, 141-700 s
+                        fb_ = self.__dict__.setdefault('behind_fails', {}).setdefault(o.id, [])
+                        near_b = sum(math.hypot(q[0] - here_[0], q[1] - here_[1]) < 0.5
+                                     for q in fb_)
+                        fb_.append((here_[0], here_[1]))
+                        if near_b >= 1:
+                            n = max(n, 2)
+                            tot_b = self.__dict__.setdefault('gave_up_total', {})
+                            tot_b[o.id] = max(tot_b.get(o.id, 0), 1)   # +1 below: kept
+                            self.log(f'explore: {o.type} {o.id}: line-up behind the dog '
+                                     'twice from this spot: not again')
                     state['cross_fail'][o.id] = n
                     state.setdefault('fail_t', {})[o.id] = time.monotonic()
                     pre = self.__dict__.setdefault('prestage_only', {})
