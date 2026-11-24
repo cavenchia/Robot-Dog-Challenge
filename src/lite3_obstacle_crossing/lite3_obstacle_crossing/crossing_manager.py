@@ -1975,6 +1975,13 @@ class CrossingManager(Node):
         """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
         p = self.p
         self.cross_type = o.type
+        lean = math.degrees(max(abs(self.tilt[0]), abs(self.tilt[1])))
+        if lean >= 18.0 and o.type != 'stairs':
+            # half over a box edge (steeper than any ramp face): the pre-stage leg and the
+            # square-up turn from there fell at 34 deg (R5 A tr137 t2, terrain_triangles 20:
+            # tilt 25, square-up turning 73 deg). Level off first (the mission's frozen moves)
+            raise Aborted(f'{o.type} {o.id}: leaning {lean:.0f} deg (half over an edge): not '
+                          'starting a crossing from here')
         self.stepup = is_step_up(getattr(o, 'entry_step_height', 0.0), o.type) or \
             (BOX_TILES and o.type == 'curtain')
         self.planned_type = o.type
@@ -2375,6 +2382,13 @@ class CrossingManager(Node):
         p = self.p
         total = sum(seg.distance for seg in plan)
         done = 0.0
+        lean = math.degrees(max(abs(self.tilt[0]), abs(self.tilt[1])))
+        if lean >= 18.0 and getattr(self, 'cross_type', '') not in ('stairs', 'curtain'):
+            # half over a box edge at the start (steeper than any ramp face): a committed
+            # crossing from there fell at 34 deg (R5 A tr137 t2, terrain_triangles 20 started
+            # at tilt 25 after the frozen back-offs were spent). Not from here
+            raise Aborted(f'{o.type} {o.id}: leaning {lean:.0f} deg at the crossing start '
+                          '(half over an edge): not crossing from here')
         for i, seg in enumerate(plan):
             if seg.gait != self.current_gait:
                 self.switch_gait(seg.gait, gh)
