@@ -4106,8 +4106,9 @@ class MissionRunner(Node):
         self.log(f'backing off {dist:.2f} m from what stopped the walk')
         t = Twist()
         t.linear.x = -speed
-        self.timed_move(t, dist, speed, robot, heading,
-                        max_tilt=self.tilt_cap() if level_back else None)
+        # (the tilt stop on every back-off, the frozen one too: C grid G t2 backed 0.15 m
+        # "frozen on a tile" at tilt 12 and ended at tilt 38, z +0.135)
+        self.timed_move(t, dist, speed, robot, heading, max_tilt=self.tilt_cap())
 
     def back_to_level(self, robot, why, most=0.45):
         """LITE3_BACK_TO_LEVEL (default on, caven 2026-11-24): frozen 18+ deg with the three 0.15 m back-offs at this spot
