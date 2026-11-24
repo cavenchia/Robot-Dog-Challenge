@@ -2435,6 +2435,9 @@ class MissionRunner(Node):
         rise = getattr(self, 'cross_rise', None)
         if rise is not None:
             self.log(f'{o.type} {o.id}: body rose {rise:+.2f} m over the start floor on that crossing')
+            if rise >= 0.12:
+                # never backed onto again (stairs_free_behind)
+                self.__dict__.setdefault('high_crossed', set()).add(o.id)
         # (not off a terrain cell's own height with typed stairs tracked elsewhere: 558 r452 G
         # a rose 0.11 m on terrain_triangles 31 next to stairs 35 and left them uncrossed; the
         # real flights read +0.15 m)
@@ -4003,12 +4006,18 @@ class MissionRunner(Node):
         half = self.config.robot_length / 2
         bx, by = -math.cos(robot[2]), -math.sin(robot[2])
         best = dist
+        high = getattr(self, 'high_crossed', set())
         for t in self.obstacles.obstacles:
-            if t.type != 'stairs':
+            if t.type != 'stairs' and t.id not in high:
                 continue
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
             c, s_ = math.cos(tyaw), math.sin(tyaw)
             deep = max(t.depth, 0.5)      # the platform is 0.50 m deep (sdf_world)
+            if t.id in high:
+                # a track crossed with a stairs-high rise, whatever its label: the real stairs
+                # typed triangles in H tr268 t2 (+0.15 m), then "backing off 0.50 m" took the dog
+                # back onto its top step, tilt 18, frozen to the end. The flight is ~0.95 m deep
+                deep = max(deep, 0.95)
             wide = max(t.face_width, t.entry_width) / 2 + 0.15
 
             def inside(d):
