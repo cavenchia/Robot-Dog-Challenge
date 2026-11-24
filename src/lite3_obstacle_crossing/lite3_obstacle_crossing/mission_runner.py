@@ -6152,6 +6152,35 @@ class MissionRunner(Node):
                     return False
         return True
 
+    def two_step_into(self, n, robot, why):
+        """Into cell n by way of a visited cell nb next to both the dog's cell and n: square on
+        into nb, then square on into n (two committed moves, C12). Twice per (here, n). True if
+        it moved."""
+        cells = getattr(self, 'cells', None)
+        if cells is None or robot is None:
+            return False
+        here = cells.of(robot[0], robot[1])
+        if here is None or n == here:
+            return False
+        two = self.__dict__.setdefault('two_step_tries', {})
+        for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
+            if nb not in cells.first or nb == here or \
+                    abs(nb[0] - here[0]) + abs(nb[1] - here[1]) != 1 or \
+                    two.get((here, n), 0) >= 2:
+                continue
+            if not self.cell_open_to(here, nb) or not self.cell_open_to(nb, n):
+                continue
+            two[(here, n)] = two.get((here, n), 0) + 1
+            self.log(f'{why}: to cell {n} by way of {nb}, square on into each')
+            if not self.enter_cell_square(nb, robot, f'by way of {nb} to {n}'):
+                continue
+            now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            if cells.of(now[0], now[1]) != nb:
+                return True
+            self.enter_cell_square(n, now, f'on from {nb} into {n}')
+            return True
+        return False
+
     def cell_open_to(self, a, b):
         """No wall on the SLAM map between the middles of cells a and b (unseen counts as
         open; the curtain's cloth counts as a wall)."""
@@ -8961,6 +8990,20 @@ class MissionRunner(Node):
                         t_rw = time.monotonic()
                         if self.route_walk(sx, sy, 'line-up', max_legs=6, tol=0.3,
                                            stop_if=lambda: time.monotonic() - t_rw > 45.0):
+                            continue
+                    cells_ = getattr(self, 'cells', None)
+                    here_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    if BOX_TILES and o.type == 'stairs' and 'pre-stage' in msg and \
+                            cells_ is not None and here_ is not None and \
+                            not self.raised():
+                        # the line-up cell has no floor way in from here: by way of the tile
+                        # between, square on into each. E tr215 t1: in trial 1's (2,1) pocket,
+                        # the stairs line-up (2.55,1.61) in (1,2) is reached only over the
+                        # troughs (1,1); three Nav2 pre-stage fails, then "giving up"
+                        pc_ = cells_.of(data[1], data[2])
+                        if pc_ is not None and pc_ != cells_.of(here_[0], here_[1]) and \
+                                self.plan_path(data[1], data[2]) is None and \
+                                self.two_step_into(pc_, here_, f'explore: {o.type} {o.id} line-up'):
                             continue
                     n = state['cross_fail'].get(o.id, 0) + 1
                     state['cross_fail'][o.id] = n
