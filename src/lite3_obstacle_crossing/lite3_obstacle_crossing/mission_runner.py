@@ -9131,6 +9131,13 @@ class MissionRunner(Node):
             return True
         if getattr(o, 'face_width', 0.0) > 1.3 or getattr(o, 'depth', 0.0) > 1.2:
             return False
+        if getattr(o, 'face_width', 0.0) >= 0.98 and \
+                0.0 < float(getattr(o, 'max_height', 0.0) or 0.0) < 0.55:
+            # box-wide (stairs faces read 0.63-0.96) and under rail height: a tile. Trial 2's
+            # blocks tile in (1, 0) read unknown 1 w 1.04 h 0.47 {unknown 352}, "stairs-like:
+            # a look, not walking in blind", and the dog never left the start cell (E tr193
+            # t2 on 04e023b, terrain-profile r3 t2)
+            return False
         cells = getattr(self, 'cells', None)
         if cells is None or getattr(o, 'entry_pose', None) is None:
             return True
