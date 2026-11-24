@@ -75,6 +75,10 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 # giving up (caven 2026-11-23: the real dog got over the 34 cm pipe only with ~15 s of full
 # joystick forward). LITE3_STALL_PUSH=0 turns it off
 STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
+# the H-Step stairs crossing gets the same push (sim R5 trial 2: three stairs crossings stalled
+# 0.38, 0.47 and 0.95 of 1.30 m up and waited for a person until time ran out);
+# LITE3_STAIRS_PUSH=false keeps the stairs out of it. The AI stairs gait has no stall rule
+STAIRS_PUSH = os.environ.get('LITE3_STAIRS_PUSH', 'true').strip().lower() not in ('false', '0', 'no')
 
 
 NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
@@ -1468,9 +1472,11 @@ class CrossingManager(Node):
             stall_s = p['stepup_stall_time'] if getattr(self, 'stepup', False) and \
                 state.startswith('CROSS') else p['stall_time']
             if now - best_t > stall_s and not pushed and not reverse and STALL_PUSH > speed and \
-                    getattr(self, 'stepup', False) and state.startswith('CROSS') and \
-                    getattr(self, 'cross_type', '') != 'stairs':
-                # one harder push over what stopped it (the pipe), same gait, up to 20 s
+                    state.startswith('CROSS') and \
+                    ((getattr(self, 'stepup', False) and getattr(self, 'cross_type', '') != 'stairs')
+                     or (STAIRS_PUSH and getattr(self, 'cross_type', '') == 'stairs')):
+                # one harder push over what stopped it (the pipe, a stairs step), same gait, up
+                # to 20 s
                 pushed = True
                 self.get_logger().warn(f'{state}: stalled at {along:.2f} of {distance:.2f} m at '
                                        f'{speed:.2f} m/s: one push at {STALL_PUSH:.2f} m/s for up '
