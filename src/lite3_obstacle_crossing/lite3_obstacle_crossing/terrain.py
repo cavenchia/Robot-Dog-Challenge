@@ -206,6 +206,32 @@ def TERRAIN_START(cell):
     return default_start(cell)
 
 
+# --- gait by the biggest step (Rithika, claude/terrain_test 2026-11-24; used by custom_code) ---
+GENERAL_MAX_STEP_M = 0.12       # rug_general's limit (obstacles.yaml comments)
+H_STEP_MAX_STEP_M = 0.15        # rug_h_step's limit
+
+
+def gait_for_step(step_m):
+    """'rug_general' up to 12 cm, 'rug_h_step' up to 15 cm, None above (a person decides)."""
+    if step_m <= GENERAL_MAX_STEP_M + 1e-9:
+        return 'rug_general'
+    if step_m <= H_STEP_MAX_STEP_M + 1e-9:
+        return 'rug_h_step'
+    return None
+
+
+def largest_step(heights):
+    """The biggest rise (m) between neighbouring samples of a height profile from the floor (0);
+    None samples are skipped. Falls are not steps."""
+    last, best = 0.0, 0.0
+    for h in heights:
+        if h is None:
+            continue
+        best = max(best, h - last)
+        last = h
+    return best
+
+
 def TERRAIN(run):
     """Cross the cell. Called at the TERRAIN_START pose (or squared up at the usual crossing
     start when that returned None), in the flat gait; return once the body is off the far side,
@@ -213,6 +239,14 @@ def TERRAIN(run):
 
     Teammates: replace the body below with your own crossing. Keep default_terrain(run) as
     the fallback until yours passes in the sim and on the dog."""
+    from . import terrain_profile
+    if terrain_profile.enabled():         # LITE3_TERRAIN_PROFILE=climb (off by default)
+        return terrain_profile.profile_terrain(run)
+    if terrain_profile.mode() == 'rithika':
+        # Rithika's custom_code.py exactly as on claude/terrain_test (sim A/B only: its H-Step,
+        # 0.05-0.08 m/s and paused chunks break CONFIRMED_RULES C1/C12 and the 0.20 m/s floor)
+        from .custom_code import custom_terrain
+        return custom_terrain(run)
     default_terrain(run)
 
 
