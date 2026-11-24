@@ -105,15 +105,18 @@ def setup(context):
     grid_dump = os.environ.get('LITE3_GRID_DUMP', '').strip()
     if grid_mode:
         # grid costmap (caven 2026-11-24, opt-in): the global costmap's map is drawn from the
-        # cell grid's edge labels (grid_costmap.py) instead of the raw SLAM map, and its live
-        # LiDAR layer only marks within LITE3_GRID_LIVE_RANGE m (1.0; 0 drops it). The local
-        # costmap and the collision monitor are unchanged: they stay the live safety layer.
+        # cell grid's edge labels and the confirmed obstacles as whole cells (grid_costmap.py)
+        # instead of the raw SLAM map + known_layer, and it has no live LiDAR layer
+        # (LITE3_GRID_LIVE_RANGE=<m> keeps one, marking only that close: first sim run had the
+        # dog's own spot lethal from it). The local costmap and the collision monitor are
+        # unchanged: they stay the live safety layer.
         with open(params) as f:
             pr = yaml.safe_load(f)
         gc = pr['global_costmap']['global_costmap']['ros__parameters']
         gc['static_layer']['map_topic'] = '/lite3_nav/grid_map'
         gc['static_layer']['trinary_costmap'] = False      # keep the lane cost (0-100)
-        live = float(os.environ.get('LITE3_GRID_LIVE_RANGE', '1.0') or 1.0)
+        live = float(os.environ.get('LITE3_GRID_LIVE_RANGE', '0') or 0.0)
+        gc['plugins'] = [p_ for p_ in gc['plugins'] if p_ != 'known_layer']
         if live <= 0.0:
             gc['plugins'] = [p_ for p_ in gc['plugins'] if p_ != 'voxel_layer']
         else:

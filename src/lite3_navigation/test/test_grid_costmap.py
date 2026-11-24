@@ -157,3 +157,27 @@ def test_rotated_start():
     build(d, INFO, start, bounds, CELL, lab)
     # map y 1.02 = u 0.51 = 'u' edge index 1; map x 0..1.02 = v 0.51..-0.51 = column 4
     assert lab.label[('u', 1, 4)] == 'wall'
+
+
+def _rect(x0, y0, x1, y1, sp=0.05):
+    xs, ys = np.meshgrid(np.arange(x0, x1, sp), np.arange(y0, y1, sp))
+    return np.stack([xs.ravel(), ys.ravel()], axis=1)
+
+
+def test_obstacle_fills_its_cell_not_the_next():
+    from lite3_navigation.grid_costmap import obstacle_cells
+    # a tile in cell (1, 1) (map x 1.02-2.04, y 1.02-2.04) whose padded footprint spills 0.15 m
+    # into cell (0, 1) (x 0-1.02)
+    pts = _rect(0.87, 1.02, 2.04, 2.04)
+    assert obstacle_cells(pts, START, BOUNDS, CELL) == {(1, 1)}
+    d = blank()
+    out = render(d, INFO, START, BOUNDS, CELL, {}, None, obstacles={(1, 1)})
+    assert out[int((1.5 + 1.0) / RES), int((1.5 + 1.0) / RES)] == 100
+    assert out[int((1.5 + 1.0) / RES), int((0.95 + 1.0) / RES)] < 100    # spill not drawn
+    assert out[int((1.5 + 1.0) / RES), int((1.07 + 1.0) / RES)] < 100    # inset from the edge
+
+
+def test_obstacle_cell_under_the_dog_not_drawn():
+    d = blank()
+    out = render(d, INFO, START, BOUNDS, CELL, {}, robot=(1.5, 1.5), obstacles={(1, 1)})
+    assert out[int((1.8 + 1.0) / RES), int((1.8 + 1.0) / RES)] < 100

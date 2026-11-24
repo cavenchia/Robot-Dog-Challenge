@@ -89,6 +89,18 @@ def draw_grid(ax, d, labels=True):
                     lw=3.0 if k == 'wall' else 1.6, ls='-' if k else ':', alpha=0.9)
 
 
+def draw_obstacles(ax, d):
+    """Obstacle cells (whole cells from the detector's footprints) as orange outlines."""
+    if 'obst' not in d:
+        return
+    start, b, cell = tuple(d['start']), tuple(d['bounds']), float(d['cell'])
+    for i, j in np.asarray(d['obst']).reshape(-1, 2):
+        u0, v0 = b[0] + i * cell + 0.06, b[2] + j * cell + 0.06
+        u1, v1 = u0 + cell - 0.12, v0 + cell - 0.12
+        pts = [to_map(u, v, start) for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1), (u0, v0))]
+        ax.plot([p[0] for p in pts], [p[1] for p in pts], color='#ff7f0e', lw=1.5, ls='--')
+
+
 def draw_robot(ax, d):
     if 'robot' not in d:
         return
@@ -109,7 +121,7 @@ def frame(d, out, title=''):
     lim = (min(xs) - 0.8, max(xs) + 1.4, min(ys) - 0.8, max(ys) + 1.4)
     fig, axes = plt.subplots(1, 3, figsize=(16, 6.4), dpi=110)
     panels = [
-        ('SLAM map + cell-edge labels\n(red wall, green open, dotted unseen)',
+        ('SLAM map + cell-edge labels\n(red wall, green open, dotted unseen, orange = obstacle cell)',
          occ_rgb(slam), info, slam.shape, True),
         ('Grid costmap: drawn from the labels\n(walls on grid lines, blue = off the lanes)',
          occ_rgb(grid), info, grid.shape, True),
@@ -120,6 +132,8 @@ def frame(d, out, title=''):
     for ax, (t, img, inf, shp, grid_on) in zip(axes, panels):
         ax.imshow(img, origin='lower', extent=extent(inf, shp), interpolation='nearest')
         draw_grid(ax, d, labels=grid_on)
+        if grid_on:
+            draw_obstacles(ax, d)
         draw_robot(ax, d)
         ax.set_xlim(lim[0], lim[1])
         ax.set_ylim(lim[2], lim[3])

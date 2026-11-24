@@ -14,13 +14,18 @@ trial 1: 712 "no valid path" from a pocket by a wall). Here the SLAM map is only
   and unseen edges and the cells' insides free, with a small cost that grows away from the
   cell-centre lines (lanes: routes run centre to centre, rule B10);
 - labels are re-checked on every map: a wall label reopens when the edge strip is seen as free
-  floor in 3 maps in a row (a wrong wall is never stuck for good), and a wall is never painted
+  floor in 5 maps in a row (a wrong wall is never stuck for good), and a wall is never painted
   lethal within 0.30 m of the dog (the planner can always start);
+- confirmed obstacles (the detector's footprints, which the known_layer used to draw) are
+  whole cells: a cell a quarter or more under footprints is lethal 0.10 m inside its edges, a
+  footprint spilling into the next cell doesn't block it, and the cell the dog stands in is
+  never drawn (a dog on a tile or by a wrong track can still plan off it);
 - outside the arena outline the SLAM map passes through unchanged (the final cell, the way
   out); before the mission publishes its grid (/mission/grid) the whole SLAM map does.
 
-The live LiDAR safety stays in Nav2: the local costmap (MPPI) and the collision monitor are
-unchanged, and the global costmap keeps a short-range voxel layer (navigation.launch.py).
+The live LiDAR safety stays in Nav2: the local costmap (MPPI, its voxel and known layers) and
+the collision monitor are unchanged. The global costmap drops its known_layer (drawn here) and
+its voxel layer (LITE3_GRID_LIVE_RANGE=<m> keeps one marking only that close; navigation.launch.py).
 
 Topics: in /map, /mission/grid (latched JSON: start, bounds, cell); out /lite3_nav/grid_map
 (OccupancyGrid, latched, the global costmap's static layer reads it in grid mode),
@@ -37,8 +42,9 @@ import numpy as np
 
 OCC_MIN = 65          # as explore.OCC_MIN: a SLAM cell at least this is occupied
 WALL_FRAC = 0.6       # this share of the edge's middle occupied: wall (as wall_line_on_edge)
-FREE_FRAC = 0.7       # this share seen free: open; a wall needs REOPEN_N such maps in a row
-REOPEN_N = 3
+FREE_FRAC = 0.7       # this share seen free: open (an edge never called a wall)
+REOPEN_FRAC = 0.8     # a wall edge reopens only seen this free in REOPEN_N new maps in a row
+REOPEN_N = 5
 BAND = 0.12           # m either side of the edge line searched for the wall (map drift ~4 cm)
 SPAN = 0.40           # m either side of the edge middle sampled
 LANE_FREE = 0.12      # m from a cell-centre line with no lane cost
@@ -46,6 +52,8 @@ LANE_RAMP = 0.30      # m over which the lane cost rises to LANE_MAX
 LANE_MAX = 15         # 0-100 map value (Nav2 static layer, trinary off: ~38 of 254)
 START_CLEAR = 0.30    # m round the dog where a wall is drawn just under lethal
 NEAR_LETHAL = 97
+OBST_SHARE = 0.25     # this share of a cell under confirmed obstacle footprints: obstacle cell
+OBST_INSET = 0.10     # m an obstacle cell's lethal square stays inside its edges
 
 
 def local_uv(xs, ys, start):
@@ -136,7 +144,7 @@ class EdgeLabels:
                 new = 'wall'
                 self.reopen[k] = 0
             elif old == 'wall':
-                if free >= FREE_FRAC:
+                if free >= REOPEN_FRAC:
                     self.reopen[k] = self.reopen.get(k, 0) + 1
                     if self.reopen[k] >= REOPEN_N:
                         new = 'open'
@@ -151,7 +159,29 @@ class EdgeLabels:
         return self.changes
 
 
-def render(data, info, start, bounds, cell, labels, robot=None, lanes=True):
+def obstacle_cells(points, start, bounds, cell, res=0.05, share=OBST_SHARE):
+    """Cells (i, j) at least share covered by obstacle footprint points (map x, y; the
+    detector's /obstacles/footprints, filled outlines): an obstacle fills one cell on this
+    course, so a footprint spilling a few cm into the next cell doesn't block that one."""
+    if points is None or len(points) == 0:
+        return set()
+    xmin, _, ymin, _ = bounds
+    ni, nj = grid_size(bounds, cell)
+    u, v = local_uv(points[:, 0], points[:, 1], start)
+    # rasterise at res in the start frame, so duplicate points count once
+    ku = np.floor((u - xmin) / res).astype(int)
+    kv = np.floor((v - ymin) / res).astype(int)
+    per = int(round(cell / res))
+    ok = (ku >= 0) & (kv >= 0) & (ku < ni * per) & (kv < nj * per)
+    occ = set(zip(ku[ok].tolist(), kv[ok].tolist()))
+    count = {}
+    for a, b in occ:
+        c = (a // per, b // per)
+        count[c] = count.get(c, 0) + 1
+    return {c for c, n in count.items() if n >= share * per * per}
+
+
+def render(data, info, start, bounds, cell, labels, robot=None, lanes=True, obstacles=()):
     """The grid map: int8 array the shape of the SLAM map. Inside the outline (0.06 m past it
     on every side) the cells are free with the lane cost, wall edges lethal (100) lines on the
     grid, unseen edges unknown (-1); outside, the SLAM map. Near the dog (START_CLEAR) a wall
@@ -176,8 +206,19 @@ def render(data, info, start, bounds, cell, labels, robot=None, lanes=True):
         out[inside] = 0
     half = max(res * 0.75, 0.04)      # line half-width: 2 cells at 0.05 m
     near = np.zeros_like(inside)
+    here = None
     if robot is not None:
         near = np.hypot(X - robot[0], Y - robot[1]) < START_CLEAR
+        ru, rv = local_uv(robot[0], robot[1], start)
+        here = (int(math.floor((ru - xmin) / cell)), int(math.floor((rv - ymin) / cell)))
+    for (i, j) in obstacles:
+        if (i, j) == here:
+            continue          # the dog is on it (crossing, or a wrong track under it)
+        u0, v0 = xmin + i * cell + OBST_INSET, ymin + j * cell + OBST_INSET
+        u1, v1 = xmin + (i + 1) * cell - OBST_INSET, ymin + (j + 1) * cell - OBST_INSET
+        m = (U >= u0) & (U <= u1) & (V >= v0) & (V <= v1)
+        out[m] = 100
+        out[m & near] = NEAR_LETHAL
     for key, (u0, v0), (u1, v1) in edges(bounds, cell):
         lab = labels.get(key)
         if lab == 'open':
@@ -198,11 +239,15 @@ def render(data, info, start, bounds, cell, labels, robot=None, lanes=True):
     return out.astype(np.int8)
 
 
-def build(data, info, start, bounds, cell, labels: EdgeLabels, robot=None, lanes=True):
-    """Evidence -> labels -> map, in one call. Returns (map, changes)."""
-    ev = {k: edge_evidence(data, info, start, a, b) for k, a, b in edges(bounds, cell)}
-    ch = labels.update(ev)
-    return render(data, info, start, bounds, cell, labels.label, robot, lanes), ch
+def build(data, info, start, bounds, cell, labels: EdgeLabels, robot=None, lanes=True,
+          obstacles=(), relabel=True):
+    """Evidence -> labels -> map, in one call (relabel False: draw with the labels as they
+    are, for a dog that moved without a new map). Returns (map, changes)."""
+    ch = []
+    if relabel:
+        ev = {k: edge_evidence(data, info, start, a, b) for k, a, b in edges(bounds, cell)}
+        ch = labels.update(ev)
+    return render(data, info, start, bounds, cell, labels.label, robot, lanes, obstacles), ch
 
 
 def cells_of(key):
@@ -224,6 +269,8 @@ def main():
     from rclpy.node import Node
     from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
     from rclpy.time import Time
+    from sensor_msgs.msg import PointCloud2
+    from sensor_msgs_py import point_cloud2
     from std_msgs.msg import String
     import tf2_ros
 
@@ -259,6 +306,11 @@ def main():
             self.t0 = time.monotonic()
             self.create_subscription(OccupancyGrid, '/map', self.on_map, latched)
             self.create_subscription(String, '/mission/grid', self.on_grid, latched)
+            # confirmed obstacles (the known_layer's points): drawn as whole cells
+            self.footprints = None
+            self.create_subscription(PointCloud2, '/obstacles/footprints', self.on_footprints,
+                                     10)
+            self.new_map = False
             self.create_timer(1.0, self.tick)
             self.dirty = False
             self.get_logger().info('grid costmap: /map + /mission/grid -> /lite3_nav/grid_map')
@@ -277,6 +329,20 @@ def main():
 
         def on_map(self, m):
             self.map = m
+            self.dirty = True
+            self.new_map = True
+
+        def on_footprints(self, m):
+            try:
+                a = point_cloud2.read_points(m, field_names=('x', 'y'), skip_nans=True)
+                if getattr(a, 'dtype', None) is not None and a.dtype.names:
+                    pts = np.column_stack([a['x'], a['y']]).astype(float)
+                else:
+                    pts = np.array([(p[0], p[1]) for p in a], dtype=float)
+                pts = pts.reshape(-1, 2)
+            except Exception:
+                return
+            self.footprints = pts
             self.dirty = True
 
         def robot(self):
@@ -300,8 +366,13 @@ def main():
                 out, ch = data.astype(np.int8), []
             else:
                 start, bounds, cell = self.grid
+                obst = obstacle_cells(self.footprints, start, bounds, cell)
+                # labels move only on a new SLAM map: REOPEN_N counts maps, not ticks
                 out, ch = build(data, info, start, bounds, cell, self.labels,
-                                robot[:2] if robot else None, self.lanes)
+                                robot[:2] if robot else None, self.lanes, obst,
+                                relabel=self.new_map)
+                self.new_map = False
+                self.obst = obst
             g = OccupancyGrid()
             g.header.frame_id = m.header.frame_id
             g.header.stamp = self.get_clock().now().to_msg()
@@ -326,6 +397,8 @@ def main():
                       t=time.monotonic() - self.t0,
                       start=np.array(self.grid[0]), bounds=np.array(self.grid[1]),
                       cell=self.grid[2],
+                      obst=np.array(sorted(getattr(self, 'obst', ())) or np.zeros((0, 2)),
+                                    dtype=int).reshape(-1, 2),
                       labels=json.dumps({f'{k[0]},{k[1]},{k[2]}': v
                                          for k, v in self.labels.label.items()}))
             if robot is not None:
