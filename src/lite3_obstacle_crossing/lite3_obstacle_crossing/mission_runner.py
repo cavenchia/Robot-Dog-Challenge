@@ -3932,9 +3932,14 @@ class MissionRunner(Node):
             # from the tail on: the cell it just came over may show its own boards in the
             # strip beside the body
             half = self.config.robot_length / 2
-            behind = free_distance(Grid.from_msg(self.map), robot[0], robot[1],
-                                   robot[2] + math.pi, skip=half,
-                                   max_range=dist + half + 0.1, half_width=0.15)
+            # rays every 5 cm across the body (+-0.20 m), not 3 rays 0.15 m apart: K tr231 t1
+            # backed 0.30 m into a wall end at (1.75,2.40) the 3 rays missed, twice
+            g_ = Grid.from_msg(self.map)
+            hb = robot[2] + math.pi
+            behind = min(free_distance(g_, robot[0] - off * math.sin(hb),
+                                       robot[1] + off * math.cos(hb), hb, skip=half,
+                                       max_range=dist + half + 0.1, half_width=0.05)
+                         for off in (-0.15, -0.05, 0.05, 0.15))
             dist = min(dist, behind - half - 0.03)
         stairs_d = self.stairs_free_behind(robot, dist)
         if stairs_d < dist:
