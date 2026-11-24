@@ -2678,8 +2678,15 @@ class CrossingManager(Node):
                     # and the mission reported complete
                     self.get_logger().warn(f'{e}: {went_in:.2f} m in but the body rose only '
                                            f'{self.rise():+.2f} m: not up, not crossed')
-                    if went_in < 0.15 and self.rise() < 0.02 and \
-                            o.type not in ('stairs', 'curtain'):
+                    # (0.25, was 0.15: E tr334 t1 rerun, triangles 9 on trial 1's start-cell
+                    # wall stalled 0.15 and 0.20 m in, each with a 20 s push, 6 collisions,
+                    # before a 0.14 m stall at 407 s wrote it off)
+                    # (0.15-0.25 m in only with the body level, under 3 deg: a climb that
+                    # stalled on the face pitches up first)
+                    if self.rise() < 0.02 and o.type not in ('stairs', 'curtain') and \
+                            (went_in < 0.15 or
+                             (went_in < 0.25 and
+                              max(abs(self.tilt[0]), abs(self.tilt[1])) < math.radians(3.0))):
                         # stopped dead at the line-up, nothing climbed: a wall, not a tile face
                         # (the face is 0.3 m+ on from the line-up spot). No 3/4-speed retry
                         # into it. E tr322 t1: phantom triangles 9/8 on trial 1's start-cell
