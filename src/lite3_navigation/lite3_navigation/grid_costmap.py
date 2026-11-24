@@ -21,8 +21,8 @@ trial 1: 712 "no valid path" from a pocket by a wall). Here the SLAM map is only
   footprint spilling into the next cell doesn't block it, and the cell the dog stands in is
   never drawn (a dog on a tile or by a wrong track can still plan off it);
 - the live LiDAR at cell size: a cell whose middle (0.15 m in from its edges) the local
-  costmap marks 8%+ lethal is an obstacle cell too, before the detector tracks what is there
-  (a box tile, a prop); it clears once seen whole and empty in 3 local maps;
+  costmap marks 25%+ lethal is an obstacle cell too, before the detector tracks what is there
+  (a box tile, a prop); it clears as soon as a local map sees it whole and under that;
 - outside the arena outline the SLAM map passes through unchanged (the final cell, the way
   out); before the mission publishes its grid (/mission/grid) the whole SLAM map does.
 
@@ -185,9 +185,9 @@ def obstacle_cells(points, start, bounds, cell, res=0.05, share=OBST_SHARE):
 
 
 LIVE_INSET = 0.15     # m of a cell's rim left out of the live check (walls stand on the edges)
-LIVE_ON = 0.08        # share of the cell's middle lethal in the local costmap: live-blocked
-LIVE_OFF = 0.03       # under this share, seen whole, LIVE_CLEAR_N times in a row: clear again
-LIVE_CLEAR_N = 3
+LIVE_ON = 0.25        # share of the cell's middle lethal in the local costmap: live-blocked
+# (a 20 cm box fills most of its cell; at 8% with memory, C G t2 on cbaf2fa had 12 of 15 cells
+# blocked from LiDAR noise and 1412 "no valid path")
 
 
 class LiveCells:
@@ -195,11 +195,11 @@ class LiveCells:
     and up: a box tile, a prop, the stairs) before the detector has a track for it. Sim trial 2
     with only the grid: Nav2 planned straight over the blocks box in front of the start (no
     track yet) and the dog got stuck rolled on it. Only a cell's middle counts, so a wall on
-    its edge doesn't; a cell clears again once seen whole and empty in LIVE_CLEAR_N maps."""
+    its edge doesn't. No memory: a cell seen (90%+ of its middle in the window) takes the latest
+local map's verdict; a cell out of view keeps its last one."""
 
     def __init__(self):
         self.cells = set()
-        self.clear = {}
 
     def update(self, cost, cinfo, odom_to_map, start, bounds, cell):
         """cost: local costmap values (0-100, -1), cinfo (res, ox, oy) in odom; odom_to_map
@@ -230,15 +230,10 @@ class LiveCells:
         hit = np.bincount(key, weights=lethal.astype(float), minlength=ni * nj)
         for k in np.nonzero(tot)[0]:
             cc = (int(k) // nj, int(k) % nj)
-            share = hit[k] / max(side, tot[k])
-            if share >= LIVE_ON:
+            if hit[k] >= LIVE_ON * side:
                 self.cells.add(cc)
-                self.clear[cc] = 0
-            elif cc in self.cells and tot[k] >= 0.9 * side and share < LIVE_OFF:
-                self.clear[cc] = self.clear.get(cc, 0) + 1
-                if self.clear[cc] >= LIVE_CLEAR_N:
-                    self.cells.discard(cc)
-                    self.clear[cc] = 0
+            elif tot[k] >= 0.9 * side:
+                self.cells.discard(cc)
         return self.cells
 
 

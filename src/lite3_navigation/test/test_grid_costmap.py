@@ -184,7 +184,7 @@ def test_obstacle_cell_under_the_dog_not_drawn():
 
 
 def test_live_cells_from_the_local_costmap():
-    from lite3_navigation.grid_costmap import LiveCells, LIVE_CLEAR_N
+    from lite3_navigation.grid_costmap import LiveCells
     # a 4 x 4 m local costmap in odom = map, origin (0.5, 0.0): a box filling cell (1, 1)
     # (x 1.02-2.04, y 1.02-2.04) and a wall line on the edge y = 1.02 under cell (1, 0)
     cost = np.zeros((80, 80), dtype=np.int16)
@@ -199,6 +199,15 @@ def test_live_cells_from_the_local_costmap():
     cells = live.update(cost, cinfo, (0.0, 0.0, 0.0), START, BOUNDS, CELL)
     assert cells == {(1, 1)}
     cost[:] = 0
-    for _ in range(LIVE_CLEAR_N):
+    for _ in range(1):
         cells = live.update(cost, cinfo, (0.0, 0.0, 0.0), START, BOUNDS, CELL)
     assert cells == set()
+
+
+def test_live_noise_is_not_a_cell():
+    from lite3_navigation.grid_costmap import LiveCells
+    cost = np.zeros((80, 80), dtype=np.int16)
+    rng = np.random.default_rng(1)
+    cost[rng.random((80, 80)) < 0.10] = 100       # 10% speckle everywhere
+    live = LiveCells()
+    assert live.update(cost, (0.05, 0.5, 0.0), (0.0, 0.0, 0.0), START, BOUNDS, CELL) == set()
