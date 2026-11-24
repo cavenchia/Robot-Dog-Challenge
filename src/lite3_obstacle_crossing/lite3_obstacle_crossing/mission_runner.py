@@ -4931,6 +4931,12 @@ class MissionRunner(Node):
             self.off_box_last_resort = True
             self.log('explore: no way on but boxes walked back off twice: one more try at each')
             return True
+        if not self.raised() and not self.leaning_steep(6.0) and self.back_over_last(robot):
+            # boxed in, level, just past the tile it came in over: back over it, the way it
+            # came. Trial 1's (1.0-2.0, 2.0-3.1) pocket is a dead end reached only over the
+            # troughs; I tr260, L tr265, A tr253, K tr231/239/255, D tr230, I tr237 t1 all sat
+            # there level with "no way to any unvisited cell" to the end
+            return True
         self.log(f'explore: no way to any of {len(options)} unvisited cells from here (no Nav2 '
                  'plan, no square-on way)')
         return False
@@ -4948,13 +4954,19 @@ class MissionRunner(Node):
             ux, uy = math.cos(yaw), math.sin(yaw)
             along = (robot[0] - x) * ux + (robot[1] - y) * uy
             lateral = -(robot[0] - x) * uy + (robot[1] - y) * ux
-            if not (0.2 < along < o.depth + 1.3) or abs(lateral) > 0.6:
+            if not (0.2 < along < max(o.depth, 0.45) + 1.3) or abs(lateral) > 0.6:
                 return False      # not just past the last one: nothing to walk back over
             done.add(o.id)
             self.log(f'explore: boxed in past {o.type} {o.id}: walking back over it')
             self.set_state(f'EXPLORE:BACK_OVER:{o.type}')
             self.face(x, y, min_deg=5.0, dwell=0.5, force=True)
-            went = self.walk_straight(along + 0.6, 'rug_h_step', ignore={o.id}) or 0.0
+            if BOX_TILES:
+                # a box tile: square on (the face just done), rugged General at the box speed,
+                # one committed move over it (caven 22-24 Nov box rules)
+                went = self.walk_straight(along + 0.6, 'rug_general', speed=STEPUP_SPEED,
+                                          ignore={o.id}) or 0.0
+            else:
+                went = self.walk_straight(along + 0.6, 'rug_h_step', ignore={o.id}) or 0.0
             self.log(f'explore: back over {o.type} {o.id}: walked {went:.2f} of '
                      f'{along + 0.6:.2f} m')
             self.clear_global_costmap()
