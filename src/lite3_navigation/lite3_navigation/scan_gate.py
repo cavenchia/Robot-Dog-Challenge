@@ -33,7 +33,8 @@ Tilt (24 Nov): a scan from a dog leaning 10+ deg (frozen on a tile) can pass ove
 walls, and the wall stretch read "seen free": D tr176 t2 picked an exit through trial 2's solid
 east wall from a dog frozen at tilt 26 0.5 m from it. While tilted over tilt_drop_deg (from
 imu_topic; back under 0.7 of it) every scan is dropped and map -> odom held, as in drop mode.
-tilt_drop_deg 0 turns it off.
+tilt_drop_deg 0 (the default since 24 Nov 12:00) turns it off: held for minutes on a frozen
+dog, the republished map -> odom raced slam_toolbox's own and the sim runs voided on TF_OLD_DATA.
 
 Parameters: mode (near_cut | drop), near_cut (m, 1.2), min_keep (0.3), hold_timeout (s, 120):
 a hold left on longer than this opens the gate anyway, so a
@@ -93,7 +94,7 @@ class ScanGate(Node):
         self.tf_pub = tf2_ros.TransformBroadcaster(self)
         self.held_tf = None
         self.create_timer(0.05, self.republish)
-        self.tilt_drop = math.radians(float(self.declare_parameter('tilt_drop_deg', 10.0).value))
+        self.tilt_drop = math.radians(float(self.declare_parameter('tilt_drop_deg', 0.0).value))
         self.tilted, self.tilt_dropped = False, 0
         if self.tilt_drop > 0.0:
             self.create_subscription(Imu, self.declare_parameter('imu_topic', '/imu/data').value,
