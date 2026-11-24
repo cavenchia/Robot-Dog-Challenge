@@ -1574,6 +1574,24 @@ class MissionRunner(Node):
                     return t
         return None
 
+    def mid_cell_mark(self, robot, free, margin=0.25):
+        """Is the map mark `free` m ahead of the dog inside a cell, at least `margin` m from
+        every cell edge line? Course walls stand on the cell edges (1.02 m grid, ~0.1 m off at
+        most); a mark mid-cell is a tile's rim or rib."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return False
+        hx = robot[0] + free * math.cos(robot[2])
+        hy = robot[1] + free * math.sin(robot[2])
+        if cells.of(hx, hy) is None:
+            return False
+        u, v = cells.bounds.local(hx, hy)
+        fu = (u - cells.bounds.xmin) / cells.cell
+        fv = (v - cells.bounds.ymin) / cells.cell
+        du = min(fu - math.floor(fu), math.ceil(fu) - fu) * cells.cell
+        dv = min(fv - math.floor(fv), math.ceil(fv) - fv) * cells.cell
+        return du >= margin and dv >= margin
+
     def track_under(self, robot):
         """(track, how far past its far edge the dog's tail still is short of) if the dog's
         body is on a track's footprint, else None."""
@@ -2835,8 +2853,19 @@ class MissionRunner(Node):
                 # only as far as the map is clear: walked into the wall in front 9 times a
                 # run otherwise (3x5_real A tr16 t2, 19 collisions)
                 half = self.config.robot_length / 2
-                free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
+                g_ = Grid.from_msg(self.map)
+                free = free_distance(g_, robot[0], robot[1], robot[2],
                                      skip=0.2, max_range=1.0, half_width=0.2)
+                if free - half - 0.08 < 0.1 and self.mid_cell_mark(robot, free):
+                    # the "wall" is mid-cell, away from every cell edge, where the course has
+                    # no walls: a tile's own rim or rib on the map (real dog box_one 24 Nov,
+                    # troughs: "a wall 0.08 m off the nose" at 10.9 deg, stopped mid-tile).
+                    # The walk on goes over it, as far as the map is clear past it
+                    free2 = free_distance(g_, robot[0], robot[1], robot[2], skip=free + 0.12,
+                                          max_range=1.2, half_width=0.2)
+                    self.log(f'{why}: the mark {free:.2f} m ahead is mid-cell (a tile rib, not '
+                             f'a wall): walking on over it, {free2:.2f} m clear past it')
+                    free = free2
                 d = min(d, free - half - 0.08)
             side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
             zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
