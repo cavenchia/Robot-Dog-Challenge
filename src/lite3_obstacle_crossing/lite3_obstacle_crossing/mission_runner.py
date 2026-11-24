@@ -4686,13 +4686,40 @@ class MissionRunner(Node):
             # by a cancelled crossing, and the look round on the re-explore start was a fall
             self.log('look round: on a raised or tilted cell, not turning here')
             return
+        # the same spot again inside 60 s: the last look already saw it. E tr202 t1 looked
+        # round in trial 1's pocket every 10-30 s, 28 hits turning into its walls
+        here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        last = getattr(self, 'look_last', None)
+        if here is not None and last is not None and time.monotonic() - last[2] < 60.0 \
+                and math.hypot(here[0] - last[0], here[1] - last[1]) < 0.3:
+            self.log('look round: looked round here under 60 s ago, not again')
+            return
+        if here is not None:
+            self.look_last = (here[0], here[1], time.monotonic())
+        sign = 1.0
         for i in range(steps):
             self.sleep(dwell)
             if i == steps - 1:
                 # every side seen: the turn back to the first heading showed nothing new and
                 # cost ~6 s (541 r307 J: the junction look took 26 s at ~16 deg/s)
                 break
-            if self.turn(2 * math.pi / steps) < 0.3 * (2 * math.pi / steps):
+            step = 2 * math.pi / steps
+            # each step's body sweep checked on the SLAM map like the wall-look turns
+            # (8e91dca, 7e92820): the other way round if this one sweeps a wall, no more
+            # look round if both do. E tr202 t1: 28 hits turning in place in trial 1's pocket
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if self.map is not None and robot is not None:
+                g = Grid.from_msg(self.map)
+                half = self.config.robot_length / 2
+                if not turn_sweep_clear(g, robot[0], robot[1], robot[2], sign * step, half, 0.19):
+                    if turn_sweep_clear(g, robot[0], robot[1], robot[2], -sign * step, half,
+                                        0.19):
+                        sign = -sign
+                        self.log('look round: this way sweeps a wall, the other way round')
+                    else:
+                        self.log('look round: both ways sweep a wall here: no look round')
+                        break
+            if self.turn(sign * step) < 0.3 * step:
                 # pinned against a wall: 541 and 546 spent 52-58 s at (2.0,0.6) turning on the
                 # spot by the curtain cell, a collision each time (r192-r211)
                 self.log('look round: not turning (against something?): stopping it')
