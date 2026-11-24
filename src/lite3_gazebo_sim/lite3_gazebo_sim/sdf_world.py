@@ -25,7 +25,7 @@ MID360_MOUNT = (0.187, 0.0, 0.125, 15.0)
 FRONT_MOUNT = (0.28, 0.0, 0.03, 0.0)
 FRONT = dict(hfov_deg=70.0, width=320, height=240, rate=5)
 # drone target (caven 2026-11-24): grey/glowing ball 1.5 m across, centre 2 m up, 15 m out
-BALL = dict(diameter=1.5, centre_z=2.0, distance=15.0, color='0.55 0.55 0.58 1')   # dome at the front of the back, tilted down
+BALL = dict(diameter=1.5, centre_z=2.0, distance=15.0, color='0.45 0.45 0.47 1')   # dome at the front of the back, tilted down
 
 # Orbbec Gemini 335: 90 x 65 deg depth FOV, 0.26 m minimum range. Real stereo depth noise grows
 # with range; a flat 6 mm is about right at 1-2 m where the detector works.
@@ -452,7 +452,27 @@ def ball_model(p):
 
 def build_world_sdf(scenario):
     """SDF text for a scenario dict (keys: world, start, optional arena)."""
-    obstacles = ''.join(obstacle_model(i, o) for i, o in enumerate(scenario['world']))
+    world = scenario['world']
+    ball = drone_target(scenario)
+    if ball is not None:
+        # the open field between the launch box and the ball: the hall wall the sim puts on
+        # that side (for the LiDAR to hit) is lowered to 0.2 m so the level front camera
+        # sees the whole ball over it (it hid the lower half at 0.55 m)
+        info = scenario.get('arena_info') or {}
+        ex = info.get('exit') or [0, 0]
+        H = info.get('rows', 0) * info.get('cell', 1.02)
+        W = info.get('cols', 0) * info.get('cell', 1.02)
+        def beyond(o):
+            if o.get('type') != 'wall':
+                return False
+            ys, xs = (o['y1'], o['y2']), (o['x1'], o['x2'])
+            return (ex[1] >= H - 0.01 and min(ys) > H + 1.2) or \
+                (ex[1] <= 0.01 and max(ys) < -1.2) or \
+                (ex[0] >= W - 0.01 and min(xs) > W + 1.2) or \
+                (ex[0] <= 0.01 and max(xs) < -1.2)
+        world = [dict(o, height=min(o.get('height', 0.6), 0.2)) if beyond(o) else o
+                 for o in world]
+    obstacles = ''.join(obstacle_model(i, o) for i, o in enumerate(world))
     obstacles += ''.join(objective_model(i, o)
                          for i, o in enumerate(scenario.get('objectives', [])))
     obstacles += ''.join(room_model(i, r) for i, r in enumerate(scenario.get('rooms', [])))
@@ -478,7 +498,7 @@ def build_world_sdf(scenario):
   </link></model>
   {arena_model(scenario.get('arena'))}
   {obstacles}
-  {ball_model(drone_target(scenario))}
+  {ball_model(ball)}
   {lite3_model(scenario['start'])}
 </world>
 </sdf>

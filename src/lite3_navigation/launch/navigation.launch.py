@@ -140,7 +140,7 @@ def setup(context):
             # drone aim (caven 2026-11-24): ONE colour stream, pulled only while drone_launch
             # asks for it on its own trigger (in the final cell), shrunk and rate-limited
             ins.append(lc('colour_topic'))
-            outs.append(RELAY + 'colour')
+            outs.append(RELAY + 'colour/compressed')
             kinds.append('colour')
             strides.append(int(lc('colour_stride')))
             ranges.append(0.0)
@@ -161,7 +161,7 @@ def setup(context):
         actions.append(Node(
             package='lite3_navigation', executable='cloud_relay', name='colour_relay',
             output='screen', parameters=[{**common, 'inputs': [lc('colour_topic')],
-                                          'outputs': [RELAY + 'colour'], 'kinds': ['colour'],
+                                          'outputs': [RELAY + 'colour/compressed'], 'kinds': ['colour'],
                                           'strides': [int(lc('colour_stride'))],
                                           'max_ranges': [0.0],
                                           'max_rates': [float(lc('colour_rate'))],

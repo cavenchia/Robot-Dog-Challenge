@@ -114,8 +114,13 @@ def setup(context):
         # caven 2026-11-24: aim at the ball in the final cell after the mission (sim: no RPi)
         actions.append(Node(
             package='lite3_obstacle_crossing', executable='drone_launch', output='screen',
+            # sim: Gazebo renders the camera slowly on CPU (a frame every 1-3 s); the LiDAR
+            # is /livox/points (no LiDAR relay in the sim)
             parameters=[{'trigger': 'none', 'camera_hfov_deg': 70.0, 'floor_z': 0.0,
-                         'image_topic': '/lite3_nav/relay/colour', 'cmd_vel_topic': '/cmd_vel'}]))
+                         'camera_wait': 6.0, 'cloud_topic': '/livox/points',
+                         'debug_dir': os.environ.get('LITE3_DRONE_DEBUG', ''),
+                         'image_topic': '/lite3_nav/relay/colour/compressed', 'cmd_vel_topic': '/cmd_vel'}],
+            on_exit=Shutdown()))
     if lc('rviz').lower() == 'true':
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='log',
                             arguments=['-d', os.path.join(share, 'rviz', 'lite3_sim.rviz')]))
@@ -126,7 +131,8 @@ def setup(context):
         actions.append(TimerAction(period=delay, actions=[
             Node(package='lite3_obstacle_crossing', executable='mission_runner', output='screen',
                  parameters=[{'config_file': obstacles, 'mission_file': mission_file}],
-                 on_exit=Shutdown())]))
+                 # with the drone aim the run goes on after the mission (practice ends it)
+                 on_exit=None if drone else Shutdown())]))
     return actions
 
 

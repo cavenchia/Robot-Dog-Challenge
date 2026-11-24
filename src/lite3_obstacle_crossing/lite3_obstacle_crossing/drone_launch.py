@@ -58,13 +58,14 @@ class DroneLaunch(Node):
 
     def __init__(self):
         super().__init__('drone_launch')
+        self.cb = ReentrantCallbackGroup()
         P = self.declare_parameter
         P('cmd_vel_topic', '/nav_cmd_vel')
         P('cmd_vel_best_effort', False)
         P('odom_frame', 'odom')
         P('base_frame', 'base_link')
         P('scan_topic', '/scan')
-        P('image_topic', '/lite3_nav/relay/colour')   # '' = no camera (LiDAR only)
+        P('image_topic', '/lite3_nav/relay/colour/compressed')   # '' = no camera (LiDAR only)
         P('camera_hfov_deg', 69.0)          # Orbbec colour, 640x480
         P('camera_yaw_deg', 0.0)            # camera heading vs the body (+ left)
         # target_finder: 'auto' (default: the lit ball by colour in image_topic when it is in
@@ -95,6 +96,8 @@ class DroneLaunch(Node):
         P('search_step_deg', 30.0)
         P('search_span_deg', 180.0)
         P('look_dwell', 1.0)                # s still at each look before reading the camera
+        P('camera_wait', 1.5)               # s to wait for a fresh image after a look
+        P('debug_dir', '')                  # save each looked-at image here ('' = no)
         P('aim_tol_deg', 2.0)
         P('aim_settle', 1.5)
         P('turn_speed', 0.35)               # rad/s at most
@@ -127,7 +130,8 @@ class DroneLaunch(Node):
             'trigger_payload', 'trigger_repeat', 'trigger_url', 'trigger_timeout',
             'trigger_token', 'trigger_token_file', 'cloud_topic', 'level_frame', 'floor_z',
             'ball_bottom', 'ball_diameter', 'ball_range', 'ball_max_range', 'cloud_window',
-            'colour_above_middle', 'colour_request_topic')}
+            'colour_above_middle', 'colour_request_topic', 'camera_wait', 'debug_dir')}
+        self.n_saved = 0
         from std_msgs.msg import Float32
         self.colour_req_pub = self.create_publisher(Float32, self.p['colour_request_topic'], 10)
         self.create_timer(1.0, self.ask_colour, callback_group=self.cb)
@@ -140,7 +144,6 @@ class DroneLaunch(Node):
         self.clouds = []                # (monotonic, Nx3 in level_frame)
         self.cloud_sub = None
         self.fire_lock = threading.Lock()
-        self.cb = ReentrantCallbackGroup()
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
         self.cmd_pub = self.create_publisher(Twist, self.p['cmd_vel_topic'],
@@ -354,7 +357,8 @@ class DroneLaunch(Node):
         seen, no sensor data, or finder 'open_side')."""
         finder = self.p['target_finder']
         if finder == 'auto':
-            b = self.camera_bearing(after, 'ball', wait=1.5) if self.p['image_topic'] \
+            b = self.camera_bearing(after, 'ball', wait=self.p['camera_wait']) \
+                if self.p['image_topic'] \
                 else None
             return b if b is not None else \
                 self.lidar_bearing(after - self.p['cloud_window'] + 0.3, hint)
@@ -362,7 +366,7 @@ class DroneLaunch(Node):
             return self.lidar_bearing(after - self.p['cloud_window'] + 0.3, hint)
         if finder not in ('aruco', 'colour', 'ball'):
             return None
-        return self.camera_bearing(after, finder)
+        return self.camera_bearing(after, finder, wait=self.p['camera_wait'])
 
     def camera_bearing(self, after, finder, wait=1.5):
         end = time.monotonic() + wait
@@ -375,6 +379,13 @@ class DroneLaunch(Node):
             img = self.bgr(self.image[1])
             if img is None:
                 return None
+            if self.p['debug_dir']:
+                import cv2
+                import os
+                os.makedirs(self.p['debug_dir'], exist_ok=True)
+                self.n_saved += 1
+                cv2.imwrite(os.path.join(self.p['debug_dir'],
+                                         f'look_{self.n_saved:02d}.jpg'), img)
             if finder == 'ball':
                 hit = drone_aim.find_ball_image(img)
             elif finder == 'aruco':
@@ -425,6 +436,8 @@ class DroneLaunch(Node):
                 self.turn_to(y0 + rel, t0)
                 self.still(self.p['look_dwell'], t0)
                 yn = self.yaw_or(y0 + rel)
+                self.log(f'drone: look {math.degrees(rel):+.0f} deg off the start heading, '
+                         f'heading now {math.degrees(yn):.0f} deg (odom)')
                 hint = drone_aim.wrap(y0 + opened - yn) if opened is not None else None
                 b = self.target_bearing(time.monotonic() - 0.3, hint)
                 if b is not None:
