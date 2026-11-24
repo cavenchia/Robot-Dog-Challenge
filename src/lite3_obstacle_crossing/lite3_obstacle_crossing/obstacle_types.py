@@ -530,6 +530,15 @@ class Tracker:
                     named.pop('stairs', None)
                     best.type = max(named.items(), key=lambda kv: kv[1])[0] if named \
                         else 'unknown'
+                if best.type == 'stairs' and best.max_height > 0.90 and \
+                        best.face_width > 0.96:
+                    # taller than any real stairs top (0.66-0.82 with the rails) and box-wide:
+                    # a wall or curtain bar behind a ledge. J real_704r11: '20:stairs' h 0.99
+                    # w 0.99 step 0.11 d 0.20 {stairs 25}, ~70 s lost, the real stairs 21
+                    # (h 0.75) elsewhere
+                    named.pop('stairs', None)
+                    best.type = max(named.items(), key=lambda kv: kv[1])[0] if named \
+                        else 'unknown'
                 if rail_ and 'stairs' in named and (
                         best.type in ('terrain_cell', 'course_step', 'terrain_blocks') or
                         (best.type == 'terrain_triangles' and best.max_height >= 0.68)):
