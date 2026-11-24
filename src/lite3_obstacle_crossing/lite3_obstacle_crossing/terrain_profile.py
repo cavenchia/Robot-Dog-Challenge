@@ -47,8 +47,14 @@ def _f(name, default):
         return float(default)
 
 
+def mode():
+    """'climb' (this profile), 'rithika' (custom_code.py as written, sim A/B only) or ''."""
+    m = os.environ.get('LITE3_TERRAIN_PROFILE', '').strip().lower()
+    return 'climb' if m in ('climb', 'true', '1') else m
+
+
 def enabled():
-    return os.environ.get('LITE3_TERRAIN_PROFILE', '').strip().lower() in ('climb', 'true', '1')
+    return mode() == 'climb'
 
 
 @dataclass
