@@ -11,6 +11,13 @@
 ##   M05: the QR message says nothing about the QR-less survivor's room (it is not used). All QR-less survivor tracks
 ##   are one target: pos from the best measured sighting, room from the views that showed the poster with its room.
 ##   A measured position is never replaced by a guess. No pos known -> placeholder (the server rejects null).
+##   Arena origin: by default the robot's pose when the node first gets one (the dog must be on the start cell
+##   facing forward then) - SLAM's map origin is not always the start cell (upd_room bag: 2.8 m away, turned 144 deg).
+##   The origin is the EARLIEST pose in the TF buffer (start of the bag / run), so it does not move between replays.
+##   VLM stalls: views that were never judged (pushed out by newer ones, or whose query failed) go into a backlog
+##   (12 views, >= 2.5 s apart) and are judged afterwards; the VLM timeout is 20 s (giving up early only causes 429s).
+##   Signs / objects: depth from the nearer part of the box (the background is in the box too); a view's room vote
+##   for a thing more than 1.2 m away is weak (it is probably in the next cell).
 ##
 ## scene_new3: scene_new2 + scoring-rule changes (rules of 2026-11-24) - keeps reporting when TF is bad
 ##   - vocabulary: 8 scene types (+clothes_shop, fitness_centre, furniture_shop), medical_equipment;
@@ -72,7 +79,10 @@
 ##   --brain=auto|vlm|clip|none  SCENE_BRAIN   who judges views (default auto)
 ##   --m01-label=hand_tools      SCENE_M01_LABEL   object M01 asks for (fixed by the rules: hand_tools)
 ##   --m03-room=                 SCENE_M03_ROOM    only if known: prefer a QR survivor in this room (default: none)
-##   --start=x,y,yaw        SCENE_START        start cell centre pose in the map frame (default 0,0,0)
+##   --start=auto|map|x,y,yaw  SCENE_START     arena origin (start cell centre, +X = initial forward) in the map frame:
+##                                             auto (default) = where the dog is when the node first gets its pose
+##                                             (start of the bag / of the run: the dog must be on the start cell
+##                                             facing forward then); map = the map frame itself; x,y,yaw = given
 ##   --frame=map            SCENE_ARENA_FRAME
 ##   --hz=2                 SCENE_HZ           local analysis rate
 ##   --arena-max=8          SCENE_ARENA_MAX    positions farther than this (m) from the start = odometry jump, ignored
@@ -123,7 +133,9 @@ BRAIN_MODE  = _arg('brain', 'SCENE_BRAIN', 'auto')
 REPORT_LOG  = os.path.expanduser(_arg('report-log', 'SCENE_REPORT_LOG', '~/scene_reports.jsonl'))
 HISTORY_LOG = os.path.expanduser(_arg('history-log', 'SCENE_HISTORY_LOG', '~/scene_new_history.jsonl'))
 ARENA_FRAME = _arg('frame', 'SCENE_ARENA_FRAME', 'map')
-START       = [float(v) for v in _arg('start', 'SCENE_START', '0,0,0').split(',')]
+_START_ARG  = _arg('start', 'SCENE_START', 'auto').strip().lower()
+START_AUTO  = _START_ARG == 'auto'     # upd_room bag: SLAM's map origin was 2.6 m from the start cell, turned 144 deg
+START       = [0.0, 0.0, 0.0] if _START_ARG in ('auto', 'map') else [float(v) for v in _START_ARG.split(',')]
 HZ          = float(_arg('hz', 'SCENE_HZ', '2'))
 VERBOSE     = _flag('verbose', 'SCENE_VERBOSE')
 SHOW_EVAL   = _flag('show-eval', 'SCENE_SHOW_EVAL')   # practice marks are not trusted until the course matches the rules
@@ -170,7 +182,11 @@ QR_HZ, QR_HZ_ACTIVE, QR_ACTIVE_S = 2.0, 5.0, 6.0
 FACE_EVERY     = 2      # run the face cue every Nth analysed frame
 
 # Brain
-VLM_TIMEOUT_S  = 15.0
+VLM_TIMEOUT_S  = 20.0   # wait for slow answers: giving up does not free the gateway (one query per group at a
+                        # time), the next query then only gets HTTP 429 (upd_room: 10 s timeout -> ~25 s stall)
+BACKLOG_N      = 12     # views kept while the VLM is busy / stalled, judged afterwards ...
+BACKLOG_GAP_S  = 2.5    # ... at least this far apart (bag/camera time), so a long stall keeps the whole stretch
+BACKLOG_MAX_S  = 90.0   # ... and dropped when older than this (wall time)
 VLM_MIN_GAP_S  = 2.0    # between VLM queries (the gateway rate-limits: HTTP 429 at ~1 query / 2.5 s)
 CLIP_MIN_GAP_S = 1.5    # between local CLIP queries (CPU)
 CLIP_THREADS   = 2
@@ -660,6 +676,7 @@ class SceneNew(Node):
         self.qr_hits = deque(maxlen=200)    # (wall t, text) of every QR read (same-moment survivor pairing)
         self.pose_ok = None                 # last frame had a usable position (for 'position lost/back' events)
         self.cam_z0 = None                  # camera height at the first pose (pose sanity check)
+        self.start_set = not START_AUTO     # arena origin known (auto: taken from the first robot pose)
         self.depth_frame = 'camera_depth_optical_frame'
         self.panel_stats = Counter()        # wall-panel measurements: used / why not
         self.t_start = time.time()
@@ -685,6 +702,7 @@ class SceneNew(Node):
         # brain thread: gets the newest candidate view only
         self.brain_mode = 'none'
         self.brain_slot, self.brain_cv = None, threading.Condition()
+        self.backlog = deque()              # views pushed out of brain_slot before the VLM saw them (BACKLOG_N)
         self.clip = None
         self.reporter = Reporter(self)
 
@@ -802,6 +820,52 @@ class SceneNew(Node):
             sys.stdout.flush()
 
     # ---------- geometry ----------
+    def ensure_start(self, stamp):
+        """--start=auto: the arena origin is the robot's pose the first time TF has one (start of the bag / run).
+        Returns False while it is not known yet (no positions until then)."""
+        if self.start_set:
+            return True
+        with self.lock:
+            if self.start_set:
+                return True
+            tr = None
+            for t in (self.tf_oldest('base_link'), Time.from_msg(stamp), Time()):
+                if t is None:
+                    continue
+                try:
+                    tr = self.tf_buffer.lookup_transform(ARENA_FRAME, 'base_link', t)
+                    break
+                except Exception:
+                    tr = None
+            if tr is None:
+                return False
+            R, p = tf_matrix(tr)
+            START[:] = [float(p[0]), float(p[1]), math.atan2(R[1, 0], R[0, 0])]
+            self.start_set = True
+            self.event('INFO', f'arena origin = robot pose at start: {ARENA_FRAME} ({START[0]:.2f}, {START[1]:.2f}), '
+                               f'facing {math.degrees(START[2]):.0f} deg (--start=map to use the map frame as is)')
+            return True
+
+    def tf_oldest(self, frame):
+        """Earliest time at which the whole chain ARENA_FRAME <- frame is in the TF buffer (= start of the bag /
+        run), or None. The pose at the first processed frame was up to ~0.5 s later, with the dog already walking
+        (upd_room: the origin then varied by 0.3 m between replays)."""
+        try:
+            import yaml
+            frames = yaml.safe_load(self.tf_buffer.all_frames_as_yaml()) or {}
+        except Exception:
+            return None
+        t, f = 0.0, frame
+        for _ in range(10):
+            info = frames.get(f)
+            if not info:
+                break
+            t = max(t, float(info.get('oldest_transform', 0.0) or 0.0))
+            f = info.get('parent')
+            if f == ARENA_FRAME:
+                return Time(seconds=t + 0.01, clock_type=self.get_clock().clock_type) if t > 0 else None
+        return None
+
     def cam_tf(self, stamp, frame=None):
         """(R, t) camera->arena frame at the image time (falls back to latest), or None."""
         frame = frame or self.cam_frame
@@ -837,7 +901,7 @@ class SceneNew(Node):
         k = w / 640.0                           # the depth camera has a WIDER view than colour (fx 379 vs 461)
         return tuple(v * k for v in K_DEPTH_640)
 
-    def box_depth(self, depth, box, w, h):
+    def box_depth(self, depth, box, w, h, near=False):
         """Median depth (m) of the middle of a colour-pixel box. Depth is not registered to colour, so the
         box is mapped through both intrinsics (the small baseline is ignored)."""
         if depth is None:
@@ -854,7 +918,11 @@ class SceneNew(Node):
             return None
         c = c[::2, ::2]
         c = c[np.isfinite(c) & (c > 0.1)]
-        return float(np.median(c)) if c.size > 20 else None
+        if c.size <= 20:
+            return None
+        # near: a sign / object in front of a background - its box also holds the wall behind it (upd_room 64 s:
+        # sign 1.28 m, background 2.0 m, median 2.0 -> a cell too far); the target is the nearer part
+        return float(np.percentile(c, 25) if near else np.median(c))
 
     def pose_sane(self, pose):
         """A walking dog's camera stays near its start height and roughly level. Odometry that drifts away
@@ -981,7 +1049,7 @@ class SceneNew(Node):
             mid = a + (b - a) / max(np.linalg.norm(b - a), 1e-6) * (PANEL_LEN / 2)
         else:
             return self.panel_note(info, 'no gap seen')
-        pose = self.cam_tf(stamp, self.depth_frame)
+        pose = self.cam_tf(stamp, self.depth_frame) if self.start_set else None
         if pose is None or not self.pose_sane(pose):
             return self.panel_note(info, 'no pose')
         R, t = pose
@@ -1019,13 +1087,13 @@ class SceneNew(Node):
                 pass
         return None
 
-    def locate(self, pose, depth, box, w, h, lo=0.15, hi=NEAR_M):
+    def locate(self, pose, depth, box, w, h, lo=0.15, hi=NEAR_M, near=False):
         """Arena (x, y) of what is inside a colour-pixel box, pulled back off the wall; None without TF."""
         if pose is None or not self.pose_sane(pose):
             return None
         R, t = pose
         fx, fy, cx, cy = self.Kcolor(w, h)
-        d = self.box_depth(depth, box, w, h)
+        d = self.box_depth(depth, box, w, h, near)
         d = DEFAULT_M if d is None else min(max(d, lo), hi)
         u, v = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
         p = (R @ np.array([(u - cx) / fx * d, (v - cy) / fy * d, d]) + t)[:2]
@@ -1077,7 +1145,7 @@ class SceneNew(Node):
         self.check_time_jump()
         if msg.header.frame_id:
             self.cam_frame = msg.header.frame_id
-        pose = self.cam_tf(msg.header.stamp)
+        pose = self.cam_tf(msg.header.stamp) if self.ensure_start(msg.header.stamp) else None
         now = time.time()
         stamp_s = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         # (1) motion gate BEFORE decoding: turning fast = blurred view + wrong cell
@@ -1175,6 +1243,9 @@ class SceneNew(Node):
             with self.brain_cv:
                 prio = (2 if cues else 1, props)
                 if self.brain_slot is None or prio >= self.brain_slot['prio'] or now - self.brain_slot['t'] > 1.0:
+                    old = self.brain_slot
+                    if old is not None:                 # an unjudged view is replaced: keep it for later (upd_room:
+                        self.keep_backlog(old)          # the kitchen survivor was in view 2-3 s during a VLM stall)
                     self.brain_slot = {'img': full, 'stamp': stamp_s, 'stamp_msg': msg.header.stamp, 'pose': pose, 'depth': depth, 'key': key, 'thumb': thumb,
                                        'signs': signs, 'faces': faces, 'prio': prio, 't': now, 'reason': reason,
                                        'guess': self.last_good_cell}
@@ -1330,7 +1401,7 @@ class SceneNew(Node):
         if not found:
             return
         H, W = img.shape[:2]
-        pose = self.cam_tf(msg.header.stamp)
+        pose = self.cam_tf(msg.header.stamp) if self.ensure_start(msg.header.stamp) else None
         depth = self.latest_depth()
         now = time.time()
         for text, p in found:
@@ -1401,12 +1472,21 @@ class SceneNew(Node):
                 time.sleep(1.0)
                 continue
             with self.brain_cv:
-                if self.brain_slot is None and self.sign_slot is None:
+                if self.brain_slot is None and self.sign_slot is None and not self.backlog:
                     self.brain_cv.wait(1.0)
                 sjob, self.sign_slot = self.sign_slot, None
                 job = None
                 if sjob is None:
-                    job, self.brain_slot = self.brain_slot, None
+                    # alternate new views and the backlog (new views alone would starve it while the dog moves)
+                    if self.backlog and (self.brain_slot is None or getattr(self, '_last_live', False)):
+                        while job is None and self.backlog:
+                            old = self.backlog.popleft()
+                            if time.time() - old['t'] <= BACKLOG_MAX_S:
+                                job = old
+                                job['reason'] = 'backlog'
+                    if job is None:
+                        job, self.brain_slot = self.brain_slot, None
+                    self._last_live = job is not None and job.get('reason') != 'backlog'
             if sjob is not None:
                 if self.brain_mode == 'vlm':
                     backoff = self.ask_sign(sjob, backoff)
@@ -1429,6 +1509,10 @@ class SceneNew(Node):
             except Exception as e:
                 self.stats['brain_err'] += 1
                 msg = str(e)
+                if job['prio'][0] == 2 and not job.get('retried'):  # a view with cues: try it once more later
+                    job['retried'] = True
+                    with self.brain_cv:
+                        self.backlog.appendleft(job)
                 if '429' in msg:                               # rate limited: back off (honour retry-after)
                     m = re.search(r'retry-after (\d+(?:\.\d+)?)', msg)
                     backoff = float(m.group(1)) if m else min(30.0, max(5.0, 2 * backoff))
@@ -1451,6 +1535,25 @@ class SceneNew(Node):
             except Exception as e:
                 self.event('ERROR', f'digest: {type(e).__name__}: {e} in {str(ans)[:120]}')
             time.sleep(max(0.0, (VLM_MIN_GAP_S if mode == 'vlm' else CLIP_MIN_GAP_S) - dt))
+
+    def near_w(self, depth, box, w, h):
+        """Weight of a view's room vote for a thing in it: the view's scene_type is the room around the camera,
+        so a thing far away (likely in the next cell) gets a weak vote (upd_room: the market sign seen from inside
+        the kitchen at 1.3 m -> 'kitchen')."""
+        d = self.box_depth(depth, box, w, h, near=True)
+        return 1.0 if d is None or d <= 1.2 else 0.3
+
+    def keep_backlog(self, job):
+        """Keep an unjudged view for later: one per BACKLOG_GAP_S of camera time, cue views kept over plain ones
+        when full. brain_cv held."""
+        if self.backlog and abs(job['stamp'] - self.backlog[-1]['stamp']) < BACKLOG_GAP_S:
+            if (job['prio'][0], float(job['prio'][1])) > (self.backlog[-1]['prio'][0], float(self.backlog[-1]['prio'][1])):
+                self.backlog[-1] = job          # same moment: keep the one with more cues
+            return
+        self.backlog.append(job)
+        while len(self.backlog) > BACKLOG_N:
+            plain = [i for i, j in enumerate(self.backlog) if j['prio'][0] < 2]
+            del self.backlog[plain[0] if plain else 0]          # by index: the jobs hold numpy arrays
 
     def ask_sign(self, job, backoff):
         """Zoomed warning-sign crop -> VLM -> signs (+ hazards for the 5 M02 labels). Returns the new backoff."""
@@ -1602,8 +1705,10 @@ class SceneNew(Node):
                 if lb not in OBJECT_LABELS:
                     continue
                 b = norm_box(boxes.get(lb), W, H) if isinstance(boxes, dict) else None
-                xy = self.locate(pose, depth, b or (W * .3, H * .3, W * .7, H * .7), W, H)
-                t = self.objects.add(lb, xy, wgt, now, seen_room, guess, room_w=wgt * conf)
+                bb = b or (W * .3, H * .3, W * .7, H * .7)
+                xy = self.locate(pose, depth, bb, W, H, near=True)
+                t = self.objects.add(lb, xy, wgt, now, seen_room, guess,
+                                     room_w=wgt * conf * self.near_w(depth, bb, W, H))
                 if t.n == CONFIRM_N[mode]:
                     self.event('OBJECT', f'{lb} confirmed at {self.where(t)}'
                                + f' (room {self.room_of(t)[0] or "?"})')
@@ -1611,10 +1716,11 @@ class SceneNew(Node):
             hz = str(ans.get('hazard', 'none')).strip().lower().replace(' ', '_')
             if hz in HAZARD_LABELS or hz == 'other':
                 b = norm_box(ans.get('hazard_box'), W, H) or (job['signs'][0] if job['signs'] else None)
-                xy = self.locate(pose, depth, b or (W * .3, H * .3, W * .7, H * .7), W, H)
+                bb = b or (W * .3, H * .3, W * .7, H * .7)
+                xy = self.locate(pose, depth, bb, W, H, near=True)
                 wall = self.wall_cell(job['stamp_msg'], depth, b, W, H, f'hazard {hz}', xy) if b else None
                 self.add_sign(hz, str(ans.get('hazard_symbol') or '')[:30], xy, wgt, now, 'view', seen_room, guess, wall,
-                              room_w=wgt * conf)
+                              room_w=wgt * conf * self.near_w(depth, bb, W, H))
             # survivor poster: with a QR = M03 ('qr'), without = M05 ('noqr')
             if ans.get('survivor') in (True, 'true', 'yes', 1):
                 b = norm_box(ans.get('survivor_box'), W, H) or (job['faces'][0] if job['faces'] else None)
