@@ -965,6 +965,7 @@ class MissionRunner(Node):
                 k = (int(math.floor(X[jj, ii] / 0.05)), int(math.floor(Y[jj, ii] / 0.05)))
                 mem[k] = mem.get(k, 0) + 1
             fix = 0
+            fxs, fys = [], []
             for (kx, ky), n in mem.items():
                 if n < 3:
                     continue
@@ -973,10 +974,14 @@ class MissionRunner(Node):
                 if 0 <= ii < W and 0 <= jj < H and data[jj, ii] < OCC_MIN:
                     data[jj, ii] = 100
                     fix += 1
+                    fxs.append(kx * 0.05 + 0.025)
+                    fys.append(ky * 0.05 + 0.025)
             if fix:
                 m.data = data.astype(np.int8).ravel().tolist()
+                # where, so a kept board across the real gap shows in the log (E tr183 t2)
                 self.get_logger().info(f'map: {fix} outer-wall cells seen as wall before kept '
-                                       'as wall', throttle_duration_sec=30.0)
+                                       f'as wall at {sorted({(round(x_ * 5) / 5, round(y_ * 5) / 5) for x_, y_ in zip(fxs, fys)})[:20]}',
+                                       throttle_duration_sec=30.0)
         except Exception as e:      # noqa: BLE001 - never lose the map over this
             self.get_logger().warn(f'wall memory: {e!r}', throttle_duration_sec=30.0)
         self.map = m
@@ -9687,6 +9692,23 @@ class MissionRunner(Node):
                         # the gap at (0.7,5.1) with 286 s left, scored not in the final cell
                         self.log(f'exit: at ({robot[0]:.1f},{robot[1]:.1f}), {side:.2f} m beside '
                                  'the gap chosen: not the final cell')
+                        return False
+                    # and far enough in: E tr183 t2 rerun "stopped in the final cell at
+                    # (0.5,4.5)" beside the gap chosen but 0.64 m off the outline (5.14), the
+                    # truth (0.53,4.35), short of the scoring line; the same 0.45 m-past-the-
+                    # entry-edge test as final_cell_at
+                    b = self.bounds
+                    u, v = b.local(robot[0], robot[1])
+                    c_, s_ = math.cos(b.start[2]), math.sin(b.start[2])
+                    lu, lv = c_ * gox + s_ * goy, -s_ * gox + c_ * goy
+                    if abs(lu) >= abs(lv):
+                        dout = b.xmax - u if lu > 0 else u - b.xmin
+                    else:
+                        dout = b.ymax - v if lv > 0 else v - b.ymin
+                    cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
+                    if dout > cell - 0.45:
+                        self.log(f'exit: at ({robot[0]:.1f},{robot[1]:.1f}), {dout:.2f} m from the '
+                                 'outline: not far enough into the final cell')
                         return False
                 if ch is None and self.final_cell_at(robot) is None and \
                         self.bounds.inside(robot[0], robot[1], 0.0):
