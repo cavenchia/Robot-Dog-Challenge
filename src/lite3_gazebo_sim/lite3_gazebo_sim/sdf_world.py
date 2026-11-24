@@ -20,7 +20,12 @@ from lite3_obstacle_crossing.names import CELL_FILLS, thing_name
 # The LiDAR was upright here before: its lowest ray (-7 deg) never saw the floor under a
 # curtain, so the cloth never looked hanging (3x6 round 14: three seeds stopped 0.7 m short).
 GEMINI_MOUNT = (0.252, 0.0, 0.074, 20.0)   # on the head, looking down at the floor ahead
-MID360_MOUNT = (0.187, 0.0, 0.125, 15.0)   # dome at the front of the back, tilted down
+MID360_MOUNT = (0.187, 0.0, 0.125, 15.0)
+# the dog's own front camera: level, low res (caven 2026-11-22/24), the drone aim's colour stream
+FRONT_MOUNT = (0.28, 0.0, 0.03, 0.0)
+FRONT = dict(hfov_deg=70.0, width=320, height=240, rate=5)
+# drone target (caven 2026-11-24): grey/glowing ball 1.5 m across, centre 2 m up, 15 m out
+BALL = dict(diameter=1.5, centre_z=2.0, distance=15.0, color='0.55 0.55 0.58 1')   # dome at the front of the back, tilted down
 
 # Orbbec Gemini 335: 90 x 65 deg depth FOV, 0.26 m minimum range. Real stereo depth noise grows
 # with range; a flat 6 mm is about right at 1-2 m where the detector works.
@@ -392,13 +397,57 @@ def lite3_model(start, body_height=0.30):
         f'<range><min>{m["near"]}</min><max>{m["far"]}</max><resolution>0.01</resolution></range>'
         f'<noise><type>gaussian</type><mean>0</mean><stddev>{m["noise"]}</stddev></noise>'
         f'<visibility_mask>1</visibility_mask></lidar></sensor>')
+    fx_, fy_, fz_, fp_ = FRONT_MOUNT
+    front = (
+        f'<sensor name="front_cam" type="camera"><pose>{_f(fx_, fy_, fz_, 0, math.radians(fp_), 0)}'
+        f'</pose><topic>lite3/front_cam</topic><update_rate>{FRONT["rate"]}</update_rate>'
+        f'<camera><horizontal_fov>{math.radians(FRONT["hfov_deg"]):.4f}</horizontal_fov>'
+        f'<image><width>{FRONT["width"]}</width><height>{FRONT["height"]}</height>'
+        f'<format>R8G8B8</format></image><clip><near>0.1</near><far>60</far></clip>'
+        f'<visibility_mask>1</visibility_mask></camera></sensor>')
     return (
         f'<model name="lite3"><pose>{_f(x, y, body_height, 0, 0, math.radians(yaw_deg))}</pose>'
         f'<link name="base_link"><gravity>false</gravity><inertial><mass>12</mass><inertia>'
         f'<ixx>0.1</ixx><iyy>0.3</iyy><izz>0.3</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>'
-        f'</inertial>{"".join(body)}{gemini}{mid360}</link>'
+        f'</inertial>{"".join(body)}{gemini}{mid360}{front}</link>'
         f'<plugin filename="lite3_kinematic_pose" name="lite3_gazebo_sim::KinematicPose">'
         f'<topic>/model/lite3/set_pose</topic></plugin></model>')
+
+
+def drone_target(scenario):
+    """(x, y, z) of the drone target ball: BALL['distance'] m out from the final cell, through
+    the exit (arena_info.exit), or scenario['drone_target'] if given; None without either."""
+    if scenario.get('drone_target'):
+        return tuple(float(v) for v in scenario['drone_target'])
+    info = scenario.get('arena_info') or {}
+    ex = info.get('exit')
+    if not ex:
+        return None
+    cell = float(info.get('cell', 1.02))
+    W, H = info.get('cols', 0) * cell, info.get('rows', 0) * cell
+    x, y = float(ex[0]), float(ex[1])
+    # outward from the side the exit is on; the final cell's centre is ~1 m back inside
+    if y >= H - 0.01:
+        d = (0.0, 1.0)
+    elif y <= 0.01:
+        d = (0.0, -1.0)
+    elif x >= W - 0.01:
+        d = (1.0, 0.0)
+    else:
+        d = (-1.0, 0.0)
+    fx, fy = x - d[0] * 1.0, y - d[1] * 1.0
+    return (fx + d[0] * BALL['distance'], fy + d[1] * BALL['distance'], BALL['centre_z'])
+
+
+def ball_model(p):
+    if p is None:
+        return ''
+    r = BALL['diameter'] / 2
+    c = BALL['color']
+    return (f'<model name="drone_target"><static>true</static><pose>{_f(*p, 0, 0, 0)}</pose>'
+            f'<link name="link"><visual name="v"><geometry><sphere><radius>{r}</radius></sphere>'
+            f'</geometry><material><ambient>{c}</ambient><diffuse>{c}</diffuse>'
+            f'<emissive>0.15 0.15 0.15 1</emissive></material></visual></link></model>')
 
 
 def build_world_sdf(scenario):
@@ -419,16 +468,17 @@ def build_world_sdf(scenario):
           name="ignition::gazebo::systems::SceneBroadcaster"/>
   <plugin filename="ignition-gazebo-user-commands-system"
           name="ignition::gazebo::systems::UserCommands"/>
-  <scene><ambient>0.6 0.6 0.6 1</ambient><background>0.8 0.85 0.9 1</background></scene>
+  <scene><ambient>0.6 0.6 0.6 1</ambient><background>0.97 0.97 0.97 1</background></scene>
   <light type="directional" name="sun"><cast_shadows>false</cast_shadows><pose>0 0 10 0 0 0</pose>
     <diffuse>0.9 0.9 0.9 1</diffuse><direction>-0.4 0.2 -0.9</direction></light>
   <model name="floor"><static>true</static><link name="link">
-    <collision name="c"><geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry></collision>
-    <visual name="v"><geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry>
-      <material><ambient>0.45 0.45 0.45 1</ambient><diffuse>0.45 0.45 0.45 1</diffuse></material></visual>
+    <collision name="c"><geometry><plane><normal>0 0 1</normal><size>80 80</size></plane></geometry></collision>
+    <visual name="v"><geometry><plane><normal>0 0 1</normal><size>80 80</size></plane></geometry>
+      <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material></visual>
   </link></model>
   {arena_model(scenario.get('arena'))}
   {obstacles}
+  {ball_model(drone_target(scenario))}
   {lite3_model(scenario['start'])}
 </world>
 </sdf>

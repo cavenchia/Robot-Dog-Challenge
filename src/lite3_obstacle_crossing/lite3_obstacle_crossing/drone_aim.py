@@ -236,3 +236,42 @@ def find_ball(pts, floor_z=-0.365, bottom=2.0, diameter=1.5, min_range=4.0, max_
         return None
     best = min(found)
     return best[1:]
+
+
+# ---------------------------------------------------------------- the ball, by camera
+
+def find_ball_image(bgr, min_px=6, max_px=200, top_frac=0.6, min_round=0.55,
+                    dv=35, sat=90):
+    """The target ball in a level colour image: (cx, cy, diameter_px), or None.
+
+    caven 2026-11-24: a giant grey or glowing ball, 1.5 m across, centre 2 m up, 15 m away,
+    in white surroundings. So: pixels that are clearly darker or brighter than the white
+    background (|V - median V| > dv, a grey ball) or strongly coloured (S > sat, a lit one),
+    grouped into blobs; the ball is a round blob (area / circle-of-its-width > min_round, aspect
+    0.6-1.6), min_px-max_px wide, in the top top_frac of the picture (it hangs above a level
+    camera: ~6 deg up at 15 m). Walls and boards are long, the floor is at the bottom.
+    The largest such blob wins."""
+    import cv2
+    h, w = bgr.shape[:2]
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    top = int(h * top_frac)
+    v = hsv[:top, :, 2].astype(np.int16)
+    s = hsv[:top, :, 1]
+    bg = int(np.median(v))
+    mask = ((np.abs(v - bg) > dv) | ((s > sat) & (v > 60))).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    n, lab, stats, cents = cv2.connectedComponentsWithStats(mask)
+    best = None
+    for i in range(1, n):
+        x, y, bw, bh, area = stats[i]
+        if bw < min_px or bw > max_px or not 0.6 <= bh / max(bw, 1) <= 1.6:
+            continue
+        if x == 0 or x + bw >= w:
+            continue                    # cut by the picture's side: aim from a fuller view
+        d = (bw + bh) / 2.0
+        if area / (math.pi * d * d / 4.0) < min_round:
+            continue
+        if best is None or area > best[3]:
+            best = (float(cents[i][0]), float(cents[i][1]), float(d), int(area))
+    return best[:3] if best else None

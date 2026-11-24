@@ -192,3 +192,26 @@ def test_find_ball_ignores_hall_without_ball():
 def test_find_ball_hint_rules_out_other_side():
     assert da.find_ball(hall_cloud((15.0, 1.0)), hint=math.pi) is None
     assert da.find_ball(hall_cloud((15.0, 1.0)), hint=0.0) is not None
+
+
+def ball_scene(cx, cy=90, d=23, ball=(128, 128, 128), w=320, h=240):
+    cv2 = pytest.importorskip('cv2')
+    img = np.full((h, w, 3), 245, np.uint8)                     # white hall
+    img[150:, :] = (200, 200, 200)                               # floor
+    img[110:150, 0:60] = (60, 90, 140)                           # an arena board at the side
+    img[95:150, 280:320] = (70, 100, 150)
+    cv2.circle(img, (cx, cy), d // 2, ball, -1)
+    return img
+
+
+@pytest.mark.parametrize('cx', [40, 160, 250])
+@pytest.mark.parametrize('ball', [(128, 128, 128), (255, 200, 40)])   # grey, glowing blue
+def test_find_ball_image(cx, ball):
+    hit = da.find_ball_image(ball_scene(cx, ball=ball))
+    assert hit is not None and abs(hit[0] - cx) < 2 and 18 < hit[2] < 28
+
+
+def test_find_ball_image_none_without_ball():
+    img = ball_scene(160)
+    img[60:120, 140:180] = 245
+    assert da.find_ball_image(img) is None

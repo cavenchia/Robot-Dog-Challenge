@@ -103,6 +103,8 @@ def setup(context):
     remap_cmd = [('cmd_vel', RAW_CMD)]
 
     actions = []
+    relay_started = relay and (lc('start_slam').lower() == 'true' or
+                               lc('start_nav2').lower() == 'true')
     if relay and (lc('start_slam').lower() == 'true' or lc('start_nav2').lower() == 'true'):
         ins, outs = [lidar_src], [lidar_feed]
         strides, ranges, rates = [1], [0.0], [0.0]          # LiDAR: pass-through, one copy
@@ -133,13 +135,40 @@ def setup(context):
             # snapshot pulls end after this many frames (real dog 2026-11-24: a 2 s image pull
             # left /imu/data with gaps up to 0.76 s); 0 = the whole pull time
             frames.append(int(lc('snapshot_frames')) if snap else 0)
+        trigs = [''] * len(ins)
+        if lc('colour_topic'):
+            # drone aim (caven 2026-11-24): ONE colour stream, pulled only while drone_launch
+            # asks for it on its own trigger (in the final cell), shrunk and rate-limited
+            ins.append(lc('colour_topic'))
+            outs.append(RELAY + 'colour')
+            kinds.append('colour')
+            strides.append(int(lc('colour_stride')))
+            ranges.append(0.0)
+            rates.append(float(lc('colour_rate')))
+            demand.append(True)
+            raws.append('')
+            frames.append(0)
+            trigs.append('/lite3_nav/colour_request')
         actions.append(Node(
             package='lite3_navigation', executable='cloud_relay', name='cloud_relay',
             output='screen', parameters=[{**common, 'inputs': ins, 'outputs': outs,
                                           'strides': strides, 'max_ranges': ranges,
                                           'max_rates': rates, 'on_demand': demand,
                                           'kinds': kinds, 'raw_outputs': raws,
-                                          'max_frames': frames}]))
+                                          'max_frames': frames, 'triggers': trigs}]))
+    if lc('colour_topic') and not relay_started:
+        # no LiDAR relay (relay:=false, the sim): a relay of its own for the colour stream
+        actions.append(Node(
+            package='lite3_navigation', executable='cloud_relay', name='colour_relay',
+            output='screen', parameters=[{**common, 'inputs': [lc('colour_topic')],
+                                          'outputs': [RELAY + 'colour'], 'kinds': ['colour'],
+                                          'strides': [int(lc('colour_stride'))],
+                                          'max_ranges': [0.0],
+                                          'max_rates': [float(lc('colour_rate'))],
+                                          'on_demand': [True], 'max_frames': [0],
+                                          'raw_outputs': [''],
+                                          'triggers': ['/lite3_nav/colour_request'],
+                                          'warmup_s': 0.0}]))
     if lc('start_slam').lower() == 'true':
         actions += [
             Node(package='lite3_navigation', executable='flat_base', name='flat_base',
@@ -255,6 +284,12 @@ def generate_launch_description():
                               description='depth_snapshot source: points (/camera/depth/points) '
                                           'or image (depth_image_topic, projected on the VC)'),
         DeclareLaunchArgument('depth_image_topic', default_value='/camera/depth/image_raw'),
+        DeclareLaunchArgument('colour_topic', default_value='',
+                              description="colour camera the relay pulls ONLY while the drone "
+                                          "aim asks (/lite3_nav/colour_request); '' = none"),
+        DeclareLaunchArgument('colour_stride', default_value='1',
+                              description='2 = half width and height before JPEG'),
+        DeclareLaunchArgument('colour_rate', default_value='5.0'),
         DeclareLaunchArgument('lidar_once', default_value='false',
                               description='with relay:=true: pull only the Livox CustomMsg '
                                           '(livox_custom_topic), relay it for FAST-LIO and decode '

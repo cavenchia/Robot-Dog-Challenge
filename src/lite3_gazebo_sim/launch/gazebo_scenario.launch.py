@@ -50,6 +50,7 @@ def setup(context):
     obstacles = os.path.join(oc_share, 'config', 'obstacles.yaml')
     gui = lc('gui').lower() == 'true'
     nav = lc('nav')
+    drone = lc('drone').lower() == 'true' and nav == 'nav2'
     sim_params = dict(sc.get('sim_params', {}))
     if nav == 'nav2':
         # SLAM owns map -> odom. odom = world frame, so the SLAM map starts aligned with the
@@ -70,6 +71,7 @@ def setup(context):
                  '/model/lite3/set_pose@geometry_msgs/msg/Pose]ignition.msgs.Pose',
                  '/lite3/gemini/points@sensor_msgs/msg/PointCloud2[ignition.msgs.PointCloudPacked',
                  '/lite3/mid360/points@sensor_msgs/msg/PointCloud2[ignition.msgs.PointCloudPacked',
+                 '/lite3/front_cam@sensor_msgs/msg/Image[ignition.msgs.Image',
              ]),
         Node(package='lite3_gazebo_sim', executable='cloud_relay', output='screen'),
         # the camera's QR / scene recogniser (the sim renders none to read)
@@ -87,6 +89,9 @@ def setup(context):
                               # the sim courses' cells (1.0 m); the real course is ~1.1 m
                               'grid_cell': str((sc.get('arena_info') or {}).get('cell', 1.1)),
                               'start_slam': 'true', 'start_nav2': 'true',
+                              # the drone aim's one colour stream, pulled through the relay
+                              # only while drone_launch asks (in the final cell)
+                              'colour_topic': '/lite3/front_cam' if drone else '',
                               'log_level': lc('nav_log_level')}.items()))
     elif nav == 'ground_truth':
         actions.append(Node(package='lite3_crossing_sim', executable='fake_nav2', output='screen',
@@ -105,6 +110,12 @@ def setup(context):
              parameters=[{'config_file': obstacles, 'curtain_check': 'sim',
                           'curtain_truth': scenario_path, **sc.get('crossing_params', {})}]),
     ]
+    if drone:
+        # caven 2026-11-24: aim at the ball in the final cell after the mission (sim: no RPi)
+        actions.append(Node(
+            package='lite3_obstacle_crossing', executable='drone_launch', output='screen',
+            parameters=[{'trigger': 'none', 'camera_hfov_deg': 70.0, 'floor_z': 0.0,
+                         'image_topic': '/lite3_nav/relay/colour', 'cmd_vel_topic': '/cmd_vel'}]))
     if lc('rviz').lower() == 'true':
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='log',
                             arguments=['-d', os.path.join(share, 'rviz', 'lite3_sim.rviz')]))
@@ -122,6 +133,8 @@ def setup(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('scenario', default_value=''),
+        DeclareLaunchArgument('drone', default_value=os.environ.get('LITE3_DRONE', 'true'),
+                              description='drone_launch aims at the sim ball after the mission'),
         DeclareLaunchArgument('gui', default_value='false'),
         DeclareLaunchArgument('rviz', default_value='false',
                               description='also start RViz with rviz/lite3_sim.rviz'),
