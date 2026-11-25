@@ -10048,7 +10048,7 @@ class MissionRunner(Node):
                          'the stairs and the curtain done: heading for the exit')
                 return True
             if not SCAN_BACK_IN and self.final_mode() and self.done_type('stairs') and \
-                    self.done_curtain() and self.final_cell_at(robot) is not None:
+                    self.done_curtain() and self.in_gap_cell(robot):
                 # the sims' final cell is inside the outline: standing in it with both must-dos
                 # done is "out", and caven 25 Nov: no scan trips back in once out with the
                 # stairs and the curtain done (LITE3_SCAN_BACK_IN off). H tr732 t2 was in the
@@ -12523,6 +12523,31 @@ class MissionRunner(Node):
                 tx, ty, tyaw = pose_xyyaw(t.entry_pose)
                 if cells_.of(tx + 0.6 * math.cos(tyaw), ty + 0.6 * math.sin(tyaw)) == here:
                     return True
+        return False
+
+    def in_gap_cell(self, robot):
+        """Standing in an outline cell whose outer wall has a seen exit gap (on an allowed
+        side), level, not on a tile. final_cell_at needs the exit's final_xy, set only once
+        the exit step chooses it: H tr743 t2 stood in trial 2's final cell for 70 s after both
+        must-dos and the explore stop never fired."""
+        cells_ = getattr(self, 'cells', None)
+        if robot is None or cells_ is None or self.bounds is None or not self.exits or \
+                self.leaning_steep(10.0) or not self.exit_gap_seen():
+            return False
+        here = cells_.of(robot[0], robot[1])
+        if here is None:
+            return False
+        for e in self.exits:
+            ox, oy = self.bounds.outward(e[0], e[1])
+            if not self.exit_side_ok(ox, oy, e[0], e[1]):
+                continue
+            # the frontier goal sits outside: in to the outline, then 0.3 m on into its cell
+            for k in range(0, 16):
+                qx, qy = e[0] - 0.1 * k * ox, e[1] - 0.1 * k * oy
+                if self.bounds.inside(qx, qy, 0.0):
+                    if cells_.of(qx - 0.3 * ox, qy - 0.3 * oy) == here:
+                        return True
+                    break
         return False
 
     def final_cell_at(self, robot):
