@@ -5254,7 +5254,7 @@ class MissionRunner(Node):
                 return o
         return None
 
-    def enter_cell_square(self, n, robot, why):
+    def enter_cell_square(self, n, robot, why, wall_risky_ok=False):
         """Under LITE3_BOX_TILES: into cell n from the middle of a visited neighbour open to it,
         square on, straight in at STEPUP_SPEED (it may be a ~20 cm box). True if it went."""
         cells = self.cells
@@ -5283,6 +5283,17 @@ class MissionRunner(Node):
             self.log(f'explore: {why}: cell {n} holds the crossed stairs: no plain walk in')
             return False
         risky = self.stairs_like_in(n)
+        if risky is not None and wall_risky_ok and \
+                risky.id in (getattr(self, 'cell_wall_skips', set()) |
+                             getattr(self, 'stairs_wall_skips', set())) and \
+                float(getattr(risky, 'max_height', 0.0) or 0.0) < 0.60:
+            # looked at already, and ruled out as a crossing (it "crosses / climbs into the
+            # outer wall", a tile fitted onto the side wall) and not rail-high: nothing else
+            # will ever cross this cell, so the square-on box-gait walk goes in. Real dog 25
+            # Nov troughs: "still there after the look: a square-on walk in" x8 refused, 40 s
+            self.log(f'explore: {why}: {risky.type} {risky.id} in {n} was ruled out as fitted '
+                     'into the outer wall: square on in anyway, in the box gait')
+            risky = None
         sq_t = self.__dict__.setdefault('square_stuck_t', {})
         if n in getattr(self, 'square_stuck', {}) and n not in sq_t:
             sq_t[n] = time.monotonic()
@@ -8249,8 +8260,15 @@ class MissionRunner(Node):
                     # "unknown (stairs-like)" troughs/triangles tile). Square on, box gait
                     self.log(f'walk: plan step {cur} -> {tgt}: {risky.type} {risky.id} still '
                              'there after the look: a square-on walk in, not a Nav2 leg')
-                    if not self.enter_cell_square(tgt, robot, 'stairs-like cell'):
+                    if not self.enter_cell_square(tgt, robot, 'stairs-like cell',
+                                                  wall_risky_ok=True):
                         self.sleep(2.0)     # refused: no tight loop (still never Nav2 onto it)
+                        # twice refused: not this step again (8 refusals in 15 s, real dog 25
+                        # Nov troughs run 2)
+                        rf_ = self.__dict__.setdefault('square_refused', {})
+                        rf_[tgt] = rf_.get(tgt, 0) + 1
+                        if rf_[tgt] >= 2:
+                            self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
                     self.cw_pick_t = time.monotonic()
                     return 'acted'
                 return None
