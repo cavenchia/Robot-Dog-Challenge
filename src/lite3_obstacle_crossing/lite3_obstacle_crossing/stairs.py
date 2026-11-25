@@ -156,6 +156,9 @@ def ai_label_check(run):
         t = cfg.type_by_name('stairs')
     lo, hi = getattr(t, 'entry_step_height', (0.13, 0.18)) if t is not None else (0.13, 0.18)
     h = float(o.entry_step_height)
+    # a track already typed stairs: its first step may drift a little after typing (sims read
+    # the real stairs 0.14-0.19); up to the stairs-shaped cap (22 cm), not the typing range
+    hi = max(hi, 0.22)
     if not lo <= h <= hi:
         return False, f'first step {h:.3f} m outside the stairs range {lo:.2f}-{hi:.2f} m'
     inner = getattr(t, 'inner_height', None) if t is not None else None

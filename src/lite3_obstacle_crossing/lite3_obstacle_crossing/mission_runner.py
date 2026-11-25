@@ -1121,7 +1121,8 @@ class MissionRunner(Node):
             if stop_if is not None and stop_if():
                 return None
             try:
-                self.last_stop_check()
+                if not str(getattr(self, 'manager_state', '')).startswith('STAIRS:AI'):
+                    self.last_stop_check()      # (never stop the dog mid-stairs in AI)
             except LastStop:
                 if on_pause:
                     on_pause()          # cancels the goal: the dog must stand still now
@@ -1282,6 +1283,12 @@ class MissionRunner(Node):
             if nav:
                 cancel()
             raise
+        if r is None and not stopped and name == 'cross_obstacle' and \
+                self.manager_state.startswith('STAIRS:AI'):
+            # in the AI stairs gait: never cancel it on the stairs. stairs.py has its own caps
+            # (2.3 m, 60 s) and the crossing manager's AI guard, and Exit AI always runs
+            self.log(f'{name}: over time in {self.manager_state}; letting the AI stairs finish')
+            r = self.wait_future(res, 65.0)
         if r is None and not stopped and name == 'cross_obstacle' and \
                 self.manager_state.startswith(('CROSS', 'SETTLE', 'SWITCH')):
             # never cut a crossing with the feet on the cell: the dog stopped half on it, still
