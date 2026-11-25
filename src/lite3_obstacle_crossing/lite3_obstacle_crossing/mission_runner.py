@@ -4326,10 +4326,24 @@ class MissionRunner(Node):
         di, dj = goal[0] - here[0], goal[1] - here[1]
         if (di, dj) == (0, 0):
             return False
-        if abs(di) >= abs(dj):
-            n = (here[0] + (1 if di > 0 else -1), here[1])
-        else:
-            n = (here[0], here[1] + (1 if dj > 0 else -1))
+        cand = []
+        if di:
+            cand.append((abs(di), (here[0] + (1 if di > 0 else -1), here[1])))
+        if dj:
+            cand.append((abs(dj), (here[0], here[1] + (1 if dj > 0 else -1))))
+        cand = [c_ for _, c_ in sorted(cand, key=lambda t: -t[0])]
+        rooms = self.room_cells()
+        # never into a room cell, and the open side first on a diagonal: F tr575 t1, off
+        # triangles 25 towards (1.5,0.6) diagonally, "into cell (0, 2)" = trial 1's workshop
+        # room, nose down at its back wall, tilt 22, frozen to the end
+        ok_ = [c_ for c_ in cand if c_ not in rooms and self.cell_open_to(here, c_)]
+        if not ok_:
+            ok_ = [c_ for c_ in cand if c_ not in rooms]
+        if not ok_:
+            self.log(f'{o.type} {o.id}: no Nav2 leg off the box, and the way towards its '
+                     'pre-stage spot is a room: not walking off that way')
+            return False
+        n = ok_[0]
         self.log(f'{o.type} {o.id}: no Nav2 leg off the box: a square-on walk into cell {n}, '
                  f'towards its pre-stage spot ({px:.1f},{py:.1f})')
         # leaning on the box (E real_707: tilt 14, "leaning 10+ deg: no square-on walk", ten
@@ -5751,6 +5765,11 @@ class MissionRunner(Node):
             # at tilt 19 from 309 s to the end (-25)
             self.log(f'explore: {why}: cell {n} is a box the dog had to walk back off twice: '
                      'not onto it again')
+            return False
+        if n in self.room_cells():
+            # never into a room (caven 2026-11-21): F tr575 t1 walked off the triangles into
+            # trial 1's workshop room and froze nose down at its back wall
+            self.log(f'explore: {why}: cell {n} is a room: not walking in')
             return False
         (x, y), _ = cell_centre(cells, n)
         gait = self.get_parameter('explore_walk_gait').value
