@@ -1335,6 +1335,16 @@ class MissionRunner(Node):
             return False
         if BOX_TILES and self.up_on_box():
             return self.box_goto(x, y)
+        if BOX_TILES and self.raised():
+            zt_g = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if zt_g is not None and zt_g[1] >= math.radians(6.0):
+                # leaning 6+ deg on a tile (troughs ribs: no measured edge, so not "up on a
+                # box"): no Nav2 leg, it turns in place as it goes. E tr497 t1: tilt 12, a 10 deg
+                # stepped turn, then a frontier goal's Nav2 leg spun the dog 34 deg, tilt 21,
+                # frozen (caven: turns on terrain 30 deg at most, with a pause)
+                self.log(f'goto ({x:.1f},{y:.1f}): leaning {math.degrees(zt_g[1]):.0f} deg on a '
+                         'tile: no Nav2 leg')
+                return False
         here_w = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if BOX_TILES and here_w is not None and self.crossed_tile_under(here_w) is not None:
             # level on a tile it crossed (troughs ribs on the floor: z barely up): no Nav2 leg
@@ -5531,7 +5541,11 @@ class MissionRunner(Node):
         if risky is not None and wall_risky_ok and \
                 risky.id in (getattr(self, 'cell_wall_skips', set()) |
                              getattr(self, 'stairs_wall_skips', set())) and \
-                float(getattr(risky, 'max_height', 0.0) or 0.0) < 0.60:
+                float(getattr(risky, 'max_height', 0.0) or 0.0) < \
+                (0.60 if self.done_type('stairs') else 0.36):
+            # (0.36 m+ with the stairs not done: maybe the stairs' side, 101319e. E tr497 t2:
+            # "triangles 19 ruled out as fitted into the outer wall: square on in anyway"
+            # into (4, 1), pitched 9, tilt 18, then frozen leaning 11 by stairs 36)
             # looked at already, and ruled out as a crossing (it "crosses / climbs into the
             # outer wall", a tile fitted onto the side wall) and not rail-high: nothing else
             # will ever cross this cell, so the square-on box-gait walk goes in. Real dog 25
@@ -8316,6 +8330,17 @@ class MissionRunner(Node):
                     return False
                 return cells.of(ex, ey) == tgt or self.target_cell('gateway', t[2]) == tgt
             g = [t for t in targets if t[1] == 'gateway' and in_tgt(t)]
+            cur_c = cells.of(robot[0], robot[1])
+            if g and BOX_TILES and self.obstacle_kind(g[0][2][0]) == 'terrain' and \
+                    tgt not in cells.first and self.tile_dead_end(tgt, cur_c, need_tile=False):
+                # caven 2026-11-25 card "Yes, skip tile dead ends", the cell walk too: F tr502
+                # t1 crossed terrain_cell 22 (its entry fitted at the far end) into trial 1's
+                # walled (2, 1) 11 s after explore had skipped it, boxed in to the end
+                self.log(f'walk: cell {tgt} is a tile dead end: not crossing '
+                         f'{g[0][2][0].type} {g[0][2][0].id} into it (caven 2026-11-25)')
+                self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
+                self.cw_pick_t = time.monotonic()
+                return 'acted'
             if g:
                 g.sort(key=lambda t: math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]))
                 first = self.gateway_cell_first(g[0], robot)
@@ -11785,6 +11810,11 @@ class MissionRunner(Node):
         """The outward direction of the exit (far) wall if the dog stands well inside a cell
         on it, else None."""
         if robot is None or self.bounds is None or self.start_pose is None:
+            return None
+        if not self.bounds.inside(robot[0], robot[1], -0.10):
+            # outside the outline is no cell on the exit wall: E tr505 t2 walked out of the real
+            # gap, wandered 1 m west outside, and "time up in a cell on the exit wall at
+            # (-1.0,4.4)" stopped it there
             return None
         cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
         # well inside the row, not on its inner edge: 540 r334 A stopped at (2.30,5.23) by the
