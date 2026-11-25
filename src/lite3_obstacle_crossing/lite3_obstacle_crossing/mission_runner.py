@@ -105,6 +105,10 @@ STAIRS_SHAPED_MAX_STEP = float(os.environ.get('LITE3_STAIRS_SHAPED_MAX_STEP', '0
 # caven 2026-11-25 card "Yes, only from 6 cm up":
 # no gap walk on under +6 cm (troughs ribs). LITE3_GAP_WALK_MIN_Z=0 turns the limit off
 GAP_WALK_MIN_Z = float(os.environ.get('LITE3_GAP_WALK_MIN_Z', '0.06') or 0)
+# caven 2026-11-25 card "Walk on slowly after 30 s": frozen this long on the ribs under +6 cm
+# -> one slow walk forward across them. LITE3_RIBS_WALK_S=0 turns it off
+RIBS_WALK_S = float(os.environ.get('LITE3_RIBS_WALK_S', '30') or 0)
+RIBS_WALK_SPEED = 0.10
 # frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
 FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
@@ -4160,6 +4164,8 @@ class MissionRunner(Node):
         if zt_w is not None and self.floor_z is not None and zt_w[0] - self.floor_z < 0.06:
             # caven 2026-11-25 card "Yes, skip it under +6 cm": tilted but barely raised (the
             # troughs ribs), the walk on took G tr537 / E tr543 t1 from tilt 12 to 21
+            if self.ribs_walk_on(robot, why):
+                return True
             self.log(f'{why}: frozen, but only {100 * (zt_w[0] - self.floor_z):+.0f} cm up '
                      '(troughs ribs): no walk on under +6 cm')
             return False
@@ -4970,6 +4976,57 @@ class MissionRunner(Node):
             # (both corners off its edge together: a square step off, the back-off caven chose)
         return None
 
+    def ribs_walk_on(self, robot, why):
+        """caven 2026-11-25 card "Walk on slowly after 30 s": leaning but under +6 cm (the
+        troughs ribs), where the walk on and the 10 deg turn are refused (C15), every move
+        refused for RIBS_WALK_S at this spot (0.2 m) -> one slow walk forward across the ribs
+        at 0.10 m/s in the box gait, as far as the map is clear (0.8 m at most), then the usual
+        settle. Once per spot (0.3 m). E tr664, K tr668, F tr653 t1 (R46): frozen at tilt 12,
+        +3-5 cm, every move refused to the end. True if it walked."""
+        if RIBS_WALK_S <= 0 or robot is None:
+            return False
+        now = time.monotonic()
+        rs = getattr(self, 'ribs_stuck', None)
+        if rs is None or math.hypot(robot[0] - rs[1], robot[1] - rs[2]) > 0.2:
+            self.ribs_stuck = (now, robot[0], robot[1])
+            return False
+        if now - rs[0] < RIBS_WALK_S:
+            return False
+        done = self.__dict__.setdefault('ribs_walk_spots', [])
+        if any(math.hypot(robot[0] - q[0], robot[1] - q[1]) < 0.3 for q in done):
+            return False
+        sh_ = self.stairs_hint_ahead(robot, 1.0)
+        if sh_ is not None:
+            self.log(f'{why}: frozen on the ribs {now - rs[0]:.0f} s, but {sh_}: no walk on')
+            done.append((robot[0], robot[1]))
+            return False
+        d = 0.8
+        if self.map is not None:
+            half = self.config.robot_length / 2
+            free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
+                                 skip=0.2, max_range=1.3, half_width=0.2)
+            d = min(d, free - half - 0.08)
+        if d < 0.1:
+            self.log(f'{why}: frozen on the ribs {now - rs[0]:.0f} s, but a wall '
+                     f'{max(d, 0.0) + 0.08:.2f} m off the nose: no walk on')
+            done.append((robot[0], robot[1]))
+            return False
+        done.append((robot[0], robot[1]))
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        tilt = f'{math.degrees(zt[1]):.0f}' if zt is not None else '?'
+        self.log(f'{why}: frozen {now - rs[0]:.0f} s on the ribs (under +6 cm, tilt {tilt} '
+                 f'deg): one slow {d:.2f} m walk forward across them (caven 2026-11-25 card)')
+        self.box_gait_if_raised('ribs walk on')
+        self.stop()
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        t = Twist()
+        t.linear.x = RIBS_WALK_SPEED
+        self.timed_move(t, d, RIBS_WALK_SPEED, robot, robot[2], max_tilt=math.radians(25.0))
+        self.stop()
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        self.ribs_stuck = None
+        return True
+
     def gap_walk_on(self, robot, why):
         """caven 2026-11-25 card "Yes, one slow 0.30 m walk on": hind legs caught in a gap
         (real dog troughs run 2: tilt 11.5, nose up, one short step from free, "leaning 10+
@@ -4992,6 +5049,8 @@ class MissionRunner(Node):
                 zt[0] - self.floor_z < GAP_WALK_MIN_Z:
             # (F618/F619/E614/L612/G602 t1: on the troughs ribs at +2-5 cm, the walk on took
             # the dog from tilt 12 to 21)
+            if self.ribs_walk_on(robot, why):
+                return True
             self.log(f'{why}: hind legs caught? only {100 * (zt[0] - self.floor_z):+.0f} cm up '
                      f'(troughs ribs): no walk on under +{100 * GAP_WALK_MIN_Z:.0f} cm')
             return False
