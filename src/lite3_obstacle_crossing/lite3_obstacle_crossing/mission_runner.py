@@ -100,9 +100,9 @@ NAV_STEP_BACK_PITCH = float(os.environ.get('LITE3_NAV_STEP_BACK_PITCH', '5') or 
 # hind legs caught in a gap: one slow 0.30 m walk on (caven 2026-11-25 card).
 # LITE3_GAP_WALK_ON=false turns it off
 GAP_WALK_ON = os.environ.get('LITE3_GAP_WALK_ON', 'true').lower() not in ('false', '0', 'no')
-# opt-in (pending caven's card "Stop the gap walk-on when the dog is under 6 cm up?"):
-# LITE3_GAP_WALK_MIN_Z=0.06 skips the gap walk on under that rise (troughs ribs). 0 = off
-GAP_WALK_MIN_Z = float(os.environ.get('LITE3_GAP_WALK_MIN_Z', '0') or 0)
+# caven 2026-11-25 card "Yes, only from 6 cm up":
+# no gap walk on under +6 cm (troughs ribs). LITE3_GAP_WALK_MIN_Z=0 turns the limit off
+GAP_WALK_MIN_Z = float(os.environ.get('LITE3_GAP_WALK_MIN_Z', '0.06') or 0)
 # frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
 FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
