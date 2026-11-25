@@ -3134,16 +3134,23 @@ class CrossingManager(Node):
         highest-step gait at 3/4 speed, and a 10 cm side shift (left on the 2nd attempt, right on
         the 3rd) when the cell is wide enough for the body to stay clear of its side walls."""
         gait = 'rug_h_step'
-        if is_step_up(o.entry_step_height, o.type) or (BOX_TILES and o.type == 'curtain'):
+        stairs_ = o.type == 'stairs' or self.stairs_shaped_step(o)
+        if stairs_:
+            # crossed as the stairs (stairs-shaped under another label): keep the stairs plan's
+            # gait. K tr733 t2: course_step 23 "stairs-shaped: crossing it as the stairs", then
+            # "retry 2: rug_general at 3/4 speed" (the step-up gait for a 0.11 m entry) took
+            # the real stairs in rug_general, a gait FAIL on a complete run
+            gait = plan[0].gait if plan else gait
+        elif is_step_up(o.entry_step_height, o.type) or (BOX_TILES and o.type == 'curtain'):
             gait = step_up_gait(gait, BOX_STEP, 'terrain')   # a box tile: its own gait
         # 3/4 speed, but never under TERRAIN_MIN_SPEED off the stairs (caven 24 Nov: 0.20 m/s
         # least on every terrain; a retry at 0.15 broke that)
-        lo = 0.0 if o.type == 'stairs' else STEPUP_SPEED    # = TERRAIN_MIN_SPEED
+        lo = 0.0 if stairs_ else STEPUP_SPEED    # = TERRAIN_MIN_SPEED
         out = [Segment(gait, seg.distance, max(seg.speed * 0.75, min(seg.speed, lo)), seg.auto)
                for seg in plan]
         shift = 0.10 if attempt % 2 == 0 else -0.10
         room = o.face_width / 2 - 0.20 - 0.08          # body 40 cm wide, 8 cm to spare
-        if o.type == 'stairs':
+        if stairs_:
             # no side shift on the stairs: the landing past them is a 1.02 m cell. G tr232 t2's
             # retry 2 went 10 cm left, drifted to yaw 186 on the way down, hit the landing's
             # side wall (1.19,4.32), stalled at 0.99 of 1.30 m with the hind feet on the step
