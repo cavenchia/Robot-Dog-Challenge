@@ -7604,6 +7604,16 @@ class MissionRunner(Node):
                 sx, sy = x - st * math.cos(yaw), y - st * math.sin(yaw)
                 # a curtain is never last resort: it is a must-do, pushed through from wherever
                 # the dog gets in front of it (round 58 seed 505: seen, never tried)
+                ra_ = math.cos(yaw) * (x - robot[0]) + math.sin(yaw) * (y - robot[1])
+                rl_ = -math.sin(yaw) * (x - robot[0]) + math.cos(yaw) * (y - robot[1])
+                if not t.push_through and not self.known_free(sx, sy) and \
+                        0.3 <= ra_ <= 1.3 and abs(rl_) < 0.35:
+                    # the line-up spot behind the dog (the start wall, unseen), but the dog
+                    # already stands in front of the entry: line up from where it is. Real dog
+                    # 25 Nov box_one: terrain_cell 4 at (0.52,0.00) 0.5 m ahead of the start,
+                    # its 0.85 m spot past the start wall, dropped silently every pick,
+                    # WAITING_OPERATOR every run
+                    sx, sy = robot[0], robot[1]
                 if not t.push_through and not self.known_free(sx, sy) and \
                         not bounds.inside(sx, sy, 0.25):
                     # outside the course (or closer than 0.25 m to its outer wall): a cell seen
@@ -13324,6 +13334,23 @@ class MissionRunner(Node):
                         f'explore: dead end past curtain {c.id}? a stairs lead in {n_} on this '
                         'side: not back through it yet', throttle_duration_sec=20.0)
                     return False
+        if time.monotonic() - getattr(self, 'recross_look_t', -1e9) < 20.0:
+            # just looked at a blocked cell on this side: give the detector and the leads
+            # time first. H tr764 t2 went back through 9 s after the look; the stairs were
+            # remembered as "unknown? 13" one second later
+            return False
+        for h_id in getattr(self, 'hint_ids', ()):
+            o_h = next((t for t in self.obstacles.obstacles if t.id == h_id), None) \
+                if self.obstacles is not None else None
+            if o_h is None:
+                continue
+            hx_, hy_ = pose_xyyaw(o_h.entry_pose)[:2]
+            if (hx_ - x) * ux + (hy_ - y) * uy >= 0.5 and (left_ is None or left_ > 180.0):
+                self.get_logger().info(
+                    f'explore: dead end past curtain {c.id}? a remembered maybe-stairs '
+                    f'{o_h.type} {o_h.id} on this side: not back through it yet',
+                    throttle_duration_sec=20.0)
+                return False
         looked_ = self.__dict__.setdefault('recross_looked', set())
         for n_ in sorted(getattr(self, 'cw_nav_failed', set())):
             if cells_ is None or n_ in looked_ or n_ in cells_.first:
@@ -13339,6 +13366,7 @@ class MissionRunner(Node):
             self.log(f'explore: dead end past curtain {c.id}? cell {n_} on this side was '
                      'blocked, the stairs still to do: a look at it first')
             self.face(cx_, cy_, min_deg=5.0, dwell=3.0, look=True)
+            self.recross_look_t = time.monotonic()
             return False
         state['recrossed'] = True
         self.recross_n = getattr(self, 'recross_n', 0) + 1
