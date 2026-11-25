@@ -3308,6 +3308,11 @@ class MissionRunner(Node):
                     self.log(f'explore: walk pitched up {math.degrees(pu_):.0f} deg at '
                              f'{along:.2f} m: stopping (an edge the map did not show)')
                     self.pitch_stopped = max(along, 0.0)
+                    # where the front feet met it: an edge the map does not show, kept for the
+                    # side steps (G tr449 t2: stepped back, then a stuck side step went onto it)
+                    hl_ = self.config.robot_length / 2
+                    self.__dict__.setdefault('pitch_edges', []).append(
+                        (cur[0] + hl_ * math.cos(cur[2]), cur[1] + hl_ * math.sin(cur[2])))
                     break
             if along > best + (0.02 if stall_s else 0.03):
                 best, best_t = along, time.monotonic()
@@ -4959,6 +4964,22 @@ class MissionRunner(Node):
             if self.move_blocked(robot, heading):
                 self.log(f'not side-stepping {side}: a step that way from here went nowhere '
                          'before')
+                continue
+            pe_ = None
+            hl_ = self.config.robot_length / 2
+            for ex_, ey_ in getattr(self, 'pitch_edges', []):
+                # the body after the step (its rectangle, 0.25 m half width with the legs)
+                cx_ = robot[0] + d * math.cos(heading)
+                cy_ = robot[1] + d * math.sin(heading)
+                a_ = math.cos(robot[2]) * (ex_ - cx_) + math.sin(robot[2]) * (ey_ - cy_)
+                b_ = -math.sin(robot[2]) * (ex_ - cx_) + math.cos(robot[2]) * (ey_ - cy_)
+                # (0.35 m round it: the edge runs on either side of the one point the feet met)
+                if abs(a_) < hl_ + 0.35 and abs(b_) < 0.25 + 0.35:
+                    pe_ = (ex_, ey_)
+                    break
+            if pe_ is not None:
+                self.log(f'not side-stepping {side}: an edge it pitched up on at '
+                         f'({pe_[0]:.2f},{pe_[1]:.2f}) that way')
                 continue
             sgn = sg
             break
