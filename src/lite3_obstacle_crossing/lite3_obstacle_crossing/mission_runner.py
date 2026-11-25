@@ -5326,13 +5326,26 @@ class MissionRunner(Node):
         """An uncrossed track in or entering cell n that may be the stairs (typed stairs or
         course_step, rail-high, or stairs-shaped, or remembered as maybe the stairs), or None."""
         hints = getattr(self, 'hint_ids', set()) | getattr(self, 'ever_stairs', set())
+        wall_ = getattr(self, 'cell_wall_skips', set())
+        stairs_done = self.done_type('stairs')
         for o in (self.obstacles.obstacles if self.obstacles else []):
             if o.crossed:
                 continue
             ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+            # dropped as "crosses into the outer wall" but 0.36 m+ tall, stairs not done: maybe
+            # the stairs' side, fitted facing the wall (the trial-2 stairs side reads h
+            # 0.36-0.43 that way). Its body is behind the entry, on the course side. 5 of 7
+            # trial-2 fails on 30d2a10/7dadff0 walked onto it from (4, 0) (G449 D451 J454
+            # G462 D464)
+            wall_tall = o.id in wall_ and not stairs_done and \
+                float(getattr(o, 'max_height', 0.0)) >= 0.36
             if self.cells.of(ex, ey) != n and \
-                    self.cells.of(ex + 0.3 * math.cos(eyaw), ey + 0.3 * math.sin(eyaw)) != n:
+                    self.cells.of(ex + 0.3 * math.cos(eyaw), ey + 0.3 * math.sin(eyaw)) != n and \
+                    not (wall_tall and self.cells.of(ex - 0.5 * math.cos(eyaw),
+                                                     ey - 0.5 * math.sin(eyaw)) == n):
                 continue
+            if wall_tall:
+                return o
             # (or remembered as maybe the stairs: G tr398 t2, "remembering unknown? 16 at
             # (1.1,4.2) as maybe the stairs", then "square-on into (4,1) from (4,0) (maybe a
             # box tile)" climbed the stairs' first step, tilt 25)
