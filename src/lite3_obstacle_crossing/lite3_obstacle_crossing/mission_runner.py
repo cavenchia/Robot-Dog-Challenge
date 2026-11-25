@@ -116,7 +116,7 @@ RIBS_WALK_SPEED = 0.10
 # kitchen/market divider end was a gateway into flat (2,0); run 3's 11/12/17 (h 0.48-0.55)
 # backed the dog into the kitchen. LITE3_FURNITURE_H=0.35 turns it on
 FURNITURE_H = float(os.environ.get('LITE3_FURNITURE_H', '0.35') or 0)
-FURNITURE_H_TOP = 0.62
+FURNITURE_H_TOP = 0.58     # the sims' stairs read 0.62-0.67 as non-stairs tracks (R68 note)
 # frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
 FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
@@ -7391,11 +7391,25 @@ class MissionRunner(Node):
         return state['reserve']
 
     def on_obstacles(self, m):
+        self.obstacles = m
+        seen = self.__dict__.setdefault('track_seen', {})
+        now = time.monotonic()
+        for o in m.obstacles:
+            seen.setdefault(o.id, now)
+        # note stairs glimpses on every update, not only when the explore step plans: 511's
+        # three on-target tracks lived 6 s while it walked to a terrain cell and were gone by
+        # the next plan (round 167). (On the full list: the furniture filter below spares them)
+        try:
+            self.stairs_hints(None)
+        except Exception as e:          # never let the hint memory break the subscription
+            self.get_logger().warn(f'stairs_hints: {e!r}')
         if FURNITURE_H > 0:
+            spare = getattr(self, 'hint_ids', set()) | getattr(self, 'ever_stairs', set())
             keep = []
             for o in m.obstacles:
                 if (FURNITURE_H < o.max_height < FURNITURE_H_TOP and not o.crossed and
-                        not o.type.startswith(('stairs', 'curtain'))):
+                        not o.type.startswith(('stairs', 'curtain', 'course_step')) and
+                        o.id not in spare):
                     logged = self.__dict__.setdefault('furniture_logged', set())
                     if o.id not in logged:
                         logged.add(o.id)
@@ -7406,19 +7420,7 @@ class MissionRunner(Node):
                     continue
                 keep.append(o)
             if len(keep) != len(m.obstacles):
-                m = ObstacleArray(header=m.header, obstacles=keep)
-        self.obstacles = m
-        seen = self.__dict__.setdefault('track_seen', {})
-        now = time.monotonic()
-        for o in m.obstacles:
-            seen.setdefault(o.id, now)
-        # note stairs glimpses on every update, not only when the explore step plans: 511's
-        # three on-target tracks lived 6 s while it walked to a terrain cell and were gone by
-        # the next plan (round 167)
-        try:
-            self.stairs_hints(None)
-        except Exception as e:          # never let the hint memory break the subscription
-            self.get_logger().warn(f'stairs_hints: {e!r}')
+                self.obstacles = ObstacleArray(header=m.header, obstacles=keep)
 
     def stairs_hints(self, state):
         """Stairs glimpsed once and lost: unconfirmed tracks typed stairs, or unknown with a
