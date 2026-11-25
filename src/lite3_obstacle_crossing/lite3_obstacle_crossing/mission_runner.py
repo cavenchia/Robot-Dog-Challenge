@@ -2860,7 +2860,7 @@ class MissionRunner(Node):
                         g.data[r, cc] = 100
         return g
 
-    def route_walk(self, gx, gy, label, max_legs=14, tol=0.4, stop_if=None):
+    def route_walk(self, gx, gy, label, max_legs=14, tol=0.4, stop_if=None, out_ok=None):
         """Get to (gx, gy) where Nav2 has no plan: A* on the SLAM map (explore.grid_route),
         then leg by leg: face the next waypoint (on a floor cell), walk straight at it in
         explore_walk_gait, and cross a typed track that stops the walk with the crossing
@@ -2941,6 +2941,17 @@ class MissionRunner(Node):
                     self.log(f'{label}: the route to ({gx:.1f},{gy:.1f}) runs outside the '
                              f'arena at ({far_out[0][0]:.1f},{far_out[0][1]:.1f}): not taken')
                     return False
+                if out_ok is not None:
+                    # outside points only right by the gap it came out through: H tr394 t2's
+                    # route back in ran 1.2 m along the outside of the wall and walked into its
+                    # outer face
+                    stray = [p for p in route if not self.bounds.inside(p[0], p[1], 0.0) and
+                             math.hypot(p[0] - out_ok[0], p[1] - out_ok[1]) > out_ok[2]]
+                    if stray:
+                        self.log(f'{label}: the route runs outside the arena at '
+                                 f'({stray[0][0]:.1f},{stray[0][1]:.1f}), away from the gap: '
+                                 'not taken')
+                        return False
             wx, wy = route[0]
             if math.hypot(wx - robot[0], wy - robot[1]) < 0.2 and len(route) > 1:
                 wx, wy = route[1]
@@ -8109,6 +8120,14 @@ class MissionRunner(Node):
                 H, W = g.data.shape
                 if not (0 <= i < H and 0 <= j < W) or g.data[i, j] < 0:
                     return None
+        if BOX_TILES and self.leaning_steep(10.0):
+            # leaning 10+ deg (a foot on a rib or a box edge): not a 0.9 m plan step from
+            # here, the same gate as the square-on walks. K tr385 t1: square-on walk refused
+            # "leaning 10+", then "plan step (1,1) -> (1,0) ... 0.89 m straight" at tilt 12 on
+            # trial 1's troughs, tilt 21 to the end. The mission's frozen moves come first
+            self.log(f'walk: plan step {cur} -> {tgt}: leaning 10+ deg: no straight walk')
+            self.cw_pick_t = time.monotonic()
+            return 'acted'
         self.log(f'walk: plan step {cur} -> {tgt}: square to the grid, {walk:.2f} m straight')
         self.face(robot[0] + math.cos(yaw), robot[1] + math.sin(yaw), min_deg=5.0, dwell=0.3)
         p0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
@@ -11478,6 +11497,7 @@ class MissionRunner(Node):
                     self.log('exit: outside beside the walked-out gap: back in through it on '
                              'the SLAM route')
                     self.route_walk(gx - 0.35 * ox, gy - 0.35 * oy, 'exit back in',
+                                    out_ok=(gx, gy, 0.7),
                                     max_legs=4, tol=0.3)
             if (self.goto(tx, ty, math.degrees(math.atan2(oy, ox)), timeout=timeout,
                           stop_if=at_target) or at_target()) and self.out_of_bounds():
