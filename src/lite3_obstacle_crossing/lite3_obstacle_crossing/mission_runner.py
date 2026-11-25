@@ -10423,7 +10423,11 @@ class MissionRunner(Node):
                 state['failed_goals'].clear()
                 self.__dict__.pop('cw_wall_hit', None)
                 continue
-            if not targets and robot is not None and not self.missions_done() and \
+            # (with stop_when_all_visited too, missions or not: real dog 25 Nov box_one
+            # 034617, "1 of 3 cells visited and nothing left to try: NOT done" at the start,
+            # the test mission has no rooms, so missions_done() skipped this walk)
+            if not targets and robot is not None and \
+                    (not self.missions_done() or spec.get('stop_when_all_visited')) and \
                     (left is None or left > reserve + 60.0) and \
                     state.get('unvisited_walks', 0) < 6 and \
                     getattr(self, 'cells', None) is not None and \
