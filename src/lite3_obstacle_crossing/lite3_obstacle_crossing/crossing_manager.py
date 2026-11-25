@@ -391,6 +391,35 @@ class CrossingManager(Node):
     def on_imu(self, msg):
         q = msg.orientation
         self.tilt = quat_to_roll_pitch(q.x, q.y, q.z, q.w)
+        if BOX_TILES and max(abs(self.tilt[0]), abs(self.tilt[1])) >= math.radians(8.0):
+            # where the body was tilted 8+ deg: a tile or edge the detector may never track
+            # (trial 1's 10 cm troughs ribs). The direct drive keeps off them (tilted_on_line)
+            now = time.monotonic()
+            if now - getattr(self, 'tilt_spot_t', 0.0) > 0.5:
+                self.tilt_spot_t = now
+                try:
+                    r = self.robot(self.p['global_frame'])
+                except Exception:
+                    r = None
+                if r is not None:
+                    spots = self.__dict__.setdefault('tilt_spots', collections.deque(maxlen=400))
+                    spots.append((now, r[0], r[1]))
+
+    def tilted_on_line(self, x, y, heading, d):
+        """A spot the body was tilted 8+ deg at in the last 240 s within 0.25 m of the line
+        from (x, y) along heading for d m, not counting 0.30 m round the start (the dog may
+        stand on one). E tr519 t1: the direct drive to terrain_cell 4's pre-stage ran 1.1 m up
+        the untracked troughs over two Nav2 pitch-up stops of its own, tilt 21 at the far edge."""
+        now = time.monotonic()
+        c, s_ = math.cos(heading), math.sin(heading)
+        for t, px, py in getattr(self, 'tilt_spots', ()):
+            if now - t > 240.0 or math.hypot(px - x, py - y) < 0.30:
+                continue
+            a = c * (px - x) + s_ * (py - y)
+            b = -s_ * (px - x) + c * (py - y)
+            if 0.0 < a < d + 0.2 and abs(b) < 0.25:
+                return (px, py)
+        return None
 
     def on_goal(self, _):
         if self.override.engaged:
@@ -1230,6 +1259,12 @@ class CrossingManager(Node):
         if on is not None:
             self.get_logger().info(f'no direct way to the pre-stage pose: the line runs over '
                                    f'{on.type} {on.id}')
+            return False
+        ts_ = self.tilted_on_line(robot[0], robot[1], heading, d) if BOX_TILES else None
+        if ts_ is not None:
+            self.get_logger().info(f'no direct way to the pre-stage pose: the line runs over '
+                                   f'({ts_[0]:.2f},{ts_[1]:.2f}), where the body was tilted '
+                                   '8+ deg (an untracked tile)')
             return False
         # behind the dog: back up to it rather than turn round in a 1 m cell (3x6 seed 101: two
         # wall hits turning about 0.3 m in front of the curtain)
