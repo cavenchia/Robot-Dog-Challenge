@@ -13281,6 +13281,19 @@ class MissionRunner(Node):
         if not back:
             return False
         cells_ = getattr(self, 'cells', None)
+        left_ = self.time_left()
+        if cells_ is not None and (left_ is None or left_ > 180.0):
+            for n_ in sorted(getattr(self, 'cw_lead_cells', set())):
+                (cx_, cy_), _ = cell_centre(cells_, n_)
+                if (cx_ - x) * ux + (cy_ - y) * uy >= 0.5:
+                    # a stairs lead on this side, the stairs still to do: not back through
+                    # (3 min+ left). H tr756, K tr752, E tr748 t2: "stairs leads {(4, 1): ...}",
+                    # then back through the curtain each time, onto the pipe tile behind it,
+                    # frozen; the stairs were in (4, 1) all along
+                    self.get_logger().info(
+                        f'explore: dead end past curtain {c.id}? a stairs lead in {n_} on this '
+                        'side: not back through it yet', throttle_duration_sec=20.0)
+                    return False
         looked_ = self.__dict__.setdefault('recross_looked', set())
         for n_ in sorted(getattr(self, 'cw_nav_failed', set())):
             if cells_ is None or n_ in looked_ or n_ in cells_.first:
