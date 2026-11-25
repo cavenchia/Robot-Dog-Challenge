@@ -1553,7 +1553,14 @@ class CrossingManager(Node):
         # square-up for triangles 18 / terrain_cell 1 from the same spot, t68-t602
         g0 = self.robot(p['global_frame'])
         if g0 is not None:
+            now_ = time.monotonic()
+            curtain_ = getattr(self, 'cross_type', '') == 'curtain'
             for b in getattr(self, 'blocked_squares', []):
+                if curtain_ and len(b) > 3 and now_ - b[3] > 90.0:
+                    # the curtain (a must-do) gets another try after 90 s: G tr696 t2, one
+                    # square-up "lost from view" at 63 s, then "blocked there before" from the
+                    # same pre-stage pose at every later try, curtain never crossed, FAIL 5
+                    continue
                 if math.hypot(g0[0] - b[0], g0[1] - b[1]) < 0.15 and \
                         abs(wrap_angle(g0[2] - b[2])) < math.radians(15.0):
                     raise Retryable(f'square-up from ({g0[0]:.2f},{g0[1]:.2f}) was blocked '
@@ -1562,7 +1569,8 @@ class CrossingManager(Node):
             return self._square_up_loop(obstacle_id, gh, p, period, start, tol_yaw)
         except Retryable as e:
             if 'square-up blocked' in str(e) and g0 is not None:
-                self.__dict__.setdefault('blocked_squares', []).append(g0)
+                self.__dict__.setdefault('blocked_squares', []).append(
+                    (g0[0], g0[1], g0[2], time.monotonic()))
             raise
 
     def _square_up_loop(self, obstacle_id, gh, p, period, start, tol_yaw):
