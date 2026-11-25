@@ -8031,7 +8031,7 @@ class MissionRunner(Node):
             c = cells.of(x_, y_)
             if c is not None:
                 sc_.add(c)
-        if sc_ != getattr(self, 'scene_room_cells_logged', None):
+        if sc_ != getattr(self, 'scene_room_cells_logged', None) and hasattr(self, 'log'):
             self.scene_room_cells_logged = sc_
             self.log(f'scene room cells: {sorted(sc_)} (from {sorted(getattr(self, "scene_room_xy", set()))})')
         out |= sc_
