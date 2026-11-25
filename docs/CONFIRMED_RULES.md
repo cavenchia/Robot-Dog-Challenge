@@ -163,6 +163,9 @@ Last updated 2026-11-22.
     gets one push at 0.3 m/s in the same gait for up to 20 s before giving up (caven 23 Nov: the
     real dog got over the 34 cm pipe only with ~15 s of full forward). `LITE3_STALL_PUSH=0`
     turns it off; another value sets the push speed. (23 Nov)
+    No stall push into a wall: when the crossing was cut short to stop at a wall or the course
+    outline, a stall in the last 0.45 m of its last step gives up without the push (caven card
+    25 Nov). (25 Nov)
     Opt-in two-phase box step-up (`LITE3_HSTEP_FRONT`, `on` = 0.45): H-Step until the body
     centre is 0.45 m past the edge, then on in H-Step 5 cm at a time (up to 0.30 m more) while
     the nose still points up 5 deg+, i.e. fully on the tile; then the full 2 s settle, switch to
