@@ -126,8 +126,10 @@ WALL_MEMORY = os.environ.get('LITE3_WALL_MEMORY', 'true').lower() not in ('false
 # never seen: every turn, back-off and side step refused for 619 s, no tilt so no HANDOVER
 STUCK_HANDOVER_S = float(os.environ.get('LITE3_STUCK_HANDOVER_S', '150') or 0.0)
 # walked out with the must-dos done but minutes left and scans wanted: back in for them
-# (d976f35). LITE3_SCAN_BACK_IN=false exits at once as before
-SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'true').lower() not in ('false', '0', 'no')
+# (d976f35). Off since 25 Nov (caven card: with the stairs and the curtain done, reaching the
+# exit ends the run in the final cell; all 4 trial-2 runs that went back in lost ~100 s finding
+# the exit again, E tr505 failed outside). LITE3_SCAN_BACK_IN=true brings it back
+SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'false').lower() in ('true', '1', 'yes')
 # the frozen 0.15 m back-off while rolled 12+ deg: off since e64ca55 (D tr151 t1 fell doing it),
 # but D tr152 t2 then froze 700 s at roll 20 on the blocks (passed with it on older pins).
 # LITE3_ROLL_BACKOFF=true brings it back (asked caven 24 Nov)

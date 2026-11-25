@@ -30,6 +30,10 @@ Last updated 2026-11-22.
    (`walk_speed` × 0.5); 8 s is the planner's visited-cell cost (centre to centre, a turn per
    cell). `exit_by_cells`, on by default; measure the real dog's s per cell next week. (21, 22 Nov)
 7. Spare time for a scan: time left > reserve + 30 s × (stairs and curtain still to do). (21 Nov)
+8. Stairs and curtain done and the exit reached (walked out through the exit gap): stop in the
+   final cell. No walking back in for room scans still to do, whatever the time left
+   (`LITE3_SCAN_BACK_IN`, now off by default). (25 Nov, caven card: all 4 trial-2 sim runs
+   that went back in lost ~100 s finding the exit again)
 
 ## B. Exploration and backtracking
 
