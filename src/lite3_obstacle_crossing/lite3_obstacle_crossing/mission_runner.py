@@ -13334,6 +13334,23 @@ class MissionRunner(Node):
                         f'explore: dead end past curtain {c.id}? a stairs lead in {n_} on this '
                         'side: not back through it yet', throttle_duration_sec=20.0)
                     return False
+        if time.monotonic() - getattr(self, 'recross_look_t', -1e9) < 20.0:
+            # just looked at a blocked cell on this side: give the detector and the leads
+            # time first. H tr764 t2 went back through 9 s after the look; the stairs were
+            # remembered as "unknown? 13" one second later
+            return False
+        for h_id in getattr(self, 'hint_ids', ()):
+            o_h = next((t for t in self.obstacles.obstacles if t.id == h_id), None) \
+                if self.obstacles is not None else None
+            if o_h is None:
+                continue
+            hx_, hy_ = pose_xyyaw(o_h.entry_pose)[:2]
+            if (hx_ - x) * ux + (hy_ - y) * uy >= 0.5 and (left_ is None or left_ > 180.0):
+                self.get_logger().info(
+                    f'explore: dead end past curtain {c.id}? a remembered maybe-stairs '
+                    f'{o_h.type} {o_h.id} on this side: not back through it yet',
+                    throttle_duration_sec=20.0)
+                return False
         looked_ = self.__dict__.setdefault('recross_looked', set())
         for n_ in sorted(getattr(self, 'cw_nav_failed', set())):
             if cells_ is None or n_ in looked_ or n_ in cells_.first:
@@ -13349,6 +13366,7 @@ class MissionRunner(Node):
             self.log(f'explore: dead end past curtain {c.id}? cell {n_} on this side was '
                      'blocked, the stairs still to do: a look at it first')
             self.face(cx_, cy_, min_deg=5.0, dwell=3.0, look=True)
+            self.recross_look_t = time.monotonic()
             return False
         state['recrossed'] = True
         self.recross_n = getattr(self, 'recross_n', 0) + 1
