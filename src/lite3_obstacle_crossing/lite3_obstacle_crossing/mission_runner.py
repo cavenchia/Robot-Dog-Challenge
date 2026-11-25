@@ -12912,6 +12912,7 @@ class MissionRunner(Node):
             self.clear_global_costmap()
             self.sleep(2.0)
         ranked = []
+        sy0 = self.start_pose[2] if self.start_pose is not None else 0.0
 
         def far_wall(r):
             # a wall the exit may be in: any outer wall but the start cell's (with exit_far_wall
