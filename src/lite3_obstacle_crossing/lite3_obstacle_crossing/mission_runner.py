@@ -3244,7 +3244,12 @@ class MissionRunner(Node):
                          f'{math.degrees(zt_d[1]):.0f} deg) past the deferred stop')
                     rising = True
             if o is not None and not rising and started_up and self.leaning_steep(6.0) and \
-                    ahead_ >= 0.5 and (defer_at is None or along - defer_at < 0.40):
+                    ahead_ >= 0.5 and (defer_at is None or along - defer_at < 0.40) and \
+                    (defer_at is not None or self.map is None or
+                     free_distance(Grid.from_msg(self.map), cur[0], cur[1], cur[2], skip=0.35,
+                                   max_range=1.0, half_width=0.22) - 0.48 >= 0.15):
+                # (and the map clear 0.15 m+ along the nose: H tr377 t2, "on until level
+                # first" at tilt 28 walked straight into the wall)
                 # still on the edge: on until level, 0.40 m more at most. Not with the next
                 # tile under 0.5 m ahead (K tr339 t1: triangles 3 0.35 m ahead, on onto it,
                 # tilt 22.6, frozen half over terrain_cell 4's edge to the end)
@@ -5234,7 +5239,21 @@ class MissionRunner(Node):
                 self.log(f'explore: {why}: the square-on walk into {n} runs over {over_.type} '
                          f'{over_.id} (tracked from another cell): not walking it')
                 return False
-            went = self.walk_straight(min(math.hypot(x - now[0], y - now[1]), cap or 9.0), gait,
+            walk_d = min(math.hypot(x - now[0], y - now[1]), cap or 9.0)
+            if off > 8.0 and self.map is not None:
+                # 8-20 deg off (a turn refused, "both ways sweep a wall"): the walk goes along
+                # the nose, so the map must be clear that way. H tr377 t2: "into cell (1,0)
+                # square on from (2,0)" after "not turning -18 deg", into the wall twice
+                free_n = free_distance(Grid.from_msg(self.map), now[0], now[1], now[2],
+                                       skip=0.35, max_range=walk_d + 0.5, half_width=0.22)
+                if free_n - 0.48 < 0.2:
+                    fails = self.__dict__.setdefault('square_stuck', {})
+                    fails[n] = fails.get(n, 0) + 1
+                    self.log(f'explore: {why}: {off:.0f} deg off cell {n} and the map blocked '
+                             f'{free_n:.2f} m along the nose: no square-on walk')
+                    return False
+                walk_d = min(walk_d, free_n - 0.48)
+            went = self.walk_straight(walk_d, gait,
                                       speed=STEPUP_SPEED, stall_s=12.0, ignore=ignore,
                                       push=STALL_PUSH if BOX_TILES and STALL_PUSH > 0 else None)
             if went is not None and went < 0.05:
