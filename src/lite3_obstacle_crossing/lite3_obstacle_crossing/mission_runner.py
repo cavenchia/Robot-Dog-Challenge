@@ -126,6 +126,9 @@ WALL_MEMORY = os.environ.get('LITE3_WALL_MEMORY', 'true').lower() not in ('false
 # E tr156 t1: level on the floor in a pocket, wall 0.28 m left, the box behind, the floor right
 # never seen: every turn, back-off and side step refused for 619 s, no tilt so no HANDOVER
 STUCK_HANDOVER_S = float(os.environ.get('LITE3_STUCK_HANDOVER_S', '150') or 0.0)
+# stepped turns on a tile allowed rolled under this (deg): caven 2026-11-25 card "Yes, up to
+# 15 deg roll" (was 12). LITE3_TURN_ROLL_MAX=12 brings back the old limit
+TURN_ROLL_MAX = float(os.environ.get('LITE3_TURN_ROLL_MAX', '15') or 15.0)
 # walked out with the must-dos done but minutes left and scans wanted: back in for them
 # (d976f35). Off since 25 Nov (caven card: with the stairs and the curtain done, reaching the
 # exit ends the run in the final cell; all 4 trial-2 runs that went back in lost ~100 s finding
@@ -3062,7 +3065,11 @@ class MissionRunner(Node):
         h = max(float(getattr(o, 'max_height', 0.0) or 0.0),
                 float(getattr(now, 'max_height', 0.0) or 0.0) if now is not None else 0.0)
         w = float(getattr(now or o, 'face_width', 0.0) or 0.0)
-        if o.type == 'terrain_blocks' or not (0.55 <= h <= RAIL_MAX) or not (0.6 <= w <= 1.0):
+        # (0.50 m with an 18 cm+ step: caven 2026-11-25 card "Yes, 0.50 m"; H tr539 t2's
+        # real stairs read h 0.54, step 0.19, typed triangles)
+        step_ = float(getattr(now or o, 'entry_step_height', 0.0) or 0.0)
+        h_min = 0.50 if step_ >= 0.18 else 0.55
+        if o.type == 'terrain_blocks' or not (h_min <= h <= RAIL_MAX) or not (0.6 <= w <= 1.0):
             return False
         ox, oy, _ = pose_xyyaw(o.entry_pose)
         for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
@@ -3798,7 +3805,11 @@ class MissionRunner(Node):
                 # only at a ramp face's own tilt (triangles: 15 deg), never rolled to the side:
                 # sp1 D s_714 turned 30 deg here at tilt 29.7 (z +0.13, half off the tile at a
                 # wall) and fell at 40 deg
-                ramp_only = tilt_l < 18.0 and side_l is not None and side_l < math.radians(12.0)
+                # (rolled under 15, was 12: caven 2026-11-25 card "Yes, up to 15 deg roll";
+                # B tr531 / D tr535 / F tr534 t1 perched on trial 1's blocks at roll 13, tilt 16,
+                # every move refused)
+                ramp_only = tilt_l < 18.0 and side_l is not None and \
+                    side_l < math.radians(TURN_ROLL_MAX)
                 if not ramp_only:
                     self.log(f'{why}: tilt {tilt_l:.0f} deg'
                              f'{"" if side_l is None else f", rolled {math.degrees(side_l):.0f}"}'
@@ -3943,7 +3954,7 @@ class MissionRunner(Node):
         zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
         if zt is None or zt[1] >= math.radians(25.0) or \
-                (side is not None and side > math.radians(12.0)):
+                (side is not None and side > math.radians(TURN_ROLL_MAX)):
             return False
         g = Grid.from_msg(self.map)
         half = self.config.robot_length / 2
@@ -4051,6 +4062,13 @@ class MissionRunner(Node):
         sh_ = self.stairs_hint_ahead(robot, 1.0)
         if sh_ is not None:
             self.log(f'{why}: frozen, but {sh_}: no walk on')
+            return False
+        zt_w = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if zt_w is not None and self.floor_z is not None and zt_w[0] - self.floor_z < 0.06:
+            # caven 2026-11-25 card "Yes, skip it under +6 cm": tilted but barely raised (the
+            # troughs ribs), the walk on took G tr537 / E tr543 t1 from tilt 12 to 21
+            self.log(f'{why}: frozen, but only {100 * (zt_w[0] - self.floor_z):+.0f} cm up '
+                     '(troughs ribs): no walk on under +6 cm')
             return False
         if self.move_blocked(robot, robot[2]):
             # a move this way from here already went nowhere (a wall the map lacks): K tr246 t1
@@ -12969,6 +12987,17 @@ class MissionRunner(Node):
         if math.hypot(sx - robot[0], sy - robot[1]) > 0.3 and \
                 not self.goto(sx, sy, math.degrees(yaw + math.pi), timeout=30.0):
             self.route_walk(sx, sy, 'curtain', max_legs=6, tol=0.3)
+        p0_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if BOX_TILES and t is not None and p0_ is not None and \
+                math.hypot(sx - p0_[0], sy - p0_[1]) > 0.45:
+            # the line-up beyond the tile never reached: the walk back would start on or by
+            # the tile, not from the floor beyond it. K tr533 t2: "the leg to (2.6,4.2) runs
+            # past an edge it pitched up on: not walking it", then the 2.25 m walk back from
+            # there climbed the pipe tile to tilt 27, frozen to the end
+            self.log(f'explore: back through curtain {c.id}: line-up spot ({sx:.1f},{sy:.1f}) '
+                     f'not reached ({math.hypot(sx - p0_[0], sy - p0_[1]):.2f} m off): no walk '
+                     'back from here')
+            return False
         self.face(x, y, min_deg=5.0, dwell=0.5, force=True)
         p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if p is None:

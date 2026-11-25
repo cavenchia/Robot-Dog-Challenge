@@ -146,7 +146,8 @@ Last updated 2026-11-22.
     tall, so it is measured, not a label. (25 Nov, caven card "Yes, H-Step when stairs-shaped")
     Widened to any tile-like type (terrain types and unknown, same shape test) (25 Nov, caven
     card "Yes, any tile-like type"). Height floor 0.55 m, was 0.60 (25 Nov, caven card "Yes,
-    0.55 m").
+    0.55 m"). With an 18 cm+ entry step the floor is 0.50 m (25 Nov, caven card
+    "Yes, 0.50 m"; H tr539 t2's real stairs read h 0.54, step 0.19).
 13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
     The curtain is crossed with the cloth and the step-up in one committed move in the walking
     gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
@@ -215,13 +216,19 @@ Last updated 2026-11-22.
     to 0.40 m as far as the map is clear ahead) to get level, once per spot. It overrides the
     18 deg and raised-untracked no-walk cuts for that one walk; never when rolled 12+ deg to the
     side. `LITE3_FROZEN_WALK_ON=false` turns it off.
+    Not under +6 cm over the start floor either (the troughs ribs): no walk on there (25 Nov,
+    caven card "Yes, skip it under +6 cm" for the walk-on; G tr537 / E tr543 t1 12 -> 21 deg).
     Frozen the same way with a wall at the nose (no walk on possible): a 10 deg stepped turn
     away from the wall with the settle pauses, if the body's sweep clears the map, under 25 deg
-    tilt and not rolled 12+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
+    tilt and not rolled 15+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
     or less stay allowed on box tops" (22 Nov); added 23 Nov (proposed, not yet confirmed).
     The same 10 deg turn also when leaning 10-12 deg with a wall at the nose and no ramp turn
     (raised on an untracked cell), without waiting for a refused back-off (E tr101 t2, 506 s
     frozen at 11.8 deg); added 23 Nov (proposed, not yet confirmed).
+    Stepped 30 deg turns on a tile (the ramp-face turn, leaning under 18 deg) and the 10 deg
+    frozen turn are allowed rolled up to 15 deg, was 12 (25 Nov, caven card "Yes, up to 15 deg
+    roll"; trial 1's blocks behind the curtain hold the dog at roll 13, tilt 16).
+    `LITE3_TURN_ROLL_MAX=12` restores the old limit.
     Rolled 12-30 deg on a tile edge with the back-off refused (or no room behind): one slow
     0.15 m side step towards the low side (0.20 m/s, box gait), only where the map is clear
     that side, once per spot. caven 24 Nov chose this on a card ("slow side step down the
