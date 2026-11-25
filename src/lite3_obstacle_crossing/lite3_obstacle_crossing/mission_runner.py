@@ -496,6 +496,21 @@ class MissionRunner(Node):
                                          cb)
             except ImportError:
                 pass
+        # scene_agnes (scene_reader 'agnes', robot.launch.py scene:=true): Agnes's node judges
+        # every view and reports M01-M05 itself; the mission asks it to judge room photos first
+        # and waits for the answer (caven 2026-11-21: wait for the VLM, cap ~8 s)
+        self.scene_judged, self.scene_status = [], None
+        if not self.has_parameter('scene_reader'):
+            self.declare_parameter('scene_reader', 'none')
+        if self.get_parameter('scene_reader').value == 'agnes':
+            from rclpy import qos as _qos
+            self.scene_look_pub = self.create_publisher(String, '/scene/look', 10)
+            self.create_subscription(String, '/scene/judged', self.on_scene_judged, 20,
+                                     callback_group=cb)
+            self.create_subscription(
+                String, '/scene/status', self.on_scene_status,
+                _qos.QoSProfile(depth=1, durability=_qos.DurabilityPolicy.TRANSIENT_LOCAL,
+                                reliability=_qos.ReliabilityPolicy.RELIABLE), callback_group=cb)
         self.create_timer(0.5, self.record_view, callback_group=cb)
         self.start_pose = None
         self.exits = []            # frontier goals outside the arena bounds (the way out)
@@ -649,8 +664,62 @@ class MissionRunner(Node):
             return done.count('qr_code') < int(m.get('qr', 1))
         return True
 
+    def on_scene_judged(self, m):
+        try:
+            d = json.loads(m.data)
+        except ValueError:
+            return
+        d['rx'] = time.monotonic()
+        self.scene_judged = (self.scene_judged + [d])[-20:]
+
+    def on_scene_status(self, m):
+        try:
+            st = json.loads(m.data)
+        except ValueError:
+            return
+        tasks = st.get('tasks') or {}
+        # reported = the server took it (practice/competition), or a dry run would have sent it
+        done = sorted(t for t, d in tasks.items()
+                      if d.get('payload') and d.get('status') not in ('rejected', 'error'))
+        if done != (self.scene_status or {}).get('done'):
+            self.log(f'scene: tasks reported {done or "none"} (brain {st.get("brain")})')
+        self.scene_status = {'done': done, 'brain': st.get('brain')}
+
+    def scene_look(self, why, wait=8.0):
+        """Ask scene_agnes to judge the view in front of the dog now; with wait > 0, stand
+        still until its answer (or wait s). The answer dict, or None."""
+        pub = getattr(self, 'scene_look_pub', None)
+        if pub is None:
+            return None
+        lid = f'{why} {time.monotonic():.1f}'
+        pub.publish(String(data=json.dumps({'id': lid})))
+        if wait <= 0:
+            return None
+        t0 = time.monotonic()
+        self.log(f'scene: {why}: photo to the VLM, waiting for its answer (cap {wait:.0f} s)')
+        while time.monotonic() - t0 < wait:
+            for d in list(self.scene_judged):
+                if d.get('look') == lid:
+                    self.log(f'scene: {why}: answer in {time.monotonic() - t0:.1f} s: '
+                             f'{d.get("scene_type")} objects {d.get("objects")} hazard '
+                             f'{d.get("hazard")} survivor {d.get("survivor")}'
+                             + (f' ({d["error"]})' if d.get('error') else '')
+                             + (' (no VLM)' if d.get('brain') == 'none' else ''))
+                    return d
+            self.stop()
+            time.sleep(0.1)
+        self.log(f'scene: {why}: no answer in {wait:.0f} s, walking on')
+        return None
+
+    def scene_tasks_done(self):
+        """scene_agnes has reported all five missions: further rooms score nothing."""
+        st = getattr(self, 'scene_status', None)
+        return bool(st) and len(st.get('done') or []) >= 5
+
     def missions_done(self):
         """Every mission's item scanned: no more room visits."""
+        if self.scene_tasks_done():
+            return True
         m = getattr(self, 'missions', None)
         if not m:
             return False
@@ -4843,6 +4912,12 @@ class MissionRunner(Node):
             # m" to get loose at (2.5,3.6), "move stopped after 0.23 m: tilt 22", rolled 20 to
             # the end (the level-floor one checked this already, with 0.10 m to spare)
             te = self.tile_edge_behind(robot, dist)
+            pe_ = self.pitch_edge_on_leg(robot, robot[2] + math.pi, dist, margin=0.25)
+            if te is None and pe_ is not None:
+                # an edge the dog pitched up on earlier, behind it now: L tr486 t2 stepped back
+                # from trial 2's stairs side, then a 0.30 m back-off by the exit put a foot on
+                # something behind, tilt 12, frozen to the end
+                te = f'an edge it pitched up on at ({pe_[0]:.2f},{pe_[1]:.2f}) behind'
             if te is not None:
                 self.log(f'not backing off {dist:.2f} m: {te}')
                 self.back_refused_edge = time.monotonic()
@@ -5530,6 +5605,9 @@ class MissionRunner(Node):
         for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
             if nb not in cells.first or not self.cell_open_to(nb, n):
                 skipped_nb.append(f'{nb} {"unvisited" if nb not in cells.first else "walled"}')
+                continue
+            if self.tile_dead_end(n, nb):
+                skipped_nb.append(f'{nb} (a tile dead end that way: caven 25 Nov)')
                 continue
             (bx, by), _ = cell_centre(cells, nb)
             back_ = self.stairs_on_leg((bx, by, 0.0), math.atan2(y - by, x - bx),
@@ -7024,6 +7102,23 @@ class MissionRunner(Node):
                 fx = state.setdefault('fail_at', {}).get(o.id)
                 if fx is not None and self.same_cell(robot, fx):
                     later, must = 5.0, 0.0
+                cm_d = getattr(self, 'cells', None)
+                if cm_d is not None and self.obstacle_kind(o) == 'terrain':
+                    # the cell the crossing ends in: the tile's own, or the one past it
+                    tc_ = cm_d.of(*self.far_side(o, 0.3, grid=True))
+                    fc_ = cm_d.of(*self.far_side(o, max(o.depth, 0.3) + 0.5, grid=True))
+                    sc_ = cm_d.of(sx, sy)
+                    dead_ = (tc_ is not None and tc_ != sc_ and self.tile_dead_end(tc_, sc_)) or \
+                        (fc_ is not None and tc_ is not None and fc_ not in (tc_, sc_) and
+                         fc_ not in cm_d.first and
+                         self.tile_dead_end(fc_, tc_, need_tile=False))
+                    if dead_:
+                        ds_ = self.__dict__.setdefault('tile_dead_end_logged', set())
+                        if o.id not in ds_:
+                            ds_.add(o.id)
+                            self.log(f'explore: {o.type} {o.id} leads into a tile dead end '
+                                     f'{fc_}: not crossing it (caven 2026-11-25)')
+                        continue
                 out.append((d - gw_bonus - must + later, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id in state['inspected'] and cross_ok and \
                     o.depth >= 0.4 and self.config.plan('unknown', o.depth,
@@ -7305,6 +7400,9 @@ class MissionRunner(Node):
                                        if abs(r[0] - cur[0]) + abs(r[1] - cur[1]) != 1
                                        else 'not open to ' + str(cur)))
                 continue
+            if self.scene_tasks_done():
+                skip.append(f'{r} all five missions reported')
+                continue
             done.add(r)
             (cx, cy), _ = cell_centre(cells, cur)
             (rx, ry), _ = cell_centre(cells, r)
@@ -7319,6 +7417,15 @@ class MissionRunner(Node):
                 self.face(cx + 2.0 * math.cos(a), cy + 2.0 * math.sin(a), min_deg=5.0,
                           dwell=1.0)
                 self.sleep(1.0)
+                ans = self.scene_look(f'room {r} {off:+.0f} deg') \
+                    if getattr(self, 'scene_look_pub', None) is not None else None
+                if off == 0.0 and ans and ans.get('scene_type') not in (None, '', 'none') and \
+                        (ans.get('survivor') or ans.get('objects') or
+                         ans.get('hazard') not in (None, '', 'none')):
+                    # caven 2026-11-21 13:05: skip the side photos if the straight one
+                    # already covers the room
+                    self.log(f'room {r}: the straight photo covered it: no side photos')
+                    break
                 for k, o in list((getattr(self, 'items', None) or {}).items()):
                     if k not in self.scanned and self.item_in_view(k):
                         self.do_scan(o)
@@ -8355,6 +8462,31 @@ class MissionRunner(Node):
         facing = math.atan2(gy - robot[1], gx - robot[0])
         return (0.0, 'frontier', SimpleNamespace(goal=(gx, gy), centroid=(tx, ty), size=1.0,
                                                  facing=facing))
+
+    def tile_dead_end(self, n, frm, need_tile=True):
+        """caven 2026-11-25 card "Yes, skip tile dead ends": is cell n, entered from cell frm,
+        a tile cell with walls seen on its other three sides? Then crossing onto it only visits
+        it, and on the tile the dog can't turn back out between the walls (trial 1's (2, 1):
+        D tr485, K tr483, F tr489 t1 wedged there to the end). An outer side counts as a wall
+        unless a way out was seen at it. Never the stairs or the curtain."""
+        cells = getattr(self, 'cells', None)
+        if cells is None or n is None or frm is None or not BOX_TILES or \
+                (need_tile and self.terrain_in_cell(cells, n) is None):
+            return False
+        (cx, cy), _ = cell_centre(cells, n)
+        for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
+            if nb == frm:
+                continue
+            if 0 <= nb[0] < cells.ni and 0 <= nb[1] < cells.nj:
+                if self.cell_open_to(n, nb):
+                    return False
+                continue
+            # an outer side: the middle of that edge
+            (ox, oy), _ = cell_centre(cells, nb)
+            ex, ey = (cx + ox) / 2, (cy + oy) / 2
+            if near_any((ex, ey), getattr(self, 'exits', []), 0.9):
+                return False
+        return True
 
     def terrain_in_cell(self, cells, c):
         """A live terrain track (or course step) whose middle is in cell c, or None."""

@@ -21,7 +21,25 @@ def nodes(context):
     from launch.substitutions import LaunchConfiguration
     lc = lambda n: LaunchConfiguration(n).perform(context).strip()  # noqa: E731
     out = []
-    if lc('spotter').lower() == 'true':
+    if lc('spotter').lower() == 'true' and lc('scene_node') == 'agnes':
+        # Agnes's scene node (scene_agnes.py = her scene_new5): the ONE colour camera subscriber,
+        # ranges from /scan, judges views with the VLM and reports M01-M05 itself
+        mock = lc('mock_ai').lower() == 'true'
+        env = {'SCENE_GROUP_ID': lc('group_id'), 'SCENE_IMAGE_TOPIC': lc('image_topic'),
+               'SCENE_CINFO_TOPIC': lc('camera_info_topic'),
+               'SCENE_SIM_TIME': '1' if lc('use_sim_time').lower() == 'true' else '0',
+               'SCENE_NICE': '10', 'PYTHONUNBUFFERED': '1', 'OMP_NUM_THREADS': '1'}
+        if mock:
+            env.update(SCENE_VLM_URL='http://127.0.0.1:8000',
+                       SCENE_REPORT_URL='http://127.0.0.1:8001/task_report')
+        if lc('scene_log_dir'):
+            env.update(SCENE_REPORT_LOG=lc('scene_log_dir') + '/scene_reports.jsonl',
+                       SCENE_HISTORY_LOG=lc('scene_log_dir') + '/scene_history.jsonl')
+        if lc('dry_run_reports').lower() == 'true':
+            env['SCENE_DRY_RUN'] = '1'
+        out.append(Node(package='lite3_obstacle_crossing', executable='scene_agnes',
+                        output='screen', additional_env=env))
+    elif lc('spotter').lower() == 'true':
         out.append(Node(
             package='lite3_obstacle_crossing', executable='scene_spotter', output='screen',
             prefix=['nice -n 10'],         # the camera never starves SLAM / Nav2
@@ -46,6 +64,12 @@ def generate_launch_description():
     A = DeclareLaunchArgument
     return LaunchDescription([
         A('spotter', default_value='true'),
+        A('scene_node', default_value='agnes',
+          description="'agnes' = Agnes's scene node (reports itself); 'spotter' = the old scene_spotter"),
+        A('group_id', default_value='group14_a141', description='VLM gateway + scoring server id'),
+        A('use_sim_time', default_value='false'),
+        A('scene_log_dir', default_value='', description="'' = ~/scene_reports.jsonl etc."),
+        A('dry_run_reports', default_value='false', description='true = never POST task reports'),
         A('mock_ai', default_value='true', description='start the mock VLM + task report servers'),
         A('mock_args', default_value='', description='e.g. "--delay 4 --curtain-no 0.1"'),
         A('image_topic', default_value='/camera/color/image_raw/compressed'),

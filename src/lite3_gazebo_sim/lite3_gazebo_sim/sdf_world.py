@@ -33,6 +33,11 @@ GEMINI = dict(hfov_deg=90.0, width=200, height=127, near=0.26, far=6.0,
 # The real scan pattern is non-repetitive; a 1 deg grid gives about the same point density.
 MID360 = dict(h_samples=360, v_samples=60, v_min_deg=-7.0, v_max_deg=52.0, near=0.1, far=40.0,
               rate=10, noise=0.01)
+# Gemini 335 colour camera, same mount as the depth camera. The real one runs 640x480 at 30 Hz
+# with fx = fy = 460.9; hfov = 2 atan(320 / 460.9). Gazebo renders the principal point at the
+# image centre (real: cx 321.5, cy 241.7, 2 px off). color_compress publishes it as JPEG.
+COLOR = dict(width=640, height=480, fx=460.9, near=0.1, far=30.0, rate=15)
+COLOR['hfov'] = 2 * math.atan(COLOR['width'] / 2 / COLOR['fx'])
 
 OSB = '0.80 0.62 0.38 1'
 WALL_WOOD = '0.86 0.72 0.52 1'   # course walls are wooden boards (caven 2026-11-12), no grey walls
@@ -288,10 +293,13 @@ def objective_model(i, o):
                                 (0.007, -0.04 + 0.04 * (k % 3), 0.36 + 0.04 * (k // 3), 0, 0, 0),
                                 '0 0 0 1', False) for k in (0, 2, 4, 6, 8)))
     else:
+        # a person on an orange poster: blue body, skin-coloured face (seen by the colour camera)
         parts = (_box('poster', (0.01, 0.40, 0.30), (0.0, 0, 0.40, 0, 0, 0), '0.95 0.55 0.10 1',
                       False)
-                 + _box('figure', (0.004, 0.10, 0.22), (0.007, 0, 0.40, 0, 0, 0), '0.2 0.2 0.6 1',
-                        False))
+                 + _box('figure', (0.004, 0.10, 0.15), (0.007, 0, 0.365, 0, 0, 0), '0.2 0.2 0.6 1',
+                        False)
+                 + _box('face', (0.004, 0.07, 0.07), (0.007, 0, 0.48, 0, 0, 0),
+                        '0.87 0.67 0.53 1', False))
     return (f'<model name="{o["type"]}_{i}"><static>true</static>'
             f'<pose>{_f(o["x"], o["y"], o.get("z", 0.40) - 0.40, 0, 0, yaw)}</pose>'
             f'<link name="link">{parts}</link>'
@@ -372,7 +380,7 @@ def arena_model(arena):
     return f'<model name="arena"><static>true</static><link name="link">{"".join(walls)}</link></model>'
 
 
-def lite3_model(start, body_height=0.30):
+def lite3_model(start, body_height=0.30, color_camera=True):
     """Lite3 body (visual only, no collisions, no gravity: it is moved by the KinematicPose plugin)
     with the two sensors. Robot visuals carry visibility flag 0x2 and the sensors only see 0x1,
     so the dog does not see its own legs (the real drivers need a self-filter for that)."""
@@ -401,6 +409,14 @@ def lite3_model(start, body_height=0.30):
         f'</image><clip><near>{g["near"]}</near><far>{g["far"]}</far></clip>'
         f'<noise><type>gaussian</type><mean>0</mean><stddev>{g["noise"]}</stddev></noise>'
         f'<visibility_mask>1</visibility_mask></camera></sensor>')
+    c = COLOR
+    color = (
+        f'<sensor name="color" type="camera"><pose>{_f(gx, gy, gz, 0, math.radians(gp), 0)}'
+        f'</pose><topic>lite3/color/image</topic><update_rate>{c["rate"]}</update_rate>'
+        f'<camera><horizontal_fov>{c["hfov"]:.4f}</horizontal_fov>'
+        f'<image><width>{c["width"]}</width><height>{c["height"]}</height><format>R8G8B8</format>'
+        f'</image><clip><near>{c["near"]}</near><far>{c["far"]}</far></clip>'
+        f'<visibility_mask>1</visibility_mask></camera></sensor>') if color_camera else ''
     lx, ly, lz, lp = MID360_MOUNT
     m = MID360
     mid360 = (
@@ -419,13 +435,14 @@ def lite3_model(start, body_height=0.30):
         f'<model name="lite3"><pose>{_f(x, y, body_height, 0, 0, math.radians(yaw_deg))}</pose>'
         f'<link name="base_link"><gravity>false</gravity><inertial><mass>12</mass><inertia>'
         f'<ixx>0.1</ixx><iyy>0.3</iyy><izz>0.3</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>'
-        f'</inertial>{"".join(body)}{gemini}{mid360}</link>'
+        f'</inertial>{"".join(body)}{gemini}{color}{mid360}</link>'
         f'<plugin filename="lite3_kinematic_pose" name="lite3_gazebo_sim::KinematicPose">'
         f'<topic>/model/lite3/set_pose</topic></plugin></model>')
 
 
-def build_world_sdf(scenario):
-    """SDF text for a scenario dict (keys: world, start, optional arena)."""
+def build_world_sdf(scenario, color_camera=True):
+    """SDF text for a scenario dict (keys: world, start, optional arena). color_camera=False
+    leaves out the 640x480 colour camera (saves the render)."""
     obstacles = ''.join(obstacle_model(i, o) for i, o in enumerate(scenario['world']))
     obstacles += ''.join(objective_model(i, o)
                          for i, o in enumerate(scenario.get('objectives', [])))
@@ -452,7 +469,7 @@ def build_world_sdf(scenario):
   </link></model>
   {arena_model(scenario.get('arena'))}
   {obstacles}
-  {lite3_model(scenario['start'])}
+  {lite3_model(scenario['start'], color_camera=color_camera)}
 </world>
 </sdf>
 '''

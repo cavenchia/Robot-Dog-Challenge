@@ -132,6 +132,7 @@ def setup(context):
             PythonLaunchDescriptionSource(os.path.join(cross_share, 'launch', 'scene.launch.py')),
             launch_arguments={'spotter': str(scene).lower(), 'mock_ai': str(mock).lower(),
                               'image_topic': lc('scene_image_topic'),
+                              'scene_node': lc('scene_node'),
                               'room_model': lc('room_model')}.items()))
     if lc('crossing').lower() == 'true':
         cross_share = get_package_share_directory('lite3_obstacle_crossing')
@@ -144,7 +145,11 @@ def setup(context):
             args['cloud_topics'] = ','.join(clouds)
             if not cam and lc('depth_snapshot').lower() == 'true':
                 args['snapshot_topic'] = '/lite3_nav/relay/camera'
-        if scene:
+        if scene and lc('scene_node') == 'agnes':
+            # Agnes's node reports M01-M05 and owns the camera: the mission reads its
+            # /scene/frame copy and does not POST (one reporter, one camera copy on the link)
+            args.update(scene_reader='agnes', scene_image_topic='/scene/frame')
+        elif scene:
             args.update(scene_reader='dog', scene_image_topic=lc('scene_image_topic'))
         if mock:        # the mission talks to the mock servers on this host
             args.update(vlm_url='http://127.0.0.1:8000/query',
@@ -152,6 +157,8 @@ def setup(context):
         for k in ('vlm_url', 'report_url'):
             if lc(k):
                 args[k] = lc(k)
+        if scene and lc('scene_node') == 'agnes':
+            args.pop('report_url', None)    # scene_agnes is the one reporter (mission default '')
         ours.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(cross_share, 'launch', 'obstacle_crossing.launch.py')),
@@ -270,6 +277,9 @@ def generate_launch_description():
         DeclareLaunchArgument('mission', default_value=''),
         DeclareLaunchArgument('scene', default_value='false',
                               description='live scene spotter + SCENE reads at scan stops'),
+        DeclareLaunchArgument('scene_node', default_value='agnes',
+                              description="scene:=true node: 'agnes' (Agnes's scene_new5, "
+                                          "reports itself) or 'spotter' (old scene_spotter)"),
         DeclareLaunchArgument('mock_ai', default_value='false',
                               description='mock VLM (:8000) + task report (:8001) on this host'),
         DeclareLaunchArgument('scene_image_topic',
