@@ -2417,6 +2417,30 @@ class MissionRunner(Node):
         reach = 1.2 if o.type in ('stairs', 'course_step', 'unknown') else 0.6
         return math.hypot(x - sx[0], y - sx[1]) < reach
 
+    def curtain_in_tile(self, o):
+        """The confirmed terrain track whose footprint holds a curtain track's entry point
+        more than 0.3 m in from its entry face, else None. A curtain hangs
+        between cells, at a tile's edge at most (trial 1's real one sits on the blocks entry):
+        one deep inside a tile is the tile. E tr374 t1: curtain 9 at (0.26,3.18), 0.76 m
+        into trial 1's blocks at the exit corner, crossed with ~25 s left."""
+        if o is None or not str(o.type).startswith('curtain') or self.obstacles is None:
+            return None
+        x, y = pose_xyyaw(o.entry_pose)[:2]
+        for t in self.obstacles.obstacles:
+            if t.id == o.id or not t.confirmed or not str(t.type).startswith('terrain'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            a = c * (x - tx) + s_ * (y - ty)
+            b = -s_ * (x - tx) + c * (y - ty)
+            w = max(t.face_width, t.entry_width) / 2
+            # (0.3 m past the entry face, 0.10 m short of the far edge, 0.05 m in from the
+            # sides: curtain 9 was 0.76 m past the blocks' entry and 0.39 m off its centre
+            # line, half width 0.46)
+            if 0.3 < a < max(t.depth, 0.3) - 0.1 and abs(b) < w - 0.05:
+                return t
+        return None
+
     def cross_track(self, o):
         """Cross track o with the crossing manager. True if crossed."""
         if not self.track_in_course(o):
@@ -2429,6 +2453,11 @@ class MissionRunner(Node):
             # course_step 16, they came back as '21:unknown?' 0.3 m off, and it went back
             # over them in rug_general (569d967: never back over the stairs once crossed)
             self.log(f'route: {o.type} {o.id} is on the stairs crossed before: not crossing it')
+            return False
+        if self.curtain_in_tile(o) is not None:
+            t_ = self.curtain_in_tile(o)
+            self.log(f'route: {o.type} {o.id} lies inside {t_.type} {t_.id}: not a curtain, '
+                     'not crossing it')
             return False
         if getattr(self, 'no_rise_fails', {}).get(o.id, 0) >= 2:
             # two terrain crossings with no rise already: a wall, not a tile (K tr255_b14 t1:
@@ -5878,7 +5907,23 @@ class MissionRunner(Node):
         """Seconds left of the mission's time limit, or None without one."""
         if not self.time_limit or self.mission_t0 is None:
             return None
+        t0s, now_s = getattr(self, 'mission_t0_sim', None), self.sim_now()
+        if t0s is not None and now_s is not None:
+            # sim time in the sim: a loaded worker (E tr374 t1, load 6.2) ran the wall clock
+            # ahead of sim time, "time up" at 458 s of a 720 s run
+            return float(self.time_limit) - (now_s - t0s)
         return float(self.time_limit) - (time.monotonic() - self.mission_t0)
+
+    def sim_now(self):
+        """Sim time in seconds when use_sim_time is set and the clock runs, else None (the
+        real dog: wall time)."""
+        try:
+            if not self.get_parameter('use_sim_time').value:
+                return None
+            ns = self.get_clock().now().nanoseconds
+        except Exception:
+            return None
+        return ns * 1e-9 if ns > 0 else None
 
     def exit_due(self, state):
         """A reason to cut an explore leg short when it is time to head for a seen exit,
@@ -6218,6 +6263,14 @@ class MissionRunner(Node):
                 # failed from here already and not a must-do: not a target until the dog is
                 # somewhere else. With nothing else left it tried two unknowns from the same
                 # spot for the last minute instead of heading out (4x6b round 81 seed 506)
+                continue
+            if o.type in ('curtain', 'curtain?') and self.curtain_in_tile(o) is not None:
+                ins_ = self.__dict__.setdefault('curtain_tile_skips', set())
+                if o.id not in ins_:
+                    ins_.add(o.id)
+                    t_ = self.curtain_in_tile(o)
+                    self.log(f'explore: {o.type} {o.id} lies inside {t_.type} {t_.id}: not a '
+                             'curtain lead')
                 continue
             if o.type in ('curtain', 'curtain?') and (
                     (not bounds.inside(x, y, 0.15) and
@@ -12386,6 +12439,7 @@ class MissionRunner(Node):
             self.done = True
             return
         self.mission_t0 = time.monotonic()
+        self.mission_t0_sim = self.sim_now()
         try:
             for i, step in enumerate(self.steps):
                 (kind, arg), = step.items()
