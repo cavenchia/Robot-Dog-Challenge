@@ -109,6 +109,14 @@ GAP_WALK_MIN_Z = float(os.environ.get('LITE3_GAP_WALK_MIN_Z', '0.06') or 0)
 # -> one slow walk forward across them. LITE3_RIBS_WALK_S=0 turns it off
 RIBS_WALK_S = float(os.environ.get('LITE3_RIBS_WALK_S', '30') or 0)
 RIBS_WALK_SPEED = 0.10
+# opt-in until caven's card (real dog 25 Nov runs 1 and 3): a non-stairs, non-curtain track
+# standing 0.35-0.62 m high is room furniture, a divider end or a post, never a tile (every
+# terrain tile on the course is 0.10-0.20 m; the stairs read ~0.25 m, or 0.64 m+ with their
+# rails, so the band leaves them). Run 1's terrain_triangles 8 (h 0.43-0.51) on the
+# kitchen/market divider end was a gateway into flat (2,0); run 3's 11/12/17 (h 0.48-0.55)
+# backed the dog into the kitchen. LITE3_FURNITURE_H=0.35 turns it on
+FURNITURE_H = float(os.environ.get('LITE3_FURNITURE_H', '0') or 0)
+FURNITURE_H_TOP = 0.62
 # frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
 FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
@@ -7295,6 +7303,22 @@ class MissionRunner(Node):
         return state['reserve']
 
     def on_obstacles(self, m):
+        if FURNITURE_H > 0:
+            keep = []
+            for o in m.obstacles:
+                if (FURNITURE_H < o.max_height < FURNITURE_H_TOP and not o.crossed and
+                        not o.type.startswith(('stairs', 'curtain'))):
+                    logged = self.__dict__.setdefault('furniture_logged', set())
+                    if o.id not in logged:
+                        logged.add(o.id)
+                        x_, y_, _ = pose_xyyaw(o.entry_pose)
+                        self.get_logger().info(
+                            f'{o.type} {o.id} at ({x_:.2f},{y_:.2f}) h {o.max_height:.2f}: '
+                            f'furniture, not a tile (over {FURNITURE_H:.2f} m)')
+                    continue
+                keep.append(o)
+            if len(keep) != len(m.obstacles):
+                m = ObstacleArray(header=m.header, obstacles=keep)
         self.obstacles = m
         seen = self.__dict__.setdefault('track_seen', {})
         now = time.monotonic()
@@ -8024,10 +8048,21 @@ class MissionRunner(Node):
         lr = getattr(self, 'lidar_room_cells', None)
         if lr is not None:
             out |= lr()
+        sc_ = set()
         for x_, y_ in getattr(self, 'scene_room_xy', set()):
-            c = cells.of(x_, y_)
-            if c is not None and c not in cells.first:
-                out.add(c)
+            # (walked or not: real dog 25 Nov room1_2030 decided the rooms after walking in,
+            # and the walked filter dropped all of them). scene_agnes's cells are arena
+            # coordinates (start cell centre, +x = start forward), not map: back to the map
+            # frame first (real dog room1_2030: SLAM's map origin is not the start)
+            sx, sy, syaw = cells.bounds.start
+            co, si = math.cos(syaw), math.sin(syaw)
+            c = cells.of(sx + co * x_ - si * y_, sy + si * x_ + co * y_)
+            if c is not None:
+                sc_.add(c)
+        if sc_ != getattr(self, 'scene_room_cells_logged', None) and hasattr(self, 'log'):
+            self.scene_room_cells_logged = sc_
+            self.log(f'scene room cells: {sorted(sc_)} (from {sorted(getattr(self, "scene_room_xy", set()))})')
+        out |= sc_
         for it in (getattr(self, 'items', None) or {}).values():
             if not str(it.get('type', '')).startswith('room_'):
                 continue
@@ -12138,7 +12173,15 @@ class MissionRunner(Node):
         # the room cap is for exploring: 550 r519 A's exit leg into its room cell (5,2), on the
         # exit row, was stopped by "the 40 s room cap" and the exit failed
         self.room_cell = None
-        if not self.leave_arena(spec):
+        # already standing in the final cell with both must-dos done (explore's 'staying'):
+        # stop here. H776 t2 searched for a gap from inside it, 2 collisions and 48 s
+        r0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        stay = (not SCAN_BACK_IN and self.final_mode() and self.done_type('stairs') and
+                self.done_curtain() and self.in_gap_cell(r0))
+        if stay:
+            self.log(f'exit: in the final cell at ({r0[0]:.1f},{r0[1]:.1f}) with the stairs and '
+                     'the curtain done: stopping here')
+        elif not self.leave_arena(spec):
             return False
         # Nav2 "arrives" still moving: stand first (round 49, "gait switch while moving" here)
         self.stop()
@@ -12147,7 +12190,8 @@ class MissionRunner(Node):
         if self.final_mode():
             # booklet v5: stop in the final cell, facing the drone target through its open
             # side (+10 for the stop, +10 more for facing it at the launch)
-            if robot is not None and self.bounds is not None and self.start_pose is not None:
+            if robot is not None and self.bounds is not None and self.start_pose is not None \
+                    and not stay:
                 n = self.bounds.outward(robot[0], robot[1])
                 ch = getattr(self, 'exit_choice', None)
                 if ch is not None and self.final_cell_at(robot) is None:
@@ -12218,6 +12262,7 @@ class MissionRunner(Node):
                 ch = getattr(self, 'exit_choice', None)
                 # out through the gap chosen (in a corner cell the nearest side is a wall)
                 ox, oy = ch[2:] if ch else (fc[2:] if fc else
+                                            getattr(self, 'gap_cell_out', None) if stay else
                                             self.bounds.outward(robot[0], robot[1]))
                 self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
                 # 0.3 m on towards the gap first, where the floor is clear: past the cell's
@@ -12609,7 +12654,15 @@ class MissionRunner(Node):
             for k in range(0, 16):
                 qx, qy = e[0] - 0.1 * k * ox, e[1] - 0.1 * k * oy
                 if self.bounds.inside(qx, qy, 0.0):
-                    if cells_.of(qx - 0.3 * ox, qy - 0.3 * oy) == here:
+                    # and this exit's own floor seen, with the outline open on the map from the
+                    # cell out through it: J770 t2 and B tr769 t2 'stayed' in trial 2's east
+                    # cell (2.5,4.6) on another exit's seen gap, the real final cell 2 m west
+                    if cells_.of(qx - 0.3 * ox, qy - 0.3 * oy) == here and \
+                            self.map is not None and \
+                            seen_exit_gap(Grid.from_msg(self.map), self.bounds, [e]) and \
+                            self.in_sight(qx - 0.4 * ox, qy - 0.4 * oy,
+                                          qx + 0.4 * ox, qy + 0.4 * oy, near=0.0):
+                        self.gap_cell_out = (ox, oy)
                         return True
                     break
         return False
