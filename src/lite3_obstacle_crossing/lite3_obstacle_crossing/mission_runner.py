@@ -8619,6 +8619,13 @@ class MissionRunner(Node):
         blocked = self.__dict__.setdefault('cw_blocked', set())
         tries = self.__dict__.setdefault('cw_tries', {})
         tgt = getattr(self, 'cw_target', None)
+        if tgt is not None and tgt != cur and tgt in self.room_cells():
+            # found to be a room after it was picked: never walked into (caven 2026-11-21).
+            # L785 t1: "cell (0, 2) is a room: not walking in", then a plan step walked the
+            # committed (0, 2) anyway, off a tile edge, tilt 22 to the end
+            self.log(f'walk: cell {tgt} is a room: dropping it')
+            self.cw_target = None
+            tgt = None
         if tgt is not None and (tgt == cur or (tgt in cells.first and tgt != lineup_cell)):
             self.log(f'walk: in cell {tgt}')
             if tgt != cur:
@@ -9417,6 +9424,9 @@ class MissionRunner(Node):
         runs stood still ~45% of the time). None: leave it to Nav2."""
         if cur is None or abs(cur[0] - tgt[0]) + abs(cur[1] - tgt[1]) != 1:
             return None
+        if tgt in self.room_cells():
+            self.log(f'walk: plan step {cur} -> {tgt}: a room, not walking in')
+            return 'acted'
         gait = self.get_parameter('explore_walk_gait').value
         if not gait or self.map is None:
             return None
