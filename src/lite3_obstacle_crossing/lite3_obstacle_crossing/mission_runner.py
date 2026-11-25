@@ -7604,6 +7604,16 @@ class MissionRunner(Node):
                 sx, sy = x - st * math.cos(yaw), y - st * math.sin(yaw)
                 # a curtain is never last resort: it is a must-do, pushed through from wherever
                 # the dog gets in front of it (round 58 seed 505: seen, never tried)
+                ra_ = math.cos(yaw) * (x - robot[0]) + math.sin(yaw) * (y - robot[1])
+                rl_ = -math.sin(yaw) * (x - robot[0]) + math.cos(yaw) * (y - robot[1])
+                if not t.push_through and not self.known_free(sx, sy) and \
+                        0.3 <= ra_ <= 1.3 and abs(rl_) < 0.35:
+                    # the line-up spot behind the dog (the start wall, unseen), but the dog
+                    # already stands in front of the entry: line up from where it is. Real dog
+                    # 25 Nov box_one: terrain_cell 4 at (0.52,0.00) 0.5 m ahead of the start,
+                    # its 0.85 m spot past the start wall, dropped silently every pick,
+                    # WAITING_OPERATOR every run
+                    sx, sy = robot[0], robot[1]
                 if not t.push_through and not self.known_free(sx, sy) and \
                         not bounds.inside(sx, sy, 0.25):
                     # outside the course (or closer than 0.25 m to its outer wall): a cell seen
