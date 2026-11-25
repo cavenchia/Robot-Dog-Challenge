@@ -1686,7 +1686,14 @@ class MissionRunner(Node):
             self.log(f'stepped turn {"left" if sgn_ > 0 else "right"}: stalled 3 times here '
                      'already, not again')
             return False
+        lean0 = self.leaning_steep(10.0)
         while abs(err) > math.radians(min_deg):
+            if BOX_TILES and not lean0 and self.leaning_steep(10.0):
+                # a step tilted the dog 10+ deg from under 10: a foot onto something the map
+                # doesn't show (the stairs behind). No more steps. B real_700r17: forced 30 deg
+                # steps by the stairs, tilt 28, then fell at a 28 cm edge
+                self.log('stepped turn: tilted 10+ deg by the turn: no more steps')
+                return False
             part = max(-step, min(step, err))
             done = self.turn(part)
             self.sleep(self.get_parameter('terrain_turn_pause').value)
@@ -2093,6 +2100,14 @@ class MissionRunner(Node):
                 # still facing elsewhere (on a cell it won't turn on): walking now goes
                 # straight into whatever it faces (round 5 seed 3: 7 wall hits, 1 deg turned)
                 self.log(f'explore: could not turn towards ({gx:.1f},{gy:.1f})')
+                stuck.append((robot[0], robot[1], yaw))
+                return True
+            if BOX_TILES and self.leaning_steep(10.0):
+                # the turn left it leaning (a foot on the stairs or a tile): no blind
+                # walk from there. B real_700r17: tilt 28, z +0.16 after the turn, the 1.02 m
+                # walk in rug_general, fell at a 28 cm edge
+                self.log(f'explore: leaning 10+ deg after the turn: no blind walk to '
+                         f'({gx:.1f},{gy:.1f})')
                 stuck.append((robot[0], robot[1], yaw))
                 return True
             if (self.walk_straight(dist, gait) or 0.0) < 0.05:
