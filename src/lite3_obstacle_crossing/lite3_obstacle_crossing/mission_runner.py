@@ -8024,10 +8024,17 @@ class MissionRunner(Node):
         lr = getattr(self, 'lidar_room_cells', None)
         if lr is not None:
             out |= lr()
+        sc_ = set()
         for x_, y_ in getattr(self, 'scene_room_xy', set()):
+            # (walked or not: real dog 25 Nov room1_2030 decided the rooms after walking in,
+            # and the walked filter dropped all of them)
             c = cells.of(x_, y_)
-            if c is not None and c not in cells.first:
-                out.add(c)
+            if c is not None:
+                sc_.add(c)
+        if sc_ != getattr(self, 'scene_room_cells_logged', None):
+            self.scene_room_cells_logged = sc_
+            self.log(f'scene room cells: {sorted(sc_)} (from {sorted(getattr(self, "scene_room_xy", set()))})')
+        out |= sc_
         for it in (getattr(self, 'items', None) or {}).values():
             if not str(it.get('type', '')).startswith('room_'):
                 continue
