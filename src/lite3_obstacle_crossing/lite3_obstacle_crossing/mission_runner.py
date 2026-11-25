@@ -13111,6 +13111,14 @@ class MissionRunner(Node):
                 self.log(f'explore: past curtain {c.id}, stairs not done: unvisited cell(s) '
                          f'{sorted(ahead_)} on this side open to a visited one: not back '
                          f'through it yet ({state["recross_deferred"]}/2)')
+                # and walk into the nearest one now: the explore loop's next branches only
+                # cleared costmaps and the holds ran out in 3 s (K tr596, E tr615 t2: no walk
+                # into (4, 2), the stairs' foot, before going back through)
+                ahead_.sort(key=lambda n_: math.hypot(cell_centre(cells, n_)[0][0] - robot[0],
+                                                      cell_centre(cells, n_)[0][1] - robot[1]))
+                for n_ in ahead_[:2]:
+                    if self.enter_cell_square(n_, robot, f'past curtain {c.id} into {n_}'):
+                        return True
                 return False
         state['recrossed'] = True
         dead += list(state['no_plan']) + list(state['failed_goals'])
