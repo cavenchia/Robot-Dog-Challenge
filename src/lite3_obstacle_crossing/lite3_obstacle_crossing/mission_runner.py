@@ -1664,6 +1664,12 @@ class MissionRunner(Node):
         under = self.track_under(robot)
         if BOX_TILES and not look and abs(err) > step and under is None and \
                 self.recent_tilt_here(robot) >= math.radians(6.0):
+            if self.leaning_steep(10.0):
+                # leaning 10+ now: no turn (caven 2026-11-25 card "Yes, no turn at 10+"; E tr615
+                # t2: "turning -118 deg in 30 deg steps (tilt 12, roll 0)" ended rolled 21)
+                self.log(f'tilted 6+ deg in this cell just now and leaning 10+ now: not turning '
+                         f'{math.degrees(err):.0f} deg' + self.lean_txt())
+                return
             # tilted 6+ deg in this cell in the last 15 s, no tile tracked under it (ribs):
             # a terrain turn, 30 deg steps with a pause between (caven's terrain turn rule),
             # not one big turn. F tr521 t1 turned 165 deg in one go mid-rib, tilt 21
