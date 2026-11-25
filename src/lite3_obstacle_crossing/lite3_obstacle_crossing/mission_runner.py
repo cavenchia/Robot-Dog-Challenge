@@ -3774,7 +3774,12 @@ class MissionRunner(Node):
                 elif robot is not None and self.frozen_on_tile(robot):
                     # no walk on and no turn: caven's one slow back-off (C15 exception)
                     self.back_off(0.15)
-                    if not self.frozen_walk_on(robot, why) and \
+                    # rolled 12-30 with that back-off refused: caven's side step down the
+                    # roll here too, not only in the rolled-and-room-ahead branch. E tr519 t2,
+                    # L tr515 t2, E tr497 t2: the stairs' end entered side-on, nose 0.10 m from
+                    # the wall, rolled 16, frozen to the end with 0 side steps
+                    if not self.roll_step_down(robot, why) and \
+                            not self.frozen_walk_on(robot, why) and \
                             not self.frozen_turn(robot, why, spot):
                         self.back_to_level(robot, why)
                 elif robot is not None and not ramp_only and self.back_to_level(robot, why):
