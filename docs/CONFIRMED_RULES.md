@@ -66,10 +66,10 @@ Last updated 2026-11-22.
 
 1. Height changes: pause on flat before, cross in one committed move, pause after. Never stop
    straddling an edge. (21 Nov, flip lesson)
-   Exception: a plain-floor plan step whose nose pitches up 8 deg+ in its first 0.3 m stops,
-   then one straight step back at 0.20 m/s (as far as it came + 5 cm, 0.35 m at most, map
+   Exception: a plain-floor plan step whose nose pitches up 8 deg+ in its first 0.6 m stops,
+   then one straight step back at 0.20 m/s (as far as it came + 5 cm, 0.65 m at most, map
    checked behind). `LITE3_STEP_BACK_PITCH=0` turns it off. (25 Nov, caven card "Yes, stop and
-   step back")
+   step back"; window 0.3 -> 0.6 m, caven card "Yes, first 0.6 m")
    Hind legs caught in a gap (leaning 10-18 deg, nose up 5+ deg, rolled under 12, the map clear
    0.5 m past the nose, no measured step edge within 0.3 m past it): one slow 0.30 m walk on at
    0.20 m/s in the box gait, once per spot. `LITE3_GAP_WALK_ON=false` turns it off. (25 Nov,
