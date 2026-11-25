@@ -257,7 +257,7 @@ CONFIRM_N   = {'vlm': 1, 'clip': 2}   # sightings before a survivor/hazard/objec
 CONFIRM_SCORE = 0.85                  # ... or one sighting this sure (CLIP poster prob; posters are seen briefly)
 QR_PAIR_M   = 1.2       # a QR this close to a survivor belongs to it
 MIN_RESEND_S = 2.0
-POS_SETTLE_S = 5.0      # integration: a task already sent moves to a new cell only after it held this long
+POS_SETTLE_S = 5.0      # integration: a task already sent changes only after the new answer held this long
 
 ROOM_COLORS = {'kitchen': (1.0, 0.55, 0.0), 'market': (0.2, 0.8, 0.2), 'workshop': (0.55, 0.35, 0.2),
                'clinic': (1.0, 0.2, 0.2), 'cleaning_room': (0.2, 0.6, 1.0), 'clothes_shop': (0.9, 0.3, 0.8),
@@ -647,7 +647,7 @@ class Reporter:
     def __init__(self, node):
         self.node, self.lock, self.wake = node, threading.Lock(), threading.Event()
         self.want, self.sent, self.info = {}, {}, {t: {'status': 'waiting'} for t in TASKS}
-        self.moving = {}                    # integration: task -> (new pos, since) waiting to settle
+        self.moving = {}                    # integration: task -> (new payload key, since) waiting to settle
         threading.Thread(target=self.run, daemon=True).start()
 
     def submit(self, task_id, scene_type='', label='', pos=None, message='', why=''):
@@ -670,19 +670,16 @@ class Reporter:
                 self.moving.pop(task_id, None)
                 return
             # integration (real dog 25 Nov: M05 accepted 4 times at 4 positions): only the latest report counts,
-            # so a position flicker can replace a good one. Same answer at a new cell: wait until that cell held
-            # POS_SETTLE_S (update_tasks runs every second) before resending.
-            old = self.want.get(task_id)
-            if old is not None:
-                same_but_pos = all(old[1].get(k) == p.get(k) for k in p if k not in ('pos', 'group_id'))
-                if same_but_pos and old[1].get('pos') != p.get('pos'):
-                    cand = self.moving.get(task_id)
-                    if cand is None or cand[0] != p['pos']:
-                        self.moving[task_id] = (p['pos'], time.time())
-                        return
-                    if time.time() - cand[1] < POS_SETTLE_S:
-                        return
-                    why += f', moved after {POS_SETTLE_S:.0f} s at {p["pos"]}'
+            # so a flicker (cell, or a room vote see-sawing) can replace a good answer. A task already wanted
+            # changes only once the new answer held POS_SETTLE_S (update_tasks runs every second).
+            if task_id in self.want:
+                cand = self.moving.get(task_id)
+                if cand is None or cand[0] != key:
+                    self.moving[task_id] = (key, time.time())
+                    return
+                if time.time() - cand[1] < POS_SETTLE_S:
+                    return
+                why += f', changed after holding {POS_SETTLE_S:.0f} s'
             self.moving.pop(task_id, None)
             self.want[task_id] = (key, p, why)
         self.wake.set()
