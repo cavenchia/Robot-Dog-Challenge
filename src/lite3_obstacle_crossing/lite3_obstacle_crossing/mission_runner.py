@@ -4742,6 +4742,11 @@ class MissionRunner(Node):
             self.side_step(robot, 0.15, speed)     # (not while leaning 12+ deg)
             return
         why = self.edge_guard(robot, 'back')
+        if why is None and BOX_TILES:
+            # nor back onto a tracked tile from level floor: H tr481 t2 crossed the pipe
+            # (course_step 24), and 26 s later the get-loose "backing off 0.40 m" went back
+            # onto it, tilt 22, z +0.20, frozen to the end (no measured edge behind)
+            why = self.tile_edge_behind(robot, dist)
         if why is not None and self.frozen_on_tile(robot):
             # C15's one exception (caven 2026-11-22, "one slow back-off"): frozen on a tile,
             # one 0.15 m back-off at 0.10 m/s if no measured edge lies on the way back
