@@ -11811,6 +11811,11 @@ class MissionRunner(Node):
         on it, else None."""
         if robot is None or self.bounds is None or self.start_pose is None:
             return None
+        if not self.bounds.inside(robot[0], robot[1], -0.10):
+            # outside the outline is no cell on the exit wall: E tr505 t2 walked out of the real
+            # gap, wandered 1 m west outside, and "time up in a cell on the exit wall at
+            # (-1.0,4.4)" stopped it there
+            return None
         cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
         # well inside the row, not on its inner edge: 540 r334 A stopped at (2.30,5.23) by the
         # scorer, 0.85 m off the exit wall and in the cell below the final one
