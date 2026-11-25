@@ -429,6 +429,32 @@ class Things:
         return best
 
 
+def qr_zbar_reader():
+    """integration: f(gray) -> [(text, 4x2 float32 corner points)] with pyzbar, or None if pyzbar /
+    libzbar0 are missing."""
+    try:
+        from pyzbar import pyzbar
+        sym = [pyzbar.ZBarSymbol.QRCODE]
+        pyzbar.decode(np.zeros((8, 8), np.uint8), symbols=sym)      # loads libzbar now, not mid-run
+    except Exception:
+        return None
+
+    def read(gray):
+        out = []
+        for d in pyzbar.decode(gray, symbols=sym):
+            t = d.data.decode('utf-8', 'replace').strip()
+            if not t:
+                continue
+            pts = np.array([(q.x, q.y) for q in d.polygon], np.float32)
+            if len(pts) < 3:
+                r = d.rect
+                pts = np.array([(r.left, r.top), (r.left + r.width, r.top),
+                                (r.left + r.width, r.top + r.height), (r.left, r.top + r.height)], np.float32)
+            out.append((t, pts))
+        return out
+    return read
+
+
 # ---------------- brains ----------------
 VLM_PROMPT = """You are the eyes of a search-and-rescue robot dog in a competition maze.
 The maze is made of 1 m cells with plywood (OSB) or grey board walls. Some cells are "rooms" furnished with
@@ -711,6 +737,10 @@ class SceneNew(Node):
         self.cam_frame = 'camera_color_optical_frame'
         self.qr_det = cv2.QRCodeDetector()
         self.qr_det2 = cv2.QRCodeDetectorAruco() if hasattr(cv2, 'QRCodeDetectorAruco') else None
+        # integration (dog test 25 Nov): apt's OpenCV 4.5.4 on the VC is built without QUIRC, so
+        # QRCodeDetector finds codes but never decodes them. pyzbar (libzbar0 + pip pyzbar) decodes
+        # whenever OpenCV returns no text. Missing -> one warning, QR text stays OpenCV-only.
+        self.zbar = qr_zbar_reader()           # None: warned once in publish_status
         # integration: apt's python3-opencv has no cv2.data (pip's has): look in /usr/share too
         _hc = [os.path.join(getattr(getattr(cv2, 'data', None), 'haarcascades', ''), 'haarcascade_frontalface_default.xml'),
                '/usr/share/opencv4/haarcascades/haarcascade_frontalface_default.xml',
@@ -1550,6 +1580,27 @@ class SceneNew(Node):
                         found.append((t, p))
                 if found:
                     break
+        if not found and self.zbar is not None:      # integration: OpenCV without QUIRC decodes nothing
+            found = self.zbar(img)
+            if not found:                             # far code (~60-120 px): whole frame 2x + sharpen (~20 ms)
+                g = cv2.resize(img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+                g = cv2.addWeighted(g, 1.8, cv2.GaussianBlur(g, (0, 0), 3), -0.8, 0)
+                found = [(t, q / 2.0) for t, q in self.zbar(g)]
+            if not found:                             # smaller still: zoom + sharpen what OpenCV located
+                ok, pts = self.qr_det.detectMulti(img)
+                for p in (pts if ok and pts is not None else []):
+                    x, y, bw, bh = cv2.boundingRect(p.astype(np.float32))
+                    m = int(0.2 * max(bw, bh))
+                    x0, y0 = max(x - m, 0), max(y - m, 0)
+                    roi = img[y0:y + bh + m, x0:x + bw + m]
+                    if roi.size == 0:
+                        continue
+                    g = cv2.resize(roi, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+                    g = cv2.addWeighted(g, 1.8, cv2.GaussianBlur(g, (0, 0), 3), -0.8, 0)
+                    for t, _q in self.zbar(g):
+                        found.append((t, p))
+            if found:
+                self.qr_seen_t = time.time()
         if not found:
             return
         H, W = img.shape[:2]
@@ -2248,6 +2299,10 @@ class SceneNew(Node):
         self.marker_pub.publish(ma)
 
     def publish_status(self):
+        if self.zbar is None and not getattr(self, '_zbar_warned', False):
+            self._zbar_warned = True        # integration: see qr_zbar_reader
+            self.event('WARN', 'pyzbar/libzbar0 missing: QR text only from OpenCV (no QUIRC on the VC = '
+                               'none). Install: sudo apt install libzbar0 && pip3 install --user pyzbar')
         if self.Kc is not None and getattr(self, 'cinfo_sub', None) is not None:
             self.destroy_subscription(self.cinfo_sub)
             self.cinfo_sub = None

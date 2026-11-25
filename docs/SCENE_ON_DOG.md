@@ -33,6 +33,17 @@ The sim's pictures carry no real props, so it tests plumbing, timing and CPU, no
 
 Group id: `group14_a141` (launch arg `group_id`); without a valid id it is a dry run.
 
+QR codes on the VC (dog test 25 Nov): apt's OpenCV 4.5.4 there is built without QUIRC ("Library
+QUIRC is not linked"), so OpenCV finds QR codes but never decodes them. scene_agnes then decodes
+with pyzbar: the frame as is, then 2x upscaled (codes down to ~60 px), then a 3x zoom on what
+OpenCV located. One-time install on the VC:
+
+    sudo apt install -y libzbar0
+    pip3 install --user pyzbar
+    python3 -c "from pyzbar import pyzbar; print('pyzbar ok')"
+
+Without it the node logs one WARN (`pyzbar/libzbar0 missing`) at start and M04 can't be reported.
+
 ---
 
 ## Before 24 Nov: the split spotter (kept as `scene_node:=spotter`)
