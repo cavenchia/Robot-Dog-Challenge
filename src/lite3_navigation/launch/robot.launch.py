@@ -47,7 +47,17 @@ from lite3_navigation.lab_filter import Rules, lab_include, parse_args, resolve_
 def setup(context):
     lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
     actions = []
-    if lc('dds_profile').lower() == 'true':
+    if lc('dds_eth0').lower() not in ('', 'false', 'off', '0'):
+        # real dog 25 Nov (Agnes): announce/listen only on the dog-subnet address, so the System
+        # Computer stops sending every topic a second time over RI_network (eth1, ~92 Mbit/s).
+        # Includes the large buffers, so it replaces dds_profile.
+        from lite3_navigation.dds_eth0 import write_profile
+        spec = 'auto' if lc('dds_eth0').lower() in ('true', 'on', '1', 'auto') else lc('dds_eth0')
+        xml, iface, addr = write_profile(spec)
+        actions += [SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE', xml),
+                    LogInfo(msg=f'Fast DDS on {iface} {addr} only (+ loopback, shm), 4 MB buffers: '
+                                f'{xml}')]
+    elif lc('dds_profile').lower() == 'true':
         # before anything starts, so the lab nodes (FAST-LIO) get the big buffers too
         xml = os.path.join(get_package_share_directory('lite3_navigation'), 'config',
                            'fastdds_large_buffers.xml')
@@ -266,6 +276,13 @@ def generate_launch_description():
                                           '(/imu/data, re-timed) instead of the lab one on /livox/imu'),
         DeclareLaunchArgument('imu_latency', default_value='0.005',
                               description='s subtracted from the body IMU arrival time'),
+        DeclareLaunchArgument('dds_eth0', default_value='false',
+                              description="true: Fast DDS only on this computer's dog-subnet "
+                                          'address (192.168.1.x, the NUC-internal link) + loopback, '
+                                          'with 4 MB buffers; no second copy of every topic over '
+                                          'RI_network. A subnet or address picks another one. '
+                                          'Replaces dds_profile. Laptop ROS tools then need the '
+                                          'wired link'),
         DeclareLaunchArgument('dds_profile', default_value='false',
                               description='true: Fast DDS with 4 MB socket buffers and 8 MB shared '
                                           'memory for everything this launch starts '

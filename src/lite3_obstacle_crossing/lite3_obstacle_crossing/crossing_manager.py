@@ -1824,7 +1824,8 @@ class CrossingManager(Node):
             if now - best_t > stall_s and not pushed and not reverse and STALL_PUSH > speed and \
                     state.startswith('CROSS') and \
                     ((getattr(self, 'stepup', False) and getattr(self, 'cross_type', '') != 'stairs')
-                     or (STAIRS_PUSH and getattr(self, 'cross_type', '') == 'stairs')):
+                     or (STAIRS_PUSH and getattr(self, 'cross_type', '') == 'stairs')) and \
+                    not self.wall_stop_near(state, distance, along):
                 # one harder push over what stopped it (the pipe, a stairs step), same gait, up
                 # to 20 s
                 pushed = True
@@ -2130,11 +2131,28 @@ class CrossingManager(Node):
         else:
             self.get_logger().warn('SLAM pause service did not answer')
 
+    def wall_stop_near(self, state, distance, along):
+        """True in the last 0.45 m of the last step of a crossing cut short to stop at a wall
+        or the course outline: a stall there is the wall, not the tile (caven card 2026-11-25:
+        no 0.3 m/s stall push into a wall)"""
+        if not getattr(self, 'wall_capped', False) or distance - along > 0.45:
+            return False
+        m = re.match(r'CROSS:(\d+)/(\d+)$', state)
+        if m is None or m.group(1) != m.group(2):
+            return False
+        self.get_logger().warn(f'{state}: stalled at {along:.2f} of {distance:.2f} m, within '
+                               '0.45 m of the planned stop at a wall: no stall push into it '
+                               '(caven 2026-11-25)')
+        return True
+
     def cap_at_wall(self, o, plan):
         """Shorten the plan so the nose stops wall_clearance short of a wall straight ahead on
         the SLAM map, but never so short that base_link doesn't reach the far side."""
         p = self.p
         t = self.config.type_by_name(o.type)
+        # set when the plan is cut to stop short of a wall or the course outline: a stall in
+        # its last 0.45 m is the wall, and gets no stall push (caven card 2026-11-25)
+        self.wall_capped = False
         if p['wall_clearance'] < 0 or self.map is None or (t is not None and t.push_through):
             return plan
         robot = self.robot(p['global_frame'])
@@ -2160,6 +2178,7 @@ class CrossingManager(Node):
                 self.get_logger().info(f'the course outline {t_out:.2f} m ahead: crossing '
                                        f'{o.type} {o.id} {cap:.2f} m, not {total:.2f}')
                 plan = cap_plan(plan, cap)
+                self.wall_capped = True
         # Only look beyond the obstacle: the scan slice sees the obstacle's own high parts (the
         # triangles' ramps and ledge), and stopping on them left the dog on a 19 deg ramp in
         # Gazebo when it switched back to the flat gait.
@@ -2209,6 +2228,7 @@ class CrossingManager(Node):
             # middle of the last cell, nose ~0.15 m off the wall, and turn there
             self.get_logger().info(f'wall {free:.2f} m ahead at the far edge of the {o.type}: '
                                    f'a cell in a turn, crossing {turn_stop:.2f} m to its middle')
+            self.wall_capped = True
             return cap_plan(plan, turn_stop)
         if allowed < far + half + 0.05 and o.type == 'stairs':
             # always all the way off the stairs: the "wall" behind them is their own top step
@@ -2239,6 +2259,7 @@ class CrossingManager(Node):
             return plan
         self.get_logger().info(f'wall {free:.2f} m ahead on the map: crossing {allowed:.2f} m '
                                f'instead of {total:.2f} m')
+        self.wall_capped = True
         return cap_plan(plan, allowed)
 
     def wall_at_nose(self):

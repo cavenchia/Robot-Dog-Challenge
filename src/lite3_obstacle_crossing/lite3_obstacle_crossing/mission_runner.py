@@ -1611,6 +1611,14 @@ class MissionRunner(Node):
         self.stop()
         return abs(turned)
 
+    def lean_txt(self):
+        """' (tilt T, roll R)' for the turn log lines (workers check the roll-15 card)."""
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+        t = f'{math.degrees(zt[1]):.0f}' if zt is not None else '?'
+        r = f'{math.degrees(side):.0f}' if side is not None else '?'
+        return f' (tilt {t}, roll {r})'
+
     def recent_tilt_here(self, robot, secs=15.0, r=0.4):
         """The largest body tilt (rad) sampled in the last secs s in the dog's own cell (or
         within r m of it with no cells): on trial 1's troughs the body reads level for a moment
@@ -1655,7 +1663,7 @@ class MissionRunner(Node):
             # a terrain turn, 30 deg steps with a pause between (caven's terrain turn rule),
             # not one big turn. F tr521 t1 turned 165 deg in one go mid-rib, tilt 21
             self.log(f'tilted 6+ deg in this cell just now: turning {math.degrees(err):.0f} deg in '
-                     f'{math.degrees(step):.0f} deg steps')
+                     f'{math.degrees(step):.0f} deg steps' + self.lean_txt())
             self.stop()
             self.sleep(self.get_parameter('terrain_turn_pause').value)
             self.stepped_turn(robot, err, step, min_deg)
@@ -1679,7 +1687,7 @@ class MissionRunner(Node):
                 return
             err = e2
             self.log(f'stuck on a terrain cell: turning {math.degrees(err):.0f} '
-                     f'deg in {math.degrees(step):.0f} deg steps')
+                     f'deg in {math.degrees(step):.0f} deg steps' + self.lean_txt())
             self.forced_deg = getattr(self, 'forced_deg', 0.0) + math.degrees(abs(err))
             # settle first: it may have just stepped up or down onto the cell (caven
             # 2026-11-21: a flip from terrain to floor height and back without time to settle)
@@ -1779,7 +1787,7 @@ class MissionRunner(Node):
                 return
             err = e2
             self.log(f'in a turn on a terrain cell: turning {math.degrees(err):.0f} deg in '
-                     f'{math.degrees(step):.0f} deg steps')
+                     f'{math.degrees(step):.0f} deg steps' + self.lean_txt())
             self.turn_cell_deg = getattr(self, 'turn_cell_deg', 0.0) + math.degrees(abs(err))
             # settle first: it may have just stepped up or down onto the cell (caven
             # 2026-11-21: a flip from terrain to floor height and back without time to settle)
@@ -1824,7 +1832,7 @@ class MissionRunner(Node):
                     # forced (the exit): in 30 deg steps, which stop at a stall and give up
                     # after 3 stalls here, not one long spin into the wall
                     self.log(f'turning {math.degrees(err):.0f} deg with a wall in both sweeps: '
-                             '30 deg steps')
+                             '30 deg steps' + self.lean_txt())
                     self.stepped_turn(robot, err, math.radians(30.0), min_deg)
                     self.sleep(dwell)
                     return
@@ -1870,7 +1878,8 @@ class MissionRunner(Node):
                 # a step tilted the dog 10+ deg from under 10: a foot onto something the map
                 # doesn't show (the stairs behind). No more steps. B real_700r17: forced 30 deg
                 # steps by the stairs, tilt 28, then fell at a 28 cm edge
-                self.log('stepped turn: tilted 10+ deg by the turn: no more steps')
+                self.log('stepped turn: tilted 10+ deg by the turn: no more steps' +
+                         self.lean_txt())
                 return False
             part = max(-step, min(step, err))
             done = self.turn(part)
@@ -3835,7 +3844,7 @@ class MissionRunner(Node):
                     self.stop()
                     self.sleep(self.get_parameter('terrain_turn_pause').value)
                     self.log(f'{why}: on a tile by a wall: turning 30 deg '
-                             f'{"left" if sg > 0 else "right"}, away from it')
+                             f'{"left" if sg > 0 else "right"}, away from it' + self.lean_txt())
                     self.turn(sg * math.radians(30.0))
                     self.sleep(self.get_parameter('terrain_turn_pause').value)
                     spot[2] += 30.0
@@ -3987,7 +3996,7 @@ class MissionRunner(Node):
         self.sleep(self.get_parameter('terrain_turn_pause').value)
         self.log(f'{why}: frozen at tilt {math.degrees(zt[1]):.0f} deg, a wall at the nose'
                  f'{" and an edge behind" if need_refused else ""}: one 10 deg stepped turn '
-                 f'{"left" if sg > 0 else "right"}')
+                 f'{"left" if sg > 0 else "right"}' + self.lean_txt())
         self.turn(sg * math.radians(10.0))
         self.sleep(self.get_parameter('terrain_turn_pause').value)
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
@@ -6202,6 +6211,12 @@ class MissionRunner(Node):
         """One full turn on the spot in `steps` steps (90 deg by default), dwell s at each:
         the camera sees every side of the start cell before the first goal."""
         zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        here0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if here0 is not None and self.recent_tilt_here(here0) > math.radians(7):
+            # tilted 7+ deg in this cell in the last 15 s (the instant reading can be level
+            # mid-rib): E tr560 t1 looked round at tilt 12.4 on the start box, rolled 21
+            self.log('look round: tilted in this cell just now, not turning here')
+            return
         if (zt is not None and zt[1] > math.radians(7)) or self.raised():
             # a full turn on a cell: 518 (4x6c round 107) was left 21 deg over on the triangles
             # by a cancelled crossing, and the look round on the re-explore start was a fall
@@ -6232,7 +6247,10 @@ class MissionRunner(Node):
                 # cost ~6 s (541 r307 J: the junction look took 26 s at ~16 deg/s)
                 break
             zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-            if (zt is not None and zt[1] > math.radians(7)) or self.raised():
+            here_s = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if (zt is not None and zt[1] > math.radians(7)) or self.raised() or \
+                    (here_s is not None and self.recent_tilt_here(here_s, secs=5.0) >
+                     math.radians(7)):
                 # every step, not only before the first: F tr516 t1 started level enough
                 # beside a tile, then spun 280 deg at ~17 deg/s leaning 12-21 deg
                 self.log('look round: raised or tilted now, no more turning')
