@@ -94,6 +94,8 @@ BOX_CENTRE_MAX_TILT = float(os.environ.get('LITE3_BOX_CENTRE_MAX_TILT', '14') or
 # a plain-floor plan step pitching up this many deg in its first 0.3 m stops and steps back
 # (caven 2026-11-25 card "Yes, stop and step back"). LITE3_STEP_BACK_PITCH=0 turns it off
 STEP_BACK_PITCH = float(os.environ.get('LITE3_STEP_BACK_PITCH', '8') or 0)
+# the same for a Nav2 leg from plain floor (caven 2026-11-25 card, 5+ deg); 0 turns it off
+NAV_STEP_BACK_PITCH = float(os.environ.get('LITE3_NAV_STEP_BACK_PITCH', '5') or 0)
 # hind legs caught in a gap: one slow 0.30 m walk on (caven 2026-11-25 card).
 # LITE3_GAP_WALK_ON=false turns it off
 GAP_WALK_ON = os.environ.get('LITE3_GAP_WALK_ON', 'true').lower() not in ('false', '0', 'no')
@@ -1323,8 +1325,21 @@ class MissionRunner(Node):
             return False
 
         stand = [False]
+        # caven 2026-11-25 card "Yes, stop and step back" (Nav2 legs): from plain floor, the
+        # nose pitched up 5+ deg (LITE3_NAV_STEP_BACK_PITCH) is an edge the map doesn't show: stop, step back.
+        # D tr464 t2: a frontier goal climbed trial 2's untracked stairs side, the settle and
+        # 0.4 m walk on pushed it further up, frozen at tilt 17
+        nav_p0 = here_w
+        nav_pitch = BOX_TILES and NAV_STEP_BACK_PITCH > 0 and here_w is not None and \
+            not self.raised() and self.track_under(here_w) is None
+        pitched = [None]
 
         def stop(stop_if=stop_if):
+            if nav_pitch:
+                pu_ = lookup_nose_pitch(self.tf_buffer, self.frame, self.robot_frame)
+                if pu_ is not None and pu_ >= math.radians(NAV_STEP_BACK_PITCH):
+                    pitched[0] = pu_
+                    return f'the nose pitched up {math.degrees(pu_):.0f} deg (an edge)'
             if settle[0] is not None and height_changed():
                 settle[0] = True
                 return 'a height change: settling'
@@ -1347,6 +1362,17 @@ class MissionRunner(Node):
             stand[0] = False
             r = self.run_action(self.nav, g, 'navigate_to_pose',
                                 max(end - time.monotonic(), 3.0), stop_if=stop)
+            if pitched[0] is not None:
+                self.stop()
+                cur = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                if cur is not None:
+                    hl_ = self.config.robot_length / 2
+                    self.__dict__.setdefault('pitch_edges', []).append(
+                        (cur[0] + hl_ * math.cos(cur[2]), cur[1] + hl_ * math.sin(cur[2]),
+                         time.monotonic()))
+                self.pitch_step_back(nav_p0, f'Nav2 leg pitched up '
+                                     f'{math.degrees(pitched[0]):.0f} deg')
+                return False
             if stand[0] and not settle[0]:
                 # the cell stop: stand, then on with the same goal
                 self.stop()
@@ -4761,6 +4787,13 @@ class MissionRunner(Node):
                     if side_b is None else f'rolled {math.degrees(side_b):.0f} deg to the side'
             if why2 is None:
                 why2 = self.tile_edge_behind(robot, dist)
+            zt_b = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if why2 is None and zt_b is not None and self.floor_z is not None and \
+                    zt_b[0] - self.floor_z < 0.06:
+                # caven 2026-11-25 card "Yes, skip it under +6 cm": tilted but barely raised
+                # (the troughs ribs), the slow back-off rolled the dog to 21 (C15 troughs runs)
+                why2 = f'only {100 * (zt_b[0] - self.floor_z):+.0f} cm up (troughs ribs): no ' \
+                    'slow back-off under +6 cm'
             if why2 is None:
                 self.frozen_backs = [h for h in getattr(self, 'frozen_backs', [])
                                      if math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3] + \
@@ -4996,6 +5029,9 @@ class MissionRunner(Node):
             d = min(dist if k == 0 else min(dist0, 0.15), room[sg] - 0.17 - 0.05)
             side = "left" if sg > 0 else "right"
             if d < 0.05:
+                # (say so: D tr485 t1 logged only the right side's refusal 50 times)
+                self.get_logger().info(f'not side-stepping {side}: {room[sg]:.2f} m of room on '
+                                       'the map that side', throttle_duration_sec=10.0)
                 continue
             why = self.edge_guard(robot, sg)
             if why is None and BOX_TILES:
@@ -5543,6 +5579,13 @@ class MissionRunner(Node):
                 # never a Nav2 leg across a box top to the middle of nb (C12): E real_719r2,
                 # "off the box towards triangles 13" -> Nav2 to the middle of (1, 2) on the
                 # box, no progress 12 s, tilt 19.9, a fall at 32 deg a second later
+                continue
+            if not near and BOX_TILES and self.raised():
+                # tilted on a tile (troughs ribs: no measured edge, so not "on a box"): no Nav2
+                # leg to nb's middle, it turns as it goes. F tr471 t1: tilt 11-12 on trial 1's
+                # troughs, "into cell (1, 0) square on from (1, 1)", Nav2 turned 39 deg in 2 s
+                # with no pause, rolled 21, frozen (caven: turns on terrain 30 deg at most)
+                skipped_nb.append(f'{nb} (raised: no Nav2 leg to its middle)')
                 continue
             if not near and self.plan_path(bx, by) is None:
                 continue
@@ -7587,6 +7630,23 @@ class MissionRunner(Node):
                     self.log(f'walk: curtain {o.id}: no Nav2 way to its line-up spot '
                              f'({lx:.2f},{ly:.2f}): into its line-up cell {lc} first (one go)')
                 lineup_cell = lc
+                ct = []
+            elif need and lc not in cells.first and len(cells.first) < cells.ni * cells.nj \
+                    and self.plan_path(lx, ly) is None and \
+                    getattr(self, 'curtain_wait_visits', {}).get(o.id) != len(cells.first):
+                # its line-up cell never stood in and no Nav2 way there: the only way in may be
+                # past something not crossed yet (trial 1: curtain 8's line-up cell (3, 1) is
+                # reached only from (3, 2), after the stairs). Crossing from here is two failed
+                # pre-stage tries, ~20 s each (D tr485 / G tr484 t1). Later, once a new cell
+                # has been visited
+                self.__dict__.setdefault('curtain_wait_visits', {})[o.id] = len(cells.first)
+                self.log(f'walk: curtain {o.id}: line-up cell {lc} never reached and no Nav2 '
+                         'way there: on with the rest, back when a new cell is visited')
+                self.decision('walk', f'curtain {o.id}', 'line-up cell unreachable for now')
+                ct = []
+            elif need and getattr(self, 'curtain_wait_visits', {}).get(o.id) == \
+                    len(cells.first) and lc not in cells.first and \
+                    len(cells.first) < cells.ni * cells.nj:
                 ct = []
             elif need:
                 self.get_logger().info(f'walk: curtain {o.id}: line-up cell {lc} not reached '
