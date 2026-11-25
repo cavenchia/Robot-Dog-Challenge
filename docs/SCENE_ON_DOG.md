@@ -1,5 +1,42 @@
 # Scene recognition on the dog
 
+## Now (24 Nov 2026): Agnes's scene node runs with the mission
+
+`robot.launch.py scene:=true` starts **`scene_agnes`** = Agnes's `scene_new5.py` (branch
+`agnes/scene-new`, 2674ce1) as a ROS node, with only small integration changes, each marked
+`integration:` in `scene_agnes.py`. `scene_node:=spotter` brings back the old scene_spotter set-up
+below.
+
+What it does: OpenCV-only (no PyTorch on the dog) live loop at 2 Hz on the colour JPEGs: QR codes,
+yellow warning triangles, poster faces; ranges and wall-panel cells from `/scan` (made on the VC,
+no depth image); sharp new views go to the course VLM one at a time; votes rooms per cell and
+merges survivors / hazards / objects by position; **it POSTs M01-M05 to the scoring server
+itself** (only the latest per task counts).
+
+How it fits the mission (one of each over the NUC link and the gateway):
+
+| shared thing | rule |
+|---|---|
+| colour camera (~10-25 Mbit/s per copy) | `scene_agnes` is the ONLY subscriber. The mission's photos and the curtain check read `/scene/frame`, which it republishes on the VC (<= 5 Hz, only while someone listens): no second copy on the link |
+| VLM gateway (one query per group at a time, else 429) | the curtain check publishes `/scene/vlm_hold` (s) before its question and 0 after; `scene_agnes` starts no query meanwhile. The mission's own scene VLM query (`scene_reader:=dog`) is off |
+| task reports | `scene_agnes` only; the mission's `report_url` stays '' (it still logs /mission/location_report) |
+
+Mission side (`scene_reader:=agnes`): at a LiDAR room the dog squares up in the corridor cell,
+publishes `/scene/look`, and stands still until `/scene/judged` brings that photo's answer (cap
+8 s), straight in first; the +-30 deg side photos are skipped if the straight one already found
+a room type plus a survivor, hazard or object (caven 21 Nov 13:05). Once `/scene/status` shows all
+five tasks reported, no more room stops (further rooms score nothing).
+
+Sim: `LITE3_SCENE=agnes` with the Gazebo sim's colour camera (`color_camera`, on by default)
+starts `scene_agnes` + the mock VLM / task report servers (the mock answers Agnes's prompt keys).
+The sim's pictures carry no real props, so it tests plumbing, timing and CPU, not recognition.
+
+Group id: `group14_a141` (launch arg `group_id`); without a valid id it is a dry run.
+
+---
+
+## Before 24 Nov: the split spotter (kept as `scene_node:=spotter`)
+
 caven asked (2026-11-16): can Agnes's scene recognition run alongside our mission code, in
 parallel, or what is the compromise? And get it started on the robot with a pretend AI server.
 
@@ -113,6 +150,11 @@ task report to the (mock) scoring server, which answers accepted/rejected and tr
 field like the practice server. `curl localhost:8001/results` shows what it has.
 
 **4. The whole mission with it:**
+
+> Network warning (24 Nov): with `scene:=true` the spotter holds the raw depth image
+> (~150 Mbit/s) and the colour stream (~19 Mbit/s) for the whole run. The NUC to VC link tops out
+> around 92 Mbit/s and the driving stack already uses ~35, so this starves the IMU and FAST-LIO
+> drifts. Don't drive with it until the spotter subscribes only around photo stops.
 
 ```bash
 ros2 launch lite3_navigation robot.launch.py lab_drop:=nav2_container cmd_vel_out:=/nav_cmd_vel \

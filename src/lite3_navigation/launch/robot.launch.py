@@ -132,6 +132,7 @@ def setup(context):
             PythonLaunchDescriptionSource(os.path.join(cross_share, 'launch', 'scene.launch.py')),
             launch_arguments={'spotter': str(scene).lower(), 'mock_ai': str(mock).lower(),
                               'image_topic': lc('scene_image_topic'),
+                              'scene_node': lc('scene_node'),
                               'room_model': lc('room_model')}.items()))
     if lc('crossing').lower() == 'true':
         cross_share = get_package_share_directory('lite3_obstacle_crossing')
@@ -144,7 +145,11 @@ def setup(context):
             args['cloud_topics'] = ','.join(clouds)
             if not cam and lc('depth_snapshot').lower() == 'true':
                 args['snapshot_topic'] = '/lite3_nav/relay/camera'
-        if scene:
+        if scene and lc('scene_node') == 'agnes':
+            # Agnes's node reports M01-M05 and owns the camera: the mission reads its
+            # /scene/frame copy and does not POST (one reporter, one camera copy on the link)
+            args.update(scene_reader='agnes', scene_image_topic='/scene/frame')
+        elif scene:
             args.update(scene_reader='dog', scene_image_topic=lc('scene_image_topic'))
         if mock:        # the mission talks to the mock servers on this host
             args.update(vlm_url='http://127.0.0.1:8000/query',
@@ -152,6 +157,8 @@ def setup(context):
         for k in ('vlm_url', 'report_url'):
             if lc(k):
                 args[k] = lc(k)
+        if scene and lc('scene_node') == 'agnes':
+            args.pop('report_url', None)    # scene_agnes is the one reporter (mission default '')
         ours.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(cross_share, 'launch', 'obstacle_crossing.launch.py')),
@@ -215,8 +222,10 @@ def generate_launch_description():
         # joystick on top and leaves /cmd_vel with one publisher.
         DeclareLaunchArgument('cmd_vel_out', default_value='/nav_cmd_vel',
                               description='topic Nav2 and the crossing code drive the dog on'),
-        DeclareLaunchArgument('terrain_gate', default_value='true',
-                              description='Nav2 walks through confirmed low terrain cells'),
+        DeclareLaunchArgument('terrain_gate', default_value='false',
+                              description='true: Nav2 walks through confirmed low terrain cells '
+                                          '(off on the real dog since 24 Nov: box tiles are crossed '
+                                          'square on by the crossing manager)'),
         DeclareLaunchArgument('collision_monitor', default_value='true',
                               description='false: field fallback if it stops the dog for no reason'),
         DeclareLaunchArgument('body_crop', default_value='true',
@@ -237,8 +246,8 @@ def generate_launch_description():
                                           'or image (/camera/depth/image_raw, 0.6 MB, projected '
                                           'on the VC with camera_info). Opt-in fallback'),
         DeclareLaunchArgument('depth_image_topic', default_value='/camera/depth/image_raw'),
-        DeclareLaunchArgument('lidar_once', default_value='false',
-                              description='true (with fastlio_imu:=body): the LiDAR crosses the '
+        DeclareLaunchArgument('lidar_once', default_value='true',
+                              description='true (default, needs fastlio_imu:=body): the LiDAR crosses the '
                                           'NUC link once; the relay pulls /livox/lidar, passes it '
                                           'to FAST-LIO and decodes it for our nodes'),
         DeclareLaunchArgument('livox_custom_topic', default_value='/livox/lidar'),
@@ -252,8 +261,8 @@ def generate_launch_description():
                               description="'' = the IMU FAST-LIO uses (/livox/imu or /imu/data)"),
         # with fastlio_imu:=body: odom z held on the hall floor from the LiDAR (odom_level.py)
         DeclareLaunchArgument('floor_level', default_value='false'),
-        DeclareLaunchArgument('fastlio_imu', default_value='livox',
-                              description="'body': run our FAST-LIO on the dog's body IMU "
+        DeclareLaunchArgument('fastlio_imu', default_value='body',
+                              description="'body' (default): run our FAST-LIO on the dog's body IMU "
                                           '(/imu/data, re-timed) instead of the lab one on /livox/imu'),
         DeclareLaunchArgument('imu_latency', default_value='0.005',
                               description='s subtracted from the body IMU arrival time'),
@@ -268,6 +277,9 @@ def generate_launch_description():
         DeclareLaunchArgument('mission', default_value=''),
         DeclareLaunchArgument('scene', default_value='false',
                               description='live scene spotter + SCENE reads at scan stops'),
+        DeclareLaunchArgument('scene_node', default_value='agnes',
+                              description="scene:=true node: 'agnes' (Agnes's scene_new5, "
+                                          "reports itself) or 'spotter' (old scene_spotter)"),
         DeclareLaunchArgument('mock_ai', default_value='false',
                               description='mock VLM (:8000) + task report (:8001) on this host'),
         DeclareLaunchArgument('scene_image_topic',

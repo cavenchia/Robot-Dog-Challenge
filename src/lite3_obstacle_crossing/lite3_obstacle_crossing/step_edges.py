@@ -141,7 +141,7 @@ class EdgeMap:
 
 
 def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_max=0.3,
-               inside=None, walled=None, walked=None):
+               inside=None, walled=None, walked=None, stepping_only=False):
     """Is a move of the dog safe from box edges? grid = (x0, y0, res, w, h, data int8 array
     row-major); robot (x, y, yaw); direction 'back' or +1/-1 (side step left/right).
     Returns None if clear, else a reason string. An edge anywhere under the body (but its
@@ -168,6 +168,12 @@ def edge_check(grid, robot, half_len, half_wid, direction, reach=0.5, unknown_ma
     u = c * (X - robot[0]) + s * (Y - robot[1])
     v = -s * (X - robot[0]) + c * (Y - robot[1])
     near = (u >= -(half_len + reach)) & (u <= half_len - 0.10) & (np.abs(v) <= half_wid + reach)
+    if stepping_only and direction != 'back':
+        # a side step on level floor: only edges on the stepping side, alongside the body
+        # (caven 2026-11-24, card: an edge behind the tail or on the other side is never
+        # stepped over by a sideways move)
+        sv_ = v * (1 if direction > 0 else -1)
+        near = (sv_ >= 0.0) & (sv_ <= half_wid + reach) & (np.abs(u) <= half_len)
     hit = near & (D == EDGE)
     if hit.any() and walled is not None:
         for jj, ii in zip(*np.nonzero(hit)):
@@ -262,4 +268,46 @@ def edge_check_back(grid, robot, half_len, half_wid, dist, behind=0.10, side=0.0
     unk = np.count_nonzero(strip & unseen) / total
     if unk > unknown_max:
         return f'{100 * unk:.0f}% of the floor behind never seen'
+    return None
+
+
+def swept_points(robot, half_len, half_wid, phi, dist, pts_x, pts_y):
+    """Which of the points (arrays) does the body rectangle cover at some point of a straight
+    move of dist m at body-frame angle phi (0 ahead, +pi/2 left) from robot (x, y, yaw), on the
+    side the body moves towards (their projection on the move direction >= 0: what is already
+    under the trailing part is moved away from)? Bool array."""
+    c, s = math.cos(robot[2]), math.sin(robot[2])
+    mx, my = math.cos(robot[2] + phi), math.sin(robot[2] + phi)
+    dx, dy = pts_x - robot[0], pts_y - robot[1]
+    lead = dx * mx + dy * my >= 0.0
+    hit = np.zeros(np.shape(pts_x), dtype=bool)
+    n = max(1, int(math.ceil(dist / 0.025)))
+    for k in range(n + 1):
+        t = dist * k / n
+        qx, qy = dx - t * mx, dy - t * my
+        u = c * qx + s * qy
+        v = -s * qx + c * qy
+        hit |= (np.abs(u) <= half_len) & (np.abs(v) <= half_wid)
+    return hit & lead
+
+
+def edge_check_move(grid, robot, half_len, half_wid, phi, dist):
+    """caven 2026-11-24 card ("Yes, one 0.20 m move to centre"): a straight move of dist m at
+    body-frame angle phi is clear of box edges if no measured edge lies in the area the body
+    sweeps on its leading side. None if clear, else a reason string."""
+    x0, y0, res, w, h, data = grid
+    data = np.asarray(data, dtype=np.int16).reshape(h, w)
+    r = math.hypot(half_len, half_wid) + dist + 0.1
+    i0 = max(0, int((robot[0] - r - x0) / res))
+    i1 = min(w, int((robot[0] + r - x0) / res) + 1)
+    j0 = max(0, int((robot[1] - r - y0) / res))
+    j1 = min(h, int((robot[1] + r - y0) / res) + 1)
+    if i1 <= i0 or j1 <= j0:
+        return 'no step-edge map here'
+    X, Y = np.meshgrid(x0 + (np.arange(i0, i1) + 0.5) * res, y0 + (np.arange(j0, j1) + 0.5) * res)
+    D = data[j0:j1, i0:i1]
+    hit = swept_points(robot, half_len, half_wid, phi, dist, X, Y) & (D == EDGE)
+    if hit.any():
+        k = np.argmax(np.where(hit, -np.hypot(X - robot[0], Y - robot[1]), -np.inf))
+        return f'a step edge that way ({X.flat[k]:.2f},{Y.flat[k]:.2f})'
     return None

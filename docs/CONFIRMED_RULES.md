@@ -30,6 +30,14 @@ Last updated 2026-11-22.
    (`walk_speed` × 0.5); 8 s is the planner's visited-cell cost (centre to centre, a turn per
    cell). `exit_by_cells`, on by default; measure the real dog's s per cell next week. (21, 22 Nov)
 7. Spare time for a scan: time left > reserve + 30 s × (stairs and curtain still to do). (21 Nov)
+8. Stairs and curtain done and the exit reached (walked out through the exit gap): stop in the
+   final cell. No walking back in for room scans still to do, whatever the time left
+   (`LITE3_SCAN_BACK_IN`, now off by default). (25 Nov, caven card: all 4 trial-2 sim runs
+   that went back in lost ~100 s finding the exit again)
+   The final cell on the real course is one more cell OUTSIDE the 3x5 maze, past the exit gap
+   (caven 25 Nov): after the stop just inside the gap, the dog walks on through it to that
+   cell's middle (`final_outside: true` on the exit step in mission_auto.yaml, or
+   `LITE3_FINAL_OUTSIDE=true`; off in the sims until their courses have that cell).
 
 ## B. Exploration and backtracking
 
@@ -66,6 +74,27 @@ Last updated 2026-11-22.
 
 1. Height changes: pause on flat before, cross in one committed move, pause after. Never stop
    straddling an edge. (21 Nov, flip lesson)
+   Exception: a plain-floor plan step whose nose pitches up 8 deg+ in its first 0.6 m stops,
+   then one straight step back at 0.20 m/s (as far as it came + 5 cm, 0.65 m at most, map
+   checked behind). `LITE3_STEP_BACK_PITCH=0` turns it off. (25 Nov, caven card "Yes, stop and
+   step back"; window 0.3 -> 0.6 m, caven card "Yes, first 0.6 m")
+   Hind legs caught in a gap (leaning 10-18 deg, nose up 5+ deg, rolled under 12, the map clear
+   0.5 m past the nose, no measured step edge within 0.3 m past it): one slow 0.30 m walk on at
+   0.20 m/s in the box gait, once per spot. `LITE3_GAP_WALK_ON=false` turns it off. (25 Nov,
+   caven card "Yes, one slow 0.30 m walk on", real troughs run 2)
+   A Nav2 leg from plain floor (not raised, no tracked tile under the dog) whose nose pitches
+   up 5 deg+ stops and does the same step back, and that goal ends (instead of the settle and
+   0.4 m walk on). `LITE3_NAV_STEP_BACK_PITCH=0` turns it off. (25 Nov, caven card "Yes, stop
+   and step back", D tr464 t2)
+   No crossing onto a terrain tile (stairs and curtain excepted) whose cell, or the unvisited
+   cell just past it, has walls seen on its other three sides: a tile dead end only visits a
+   cell, and the dog can't turn back out between the walls. An outer side counts as a wall
+   unless a way out was seen there. (25 Nov, caven card "Yes, skip tile dead ends"; trial 1's
+   (2, 1): D tr485, K tr483, F tr489)
+   The stuck-twice fallback (walk to a neighbour cell) never walks back into a visited cell
+   holding a tile the dog already crossed; it tries other moves, then the teleop handover.
+   (25 Nov, caven card "Yes, not back onto them"; L tr501 t2 climbed the crossed pipe's 19 cm
+   edge to tilt 33)
 2. Turning on terrain only in bouts of ≤ 30° with a settle pause between them. (21 Nov)
 3. Stairs: never more than 30° of turning in total on the stairs. (21 Nov)
 4. Terrain gaits: per-type gaits (troughs General, blocks/triangles H-Step). H-Step between
@@ -111,6 +140,13 @@ Last updated 2026-11-22.
     Under the same switch the walking gait is rugged General as well, in both the mission and the
     crossing manager (instead of H-Step). Every H-Step fall in the sim trials of the real mazes
     was at a 19-20 cm box edge. (22 Nov)
+    Exception: a course_step shaped like the stairs (sides 0.60 m up to handrail height, 0.88 m,
+    over the floor, a 0.6-1.0 m face, no confirmed curtain within 0.75 m) is crossed as the
+    stairs, with the stairs plan in H-Step, not as a box in rugged General. No tile stands that
+    tall, so it is measured, not a label. (25 Nov, caven card "Yes, H-Step when stairs-shaped")
+    Widened to any tile-like type (terrain types and unknown, same shape test) (25 Nov, caven
+    card "Yes, any tile-like type"). Height floor 0.55 m, was 0.60 (25 Nov, caven card "Yes,
+    0.55 m").
 13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
     The curtain is crossed with the cloth and the step-up in one committed move in the walking
     gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
@@ -126,8 +162,20 @@ Last updated 2026-11-22.
     gets one push at 0.3 m/s in the same gait for up to 20 s before giving up (caven 23 Nov: the
     real dog got over the 34 cm pipe only with ~15 s of full forward). `LITE3_STALL_PUSH=0`
     turns it off; another value sets the push speed. (23 Nov)
+    Opt-in two-phase box step-up (`LITE3_HSTEP_FRONT`, `on` = 0.45): H-Step until the body
+    centre is 0.45 m past the edge, then on in H-Step 5 cm at a time (up to 0.30 m more) while
+    the nose still points up 5 deg+, i.e. fully on the tile; then the full 2 s settle, switch to
+    rugged General, on over the top and down (caven 25 Nov: "keep H-step on until the dog is
+    fully on the terrain tile"). If the nose drops 5 deg+ or the body slides back 5 cm+ during
+    that hold, it drives on at once. (25 Nov, caven "go", after the 0.05 m switch
+    point let the front feet slide back off the triangles and the dog fell)
 14. Rooms can open off a terrain tile (test maze 1: two rooms off the triangles tile): room
     photos may be taken from a tile. (22 Nov)
+    A tile can sit in a junction whose side opening is a room (caven 25 Nov, live test): when
+    the tile's cell is a room's outside cell, the crossing stops on top of the tile (whole body
+    up, a settle pause), turns up to 30° towards the opening in ≤30° settled steps, takes the
+    photos, turns back square and finishes the crossing. Not implemented yet (25 Nov); terrain
+    points don't need the stop, only the room scan does.
 15. Never back off or side-step while raised, or with a step edge within ~0.5 m behind, beside or
     under the body (box_one test on the dog, 22 Nov: a 0.30 m back-off took it backwards off the
     box). Measured, never keyed off a tile's label ("what if it's labelled incorrectly") or odom z
@@ -138,6 +186,20 @@ Last updated 2026-11-22.
     "Raised" by height means 12 cm+ over the start floor (caven 24 Nov, card: the troughs became
     10 cm ribs, which should not block back-offs and side steps; was 4 cm). Leaning 6+ deg still
     counts as raised. `LITE3_RAISED_MIN_Z` sets it.
+    A side step on level floor (not raised) counts only edges on the stepping side, alongside
+    the body: an edge behind the tail or on the other side does not refuse it (caven 24 Nov,
+    card "Only edges on the stepping side"). Back-offs keep the full check, except:
+    on level floor (not raised) a short back-off of up to 0.30 m is allowed when the nearest
+    measured edge behind stays 15 cm+ past where the tail stops after it (caven 24 Nov, card
+    "Yes, tail stays 15+ cm short").
+    On a nearly level box top (raised or on a measured box, tilt and roll 14 deg or less; 10 until caven raised it
+    to 14 on 25 Nov, card "Yes, up to 14°") with
+    walls blocking every 10 deg turn: one slow move of up to 0.20 m toward the cell's middle,
+    only if no measured step edge lies in the body's sweep that way and the map shows no wall
+    there; then the turn. Once per spot (caven 24 Nov, card "Yes, one 0.20 m move to centre").
+    Widened (caven 25 Nov, card "Yes, both"): it also runs once the 10 deg turns at that spot are
+    spent (no turn after it then), and map cells on the tile the dog stands on (its own grid
+    cell, 0.12 m+ in from the cell borders) don't count as walls; measured edges still refuse.
     No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
     as on any tile. (22 Nov)
     One exception (caven 22 Nov, "one slow back-off"): frozen on a tile or leaning 10+ deg
@@ -146,6 +208,8 @@ Last updated 2026-11-22.
     on its way back to 0.10 m past the tail (the footprint's width, 0.20 m either side with the
     legs) and the floor behind is mostly seen. Never towards an edge; an
     edge beside the body is parallel to the move. At most once per 20 s, 3 times per spot.
+    Not under +6 cm over the start floor (tilted on the troughs ribs, barely raised): no slow
+    back-off there (caven 25 Nov, card "Yes, skip it under +6 cm").
     Second exception (caven 23 Nov, "Sure"): stuck leaning (~20 deg) on a box with that
     back-off just refused for a step edge behind, one slow walk on (0.20 m/s, the box gait, up
     to 0.40 m as far as the map is clear ahead) to get level, once per spot. It overrides the
@@ -225,6 +289,9 @@ Last updated 2026-11-22.
    wall, even behind the start (−x, −y), the start cell's own included. If the
    course on the day has its final cell in the far wall, `LITE3_EXIT_FAR_WALL=true` turns the
    old rule back on. (21 Nov)
+   One exclusion (caven 25 Nov, card "Yes, rule them out"): a side wall (not the wall the dog
+   started facing) of the cell just past a crossed curtain is not an exit or final-cell side;
+   the cloth hides the tile there and its wall reads open (D tr477 t1).
 2. ~~The exit is never in the start half~~ / ~~never behind the start~~. (21 Nov)
 3. ~~The stairs are never in the start cell or the first 2 rows~~. Curtain first is the planner's
    job instead. (21 Nov)

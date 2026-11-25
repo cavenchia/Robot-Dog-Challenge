@@ -7,7 +7,7 @@ Names for the cells, scenes, Gazebo models and rosbags: [docs/NAMING.md](docs/NA
 On the robot, start everything with `ros2 launch lite3_navigation robot.launch.py`: see [docs/ROBOT_BRINGUP.md](docs/ROBOT_BRINGUP.md). For a full autonomous run (explore, cross, exit), see [docs/AUTO_RUN.md](docs/AUTO_RUN.md).
 Mission behaviour caven has confirmed (check code reviews against it): [docs/CONFIRMED_RULES.md](docs/CONFIRMED_RULES.md).
 
-Status (2026-10-29): it builds and passes all tests headless in the cloud against a simulated Lite3. **It has not run on the real robot yet.** The gait codes, topic names and frame names are still assumptions to check (see "First session on the robot").
+Status (2026-11-24): runs on the real dog. One-tile box missions pass on the flat platform and the troughs; the triangles are being tuned. Real-dog settings, the network budget and pre-drive checks are in [docs/ROBOT_BRINGUP.md](docs/ROBOT_BRINGUP.md). The "First session on the robot" steps below are from before the first run and partly outdated.
 
 ## Packages
 

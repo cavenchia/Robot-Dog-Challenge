@@ -143,6 +143,7 @@ class ObstacleDetector(Node):
         self.declare_parameter('min_bin_points', d.min_bin_points)
         self.declare_parameter('floor_near_min_points', d.floor_near_min_points)
         self.declare_parameter('drop_seen_through', bool(d.drop_seen_through))
+        self.declare_parameter('prefer_face_on', bool(d.prefer_face_on))
         self.stand_height = None        # base above the floor, learnt on flat floor
 
         gp = self.get_parameter
@@ -153,7 +154,8 @@ class ObstacleDetector(Node):
         self.get_logger().info(
             f'detector: split_cell {self.params.split_cell:.2f} '
             f'(LITE3_SPLIT_CLUSTERS={os.environ.get("LITE3_SPLIT_CLUSTERS", "")!r}), '
-            f'drop_seen_through {self.params.drop_seen_through}')
+            f'drop_seen_through {self.params.drop_seen_through}, '
+            f'prefer_face_on {self.params.prefer_face_on}')
         cfg_path = gp('config_file').value
         if not cfg_path:
             raise RuntimeError('config_file parameter (obstacles.yaml) is required')
@@ -215,6 +217,18 @@ class ObstacleDetector(Node):
             self.create_timer(0.2, self.end_snapshot)
         self.create_subscription(ObstacleHint, '/obstacle_hints', self.on_hint, 10)
         self.create_subscription(UInt32, '/obstacle_crossed', self.on_crossed, 10)
+        # opt-in (LITE3_GRID_SNAP=true): low raised clusters re-fitted to their course grid
+        # cell (geometry.grid_snap_candidate). The grid from /mission/grid, or the grid_json
+        # parameter for bag replays without the mission
+        self.declare_parameter('grid_json', '')
+        self.grid_snap = os.environ.get('LITE3_GRID_SNAP', '').lower() in ('1', 'true', 'on', 'yes')
+        self.course_grid = None
+        if gp('grid_json').value:
+            self.on_grid(String(data=gp('grid_json').value))
+        from .override import latched_qos
+        self.create_subscription(String, '/mission/grid', self.on_grid, latched_qos())
+        if self.grid_snap:
+            self.get_logger().info('detector: grid snap on (LITE3_GRID_SNAP)')
         # don't update tracks while the dog is on or right at an obstacle (tilted, too close)
         self.paused = False
         self.create_subscription(String, '/crossing_manager/state', self.on_manager_state, 10)
@@ -549,6 +563,9 @@ class ObstacleDetector(Node):
                 types = [self.config.classify(cd, self.hint_for(cd.entry_xy, None),
                                               float(np.hypot(*(cd.entry_xy - sensor_xy))))
                          if h else None for cd, h in zip(cands, hang)]
+            if self.grid_snap and self.course_grid is not None and primary:
+                cands = [geometry.grid_snap_candidate(cd, self.course_grid, robot_xy)
+                         for cd in cands]
             if snap:
                 self.snap_used += 1
                 self.snap_typed += [f'{t} ({cd.entry_xy[0]:.1f},{cd.entry_xy[1]:.1f})'
@@ -561,6 +578,14 @@ class ObstacleDetector(Node):
                     f'{topic} {t}: entry ({cnd.entry_xy[0]:.2f},{cnd.entry_xy[1]:.2f}) '
                     f'yaw {math.degrees(cnd.yaw):.0f} step {cnd.entry_step_height:.3f} '
                     f'width {cnd.face_width:.2f} depth {cnd.depth:.2f} maxh {cnd.max_height:.2f}')
+
+    def on_grid(self, msg):
+        try:
+            g = json.loads(msg.data)
+            self.course_grid = (tuple(float(v) for v in g['start']),
+                                tuple(float(v) for v in g['bounds']), float(g['cell']))
+        except (ValueError, KeyError, TypeError):
+            pass
 
     def add_tall_sheets(self, pts, robot_xy, now):
         """Curtain candidates from thin sheets standing above the walls (tall_sheet.py)."""
