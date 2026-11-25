@@ -66,6 +66,14 @@ Last updated 2026-11-22.
 
 1. Height changes: pause on flat before, cross in one committed move, pause after. Never stop
    straddling an edge. (21 Nov, flip lesson)
+   Exception: a plain-floor plan step whose nose pitches up 8 deg+ in its first 0.3 m stops,
+   then one straight step back at 0.20 m/s (as far as it came + 5 cm, 0.35 m at most, map
+   checked behind). `LITE3_STEP_BACK_PITCH=0` turns it off. (25 Nov, caven card "Yes, stop and
+   step back")
+   Hind legs caught in a gap (leaning 10-18 deg, nose up 5+ deg, rolled under 12, the map clear
+   0.5 m past the nose, no measured step edge within 0.3 m past it): one slow 0.30 m walk on at
+   0.20 m/s in the box gait, once per spot. `LITE3_GAP_WALK_ON=false` turns it off. (25 Nov,
+   caven card "Yes, one slow 0.30 m walk on", real troughs run 2)
 2. Turning on terrain only in bouts of ≤ 30° with a settle pause between them. (21 Nov)
 3. Stairs: never more than 30° of turning in total on the stairs. (21 Nov)
 4. Terrain gaits: per-type gaits (troughs General, blocks/triangles H-Step). H-Step between
@@ -115,6 +123,8 @@ Last updated 2026-11-22.
     over the floor, a 0.6-1.0 m face, no confirmed curtain within 0.75 m) is crossed as the
     stairs, with the stairs plan in H-Step, not as a box in rugged General. No tile stands that
     tall, so it is measured, not a label. (25 Nov, caven card "Yes, H-Step when stairs-shaped")
+    Widened to any tile-like type (terrain types and unknown, same shape test) (25 Nov, caven
+    card "Yes, any tile-like type").
 13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
     The curtain is crossed with the cloth and the step-up in one committed move in the walking
     gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
@@ -132,6 +142,11 @@ Last updated 2026-11-22.
     turns it off; another value sets the push speed. (23 Nov)
 14. Rooms can open off a terrain tile (test maze 1: two rooms off the triangles tile): room
     photos may be taken from a tile. (22 Nov)
+    A tile can sit in a junction whose side opening is a room (caven 25 Nov, live test): when
+    the tile's cell is a room's outside cell, the crossing stops on top of the tile (whole body
+    up, a settle pause), turns up to 30° towards the opening in ≤30° settled steps, takes the
+    photos, turns back square and finishes the crossing. Not implemented yet (25 Nov); terrain
+    points don't need the stop, only the room scan does.
 15. Never back off or side-step while raised, or with a step edge within ~0.5 m behind, beside or
     under the body (box_one test on the dog, 22 Nov: a 0.30 m back-off took it backwards off the
     box). Measured, never keyed off a tile's label ("what if it's labelled incorrectly") or odom z
@@ -153,6 +168,9 @@ Last updated 2026-11-22.
     walls blocking every 10 deg turn: one slow move of up to 0.20 m toward the cell's middle,
     only if no measured step edge lies in the body's sweep that way and the map shows no wall
     there; then the turn. Once per spot (caven 24 Nov, card "Yes, one 0.20 m move to centre").
+    Widened (caven 25 Nov, card "Yes, both"): it also runs once the 10 deg turns at that spot are
+    spent (no turn after it then), and map cells on the tile the dog stands on (its own grid
+    cell, 0.12 m+ in from the cell borders) don't count as walls; measured edges still refuse.
     No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
     as on any tile. (22 Nov)
     One exception (caven 22 Nov, "one slow back-off"): frozen on a tile or leaning 10+ deg

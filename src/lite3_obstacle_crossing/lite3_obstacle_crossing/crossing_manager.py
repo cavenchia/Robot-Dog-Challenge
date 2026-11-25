@@ -59,14 +59,16 @@ from transfer_interfaces.msg import MotionSimpleCMD
 from lite3_obstacle_msgs.action import CrossObstacle
 from lite3_obstacle_msgs.msg import ObstacleArray
 
-from . import climb_profile
-from . import terrain_profile
 from . import lite3_commands as cmds
 
 LEDGE_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
 from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, fit_standoff, free_distance, free_standoff
+# opt-in two-phase box-tile step-up: H-Step until base_link is this many m past the entry
+# edge, then rugged General (LITE3_HSTEP_FRONT=0.05; unset = off, one gait as before)
+HSTEP_FRONT = float(os.environ['LITE3_HSTEP_FRONT']) \
+    if os.environ.get('LITE3_HSTEP_FRONT', '') not in ('', 'false', 'off') else None
 from .obstacle_types import (BOX_STEP, BOX_TILES, STEPUP_SPEED, Segment, cap_plan, is_step_up,
                              load_config, step_up_gait)
 from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, lookup_z_tilt,
@@ -1676,17 +1678,6 @@ class CrossingManager(Node):
             getattr(self, 'cross_type', '') not in ('stairs', 'curtain')
         max_tilt = math.radians(p['max_tilt_deg'])
         pushed = False
-        # terrain speed profile (LITE3_CLIMB_PROFILE, off by default): push on an IMU nose-up
-        # change, back to the plan speed once level, slow centring at the end (caven 2026-11-24)
-        prof = None
-        if (climb_profile.enabled() or getattr(self, 'force_climb_profile', False)) and \
-                not reverse and state.startswith('CROSS') and \
-                getattr(self, 'cross_type', '') not in ('stairs', 'curtain'):
-            prof = climb_profile.ClimbProfile(speed, distance, self.tilt[1], self.tilt[0],
-                                              strike=True if getattr(self, 'force_strike', False)
-                                              else None)
-            logged = 0
-        self.last_prof = prof
         while True:
             self.check_cancel(gh)
             r = self.robot(p['odom_frame'])
@@ -1701,8 +1692,6 @@ class CrossingManager(Node):
             along = sign * (c * dx + s * dy)
             lateral = -s * dx + c * dy
             self.last_along = max(0.0, along)
-            if prof is not None:
-                prof.track(now - t0, along, lateral, wrap_angle(r[2] - yaw0), *self.tilt)
             if along >= distance:
                 self.send_vel()
                 return
@@ -1761,16 +1750,7 @@ class CrossingManager(Node):
             wz = clamp(p['heading_kp'] * wrap_angle(yaw0 - r[2]), p['max_correction_wz'])
             vy = clamp(-p['lateral_kp'] * lateral, p['max_correction_vy'])
             # slow down over the last 10 cm so the dog stops close to the target
-            v_now = speed
-            if prof is not None:
-                v_now = prof.speed(now - t0, along, self.tilt[0], self.tilt[1])
-                if pushed:
-                    v_now = max(v_now, speed)
-                while logged < len(prof.events):
-                    self.get_logger().info(f'{state}: climb profile: {prof.events[logged][1]}')
-                    logged += 1
-            v = v_now if distance - along > 0.10 else \
-                max(0.04, v_now * (distance - along) / 0.10)
+            v = speed if distance - along > 0.10 else max(0.04, speed * (distance - along) / 0.10)
             self.send_vel(sign * v, vy, wz)
             self.set_state(state, gh, along / max(distance, 1e-3))
             time.sleep(period)
@@ -2158,8 +2138,14 @@ class CrossingManager(Node):
         rail-high sides (0.60 m to RAIL_MAX over the floor) and a 0.6-1.0 m face, no confirmed
         curtain within 0.75 m, is crossed as the stairs (their plan, H-Step), not as a 20 cm
         box in rugged General. Measured: no tile stands 0.60 m+ tall. Sim I tr298/tr289: the
-        real stairs read as course_step and were climbed in rugged General."""
-        if o is None or o.type != 'course_step':
+        real stairs read as course_step and were climbed in rugged General.
+        Widened to any tile-like type (caven 2026-11-25 card "Yes, any tile-like type"):
+        terrain types (triangles, blocks, ...) and unknown too. H tr395 / A tr360: trial 2's real
+        stairs typed triangles, h 0.62, climbed in rugged General."""
+        if o is None:
+            return False
+        ty_ = str(o.type)
+        if not (ty_ in ('course_step', 'unknown') or ty_.startswith('terrain')):
             return False
         from .obstacle_types import RAIL_MAX
         h = float(getattr(o, 'max_height', 0.0) or 0.0)
@@ -2664,11 +2650,6 @@ class CrossingManager(Node):
         elif o.type in TERRAIN_TYPES:
             # TERRAIN (terrain.py), squared up as usual; its default runs this same plan
             self.run_terrain(o, plan, gh)
-        elif o.type == 'course_step' and terrain_profile.mode():
-            # a terrain profile is on (LITE3_TERRAIN_PROFILE): the box step-ups, which mostly
-            # read as course_step, go through it too (A/B 24 Nov: the tiles were reached by
-            # course_step crossings, so the profile never ran)
-            self.run_terrain(o, plan, gh)
         else:
             self.run_plan(o, plan, gh)
 
@@ -2796,7 +2777,7 @@ class CrossingManager(Node):
         self.clear_local_costmap()
         return o
 
-    def run_plan(self, o, plan, gh, keep_z0=False, retry_far=False):
+    def run_plan(self, o, plan, gh):
         """Drive the crossing plan, one segment per gait, from the crossing start (squared up,
         cross_standoff in front of the entry edge). Raises Retryable (backed off and tried
         again) or Aborted (given up on); returns when the body is over the far side."""
@@ -2810,28 +2791,32 @@ class CrossingManager(Node):
             # at tilt 25 after the frozen back-offs were spent). Not from here
             raise Aborted(f'{o.type} {o.id}: leaning {lean:.0f} deg at the crossing start '
                           '(half over an edge): not crossing from here')
-        if not (keep_z0 and getattr(self, 'cross_z0', None) is not None):
-            # (keep_z0: a terrain profile's next try from part way over keeps the first try's
-            # start height, so below_box() still measures the rise from the floor)
-            zt0 = lookup_z_tilt(self.tf_buffer, p['global_frame'], p['robot_frame'])
-            self.cross_z0 = zt0[0] if zt0 is not None else None
+        zt0 = lookup_z_tilt(self.tf_buffer, p['global_frame'], p['robot_frame'])
+        self.cross_z0 = zt0[0] if zt0 is not None else None
+        if HSTEP_FRONT is not None and BOX_TILES and plan and \
+                getattr(self, 'cross_type', o.type) not in ('stairs', 'curtain') and \
+                plan[0].gait == 'rug_general' and \
+                is_step_up(getattr(o, 'entry_step_height', 0.0), o.type):
+            # opt-in (caven 2026-11-25 real dog, triangles from the far side: "rugged general
+            # seems to be indeed the wrong choice here ... h-step for stepping up the 2 front
+            # legs, then general for the traversing"): H-Step from the start until base_link
+            # is HSTEP_FRONT m past the entry edge (front feet ~0.3 m further, up on the box),
+            # stop, settle, switch to rugged General, on over the top and down in it
+            d1 = p['cross_standoff'] + HSTEP_FRONT
+            s0 = plan[0]
+            if s0.distance > d1 + 0.05:
+                plan = [Segment('rug_h_step', d1, s0.speed, s0.auto),
+                        Segment('rug_general', s0.distance - d1, s0.speed, s0.auto)] + plan[1:]
+                self.get_logger().info(f'{o.type} {o.id}: H-Step for the front legs up '
+                                       f'({d1:.2f} m), then rug_general')
         for i, seg in enumerate(plan):
             if seg.gait != self.current_gait:
                 self.switch_gait(seg.gait, gh)
             timeout = seg.distance / max(seg.speed, 0.02) * p['cross_timeout_factor'] \
                 + p['cross_timeout_extra'] + self.climb_extra(seg.gait, seg.speed)
             try:
-                self.last_prof = None
-                outcome = 'interrupted'
-                try:
-                    self.drive_straight(seg.distance, seg.speed, gh, f'CROSS:{i + 1}/{len(plan)}',
-                                        timeout, True)
-                    outcome = 'ok'
-                except Exception as e:      # noqa: BLE001 (logged, then raised again)
-                    outcome = f'{type(e).__name__}: {e}'
-                    raise
-                finally:
-                    self.log_climb(o, seg, outcome)
+                self.drive_straight(seg.distance, seg.speed, gh, f'CROSS:{i + 1}/{len(plan)}',
+                                    timeout, True)
             except Retryable as e:
                 went_in = done + self.last_along
                 if self.below_box():
@@ -2924,28 +2909,12 @@ class CrossingManager(Node):
                     # curtain weighted down. Back out and never try this one again.
                     self.back_out(went_in, gh)
                     raise Aborted(f'{o.type} {o.id} {NOT_PASSABLE} ({e})')
-                if went_in > p['backout_max_dist'] and not retry_far:
-                    # (retry_far: the terrain profile walks at it again from where it stands)
+                if went_in > p['backout_max_dist']:
                     raise Aborted(f'{e}; {went_in:.2f} m onto the obstacle, too far to back '
                                   'out on its own, needs a person')
                 raise Retryable(str(e), went_in)
             done += seg.distance
             self.set_state('CROSS', gh, done / total)
-
-    def log_climb(self, o, seg, outcome):
-        """One row per profiled crossing segment for the climb DOE (LITE3_CLIMB_LOG)."""
-        prof = getattr(self, 'last_prof', None)
-        if prof is None:
-            return
-        try:
-            row = prof.row(stamp=time.strftime('%Y-%m-%d %H:%M:%S'), obstacle=o.type,
-                           obstacle_id=o.id, gait=seg.gait, profile=climb_profile.label(),
-                           rise_m=round(self.rise(), 3),
-                           outcome=outcome.replace(',', ';')[:160])
-            path = climb_profile.write_row(row)
-            self.get_logger().info(f'climb DOE row -> {path}: {row}')
-        except Exception as e:      # noqa: BLE001 (the log must never stop a crossing)
-            self.get_logger().warn(f'climb DOE log failed: {e}')
 
     def vary_retry(self, o, plan, attempt, gh):
         """A retry that changes something (caven 2026-11-11), not the same attempt again: the
