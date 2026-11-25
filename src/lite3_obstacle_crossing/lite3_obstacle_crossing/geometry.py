@@ -731,3 +731,49 @@ def odom_tilt_error(q_odom_base, up_in_base):
         return float('nan')
     up_odom = quat_to_matrix(*q_odom_base) @ (u / n)
     return math.degrees(math.acos(max(-1.0, min(1.0, float(up_odom[2])))))
+
+
+def grid_snap_candidate(cand, grid, robot_xy, max_height=0.45):
+    """A low raised candidate (a terrain tile, max_height under max_height) re-fitted to the
+    course grid cell its footprint centre lies in: the entry on the middle of that cell's edge
+    facing the dog, pointing in, face width and depth one cell. grid = ((x0, y0, yaw0),
+    (xmin, xmax, ymin, ymax), cell) in the start frame (/mission/grid). Returns the candidate
+    unchanged when it is tall, hanging, outside the grid or in the dog's own cell.
+
+    Real box_one bags 25 Nov: the tile's front edge lies inside the Mid-360's ~1.3 m floor
+    blind zone, so the tile was built from its far part and side faces: side-on (yaw +-82-88)
+    in 3/13, split into 2-5 tracks in 8/13."""
+    if cand.clearance > 0.0 or cand.max_height >= max_height:
+        return cand
+    (gx, gy, gyaw), (xmin, xmax, ymin, ymax), cell = grid
+    c, s = math.cos(gyaw), math.sin(gyaw)
+
+    def local(x, y):
+        dx, dy = x - gx, y - gy
+        return c * dx + s * dy, -s * dx + c * dy
+    u, v = local(*cand.footprint.center)
+    if not (xmin <= u <= xmax and ymin <= v <= ymax):
+        return cand
+    i, j = math.floor((u - xmin) / cell), math.floor((v - ymin) / cell)
+    ru, rv = local(*robot_xy)
+    if math.floor((ru - xmin) / cell) == i and math.floor((rv - ymin) / cell) == j:
+        return cand
+    cu, cv = xmin + (i + 0.5) * cell, ymin + (j + 0.5) * cell
+    du, dv = ru - cu, rv - cv
+    # the cell edge facing the dog: the axis it is further off along
+    if abs(du) >= abs(dv):
+        nu, nv = (1.0 if du > 0 else -1.0), 0.0
+    else:
+        nu, nv = 0.0, (1.0 if dv > 0 else -1.0)
+    eu, ev = cu + nu * cell / 2, cv + nv * cell / 2
+    ex, ey = gx + c * eu - s * ev, gy + s * eu + c * ev
+    ox, oy = c * nu - s * nv, s * nu + c * nv          # outward, towards the dog
+    mx, my = gx + c * cu - s * cv, gy + s * cu + c * cv
+    out = replace(cand)
+    out.entry_xy = np.array([ex, ey])
+    out.direction = np.array([-ox, -oy])
+    out.face_width = cell
+    out.depth = cell
+    out.footprint = Rect(center=np.array([mx, my]), axes=np.array([[-ox, -oy], [oy, -ox]]),
+                         half=np.array([cell / 2, cell / 2]))
+    return out

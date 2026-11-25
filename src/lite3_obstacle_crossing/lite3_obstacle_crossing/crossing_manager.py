@@ -2300,11 +2300,34 @@ class CrossingManager(Node):
                 ex, ey, _ = pose_xyyaw(o.entry_pose)
                 along = math.cos(robot[2]) * (ex - robot[0]) + math.sin(robot[2]) * (ey - robot[1])
                 free = free_distance(Grid.from_msg(self.map), *robot,
-                                     skip=max(0.2, along + 0.25), max_range=total + half + 0.5)
+                                     skip=max(0.2, along + 0.25), max_range=total + half + 0.5,
+                                     half_width=0.22)
                 cap = free - half - 0.15
                 if cap < total and cap >= along + half + 0.1:
                     self.get_logger().info(f'curtain {o.id}: a wall {free:.2f} m ahead past the '
                                            f'cloth: crossing {cap:.2f} m, not {total:.2f}')
+                    total = cap
+            if robot is not None and self.grid is not None:
+                # nor past the course outline, wall on the map or not: E tr474 t1 crossed curtain
+                # 6 west 2.15 m from x 1.9, trial 1's west wall at x 0 missing from the map
+                # there (a ~1.8 m hole at y 3.4-3.8 in many runs), into the wall, tilt 19.8
+                (gx, gy, gyaw), (xmin, xmax, ymin, ymax), _ = self.grid
+                half = self.config.robot_length / 2
+                u0 = math.cos(gyaw) * (robot[0] - gx) + math.sin(gyaw) * (robot[1] - gy)
+                v0 = -math.sin(gyaw) * (robot[0] - gx) + math.cos(gyaw) * (robot[1] - gy)
+                du, dv = math.cos(robot[2] - gyaw), math.sin(robot[2] - gyaw)
+                t_out = float('inf')
+                for d_, lo_, hi_, p_ in ((du, xmin, xmax, u0), (dv, ymin, ymax, v0)):
+                    if d_ > 1e-3:
+                        t_out = min(t_out, (hi_ - p_) / d_)
+                    elif d_ < -1e-3:
+                        t_out = min(t_out, (lo_ - p_) / d_)
+                ex, ey, _ = pose_xyyaw(o.entry_pose)
+                along = math.cos(robot[2]) * (ex - robot[0]) + math.sin(robot[2]) * (ey - robot[1])
+                cap = t_out - half - 0.15
+                if cap < total and cap >= along + half + 0.1:
+                    self.get_logger().info(f'curtain {o.id}: the course outline {t_out:.2f} m '
+                                           f'ahead: crossing {cap:.2f} m, not {total:.2f}')
                     total = cap
             self.get_logger().info(f'curtain {o.id}: maybe a box tile behind it, crossing '
                                    f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s')

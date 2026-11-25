@@ -4742,6 +4742,11 @@ class MissionRunner(Node):
             self.side_step(robot, 0.15, speed)     # (not while leaning 12+ deg)
             return
         why = self.edge_guard(robot, 'back')
+        if why is None and BOX_TILES:
+            # nor back onto a tracked tile from level floor: H tr481 t2 crossed the pipe
+            # (course_step 24), and 26 s later the get-loose "backing off 0.40 m" went back
+            # onto it, tilt 22, z +0.20, frozen to the end (no measured edge behind)
+            why = self.tile_edge_behind(robot, dist)
         if why is not None and self.frozen_on_tile(robot):
             # C15's one exception (caven 2026-11-22, "one slow back-off"): frozen on a tile,
             # one 0.15 m back-off at 0.10 m/s if no measured edge lies on the way back
@@ -11627,6 +11632,22 @@ class MissionRunner(Node):
                 return t
         return None
 
+    def behind_crossed_curtain(self, px, py, ox, oy):
+        """Is the outline point (px, py), outward (ox, oy), a wall of the cell just past a
+        crossed curtain?"""
+        cells_ = getattr(self, 'cells', None)
+        if cells_ is None or self.obstacles is None:
+            return False
+        here = cells_.of(px - 0.3 * ox, py - 0.3 * oy)
+        if here is None:
+            return False
+        for t in self.obstacles.obstacles:
+            if t.crossed and t.type == 'curtain':
+                tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+                if cells_.of(tx + 0.6 * math.cos(tyaw), ty + 0.6 * math.sin(tyaw)) == here:
+                    return True
+        return False
+
     def final_cell_at(self, robot):
         """The final cell (the one with its outer wall missing) if the dog stands in it:
         (gap x, gap y, out x, out y), else None. The dog is within a cell of the outline, past
@@ -11666,6 +11687,12 @@ class MissionRunner(Node):
             if not self.exit_side_ok(ox, oy, robot[0], robot[1]):
                 # (with exit_far_wall on, the far wall only:
                 # 548 r251 E "stopped in the final cell" two cells east of the real one)
+                continue
+            if self.behind_crossed_curtain(px, py, ox, oy) and \
+                    math.cos(b.start[2]) * ox + math.sin(b.start[2]) * oy <= 0.7:
+                # a side wall of the cell just past a crossed curtain (a tile the cloth hid,
+                # its wall reads open): D tr477 t1 "stopped in the final cell at (0.3,3.5)"
+                # 0.9 s after setting off, one cell short
                 continue
             fxy = getattr(self, 'final_xy', None)
             if fxy is not None:
@@ -12002,7 +12029,16 @@ class MissionRunner(Node):
                 # trial 1's curtain was never tracked (the cloth masks it), the dog on it at
                 # tilt 19-20 took "(-0.0,3.8)" in the west wall as the exit
                 return True
+            cells_ = getattr(self, 'cells', None)
             for t in self.obstacles.obstacles:
+                n_ = self.bounds.outward(r[1], r[2])
+                if cells_ is not None and t.crossed and t.type == 'curtain' and \
+                        self.behind_crossed_curtain(r[1], r[2], *n_):
+                    # the cell behind a crossed curtain: often a tile (both trial mazes), and
+                    # the cloth masks it from the tracker. D tr477 t1 crossed curtain 6 west
+                    # onto trial 1's blocks tile, took the west-wall hole beside it at
+                    # (-0.0,3.5) "100% seen free", "stopped in the final cell" one cell short
+                    return True
                 if not t.confirmed or t.type.startswith('curtain') or \
                         t.id in getattr(self, 'not_cells', ()):
                     continue
@@ -12070,7 +12106,17 @@ class MissionRunner(Node):
             # no Nav2 plan out (terrain cells on the way are blocked on its costmap): the
             # route on the SLAM map, crossing the cells on the way, nearest exit first
             routed = True
-            for x, y in self.gap_routes(grid, robot)[:3]:
+            routes_ = self.gap_routes(grid, robot)
+            gx_ = getattr(self, 'gap_route_cross', {})
+            kept_ = [xy for xy in routes_
+                     if not side_by_tile((0.0, *gx_.get((round(xy[0], 2), round(xy[1], 2)),
+                                                        xy)))]
+            if kept_ and len(kept_) < len(routes_):
+                # (the same side-wall-by-a-tile test as the Nav2 ways out above)
+                self.log(f'exit: {len(routes_) - len(kept_)} SLAM route(s) out through a side '
+                         'wall beside a tile left out')
+                routes_ = kept_
+            for x, y in routes_[:3]:
                 self.log(f'exit: no Nav2 plan; taking the route on the SLAM map to ({x:.1f},'
                          f'{y:.1f})')
                 tx, ty = x, y
