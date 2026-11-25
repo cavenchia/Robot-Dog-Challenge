@@ -2266,7 +2266,11 @@ class CrossingManager(Node):
         w = float(getattr(o, 'face_width', 0.0) or 0.0)
         # (0.55, was 0.60: caven 2026-11-25 card "Yes, 0.55 m"; A tr443 t2's real stairs read
         # h 0.57 as triangles and were climbed in rugged General)
-        if not (0.55 <= h <= RAIL_MAX and 0.6 <= w <= 1.0):
+        # (0.50 m with an 18 cm+ step: caven 2026-11-25 card "Yes, 0.50 m"; H tr539 t2's real
+        # stairs read h 0.54, step 0.19, w 0.76, typed triangles and crossed in rugged General)
+        step_ = float(getattr(o, 'entry_step_height', 0.0) or 0.0)
+        h_min = 0.50 if step_ >= 0.18 else 0.55
+        if not (h_min <= h <= RAIL_MAX and 0.6 <= w <= 1.0):
             return False
         ox, oy, _ = pose_xyyaw(o.entry_pose)
         for t in (self.obstacles.obstacles if self.obstacles is not None else []):
