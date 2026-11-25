@@ -84,6 +84,10 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 # giving up (caven 2026-11-23: the real dog got over the 34 cm pipe only with ~15 s of full
 # joystick forward). LITE3_STALL_PUSH=0 turns it off
 STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
+# opt-in (off until caven says yes): stop the crossing's own approach when the roll rises this
+# many degrees above where it started (L tr467: the approach drove onto another tile's edge and
+# rolled to 21). Roll only: a step-up's approach may pitch up legitimately.
+APPROACH_ROLL_STOP = float(os.environ.get('LITE3_APPROACH_ROLL_STOP', '0') or 0.0)
 # the H-Step stairs crossing gets the same push (sim R5 trial 2: three stairs crossings stalled
 # 0.38, 0.47 and 0.95 of 1.30 m up and waited for a person until time ran out);
 # LITE3_STAIRS_PUSH=false keeps the stairs out of it. The AI stairs gait has no stall rule
@@ -1745,6 +1749,9 @@ class CrossingManager(Node):
         nose_check = not reverse and state.startswith('CROSS') and \
             getattr(self, 'cross_type', '') not in ('stairs', 'curtain')
         max_tilt = math.radians(p['max_tilt_deg'])
+        roll0 = abs(self.tilt[0])
+        roll_stop = math.radians(APPROACH_ROLL_STOP) if state == 'APPROACH' and \
+            APPROACH_ROLL_STOP > 0 and not reverse else None
         pushed = False
         while True:
             self.check_cancel(gh)
@@ -1769,6 +1776,10 @@ class CrossingManager(Node):
                 self.send_vel()
                 raise Aborted(f'{state}: tilt {math.degrees(max(map(abs, self.tilt))):.0f} deg '
                               f'over limit, needs a person')
+            if roll_stop is not None and abs(self.tilt[0]) - roll0 > roll_stop:
+                self.send_vel()
+                raise Aborted(f'{state}: rolled {math.degrees(abs(self.tilt[0]) - roll0):.0f} deg '
+                              f'during the approach at {along:.2f} m, stopped')
             if now - t0 > timeout:
                 self.send_vel()
                 raise Retryable(f'{state}: timed out after {along:.2f} of {distance:.2f} m',

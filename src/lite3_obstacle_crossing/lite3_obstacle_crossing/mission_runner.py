@@ -5448,8 +5448,10 @@ class MissionRunner(Node):
                 risky = None
             else:
                 return False
+        skipped_nb = []
         for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
             if nb not in cells.first or not self.cell_open_to(nb, n):
+                skipped_nb.append(f'{nb} {"unvisited" if nb not in cells.first else "walled"}')
                 continue
             (bx, by), _ = cell_centre(cells, nb)
             near = math.hypot(robot[0] - bx, robot[1] - by) <= 0.25
@@ -5613,6 +5615,11 @@ class MissionRunner(Node):
                              'times: not again')
                     return False
             return True
+        if skipped_nb:
+            # (say why: H tr460 t2 "a square-on walk into cell (2, 0)" returned with no line,
+            # up on a box to the end)
+            self.get_logger().info(f'explore: {why}: no square-on way into {n}: ' +
+                                   ', '.join(skipped_nb), throttle_duration_sec=5.0)
         return False
 
     def walk_to_unvisited(self, robot):
