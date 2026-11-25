@@ -5294,6 +5294,26 @@ class MissionRunner(Node):
             self.log(f'explore: {why}: {risky.type} {risky.id} in {n} was ruled out as fitted '
                      'into the outer wall: square on in anyway, in the box gait')
             risky = None
+        if risky is not None and n in getattr(self, 'square_looked', set()) \
+                and float(getattr(risky, 'max_height', 0.0) or 0.0) < 0.60 and \
+                risky.type not in ('stairs', 'course_step'):
+            # looked at, still untyped, not rail-high, and square to the walk in (entry yaw
+            # within 20 deg of the axis from the dog's cell): head on in the box gait, as any
+            # tile (the side-on walk that rolled 38 deg, E tr15 t2, stays refused). Real dog 25
+            # Nov blocks: "unknown 1 (stairs-like)" across (1,0)-(2,0), "no square-on way",
+            # "NOT done", two operator retries
+            here_c = cells.of(robot[0], robot[1])
+            if here_c is not None and abs(here_c[0] - n[0]) + abs(here_c[1] - n[1]) == 1:
+                (hx_, hy_), _ = cell_centre(cells, here_c)
+                (nx_, ny_), _ = cell_centre(cells, n)
+                ax_ = math.atan2(ny_ - hy_, nx_ - hx_)
+                ry_ = pose_xyyaw(risky.entry_pose)[2]
+                if abs(math.atan2(math.sin(ry_ - ax_), math.cos(ry_ - ax_))) <= \
+                        math.radians(20.0):
+                    self.log(f'explore: {why}: {risky.type} {risky.id} in {n} looked at, '
+                             f'h {float(risky.max_height):.2f}, square to the way in: square on '
+                             'in the box gait')
+                    risky = None
         sq_t = self.__dict__.setdefault('square_stuck_t', {})
         if n in getattr(self, 'square_stuck', {}) and n not in sq_t:
             sq_t[n] = time.monotonic()
