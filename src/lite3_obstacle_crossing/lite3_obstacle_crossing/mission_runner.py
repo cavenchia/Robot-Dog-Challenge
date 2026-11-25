@@ -6121,7 +6121,20 @@ class MissionRunner(Node):
         ways were a room and walls, and spent 190 s there on goals with no plan: Nav2 doesn't
         plan back over a cell. True if it walked."""
         done = self.__dict__.setdefault('backed_over', set())
-        for o in reversed(getattr(self, 'crossed_order', [])):
+        order = list(getattr(self, 'crossed_order', []))
+        sc0 = getattr(self, 'stairs_credit_xy', None)
+        for i_ in range(len(order) - 1, -1, -1):
+            ex_, ey_, _ = pose_xyyaw(order[i_].entry_pose)
+            if order[i_].type == 'stairs' or \
+                    (sc0 is not None and math.hypot(ex_ - sc0[0], ey_ - sc0[1]) < 0.6):
+                # the stairs crossed: only tiles crossed after them, never one from before
+                # (that way leads back round past the stairs, 569d967). E tr568 t2: in (4,0)
+                # after the stairs at 318 s, "boxed in beside terrain_triangles 15" (crossed
+                # at 150 s) took it round the stairs' far end, and every exit leg after that
+                # ran over the stairs
+                order = order[i_ + 1:]
+                break
+        for o in reversed(order):
             if o.id in done or o.type in ('stairs', 'curtain'):
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
