@@ -10754,6 +10754,29 @@ class MissionRunner(Node):
                                  f'{free2:.2f} m (0.12 m strip)')
                         d = d2
                     he = math.atan2(oy, ox) - here[2]
+                    # never on past the outline: G tr362 t2 backed 0.78 m in from outside, but
+                    # not all the way (stopped at the outline), then "0.50 m on towards the gap"
+                    # took it back out, "stopped in the final cell at (0.1,6.0)", truth 0.63 m
+                    # past the final cell's far edge. The walk-on ends 0.30 m inside the
+                    # outline; outside or nearer than 0.20 m, back in to 0.45 m inside instead
+                    b_ = self.bounds
+                    u_, v_ = b_.local(here[0], here[1])
+                    c2_, s2_ = math.cos(b_.start[2]), math.sin(b_.start[2])
+                    lu_, lv_ = c2_ * ox + s2_ * oy, -s2_ * ox + c2_ * oy
+                    if abs(lu_) >= abs(lv_):
+                        din = b_.xmax - u_ if lu_ > 0 else u_ - b_.xmin
+                    else:
+                        din = b_.ymax - v_ if lv_ > 0 else v_ - b_.ymin
+                    if din < 0.20 and abs(math.atan2(math.sin(he), math.cos(he))) < \
+                            math.radians(25):
+                        self.log(f'exit: {-din:.2f} m past the outline facing out: backing '
+                                 f'{min(0.45 - din, 0.9):.2f} m into the final cell')
+                        self.back_off(min(0.45 - din, 0.9))
+                        d = 0.0
+                        robot = lookup_xyyaw(self.tf_buffer, self.frame,
+                                             self.robot_frame) or robot
+                    elif d > din - 0.30:
+                        d = din - 0.30
                     if d > 0.1 and abs(math.atan2(math.sin(he), math.cos(he))) > math.radians(25):
                         # the face towards the gap was refused: a walk would go sideways
                         self.log(f'exit: not facing the gap ({math.degrees(he):.0f} deg off): no '
