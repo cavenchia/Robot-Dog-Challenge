@@ -444,8 +444,8 @@ class CrossingManager(Node):
         self.hold(self.p['gait_switch_wait'], gh)
 
     def hstep_switch(self, seg, gh):
-        """The two-phase step-up's H-Step -> rugged General switch, all four feet up (caven
-        2026-11-25 "go"): a 0.5 s settle (not settle_time), the code, gait_switch_wait; if the
+        """The two-phase step-up's H-Step -> rugged General switch, fully on the tile (caven
+        2026-11-25): on in H-Step until level, the full settle_time, the code, gait_switch_wait; if the
         nose drops 5+ deg or the body slides back 5+ cm during it, the hold ends and the rest
         is driven on at once (in H-Step if the code was not sent yet). Returns the segment to
         drive."""
@@ -476,8 +476,24 @@ class CrossingManager(Node):
                 time.sleep(period)
             return None
 
+        # fully on the tile first (caven 2026-11-25: "keep H-step on until the dog is fully on
+        # the terrain tile ... then switch back to general and perform the 2s stop"): the body
+        # centre is HSTEP_FRONT past the edge here; while the nose still points up 5+ deg (hind
+        # feet not up yet) on in H-Step, 5 cm at a time, up to 0.30 m more
+        extra = 0.0
+        while extra < 0.30 - 1e-6:
+            pu_ = lookup_nose_pitch(self.tf_buffer, f, p['robot_frame'])
+            if pu_ is None or pu_ < math.radians(5.0):
+                break
+            self.drive_straight(0.05, seg.speed, gh, 'CROSS:HSTEP_ON', 10.0, True)
+            extra += 0.05
+        if extra > 0.0:
+            self.get_logger().info(f'H-Step: {extra:.2f} m more until level on the tile')
+            seg = Segment(seg.gait, max(0.05, seg.distance - extra), seg.speed, seg.auto)
+        r0 = self.robot(f)
+        pu0 = lookup_nose_pitch(self.tf_buffer, f, p['robot_frame'])
         self.set_state(f'SWITCH_GAIT:{seg.gait}', gh)
-        why = hold_watch(0.5)
+        why = hold_watch(p['settle_time'])
         if why is not None:
             self.get_logger().warn(f'H-Step -> {seg.gait}: {why} during the settle: driving '
                                    'on in H-Step')
