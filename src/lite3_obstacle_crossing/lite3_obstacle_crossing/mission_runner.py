@@ -5541,7 +5541,11 @@ class MissionRunner(Node):
         if risky is not None and wall_risky_ok and \
                 risky.id in (getattr(self, 'cell_wall_skips', set()) |
                              getattr(self, 'stairs_wall_skips', set())) and \
-                float(getattr(risky, 'max_height', 0.0) or 0.0) < 0.60:
+                float(getattr(risky, 'max_height', 0.0) or 0.0) < \
+                (0.60 if self.done_type('stairs') else 0.36):
+            # (0.36 m+ with the stairs not done: maybe the stairs' side, 101319e. E tr497 t2:
+            # "triangles 19 ruled out as fitted into the outer wall: square on in anyway"
+            # into (4, 1), pitched 9, tilt 18, then frozen leaning 11 by stairs 36)
             # looked at already, and ruled out as a crossing (it "crosses / climbs into the
             # outer wall", a tile fitted onto the side wall) and not rail-high: nothing else
             # will ever cross this cell, so the square-on box-gait walk goes in. Real dog 25
