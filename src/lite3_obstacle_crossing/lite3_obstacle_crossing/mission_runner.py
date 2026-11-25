@@ -12969,6 +12969,17 @@ class MissionRunner(Node):
         if math.hypot(sx - robot[0], sy - robot[1]) > 0.3 and \
                 not self.goto(sx, sy, math.degrees(yaw + math.pi), timeout=30.0):
             self.route_walk(sx, sy, 'curtain', max_legs=6, tol=0.3)
+        p0_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if BOX_TILES and t is not None and p0_ is not None and \
+                math.hypot(sx - p0_[0], sy - p0_[1]) > 0.45:
+            # the line-up beyond the tile never reached: the walk back would start on or by
+            # the tile, not from the floor beyond it. K tr533 t2: "the leg to (2.6,4.2) runs
+            # past an edge it pitched up on: not walking it", then the 2.25 m walk back from
+            # there climbed the pipe tile to tilt 27, frozen to the end
+            self.log(f'explore: back through curtain {c.id}: line-up spot ({sx:.1f},{sy:.1f}) '
+                     f'not reached ({math.hypot(sx - p0_[0], sy - p0_[1]):.2f} m off): no walk '
+                     'back from here')
+            return False
         self.face(x, y, min_deg=5.0, dwell=0.5, force=True)
         p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if p is None:
