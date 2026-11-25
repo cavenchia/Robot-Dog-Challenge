@@ -4638,7 +4638,7 @@ class MissionRunner(Node):
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if robot is None:
             return
-        dist = min(0.35, math.hypot(robot[0] - p0[0], robot[1] - p0[1]) + 0.05)
+        dist = min(0.65, math.hypot(robot[0] - p0[0], robot[1] - p0[1]) + 0.05)
         if self.map is not None:
             half = self.config.robot_length / 2
             g_ = Grid.from_msg(self.map)
@@ -8405,7 +8405,9 @@ class MissionRunner(Node):
         self.pitch_stopped = None
         if not kw and STEP_BACK_PITCH > 0.0:
             # plain floor: stop if the front feet pitch up in the first 0.3 m (caven card)
-            kw = dict(pitch_stop=(0.30, STEP_BACK_PITCH))
+            # (first 0.6 m, was 0.3: caven 2026-11-25 card "Yes, first 0.6 m"; the next
+            # cell's edge is ~0.5 m from the middle, L tr446 t2 climbed after 0.3 m)
+            kw = dict(pitch_stop=(0.60, STEP_BACK_PITCH))
         self.walk_straight(walk, gait, ignore=None, **kw)
         if self.pitch_stopped is not None:
             self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
