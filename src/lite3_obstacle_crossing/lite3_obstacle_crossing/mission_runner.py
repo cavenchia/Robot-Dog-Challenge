@@ -4981,6 +4981,26 @@ class MissionRunner(Node):
                                        max_range=dist + half + 0.1, half_width=0.05)
                          for off in (-0.15, -0.05, 0.05, 0.15))
             dist = min(dist, behind - half - 0.03)
+        b_ = getattr(self, 'bounds', None)
+        if b_ is not None and b_.inside(robot[0], robot[1], 0.0):
+            # nor the tail past the course outline less 0.12 m, wall on the map or not: the
+            # wall right behind the start is in the LiDAR's body-crop blind spot. L tr572,
+            # J538, E552, G537 t1: "level floor ...: a 0.10 m back-off" from the start pose
+            # (tail 0.16 m off the south wall), collision at (1.54,0.38) in most trial-1 runs
+            half = self.config.robot_length / 2
+            hb = robot[2] + math.pi
+            cb, sb = math.cos(hb), math.sin(hb)
+            d_ok = dist
+            while d_ok > 0.0:
+                if all(b_.inside(robot[0] + cb * (d_ok + half) - sb * off,
+                                 robot[1] + sb * (d_ok + half) + cb * off, 0.12)
+                       for off in (-0.15, 0.15)):
+                    break
+                d_ok -= 0.02
+            if d_ok < dist - 1e-6:
+                self.log(f'back-off {dist:.2f} m cut to {max(d_ok, 0.0):.2f} m: the course '
+                         'outline behind')
+                dist = max(d_ok, 0.0)
         stairs_d = self.stairs_free_behind(robot, dist)
         if stairs_d < dist:
             # never backwards onto the stairs: local trial 2 on 5b33de6 backed 0.40 m off the
