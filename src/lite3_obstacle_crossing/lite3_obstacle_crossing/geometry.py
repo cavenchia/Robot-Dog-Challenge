@@ -78,6 +78,12 @@ class DetectorParams:
     # (LITE3_SEEN_THROUGH=false keeps them)
     drop_seen_through: bool = os.environ.get('LITE3_SEEN_THROUGH', 'true').lower() not in \
         ('0', 'false', 'off')
+    # opt-in (LITE3_FACE_ON_ENTRY=true): when a side faces the sensor nearly square on
+    # (facing >= 0.8), sides seen at a slant (facing < 0.5) are not entries. Real box_one bags
+    # 25 Nov: 3/13 single tracks came out side-on (yaw +-82-88) and 8/13 split with a side-face
+    # half, the front edge being inside the LiDAR's ~1.3 m floor blind zone
+    prefer_face_on: bool = os.environ.get('LITE3_FACE_ON_ENTRY', '').lower() in \
+        ('1', 'true', 'on', 'yes')
     hang_min_height: float = 0.16      # a cell with nothing below this is hanging (m); 0.25 until the sim cloth was lowered to 20 cm (caven, 2026-11-12); 0.12 took 13-15 cm box and stairs steps for curtains
     hang_floor_behind: float = 1.5     # ... if floor is seen this close behind it (m)
     hang_occluder_dist: float = 1.2    # ... and nothing raised this close in front of it (m)
@@ -426,10 +432,16 @@ INNER_SIDE_BAND = 0.15
 def _step_candidate(cxy, ch, rect, sensor_xy, p):
     """Best entry on a low cluster (see module doc), or None."""
     best = None
+    min_facing = 0.2
+    if p.prefer_face_on:
+        facings = [((sensor_xy - mid) @ outward) / max(np.linalg.norm(sensor_xy - mid), 1e-6)
+                   for mid, _, outward, _, _ in rect.sides()]
+        if max(facings) >= 0.8:
+            min_facing = 0.5
     for mid, along, outward, length, depth in rect.sides():
         to_sensor = sensor_xy - mid
         dist = np.linalg.norm(to_sensor)
-        if dist < 1e-6 or (to_sensor @ outward) / dist < 0.2:
+        if dist < 1e-6 or (to_sensor @ outward) / dist < min_facing:
             continue   # side not facing the sensor: we can't see its edge
         centres, heights = edge_profile(cxy, ch, mid, along, -outward, length, p)
         if np.any(np.isnan(heights)):
