@@ -10033,6 +10033,16 @@ class MissionRunner(Node):
                 self.log(f'explore: walked out through the gap at ({g[0]:.1f},{g[1]:.1f}) with '
                          'the stairs and the curtain done: heading for the exit')
                 return True
+            if not SCAN_BACK_IN and self.final_mode() and self.done_type('stairs') and \
+                    self.done_curtain() and self.final_cell_at(robot) is not None:
+                # the sims' final cell is inside the outline: standing in it with both must-dos
+                # done is "out", and caven 25 Nov: no scan trips back in once out with the
+                # stairs and the curtain done (LITE3_SCAN_BACK_IN off). H tr732 t2 was in the
+                # final cell at 139 s with both done, went on for extras, walked out of the
+                # arena and froze on the stairs foot, FAIL
+                self.log('explore: in the final cell with the stairs and the curtain done: '
+                         'staying (no scan trips back in)')
+                return True
             if g is not None and not bounds.inside(robot[0], robot[1], -0.3) and \
                     state.setdefault('walk_back_in', 0) < 3:
                 # out of the arena while exploring (the exit found by walking through it):
