@@ -2213,11 +2213,39 @@ class MissionRunner(Node):
             if t.type not in NO_TURN_TYPES:
                 self.turn_cell_at = now[:2]
             return False
+        room_ = self.outline_room(robot)
+        if rest > room_:
+            # its end at the course outline: the walk off it goes into the outer wall. F tr583
+            # t1, trial 1's blocks after curtain 7: "walking the 0.24 m off its end" stalled
+            # at 0.00 into the west wall, then a turn there tipped it to 13
+            self.log(f'on {t.type} {t.id}: {rest:.2f} m to its end, but the course outline is '
+                     f'{max(room_, 0.0):.2f} m off: no walk off that end into the wall')
+            if t.type not in NO_TURN_TYPES:
+                self.turn_cell_at = robot[:2]
+            return False
         self.log(f'on {t.type} {t.id}: walking the {rest:.2f} m off its end before turning')
         self.set_state('EXPLORE:STEP_OFF')
         self.walk_straight(rest, gait)
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         return now is not None and self.track_under(now) is None and not self.raised()
+
+    def outline_room(self, robot, yaw=None):
+        """How far straight ahead (along yaw, default the heading) base_link may go before the
+        nose is 0.15 m off the course outline (as the crossing manager's cap_at_wall), wall
+        on the map or not. inf with no outline or from outside it."""
+        b = getattr(self, 'bounds', None)
+        if b is None or robot is None or not b.inside(robot[0], robot[1], 0.0):
+            return float('inf')
+        yaw = robot[2] if yaw is None else yaw
+        u0, v0 = b.local(robot[0], robot[1])
+        du, dv = math.cos(yaw - b.start[2]), math.sin(yaw - b.start[2])
+        t_out = float('inf')
+        for d_, lo_, hi_, p_ in ((du, b.xmin, b.xmax, u0), (dv, b.ymin, b.ymax, v0)):
+            if d_ > 1e-3:
+                t_out = min(t_out, (hi_ - p_) / d_)
+            elif d_ < -1e-3:
+                t_out = min(t_out, (lo_ - p_) / d_)
+        return t_out - self.config.robot_length / 2 - 0.15
 
     def box_move_edge(self, robot, phi, dist):
         """None if a straight move of dist m at body angle phi sweeps no measured step edge
@@ -3809,6 +3837,13 @@ class MissionRunner(Node):
                     # onto untracked stairs remembered as unknown? 17 seconds before, tilt 25
                     self.log(f'{why}: {sh_}: no walk on')
                     d = 0.0
+            if d is not None and d >= 0.1 and robot is not None and \
+                    self.outline_room(robot) < d:
+                # nor into the course outline: F tr583 t1 "walking 0.40 m straight on first"
+                # stalled at 0.00 into trial 1's west wall, the crossing there capped at it
+                self.log(f'{why}: the course outline {max(self.outline_room(robot), 0.0):.2f} m '
+                         f'past the nose stop: no {d:.2f} m walk on into it')
+                d = 0.0
             if d is None:
                 pass                # rolled: no walk on, no turn
             elif d >= 0.1:
