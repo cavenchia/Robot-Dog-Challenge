@@ -116,6 +116,10 @@ RIBS_WALK_SPEED = 0.10
 # kitchen/market divider end was a gateway into flat (2,0); run 3's 11/12/17 (h 0.48-0.55)
 # backed the dog into the kitchen. LITE3_FURNITURE_H=0.35 turns it on
 FURNITURE_H = float(os.environ.get('LITE3_FURNITURE_H', '0.35') or 0)
+# the troughs are off the real course (caven 25 Nov, bare floor in their cells): a mid-cell
+# map mark is no longer a rib to walk over. H786 t2 (flat trial 2) walked "over" one onto
+# the stairs' side and froze rolled 16. LITE3_RIB_MARK=true brings it back
+RIB_MARK = os.environ.get('LITE3_RIB_MARK', 'false').lower() in ('1', 'true', 'on', 'yes')
 FURNITURE_H_TOP = 0.58     # the sims' stairs read 0.62-0.67 as non-stairs tracks (R68 note)
 # frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
@@ -3896,7 +3900,7 @@ class MissionRunner(Node):
                 g_ = Grid.from_msg(self.map)
                 free = free_distance(g_, robot[0], robot[1], robot[2],
                                      skip=0.2, max_range=1.0, half_width=0.2)
-                if free - half - 0.08 < 0.1 and self.mid_cell_mark(robot, free):
+                if RIB_MARK and free - half - 0.08 < 0.1 and self.mid_cell_mark(robot, free):
                     # the "wall" is mid-cell, away from every cell edge, where the course has
                     # no walls: a tile's own rim or rib on the map (real dog box_one 24 Nov,
                     # troughs: "a wall 0.08 m off the nose" at 10.9 deg, stopped mid-tile).
