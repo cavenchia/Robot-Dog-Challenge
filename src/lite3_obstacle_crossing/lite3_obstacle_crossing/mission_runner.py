@@ -706,6 +706,22 @@ class MissionRunner(Node):
         if done != (self.scene_status or {}).get('done'):
             self.log(f'scene: tasks reported {done or "none"} (brain {st.get("brain")})')
         self.scene_status = {'done': done, 'brain': st.get('brain')}
+        # the cells scene_agnes has decided are rooms (kitchen, ...): never walked into. Real
+        # dog 25 Nov flat_rooms trial 2: "ROOM none -> kitchen (cell [2.04, 0.0])", but "room
+        # cells: []" all run and explore walked (3, 1)
+        rooms = set()
+        for k, v in (st.get('cells') or {}).items():
+            r = (v or {}).get('room')
+            if r in (None, '', 'none'):
+                continue
+            try:
+                x_, y_ = (float(t) for t in k.split(','))
+            except ValueError:
+                continue
+            rooms.add((x_, y_))
+        if rooms != getattr(self, 'scene_room_xy', set()):
+            self.log(f'scene: room cells at {sorted(rooms)}')
+        self.scene_room_xy = rooms
 
     def scene_look(self, why, wait=8.0):
         """Ask scene_agnes to judge the view in front of the dog now; with wait > 0, stand
@@ -8008,6 +8024,10 @@ class MissionRunner(Node):
         lr = getattr(self, 'lidar_room_cells', None)
         if lr is not None:
             out |= lr()
+        for x_, y_ in getattr(self, 'scene_room_xy', set()):
+            c = cells.of(x_, y_)
+            if c is not None and c not in cells.first:
+                out.add(c)
         for it in (getattr(self, 'items', None) or {}).values():
             if not str(it.get('type', '')).startswith('room_'):
                 continue
