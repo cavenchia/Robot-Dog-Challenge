@@ -148,6 +148,9 @@ Last updated 2026-11-22.
     card "Yes, any tile-like type"). Height floor 0.55 m, was 0.60 (25 Nov, caven card "Yes,
     0.55 m"). With an 18 cm+ entry step the floor is 0.50 m (25 Nov, caven card
     "Yes, 0.50 m"; H tr539 t2's real stairs read h 0.54, step 0.19).
+    Never stairs-shaped with a first step over 22 cm (25 Nov, caven card "Yes, not over 22 cm";
+    B tr608 t2 crossed the troughs/pipe at step 0.24 in H-Step and fell; real stairs read
+    0.14-0.19). `LITE3_STAIRS_SHAPED_MAX_STEP` sets it.
 13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
     The curtain is crossed with the cloth and the step-up in one committed move in the walking
     gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
@@ -224,6 +227,9 @@ Last updated 2026-11-22.
     The hind-legs-in-a-gap walk on (`LITE3_GAP_WALK_ON`) is not run under +6 cm either (caven
     card 25 Nov "Yes, only from 6 cm up"; trial-1 sims F618/F619/E614/L612/G602 12 -> 21 deg).
     `LITE3_GAP_WALK_MIN_Z=0` turns that limit off. (25 Nov)
+    Tilted 6+ deg in this cell in the last 15 s (no tile tracked under it, the ribs): the
+    30 deg stepped turn is not started while leaning 10+ deg now (caven card 25 Nov "Yes, no
+    turn at 10+"; E tr615 t2 turned at tilt 12 and ended rolled 21). (25 Nov)
     Frozen the same way with a wall at the nose (no walk on possible): a 10 deg stepped turn
     away from the wall with the settle pauses, if the body's sweep clears the map, under 25 deg
     tilt and not rolled 15+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
