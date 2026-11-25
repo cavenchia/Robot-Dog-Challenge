@@ -3689,7 +3689,7 @@ class MissionRunner(Node):
                 [(time.monotonic(), robot[0], robot[1], robot[2])]
         return True
 
-    def tile_turn_step(self, robot, err, step):
+    def tile_turn_step(self, robot, err, step, level_ok=False):
         """Under LITE3_BOX_TILES, on a tracked tile (not the stairs) with a wall inside the
         coarse turning circle: one stepped turn (30, else 20 or 10 deg) towards err, with the settle
         pauses, if the body's swept rectangle stays off the map's walls all the way round. On a box the back-off and side step that used to move it off the wall
@@ -3718,6 +3718,12 @@ class MissionRunner(Node):
             # tilt 9, west wall 0.28 m off: "with a wall 0.28 m off: not turning here", 88 deg
             # off the exit cell (4, 2) to the north, 6 min there to the end
             label = 'an untracked box top'
+        elif under is None and level_ok and not self.raised() and not self.leaning_steep(6.0):
+            # level floor, no tile under it (back_over_last's turn to face the tile it came
+            # over): the same swept-checked stepped turn. Without this it returned False on
+            # floor and the walk back never ran: F tr366 t1 "walking back over it" x2 in trial
+            # 1's pocket, no move, stuck level 337 s to the end
+            label = 'level floor'
         elif under is None or under[0].type in NO_TURN_TYPES:
             return False
         else:
@@ -5386,7 +5392,7 @@ class MissionRunner(Node):
                     e2 = math.atan2(math.sin(want - here[2]), math.cos(want - here[2]))
                     if abs(e2) <= math.radians(15.0):
                         break
-                    if not self.tile_turn_step(here, e2, math.radians(30.0)):
+                    if not self.tile_turn_step(here, e2, math.radians(30.0), level_ok=level_):
                         if k == 0 and level_ and \
                                 o.id not in getattr(self, 'back_over_room', set()):
                             free = free_distance(Grid.from_msg(self.map), here[0], here[1],
