@@ -257,6 +257,7 @@ CONFIRM_N   = {'vlm': 1, 'clip': 2}   # sightings before a survivor/hazard/objec
 CONFIRM_SCORE = 0.85                  # ... or one sighting this sure (CLIP poster prob; posters are seen briefly)
 QR_PAIR_M   = 1.2       # a QR this close to a survivor belongs to it
 MIN_RESEND_S = 2.0
+POS_SETTLE_S = 5.0      # integration: a task already sent moves to a new cell only after it held this long
 
 ROOM_COLORS = {'kitchen': (1.0, 0.55, 0.0), 'market': (0.2, 0.8, 0.2), 'workshop': (0.55, 0.35, 0.2),
                'clinic': (1.0, 0.2, 0.2), 'cleaning_room': (0.2, 0.6, 1.0), 'clothes_shop': (0.9, 0.3, 0.8),
@@ -646,6 +647,7 @@ class Reporter:
     def __init__(self, node):
         self.node, self.lock, self.wake = node, threading.Lock(), threading.Event()
         self.want, self.sent, self.info = {}, {}, {t: {'status': 'waiting'} for t in TASKS}
+        self.moving = {}                    # integration: task -> (new pos, since) waiting to settle
         threading.Thread(target=self.run, daemon=True).start()
 
     def submit(self, task_id, scene_type='', label='', pos=None, message='', why=''):
@@ -665,7 +667,23 @@ class Reporter:
                 return
             key = json.dumps({k: v for k, v in p.items() if k != 'group_id'}, sort_keys=True)
             if self.want.get(task_id, (None,))[0] == key:
+                self.moving.pop(task_id, None)
                 return
+            # integration (real dog 25 Nov: M05 accepted 4 times at 4 positions): only the latest report counts,
+            # so a position flicker can replace a good one. Same answer at a new cell: wait until that cell held
+            # POS_SETTLE_S (update_tasks runs every second) before resending.
+            old = self.want.get(task_id)
+            if old is not None:
+                same_but_pos = all(old[1].get(k) == p.get(k) for k in p if k not in ('pos', 'group_id'))
+                if same_but_pos and old[1].get('pos') != p.get('pos'):
+                    cand = self.moving.get(task_id)
+                    if cand is None or cand[0] != p['pos']:
+                        self.moving[task_id] = (p['pos'], time.time())
+                        return
+                    if time.time() - cand[1] < POS_SETTLE_S:
+                        return
+                    why += f', moved after {POS_SETTLE_S:.0f} s at {p["pos"]}'
+            self.moving.pop(task_id, None)
             self.want[task_id] = (key, p, why)
         self.wake.set()
 
@@ -1270,6 +1288,18 @@ class SceneNew(Node):
             return None
         return a
 
+    def locate_m(self, pose, scan, box, w, h, near=False):
+        """integration (real dog 25 Nov: M05 sent at 4 positions): (xy, guess). xy only when the scan gave the
+        range; a position on the 1 m default range is only a guess (its cell), so it never outvotes or moves a
+        measured one."""
+        xy = self.locate(pose, scan, box, w, h, near=near)
+        if xy is None:
+            return None, None
+        if self.box_range(pose, scan, box, w, h, near) is None:
+            self.range_stats['default range: guess only'] += 1
+            return None, cell_of(xy)
+        return xy, None
+
     def column_near(self, pose, scan, W, H, n):
         """(n,) bool per image column band: the scan's nearest hit along it is within NEAR_M (not lab clutter
         beyond the walls). None without hits."""
@@ -1610,7 +1640,7 @@ class SceneNew(Node):
         for text, p in found:
             x1, y1 = p.min(axis=0)
             x2, y2 = p.max(axis=0)
-            xy = self.locate(pose, scan, (x1, y1, x2, y2), W, H)
+            xy, qg = self.locate_m(pose, scan, (x1, y1, x2, y2), W, H)
             wall = self.wall_cell(pose, scan, (x1, y1, x2, y2), W, H, f'qr {text[:30]}', xy)
             self.qr_draw = [(p / 2.0, text, now)] + [d for d in self.qr_draw if now - d[2] < 1.5][:3]
             with self.lock:
@@ -1625,7 +1655,7 @@ class SceneNew(Node):
                 if xy is not None:
                     q['pts'] = (q['pts'] + [xy])[-20:]
                 elif q.get('guess') is None:
-                    q['guess'] = self.last_good_cell
+                    q['guess'] = qg or self.last_good_cell
                 rr = self.recent_room(now)
                 if rr:
                     q['rooms'][rr] += 1
@@ -1921,8 +1951,8 @@ class SceneNew(Node):
                     continue
                 b = norm_box(boxes.get(lb), W, H) if isinstance(boxes, dict) else None
                 bb = b or (W * .3, H * .3, W * .7, H * .7)
-                xy = self.locate(pose, scan, bb, W, H, near=True)
-                t = self.objects.add(lb, xy, wgt, now, seen_room, guess,
+                xy, g2 = self.locate_m(pose, scan, bb, W, H, near=True)
+                t = self.objects.add(lb, xy, wgt, now, seen_room, g2 or guess,
                                      room_w=wgt * conf * self.near_w(pose, scan, bb, W, H))
                 if t.n == CONFIRM_N[mode]:
                     self.event('OBJECT', f'{lb} confirmed at {self.where(t)}'
@@ -1932,14 +1962,14 @@ class SceneNew(Node):
             if hz in HAZARD_LABELS or hz == 'other':
                 b = norm_box(ans.get('hazard_box'), W, H) or (job['signs'][0] if job['signs'] else None)
                 bb = b or (W * .3, H * .3, W * .7, H * .7)
-                xy = self.locate(pose, scan, bb, W, H, near=True)
+                xy, g2 = self.locate_m(pose, scan, bb, W, H, near=True)
                 wall = self.wall_cell(pose, scan, b, W, H, f'hazard {hz}', xy) if b else None
-                self.add_sign(hz, str(ans.get('hazard_symbol') or '')[:30], xy, wgt, now, 'view', seen_room, guess, wall,
+                self.add_sign(hz, str(ans.get('hazard_symbol') or '')[:30], xy, wgt, now, 'view', seen_room, g2 or guess, wall,
                               room_w=wgt * conf * self.near_w(pose, scan, bb, W, H))
             # survivor poster: with a QR = M03 ('qr'), without = M05 ('noqr')
             if ans.get('survivor') in (True, 'true', 'yes', 1):
                 b = norm_box(ans.get('survivor_box'), W, H) or (job['faces'][0] if job['faces'] else None)
-                xy = self.locate(pose, scan, b or (W * .3, H * .2, W * .7, H * .8), W, H)
+                xy, g2 = self.locate_m(pose, scan, b or (W * .3, H * .2, W * .7, H * .8), W, H)
                 wall = self.wall_cell(pose, scan, b, W, H, 'survivor', xy) if b else None
                 kind, text = self.survivor_kind(ans, job)
                 try:
@@ -1947,7 +1977,7 @@ class SceneNew(Node):
                 except (TypeError, ValueError):
                     sp = wgt
                 # 'qr' / 'noqr': one target each, so same label = same survivor. 'unk' only within one look.
-                t = self.survivors.add(kind, xy, sp, now, seen_room, guess, room_w=wgt * conf,
+                t = self.survivors.add(kind, xy, sp, now, seen_room, g2 or guess, room_w=wgt * conf,
                                        nopos_merge_s=5.0 if kind == 'unk' else None, wall=wall)
                 self.survivor_seen_t = now
                 if text and t.qr != text:
@@ -2308,7 +2338,8 @@ class SceneNew(Node):
             self.cinfo_sub = None
         # no scan = every range is the 1 m default and no wall-panel cells: say so (every 30 s at most)
         quiet = time.time() - (self.scan_rx_t or self.t_start)
-        if quiet > 5.0 and time.time() - getattr(self, '_scan_warn_t', 0) > 30.0:
+        # integration: robot.launch.py starts navigation (/scan) nav_delay s after this node: 15 s grace first
+        if quiet > (5.0 if self.scan_rx_t else 15.0) and time.time() - getattr(self, '_scan_warn_t', 0) > 30.0:
             self._scan_warn_t = time.time()
             self.event('WARN', f'no {SCAN_TOPIC} for {quiet:.0f} s: ranges use the {DEFAULT_M:.0f} m default, no '
                                'wall-panel cells (is main\'s navigation launch running? --scan=... for another topic)')
