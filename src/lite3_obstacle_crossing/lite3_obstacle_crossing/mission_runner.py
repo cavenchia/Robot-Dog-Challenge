@@ -3824,11 +3824,20 @@ class MissionRunner(Node):
         off_ = math.atan2(math.sin(ax_ - robot[2]), math.cos(ax_ - robot[2]))
         if abs(off_) <= math.radians(20.0):
             return 'ok'
+        under = self.track_under(robot)
+        if under is not None and under[0].type in NO_TURN_TYPES:
+            return 'ok'         # never a turn on the stairs (caven 2026-11-21)
+        # once per spot, whatever came of it (L785 t2: a stalled square-up retried x43 on the
+        # stairs, 45 collisions)
         bad = self.__dict__.setdefault('square_tilt_spots', [])
+        tried = self.__dict__.setdefault('square_tried_spots', [])
         if any(math.hypot(robot[0] - q[0], robot[1] - q[1]) < 0.3 for q in bad):
             self.log(f'{why}: {math.degrees(off_):.0f} deg off the grid, the square-up tilted '
                      'the dog here before: no walk on')
             return 'tilt'
+        if any(math.hypot(robot[0] - q[0], robot[1] - q[1]) < 0.3 for q in tried):
+            return 'ok'
+        tried.append((robot[0], robot[1]))
         zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         t0_ = zt0[1] if zt0 is not None else 0.0
         self.log(f'{why}: leaning, {math.degrees(off_):.0f} deg off the grid: squaring up in '
