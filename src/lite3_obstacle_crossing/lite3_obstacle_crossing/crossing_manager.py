@@ -2172,7 +2172,10 @@ class CrossingManager(Node):
                     t_out = min(t_out, (hi_ - p_) / d_)
                 elif d_ < -1e-3:
                     t_out = min(t_out, (lo_ - p_) / d_)
-            cap = t_out - self.config.robot_length / 2 - 0.15
+            # (base_link 0.60 m+ off the outline, not half a body + 0.15: room to turn on the
+            # tile there. E tr603 t1 stopped at (0.41,1.50) on trial 1's triangles, the west
+            # wall inside the turning circle, every turn refused for 370 s)
+            cap = t_out - max(self.config.robot_length / 2 + 0.15, 0.60)
             total = sum(seg.distance for seg in plan)
             if cap < total and cap > p['cross_standoff'] + 0.35:
                 self.get_logger().info(f'the course outline {t_out:.2f} m ahead: crossing '
