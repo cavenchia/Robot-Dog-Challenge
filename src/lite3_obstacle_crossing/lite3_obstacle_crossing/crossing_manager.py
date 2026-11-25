@@ -307,6 +307,11 @@ class CrossingManager(Node):
             OccupancyGrid, self.p['map_topic'], lambda m: setattr(self, 'map', m),
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                        reliability=ReliabilityPolicy.RELIABLE), callback_group=self.cb)
+        # the detector's measured step edges (on_box's footprint branch needs one near)
+        self.step_edges = None
+        self.step_edges_t = 0.0
+        self.create_subscription(OccupancyGrid, '/lite3_nav/step_edges', self.on_step_edges, 10,
+                                 callback_group=self.cb)
         self.nav = ActionClient(self, NavigateToPose, self.p['nav2_action'],
                                 callback_group=self.cb)
         self.obstacles = None
@@ -1922,11 +1927,15 @@ class CrossingManager(Node):
                 return True
         return False
 
+    def on_step_edges(self, m):
+        self.step_edges = m
+        self.step_edges_t = time.monotonic()
+
     def step_edge_near(self, robot, r):
         """True if the step-edge map has an edge within r m of the body (half a body length
         either way along the heading), False if none, None with no fresh map."""
-        m = self.step_edges
-        if m is None or time.monotonic() - self.step_edges_t > 5.0:
+        m = getattr(self, 'step_edges', None)
+        if m is None or time.monotonic() - getattr(self, 'step_edges_t', 0.0) > 5.0:
             return None
         info = m.info
         res = info.resolution
