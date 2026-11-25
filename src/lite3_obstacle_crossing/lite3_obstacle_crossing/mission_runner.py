@@ -2974,8 +2974,11 @@ class MissionRunner(Node):
         # "the stairs are done", the real stairs never crossed)
         # (a course step too: I tr289 t2, "cross course_step 27: True crossed obstacle 27
         # (terrain_triangles)", +0.15 m, read "the stairs are done", stairs never crossed)
+        # ('unknown' is no other type: G tr623 t2, "cross course_step 21: True crossed obstacle
+        # 21 (unknown)", stairs-shaped, H-Step, +0.15 m, no credit, then the curtain recross 12
+        # times from the final cell)
         other_done = o.type in ('stairs', 'course_step') and done_as is not None and \
-            done_as.group(1) not in ('stairs', 'course_step')
+            done_as.group(1) not in ('stairs', 'course_step', 'unknown')
         ox_, oy_ = pose_xyyaw(o.entry_pose)[:2]
         # an unknown track beside a stairs-typed one, climbed like the stairs (0.12-0.17 m;
         # a 20 cm box reads 0.16-0.20): the stairs under another track. H tr227 t2: the real
