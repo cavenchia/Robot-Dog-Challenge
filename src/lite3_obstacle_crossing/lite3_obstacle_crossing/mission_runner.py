@@ -3636,6 +3636,13 @@ class MissionRunner(Node):
                     self.log(f'explore: {o} at {along:.2f} m, but stepping off a box (leaning '
                              '6+ deg): on until level first')
                 o = None
+            if o is not None and not rising and BOX_TILES and m_ is not None and \
+                    ahead_ > (dist - along) + self.config.robot_length / 2 + 0.10:
+                # the track is past where this walk ends, nose and 0.10 m to spare: no stop
+                # short of the end (that stop is the one that straddles an edge). F tr545 t1:
+                # "walk stopped at 1.07 m: terrain_triangles 12 0.90 m ahead" 0.29 m short of
+                # the end of the walk back over the troughs, rolled 21 on their far edge
+                o = None
             if o is not None:
                 self.log(f'explore: walk stopped at {along:.2f} m: {o}')
                 break
