@@ -1788,7 +1788,7 @@ class MissionRunner(Node):
                     return t
         return None
 
-    def stairs_on_leg(self, robot, heading, d):
+    def stairs_on_leg(self, robot, heading, d, crossed_only=False):
         """A track the line d m along heading passes over that is the stairs in any form:
         typed stairs, ever typed stairs, or the track the stairs credit went to (0.6 m), e.g.
         the real stairs crossed as terrain_triangles. None if clear. (569d967: never a planned
@@ -1804,7 +1804,7 @@ class MissionRunner(Node):
         pts = [(robot[0] + c * k * 0.1, robot[1] + s_ * k * 0.1) for k in range(1, n + 1)]
         for t in self.obstacles.obstacles:
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
-            if t.id == under_id:
+            if t.id == under_id or (crossed_only and not t.crossed):
                 continue
             if not (t.type == 'stairs' or t.id in ever or
                     (sc_ is not None and math.hypot(tx - sc_[0], ty - sc_[1]) < 0.6)):
@@ -5003,9 +5003,33 @@ class MissionRunner(Node):
                 self.log(f'not side-stepping {side}: a step that way from here went nowhere '
                          'before')
                 continue
+            # (not towards the stairs, maybe-stairs included: H tr466 t2 side-stepped 0.28 m
+            # left at (2.5,4.7) onto the stairs' side, tilt 12, "stairs 24 seen" a second
+            # later, frozen to the end)
+            st_ = self.stairs_on_leg(robot, heading, d + 0.25)
+            cells_ = getattr(self, 'cells', None)
+            if st_ is None and cells_ is not None:
+                fx_ = robot[0] + (d + 0.45) * math.cos(heading)
+                fy_ = robot[1] + (d + 0.45) * math.sin(heading)
+                c_ = cells_.of(fx_, fy_)
+                if c_ is not None and c_ != cells_.of(robot[0], robot[1]):
+                    st_ = self.stairs_like_in(c_)
+            if st_ is not None:
+                self.log(f'not side-stepping {side}: towards {st_.type} {st_.id} '
+                         '(maybe the stairs)')
+                continue
             pe_ = None
             hl_ = self.config.robot_length / 2
-            for ex_, ey_, _t in getattr(self, 'pitch_edges', []):
+            for ex_, ey_, t_e in getattr(self, 'pitch_edges', []):
+                if time.monotonic() - t_e < 240.0 and \
+                        math.hypot(ex_ - robot[0], ey_ - robot[1]) < 1.2:
+                    # pitched up on an edge the map doesn't show, within 1.2 m in the last 4
+                    # min: how far it runs to the sides is unknown, so no side step here at all.
+                    # L tr467 t2: pitched up at 0.49 m, stepped back 0.53 m (edge 0.86 m ahead,
+                    # clear of the body box below), stuck side step 0.30 m left onto the
+                    # stairs' side, tilt 12.4, frozen
+                    pe_ = (ex_, ey_)
+                    break
                 # the body after the step (its rectangle, 0.25 m half width with the legs)
                 cx_ = robot[0] + d * math.cos(heading)
                 cy_ = robot[1] + d * math.sin(heading)
@@ -5326,13 +5350,26 @@ class MissionRunner(Node):
         """An uncrossed track in or entering cell n that may be the stairs (typed stairs or
         course_step, rail-high, or stairs-shaped, or remembered as maybe the stairs), or None."""
         hints = getattr(self, 'hint_ids', set()) | getattr(self, 'ever_stairs', set())
+        wall_ = getattr(self, 'cell_wall_skips', set())
+        stairs_done = self.done_type('stairs')
         for o in (self.obstacles.obstacles if self.obstacles else []):
             if o.crossed:
                 continue
             ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+            # dropped as "crosses into the outer wall" but 0.36 m+ tall, stairs not done: maybe
+            # the stairs' side, fitted facing the wall (the trial-2 stairs side reads h
+            # 0.36-0.43 that way). Its body is behind the entry, on the course side. 5 of 7
+            # trial-2 fails on 30d2a10/7dadff0 walked onto it from (4, 0) (G449 D451 J454
+            # G462 D464)
+            wall_tall = o.id in wall_ and not stairs_done and \
+                float(getattr(o, 'max_height', 0.0)) >= 0.36
             if self.cells.of(ex, ey) != n and \
-                    self.cells.of(ex + 0.3 * math.cos(eyaw), ey + 0.3 * math.sin(eyaw)) != n:
+                    self.cells.of(ex + 0.3 * math.cos(eyaw), ey + 0.3 * math.sin(eyaw)) != n and \
+                    not (wall_tall and self.cells.of(ex - 0.5 * math.cos(eyaw),
+                                                     ey - 0.5 * math.sin(eyaw)) == n):
                 continue
+            if wall_tall:
+                return o
             # (or remembered as maybe the stairs: G tr398 t2, "remembering unknown? 16 at
             # (1.1,4.2) as maybe the stairs", then "square-on into (4,1) from (4,0) (maybe a
             # box tile)" climbed the stairs' first step, tilt 25)
@@ -5454,6 +5491,15 @@ class MissionRunner(Node):
                 skipped_nb.append(f'{nb} {"unvisited" if nb not in cells.first else "walled"}')
                 continue
             (bx, by), _ = cell_centre(cells, nb)
+            back_ = self.stairs_on_leg((bx, by, 0.0), math.atan2(y - by, x - bx),
+                                       math.hypot(x - bx, y - by), crossed_only=True)
+            if back_ is not None:
+                # not back over the stairs once crossed (569d967), the unvisited-cell walk too:
+                # E tr463 t2 crossed stairs 21 into (4, 2), picked "into cell (4, 1) square on
+                # from (4, 2)", and its "to the middle of (4, 2) first" Nav2 leg drove back onto
+                # the steps, tilt 27.5
+                skipped_nb.append(f'{nb} back over crossed {back_.type} {back_.id}')
+                continue
             near = math.hypot(robot[0] - bx, robot[1] - by) <= 0.25
             if not near and BOX_TILES and cells.of(robot[0], robot[1]) == nb and \
                     (self.track_under(robot) is not None or self.on_box_tile()):
@@ -5509,12 +5555,17 @@ class MissionRunner(Node):
                 self.face(x, y, min_deg=5.0, dwell=3.0, look=True)
                 return True
             self.log(f'explore: {why}: into cell {n} square on from {nb} (maybe a box tile)')
+            t_goto = time.monotonic()
             if not near and not self.goto(bx, by, yaw, timeout=30.0):
                 # it moved (or backed off a box edge): pick again, but not forever. 3x5_real D
                 # real_710: "into cell (0, 0) square on from (1, 0)", Nav2 "no way there" or
                 # "no progress", every ~14 s from 52 s to the end
                 fails = self.__dict__.setdefault('square_stuck', {})
                 fails[n] = fails.get(n, 0) + 1
+                if any(wt_ >= t_goto for _, _, _, wt_ in getattr(self, 'wall_cancels', [])):
+                    # stopped pressing a wall: twice is enough. G tr462 t2 wedged between the
+                    # stairs' end and a wall, three tries into (4, 1), a collision each
+                    fails[n] = max(fails[n], 2)
                 if fails[n] >= 3:
                     self.log(f'explore: {why}: no way to the middle of {nb} for a square-on walk '
                              f'into {n} three times: not again')

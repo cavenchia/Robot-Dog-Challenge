@@ -143,6 +143,7 @@ class ObstacleDetector(Node):
         self.declare_parameter('min_bin_points', d.min_bin_points)
         self.declare_parameter('floor_near_min_points', d.floor_near_min_points)
         self.declare_parameter('drop_seen_through', bool(d.drop_seen_through))
+        self.declare_parameter('prefer_face_on', bool(d.prefer_face_on))
         self.stand_height = None        # base above the floor, learnt on flat floor
 
         gp = self.get_parameter
@@ -153,7 +154,8 @@ class ObstacleDetector(Node):
         self.get_logger().info(
             f'detector: split_cell {self.params.split_cell:.2f} '
             f'(LITE3_SPLIT_CLUSTERS={os.environ.get("LITE3_SPLIT_CLUSTERS", "")!r}), '
-            f'drop_seen_through {self.params.drop_seen_through}')
+            f'drop_seen_through {self.params.drop_seen_through}, '
+            f'prefer_face_on {self.params.prefer_face_on}')
         cfg_path = gp('config_file').value
         if not cfg_path:
             raise RuntimeError('config_file parameter (obstacles.yaml) is required')
