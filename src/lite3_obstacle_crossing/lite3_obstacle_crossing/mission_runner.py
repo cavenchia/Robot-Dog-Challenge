@@ -10960,6 +10960,12 @@ class MissionRunner(Node):
                         robot = lookup_xyyaw(self.tf_buffer, self.frame,
                                              self.robot_frame) or robot
                 self.stop()
+                if not self.bounds.inside(robot[0], robot[1], 0.0):
+                    # still outside after the back-in (refused or short): no stop claimed
+                    # here, the exit tries again. H tr386 t2, G tr362 t2
+                    self.log(f'exit: at ({robot[0]:.1f},{robot[1]:.1f}), outside the outline: '
+                             'not the final cell')
+                    return False
                 self.log(f'exit: stopped in the final cell at ({robot[0]:.1f},{robot[1]:.1f}), '
                          f'facing the drone target')
             return True
@@ -11193,6 +11199,10 @@ class MissionRunner(Node):
         b = self.bounds
         sides = [(u - b.xmin, (-1.0, 0.0)), (b.xmax - u, (1.0, 0.0)),
                  (v - b.ymin, (0.0, -1.0)), (b.ymax - v, (0.0, 1.0))]
+        if min(d_ for d_, _ in sides) < -0.05:
+            # outside the outline is never the final cell: H tr386 t2 "stopped in the final
+            # cell at (-0.3,5.5)", outside in x and y (truth (-0.35,5.34))
+            return None
         c, s_ = math.cos(b.start[2]), math.sin(b.start[2])
         for d, (lu, lv) in sorted(sides):
             # (cell - 0.15, not 0.35: the target is half a cell in and the goto stops 0.3 m
@@ -11948,6 +11958,15 @@ class MissionRunner(Node):
         p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if p is None:
             return True
+        e_b = math.atan2(y - p[1], x - p[0]) - p[2]
+        e_b = abs(math.atan2(math.sin(e_b), math.cos(e_b)))
+        if BOX_TILES and (self.leaning_steep(10.0) or e_b > math.radians(20.0)):
+            # leaning 10+ deg after the turn (a foot on a tile), or the turn refused: no 1-2 m
+            # blind walk from there. G tr381 t2: at tilt 11.8 after "30 deg steps", the walk
+            # back through curtain 1 went to tilt 28 / roll 25 into a wall, frozen to the end
+            self.log(f'explore: back through curtain {c.id}: leaning 10+ deg or '
+                     f'{math.degrees(e_b):.0f} deg off it: no walk back from here')
+            return False
         # H-Step always: the cell on the far side is often terrain, and the flat gait fell
         # off its 5 cm edge both from a platform (fresh round 165 seed 557) and from the floor
         # (r185 542, 0.03 m into the walk back)
