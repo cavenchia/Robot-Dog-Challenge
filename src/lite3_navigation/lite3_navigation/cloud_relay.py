@@ -251,9 +251,11 @@ def main():
 
         def on_trigger(self, msg):
             until = self.mono() + max(0.3, min(5.0, float(msg.data)))
+            self.get_logger().info(f'pull: {float(msg.data):.1f} s')
             for c in self.demand:
                 c['until'] = until
                 c['got'] = 0
+                c['last'] = None
                 if c['sub'] is None:
                     c['sub'] = self.create_subscription(
                         c['type'], c['src'], lambda m, c=c: c['cb'](m, c),
@@ -314,13 +316,14 @@ def main():
             self.counts[c['src']][1] += 1
 
         def cb(self, msg, c):
-            if not self.counted(c):
-                return
-            self.counts[c['src']][0] += 1
             if c['period']:
                 now = self.get_clock().now().nanoseconds * 1e-9
                 if c['last'] is not None and now - c['last'] < c['period'] * 0.95:
                     return
+            if not self.counted(c):
+                return
+            self.counts[c['src']][0] += 1
+            if c['period']:
                 c['last'] = now
             if c['stride'] <= 1 and c['range'] <= 0:
                 c['pub'].publish(msg)                   # pass-through: no copy
@@ -350,15 +353,22 @@ def main():
                 c['info_sub'] = None
 
         def image_cb(self, msg, c):
-            if c['K'] is not None and not self.counted(c):
-                return
-            self.counts[c['src']][0] += 1
             if c['K'] is None:
+                self.counts[c['src']][0] += 1
+                self.get_logger().warn(f'{c["src"]}: a frame but no camera_info yet: dropped',
+                                       throttle_duration_sec=10.0)
                 return                                  # no intrinsics yet
             if c['period']:
+                # the rate cap before the pull's frame count: a frame dropped here must not use
+                # up the pull (real dog 25 Nov: 2 frames per pull at max_rate 5 Hz, the second
+                # arrived within 0.2 s, counted, then dropped: every snapshot got 1 cloud)
                 now = self.get_clock().now().nanoseconds * 1e-9
                 if c['last'] is not None and now - c['last'] < c['period'] * 0.95:
                     return
+            if not self.counted(c):
+                return
+            self.counts[c['src']][0] += 1
+            if c['period']:
                 c['last'] = now
             try:
                 xyz = depth_image_xyz(bytes(msg.data), msg.width, msg.height, msg.step,

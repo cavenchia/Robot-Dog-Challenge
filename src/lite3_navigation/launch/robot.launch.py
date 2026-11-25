@@ -47,7 +47,18 @@ from lite3_navigation.lab_filter import Rules, lab_include, parse_args, resolve_
 def setup(context):
     lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
     actions = []
-    if lc('dds_profile').lower() == 'true':
+    if lc('dds_eth0').lower() not in ('', 'false', 'off', '0'):
+        # real dog 26 Nov: announce/listen on one address only, so the lab bridge (System
+        # Computer, domain 67 -> 14) stops sending every topic twice, once per address (camera-
+        # copy ramp: IMU 165 -> 25 Hz before, 200 Hz up to 1 Gbit/s after). Includes the large
+        # buffers, so it replaces dds_profile.
+        from lite3_navigation.dds_eth0 import write_profile
+        spec = 'auto' if lc('dds_eth0').lower() in ('true', 'on', '1', 'auto') else lc('dds_eth0')
+        xml, iface, addr = write_profile(spec)
+        actions += [SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE', xml),
+                    LogInfo(msg=f'Fast DDS on {iface} {addr} only (+ loopback, shm), 4 MB buffers: '
+                                f'{xml}')]
+    elif lc('dds_profile').lower() == 'true':
         # before anything starts, so the lab nodes (FAST-LIO) get the big buffers too
         xml = os.path.join(get_package_share_directory('lite3_navigation'), 'config',
                            'fastdds_large_buffers.xml')
@@ -132,6 +143,7 @@ def setup(context):
             PythonLaunchDescriptionSource(os.path.join(cross_share, 'launch', 'scene.launch.py')),
             launch_arguments={'spotter': str(scene).lower(), 'mock_ai': str(mock).lower(),
                               'image_topic': lc('scene_image_topic'),
+                              'scene_node': lc('scene_node'),
                               'room_model': lc('room_model')}.items()))
     if lc('crossing').lower() == 'true':
         cross_share = get_package_share_directory('lite3_obstacle_crossing')
@@ -144,7 +156,11 @@ def setup(context):
             args['cloud_topics'] = ','.join(clouds)
             if not cam and lc('depth_snapshot').lower() == 'true':
                 args['snapshot_topic'] = '/lite3_nav/relay/camera'
-        if scene:
+        if scene and lc('scene_node') == 'agnes':
+            # Agnes's node reports M01-M05 and owns the camera: the mission reads its
+            # /scene/frame copy and does not POST (one reporter, one camera copy on the link)
+            args.update(scene_reader='agnes', scene_image_topic='/scene/frame')
+        elif scene:
             args.update(scene_reader='dog', scene_image_topic=lc('scene_image_topic'))
         if mock:        # the mission talks to the mock servers on this host
             args.update(vlm_url='http://127.0.0.1:8000/query',
@@ -152,6 +168,8 @@ def setup(context):
         for k in ('vlm_url', 'report_url'):
             if lc(k):
                 args[k] = lc(k)
+        if scene and lc('scene_node') == 'agnes':
+            args.pop('report_url', None)    # scene_agnes is the one reporter (mission default '')
         ours.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(cross_share, 'launch', 'obstacle_crossing.launch.py')),
@@ -215,8 +233,10 @@ def generate_launch_description():
         # joystick on top and leaves /cmd_vel with one publisher.
         DeclareLaunchArgument('cmd_vel_out', default_value='/nav_cmd_vel',
                               description='topic Nav2 and the crossing code drive the dog on'),
-        DeclareLaunchArgument('terrain_gate', default_value='true',
-                              description='Nav2 walks through confirmed low terrain cells'),
+        DeclareLaunchArgument('terrain_gate', default_value='false',
+                              description='true: Nav2 walks through confirmed low terrain cells '
+                                          '(off on the real dog since 24 Nov: box tiles are crossed '
+                                          'square on by the crossing manager)'),
         DeclareLaunchArgument('collision_monitor', default_value='true',
                               description='false: field fallback if it stops the dog for no reason'),
         DeclareLaunchArgument('body_crop', default_value='true',
@@ -237,8 +257,8 @@ def generate_launch_description():
                                           'or image (/camera/depth/image_raw, 0.6 MB, projected '
                                           'on the VC with camera_info). Opt-in fallback'),
         DeclareLaunchArgument('depth_image_topic', default_value='/camera/depth/image_raw'),
-        DeclareLaunchArgument('lidar_once', default_value='false',
-                              description='true (with fastlio_imu:=body): the LiDAR crosses the '
+        DeclareLaunchArgument('lidar_once', default_value='true',
+                              description='true (default, needs fastlio_imu:=body): the LiDAR crosses the '
                                           'NUC link once; the relay pulls /livox/lidar, passes it '
                                           'to FAST-LIO and decodes it for our nodes'),
         DeclareLaunchArgument('livox_custom_topic', default_value='/livox/lidar'),
@@ -252,11 +272,19 @@ def generate_launch_description():
                               description="'' = the IMU FAST-LIO uses (/livox/imu or /imu/data)"),
         # with fastlio_imu:=body: odom z held on the hall floor from the LiDAR (odom_level.py)
         DeclareLaunchArgument('floor_level', default_value='false'),
-        DeclareLaunchArgument('fastlio_imu', default_value='livox',
-                              description="'body': run our FAST-LIO on the dog's body IMU "
+        DeclareLaunchArgument('fastlio_imu', default_value='body',
+                              description="'body' (default): run our FAST-LIO on the dog's body IMU "
                                           '(/imu/data, re-timed) instead of the lab one on /livox/imu'),
         DeclareLaunchArgument('imu_latency', default_value='0.005',
                               description='s subtracted from the body IMU arrival time'),
+        DeclareLaunchArgument('dds_eth0', default_value='192.168.10.0/24',
+                              description='Fast DDS only on the one local address in this subnet '
+                                          '(+ loopback), 4 MB buffers. Real dog 26 Nov: with both '
+                                          'addresses the lab bridge sent every topic twice and the '
+                                          'IMU fell to 25 Hz under load; with 192.168.10.0/24 it '
+                                          'held 200 Hz past 1 Gbit/s. 192.168.1.0/24 lets the wired '
+                                          'laptop see topics (some drops at 133 Mbit/s); true = '
+                                          '192.168.1.0/24; false = off (dds_profile decides)'),
         DeclareLaunchArgument('dds_profile', default_value='false',
                               description='true: Fast DDS with 4 MB socket buffers and 8 MB shared '
                                           'memory for everything this launch starts '
@@ -268,6 +296,9 @@ def generate_launch_description():
         DeclareLaunchArgument('mission', default_value=''),
         DeclareLaunchArgument('scene', default_value='false',
                               description='live scene spotter + SCENE reads at scan stops'),
+        DeclareLaunchArgument('scene_node', default_value='agnes',
+                              description="scene:=true node: 'agnes' (Agnes's scene_new5, "
+                                          "reports itself) or 'spotter' (old scene_spotter)"),
         DeclareLaunchArgument('mock_ai', default_value='false',
                               description='mock VLM (:8000) + task report (:8001) on this host'),
         DeclareLaunchArgument('scene_image_topic',

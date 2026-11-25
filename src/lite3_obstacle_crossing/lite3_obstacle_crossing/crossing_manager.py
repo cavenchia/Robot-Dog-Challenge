@@ -34,6 +34,7 @@ Failure recovery (one crossing goal makes up to cross_attempts attempts):
 import copy
 import collections
 import math
+import re
 import os
 import threading
 import time
@@ -64,9 +65,17 @@ LEDGE_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
 from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, fit_standoff, free_distance, free_standoff
+# opt-in two-phase box-tile step-up: H-Step until base_link is this many m past the entry
+# edge, then rugged General (LITE3_HSTEP_FRONT=0.05; unset = off, one gait as before)
+_hs = os.environ.get('LITE3_HSTEP_FRONT', '').strip().lower()
+# ('on'/'true' = 0.45: all four feet up before the switch, caven 2026-11-25 "go" after the
+# 0.05 run's front feet slid back off the triangles during the 3.5 s hold and it fell)
+HSTEP_FRONT = None if _hs in ('', 'false', 'off', '0', 'no') else \
+    (0.45 if _hs in ('on', 'true', 'yes') else float(_hs))
 from .obstacle_types import (BOX_STEP, BOX_TILES, STEPUP_SPEED, Segment, cap_plan, is_step_up,
                              load_config, step_up_gait)
 from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, lookup_z_tilt,
+                        lookup_nose_pitch,
                         make_pose_stamped,
                         pose_xyyaw, to_robot_frame, velocity_qos, simple_cmd_qos)
 # tile to tile through the curtain allowed (caven 2026-11-23); LITE3_BOX_TO_BOX=false refuses it
@@ -75,14 +84,53 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 # giving up (caven 2026-11-23: the real dog got over the 34 cm pipe only with ~15 s of full
 # joystick forward). LITE3_STALL_PUSH=0 turns it off
 STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
+# opt-in (off until caven says yes): stop the crossing's own approach when the roll rises this
+# many degrees above where it started (L tr467: the approach drove onto another tile's edge and
+# rolled to 21). Roll only: a step-up's approach may pitch up legitimately.
+APPROACH_ROLL_STOP = float(os.environ.get('LITE3_APPROACH_ROLL_STOP', '0') or 0.0)
 # the H-Step stairs crossing gets the same push (sim R5 trial 2: three stairs crossings stalled
 # 0.38, 0.47 and 0.95 of 1.30 m up and waited for a person until time ran out);
 # LITE3_STAIRS_PUSH=false keeps the stairs out of it. The AI stairs gait has no stall rule
 STAIRS_PUSH = os.environ.get('LITE3_STAIRS_PUSH', 'true').strip().lower() not in ('false', '0', 'no')
+# caven 2026-11-25 card: a tile reading a first step over this is never stairs-shaped
+STAIRS_SHAPED_MAX_STEP = float(os.environ.get('LITE3_STAIRS_SHAPED_MAX_STEP', '0.22') or 0.22)
 
 
 NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
 
+
+
+def local_wall_axis(grid, x, y, a0, radius=1.5, span_deg=12.0, min_deg=2.0, gain=1.15):
+    """The direction of the walls on the map within radius m of (x, y), as an angle near a0
+    (or a0 + k*90 deg): the one, a0 +- span_deg, along which the occupied cells line up best
+    (sharpest 5 cm histograms across both axes). None if it is under min_deg off a0, or no
+    better than a0 by the factor gain, or there are too few walls."""
+    rows, cols = np.nonzero(grid.data >= 65)
+    if len(rows) == 0:
+        return None
+    X, Y = grid.xy(rows, cols)
+    near = np.hypot(X - x, Y - y) < radius
+    if int(near.sum()) < 30:
+        return None
+    X, Y = X[near] - x, Y[near] - y
+
+    def score(a):
+        c, s_ = math.cos(a), math.sin(a)
+        tot = 0.0
+        for v in (-s_ * X + c * Y, c * X + s_ * Y):
+            h = np.bincount(np.floor((v + radius) / 0.05).astype(int))
+            tot += float(np.sum(h.astype(float) ** 2))
+        return tot
+    base = score(a0)
+    best_a, best = a0, base
+    for k in np.arange(-span_deg, span_deg + 0.01, 1.0):
+        a = a0 + math.radians(float(k))
+        sc = score(a)
+        if sc > best:
+            best_a, best = a, sc
+    if abs(best_a - a0) < math.radians(min_deg) or best < gain * base:
+        return None
+    return best_a
 
 class Aborted(Exception):
     """Stop the crossing. Needs a person (or the mission) to decide what next."""
@@ -262,11 +310,21 @@ class CrossingManager(Node):
             String, '/mission/grid', self.on_grid,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                        reliability=ReliabilityPolicy.RELIABLE), callback_group=self.cb)
+        self.written_off = set()        # tracks the mission wrote off as walls
+        self.create_subscription(
+            String, '/mission/written_off', self.on_written_off,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       reliability=ReliabilityPolicy.RELIABLE), callback_group=self.cb)
         self.t_goal = time.monotonic()
         self.create_subscription(
             OccupancyGrid, self.p['map_topic'], lambda m: setattr(self, 'map', m),
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                        reliability=ReliabilityPolicy.RELIABLE), callback_group=self.cb)
+        # the detector's measured step edges (on_box's footprint branch needs one near)
+        self.step_edges = None
+        self.step_edges_t = 0.0
+        self.create_subscription(OccupancyGrid, '/lite3_nav/step_edges', self.on_step_edges, 10,
+                                 callback_group=self.cb)
         self.nav = ActionClient(self, NavigateToPose, self.p['nav2_action'],
                                 callback_group=self.cb)
         self.obstacles = None
@@ -335,6 +393,35 @@ class CrossingManager(Node):
     def on_imu(self, msg):
         q = msg.orientation
         self.tilt = quat_to_roll_pitch(q.x, q.y, q.z, q.w)
+        if BOX_TILES and max(abs(self.tilt[0]), abs(self.tilt[1])) >= math.radians(8.0):
+            # where the body was tilted 8+ deg: a tile or edge the detector may never track
+            # (trial 1's 10 cm troughs ribs). The direct drive keeps off them (tilted_on_line)
+            now = time.monotonic()
+            if now - getattr(self, 'tilt_spot_t', 0.0) > 0.5:
+                self.tilt_spot_t = now
+                try:
+                    r = self.robot(self.p['global_frame'])
+                except Exception:
+                    r = None
+                if r is not None:
+                    spots = self.__dict__.setdefault('tilt_spots', collections.deque(maxlen=400))
+                    spots.append((now, r[0], r[1]))
+
+    def tilted_on_line(self, x, y, heading, d):
+        """A spot the body was tilted 8+ deg at in the last 240 s within 0.25 m of the line
+        from (x, y) along heading for d m, not counting 0.30 m round the start (the dog may
+        stand on one). E tr519 t1: the direct drive to terrain_cell 4's pre-stage ran 1.1 m up
+        the untracked troughs over two Nav2 pitch-up stops of its own, tilt 21 at the far edge."""
+        now = time.monotonic()
+        c, s_ = math.cos(heading), math.sin(heading)
+        for t, px, py in getattr(self, 'tilt_spots', ()):
+            if now - t > 240.0 or math.hypot(px - x, py - y) < 0.30:
+                continue
+            a = c * (px - x) + s_ * (py - y)
+            b = -s_ * (px - x) + c * (py - y)
+            if 0.0 < a < d + 0.2 and abs(b) < 0.25:
+                return (px, py)
+        return None
 
     def on_goal(self, _):
         if self.override.engaged:
@@ -390,6 +477,70 @@ class CrossingManager(Node):
         self.send_code(self.config.gaits[name], name)
         self.current_gait = name
         self.hold(self.p['gait_switch_wait'], gh)
+
+    def hstep_switch(self, seg, gh):
+        """The two-phase step-up's H-Step -> rugged General switch, fully on the tile (caven
+        2026-11-25): on in H-Step until level, the full settle_time, the code, gait_switch_wait; if the
+        nose drops 5+ deg or the body slides back 5+ cm during it, the hold ends and the rest
+        is driven on at once (in H-Step if the code was not sent yet). Returns the segment to
+        drive."""
+        p = self.p
+        f = p['global_frame']
+        r0 = self.robot(f)
+        pu0 = lookup_nose_pitch(self.tf_buffer, f, p['robot_frame'])
+        period = 1.0 / p['cmd_rate']
+
+        def sliding():
+            r = self.robot(f)
+            pu = lookup_nose_pitch(self.tf_buffer, f, p['robot_frame'])
+            if pu0 is not None and pu is not None and pu0 - pu >= math.radians(5.0):
+                return f'nose dropped {math.degrees(pu0 - pu):.0f} deg'
+            if r0 is not None and r is not None and \
+                    -(math.cos(r0[2]) * (r[0] - r0[0]) + math.sin(r0[2]) * (r[1] - r0[1])) >= 0.05:
+                return 'slid back 5+ cm'
+            return None
+
+        def hold_watch(seconds):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                self.check_cancel(gh)
+                self.send_vel()
+                why = sliding()
+                if why is not None:
+                    return why
+                time.sleep(period)
+            return None
+
+        # fully on the tile first (caven 2026-11-25: "keep H-step on until the dog is fully on
+        # the terrain tile ... then switch back to general and perform the 2s stop"): the body
+        # centre is HSTEP_FRONT past the edge here; while the nose still points up 5+ deg (hind
+        # feet not up yet) on in H-Step, 5 cm at a time, up to 0.30 m more
+        extra = 0.0
+        while extra < 0.30 - 1e-6:
+            pu_ = lookup_nose_pitch(self.tf_buffer, f, p['robot_frame'])
+            if pu_ is None or pu_ < math.radians(5.0):
+                break
+            self.drive_straight(0.05, seg.speed, gh, 'CROSS:HSTEP_ON', 10.0, True)
+            extra += 0.05
+        if extra > 0.0:
+            self.get_logger().info(f'H-Step: {extra:.2f} m more until level on the tile')
+            seg = Segment(seg.gait, max(0.05, seg.distance - extra), seg.speed, seg.auto)
+        r0 = self.robot(f)
+        pu0 = lookup_nose_pitch(self.tf_buffer, f, p['robot_frame'])
+        self.set_state(f'SWITCH_GAIT:{seg.gait}', gh)
+        why = hold_watch(p['settle_time'])
+        if why is not None:
+            self.get_logger().warn(f'H-Step -> {seg.gait}: {why} during the settle: driving '
+                                   'on in H-Step')
+            return Segment('rug_h_step', seg.distance, seg.speed, seg.auto)
+        self.send_code(self.config.gaits[seg.gait], seg.gait)
+        self.current_gait = seg.gait
+        why = hold_watch(p['gait_switch_wait'])
+        if why is not None:
+            self.get_logger().warn(f'H-Step -> {seg.gait}: {why} after the switch: driving on')
+        else:
+            self.get_logger().info(f'H-Step -> {seg.gait}: switched with all four feet up')
+        return seg
 
     def check_cancel(self, gh):
         if self.shutting_down or not rclpy.ok():
@@ -555,7 +706,15 @@ class CrossingManager(Node):
         if want is not None and o.type != want:
             o = copy.deepcopy(o)
             o.type = want
-        return self.curtain_on_cell_line(self.box_face_to_dog(self.square_to_grid(o)))
+        o = self.curtain_on_cell_line(self.box_face_to_dog(self.square_to_grid(o)))
+        nd = getattr(self, 'side_nudge', {}).get(getattr(o, 'id', None))
+        if nd is not None and getattr(o, 'entry_pose', None) is not None:
+            # moved off a side wall for this crossing (side_room_nudge): the same entry for
+            # Nav2's retries and the square-up, not back beside the wall
+            o = copy.deepcopy(o)
+            o.entry_pose.position.x += nd[0]
+            o.entry_pose.position.y += nd[1]
+        return o
 
     def box_face_to_dog(self, o):
         """Under LITE3_BOX_TILES, with the course grid known: a terrain track in the cell next to
@@ -602,6 +761,57 @@ class CrossingManager(Node):
         o.entry_pose.orientation.z = math.sin(nyaw / 2)
         o.entry_pose.orientation.w = math.cos(nyaw / 2)
         return o
+
+    def side_room_nudge(self, o, standoff, want=0.32, cap=0.25):
+        """The pre-stage pose with a wall under `want` m off one flank on the SLAM map, and
+        room on the other: o's entry moved sideways (at most `cap`) so both flanks have room,
+        or the middle between them. Goals 0.08-0.23 m from a side wall sit in the costmap's
+        lethal band: B real_703r10, 24 "Nav2 could not reach the pre-stage pose" aborts in a
+        row (curtain 11 at (0.94,2.55) wall 0.08 m, curtain 20 wall 0.15-0.23)."""
+        if self.map is None or o is None or getattr(o, 'entry_pose', None) is None or \
+                o.id in getattr(self, 'side_nudge', {}):
+            return o
+        if o.type != 'curtain':
+            # the curtain only (its line-up spot is in a corridor): a tile's entry is put on its
+            # cell's middle line on purpose, and the tile's own rim reads as the "wall". E tr245
+            # t1: triangles 9 "0.08 m off a wall on the left", entry moved 0.16 m right off the
+            # cell line, the crossing hit the outer wall at (1.67,0.29) and the run ended there
+            return o
+        g = Grid.from_msg(self.map)
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        sx, sy = x - standoff * math.cos(yaw), y - standoff * math.sin(yaw)
+        side = {}
+        for k in (1, -1):
+            a = yaw + k * math.pi / 2
+            side[k] = min(free_distance(g, px, py, a, skip=0.0, max_range=1.0, half_width=0.05)
+                          for px, py in ((sx, sy), (x - 0.05 * math.cos(yaw),
+                                                    y - 0.05 * math.sin(yaw))))
+        left, right = side[1], side[-1]
+        if min(left, right) >= want or left + right < 2 * 0.22:
+            return o
+        if left + right >= 2 * want:
+            shift = (want - left) if left < want else -(want - right)
+        else:
+            shift = (right - left) / 2      # the middle: as much room both sides as there is
+        shift = max(-cap, min(cap, shift))
+        if abs(shift) < 0.03:
+            return o
+        # +shift: towards the right flank (away from a near left wall)
+        nx, ny = x + shift * math.sin(yaw), y - shift * math.cos(yaw)
+        self.get_logger().info(f'{o.type} {o.id}: pre-stage {left:.2f} m off a wall on the left, '
+                               f'{right:.2f} m on the right: entry moved {abs(shift):.2f} m '
+                               f'{"right" if shift > 0 else "left"} to ({nx:.2f},{ny:.2f})')
+        self.__dict__.setdefault('side_nudge', {})[o.id] = (nx - x, ny - y)
+        o = copy.deepcopy(o)
+        o.entry_pose.position.x, o.entry_pose.position.y = nx, ny
+        return o
+
+    def on_written_off(self, msg):
+        try:
+            import json
+            self.written_off = {int(v) for v in json.loads(msg.data)}
+        except (ValueError, TypeError):
+            pass
 
     def on_grid(self, msg):
         try:
@@ -658,6 +868,22 @@ class CrossingManager(Node):
         a0 = self.grid[0][2] if getattr(self, 'grid', None) is not None else 0.0
         ax = a0 + round((yaw - a0) / (math.pi / 2)) * (math.pi / 2)
         off = abs(math.atan2(math.sin(yaw - ax), math.cos(yaw - ax)))
+        if snap and o.type == 'stairs' and getattr(self, 'map', None) is not None:
+            # the grid's axes where the stairs are, from the walls on the map round them: the
+            # SLAM map turns a few degrees over a run, and a stairs line-up square to the start
+            # heading's axes ran 5-11 deg off the real flight into its rail or the row wall (E
+            # tr299 t2: "square to the grid, yaw 180 (tracked 172)", body collision 0.27 m off
+            # the flight's centre line; G tr296 t1 approach yaw -11, I tr244 t2)
+            ex_, ey_, _ = pose_xyyaw(o.entry_pose)
+            a_loc = local_wall_axis(Grid.from_msg(self.map), ex_, ey_, a0)
+            if a_loc is not None:
+                self.get_logger().info(f'{o.type} {o.id}: the walls round it run '
+                                       f'{math.degrees(wrap_angle(a_loc - a0)):+.0f} deg off '
+                                       'the start axes: squaring to them',
+                                       throttle_duration_sec=5.0)
+                a0 = a_loc
+                ax = a0 + round((yaw - a0) / (math.pi / 2)) * (math.pi / 2)
+                off = abs(math.atan2(math.sin(yaw - ax), math.cos(yaw - ax)))
         if snap:
             # under LITE3_BOX_TILES the stairs and the curtain are crossed square to the grid
             # too, whatever yaw the track fitted: every face on the real course is on a cell
@@ -666,7 +892,8 @@ class CrossingManager(Node):
             if off < math.radians(3):
                 return o
             self.get_logger().info(f'{o.type} {o.id}: crossed square to the grid, yaw '
-                                   f'{math.degrees(ax):.0f} (tracked {math.degrees(yaw):.0f})')
+                                   f'{math.degrees(ax):.0f} (tracked {math.degrees(yaw):.0f})',
+                                   throttle_duration_sec=5.0)
         elif off < math.radians(15) or off > math.radians(40):
             return o
         # turned about its entry, which stays put, and the depth what the track covers along
@@ -715,11 +942,26 @@ class CrossingManager(Node):
             # refusing them kept round 50 seed 502 from a curtain it crossed in rounds 47, 49
             if t.id == o.id:
                 continue
+            if o.type == 'stairs' and int(getattr(t, 'observations', 99)) < 20:
+                # a thin track on the stairs' own approach, within 1 m in front of their
+                # entry and on their axis: their riser or rails seen at a slant, not a tile.
+                # D tr194 t2: "the line runs over terrain_triangles 16" (x7) 0.67 m in front
+                # of the trial-2 stairs, x6 refusals
+                ex_, ey_, eyaw_ = pose_xyyaw(o.entry_pose)
+                tx_, ty_, _ = pose_xyyaw(t.entry_pose)
+                ce_, se_ = math.cos(eyaw_), math.sin(eyaw_)
+                al_ = ce_ * (tx_ - ex_) + se_ * (ty_ - ey_)
+                lt_ = -se_ * (tx_ - ex_) + ce_ * (ty_ - ey_)
+                if -1.0 <= al_ <= 0.1 and abs(lt_) < 0.4:
+                    continue
             if any_type:
                 # (every track but a curtain, confirmed or not: a box tile or the stairs typed
                 # anything, under BOX_TILES)
                 if t.type == 'curtain':
                     continue
+                if t.type == 'unknown' and float(t.depth) <= 0.12 and \
+                        float(getattr(t, 'max_height', 0.0)) < 0.40:
+                    continue    # a thin, low unknown: a wall's foot or board, not a tile
             elif not t.confirmed or t.type not in LEDGE_TYPES:
                 continue
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
@@ -775,6 +1017,15 @@ class CrossingManager(Node):
             # raised or tilted on a box with no track under it: the same stepped turn
             t = SimpleNamespace(type='box tile', id='?')
         if t is not None and abs(wrap_angle(yaw - r[2])) > step + tol:
+            sg0 = 1.0 if wrap_angle(yaw - r[2]) >= 0 else -1.0
+            if any(math.hypot(r[0] - bx, r[1] - by) < 0.15 and sg0 == bs
+                   for bx, by, bs in getattr(self, 'turn_blocked', [])):
+                # this way round went nowhere from here before: refused before moving. C tr351
+                # t1: "turn on the spot on terrain_triangles 8" at (1.48,0.37), a hit at each
+                # new attempt's first step, 6 collisions
+                self.get_logger().warn(f'turn on the spot on {t.type} {t.id}: this way round '
+                                       'was blocked from here before: not turning')
+                return
             self.get_logger().info(f'turn on the spot on {t.type} {t.id}: '
                                    f'{math.degrees(wrap_angle(yaw - r[2])):.0f} deg in '
                                    f'{self.p["terrain_turn_max_deg"]:.0f} deg steps')
@@ -791,6 +1042,19 @@ class CrossingManager(Node):
                 while time.monotonic() < end:
                     self.check_cancel(gh)
                     time.sleep(0.05)
+                r2 = self.robot(self.p['global_frame'])
+                if r2 is not None and abs(wrap_angle(r2[2] - r[2])) < 0.5 * step:
+                    self.turn_blocked = getattr(self, 'turn_blocked', []) + \
+                        [(r[0], r[1], 1.0 if err >= 0 else -1.0)]
+                    # a step that went under half: against something the map doesn't show.
+                    # Not on into it (F tr328 t1: "-89 deg in 30 deg steps" on the triangles
+                    # at (1.66,0.41), a collision, after 5 more from the mission's turns there)
+                    self.get_logger().warn(
+                        f'turn on the spot on {t.type} {t.id}: a '
+                        f'{math.degrees(step):.0f} deg step went '
+                        f'{math.degrees(wrap_angle(r2[2] - r[2])):.0f} deg: against something, '
+                        'stopping the turn')
+                    return
         self._turn_to(yaw, gh, speed, tol)
 
     def _turn_to(self, yaw, gh, speed=0.4, tol=math.radians(4)):
@@ -989,10 +1253,20 @@ class CrossingManager(Node):
         # not over another cell: a straight drive sideways across the triangles to the
         # curtain's line-up spot dropped a foot off its 20 cm ledge (4x6b rounds 46 and 49,
         # seed 506, the same spot both times)
-        on = self.track_on_line(o, robot[0], robot[1], heading, d)
+        # (under LITE3_BOX_TILES every tile type, the body's width either side: C tr348 t1
+        # drove 0.37 m straight onto terrain_cell 15 beside the line, not a ledge type, tilt 12,
+        # stuck there from 292 s to the end)
+        on = self.track_on_line(o, robot[0], robot[1], heading, d,
+                                margin=0.20 if BOX_TILES else 0.05, any_type=BOX_TILES)
         if on is not None:
             self.get_logger().info(f'no direct way to the pre-stage pose: the line runs over '
                                    f'{on.type} {on.id}')
+            return False
+        ts_ = self.tilted_on_line(robot[0], robot[1], heading, d) if BOX_TILES else None
+        if ts_ is not None:
+            self.get_logger().info(f'no direct way to the pre-stage pose: the line runs over '
+                                   f'({ts_[0]:.2f},{ts_[1]:.2f}), where the body was tilted '
+                                   '8+ deg (an untracked tile)')
             return False
         # behind the dog: back up to it rather than turn round in a 1 m cell (3x6 seed 101: two
         # wall hits turning about 0.3 m in front of the curtain)
@@ -1062,7 +1336,17 @@ class CrossingManager(Node):
         self.get_logger().warn(f'{"backing" if back else "driving"} the {d:.2f} m to the '
                                'pre-stage pose straight')
         self.set_state('DIRECT', gh)
-        self.turn_to(heading + math.pi if back else heading, gh)
+        want = heading + math.pi if back else heading
+        self.turn_to(want, gh)
+        r2 = self.robot(self.p['global_frame'])
+        if r2 is not None and abs(wrap_angle(want - r2[2])) > math.radians(20.0):
+            # the turn was refused or fell short (leaning 10+ deg on a tile): a straight drive
+            # now goes the wrong way. F tr358 t1 after stairs 15: "not turning -88 deg here",
+            # then drove 0.43 m sideways into the wall, rolled 21 deg
+            self.get_logger().info(f'no direct drive to the pre-stage pose: still '
+                                   f'{math.degrees(abs(wrap_angle(want - r2[2]))):.0f} deg off '
+                                   'after the turn')
+            return False
         v = min(self.p['approach_speed'], self.box_prep(gh, 'direct drive') or 9.0)
         try:
             self.drive_straight(d, v, gh, 'DIRECT', d / v * 3 + 5, not back, reverse=back)
@@ -1263,6 +1547,38 @@ class CrossingManager(Node):
         self.square_blind = False
         tol_yaw = math.radians(p['square_tol_yaw_deg'])
         still_pose, still_since, moving = None, time.monotonic(), False
+        prog_best, prog_t = None, time.monotonic()
+        # a square-up that was blocked from this pose before (0.15 m, 15 deg): not again, for
+        # any track. C tr313 t1: 13 collisions at (1.66,0.39), each the same "yaw +22 deg"
+        # square-up for triangles 18 / terrain_cell 1 from the same spot, t68-t602
+        g0 = self.robot(p['global_frame'])
+        if g0 is not None:
+            now_ = time.monotonic()
+            curtain_ = getattr(self, 'cross_type', '') == 'curtain'
+            for b in getattr(self, 'blocked_squares', []):
+                if curtain_ and len(b) > 3 and now_ - b[3] > 90.0:
+                    # the curtain (a must-do) gets another try after 90 s: G tr696 t2, one
+                    # square-up "lost from view" at 63 s, then "blocked there before" from the
+                    # same pre-stage pose at every later try, curtain never crossed, FAIL 5
+                    continue
+                if math.hypot(g0[0] - b[0], g0[1] - b[1]) < 0.15 and \
+                        abs(wrap_angle(g0[2] - b[2])) < math.radians(15.0):
+                    raise Retryable(f'square-up from ({g0[0]:.2f},{g0[1]:.2f}) was blocked '
+                                    'there before: not again')
+        try:
+            return self._square_up_loop(obstacle_id, gh, p, period, start, tol_yaw)
+        except Retryable as e:
+            if 'square-up blocked' in str(e) and g0 is not None:
+                self.__dict__.setdefault('blocked_squares', []).append(
+                    (g0[0], g0[1], g0[2], time.monotonic()))
+            raise
+
+    def _square_up_loop(self, obstacle_id, gh, p, period, start, tol_yaw):
+        inside_since, hold_target = None, None
+        seen = blind = False
+        lost_since = None
+        still_pose, still_since, moving = None, time.monotonic(), False
+        prog_best, prog_t = None, time.monotonic()
         while True:
             self.check_cancel(gh)
             # turning and not moving at all: the tail or nose is against a wall. Waiting out the
@@ -1354,6 +1670,17 @@ class CrossingManager(Node):
                 blind = True
                 self.square_blind = True
                 fresh = True
+            if BOX_TILES and o is not None and robot is not None and \
+                    abs(eyaw) > math.radians(10.0) and \
+                    max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(8.0):
+                # leaning 8+ deg (on a tile or a step edge): no square-up turn here. F CLIMB t2
+                # squared up +22 deg on the trial-2 stairs' foot with its track lost from
+                # view and fell at 34 deg (caven: turns on terrain in bouts <=30 deg with a
+                # pause, none on the stairs)
+                self.send_vel()
+                raise Retryable(f'square-up {math.degrees(eyaw):+.0f} deg off, leaning '
+                                f'{math.degrees(max(abs(self.tilt[0]), abs(self.tilt[1]))):.0f} '
+                                'deg: no turn here')
             if o is not None and robot is not None and abs(eyaw) > math.radians(120.0):
                 # the line-up faces nearly behind the dog (the track flipped to its other
                 # side after the pre-stage walk): a turn on the spot in a tight cell. 559 r518
@@ -1427,6 +1754,19 @@ class CrossingManager(Node):
                     moving, still_since = True, time.monotonic()
                 elif not big:
                     moving = False
+                # no progress on the error for 6 s (pressing a wall and jittering 1 cm+, so
+                # the still-pose check never fires): K tr255 t1 drove vy +0.10 into a wall for
+                # 162 square-up lines, 10 collisions, from 395 s to 689 s
+                err_ = math.hypot(ex, ey) + 0.3 * abs(eyaw)
+                if big:
+                    if prog_best is None or err_ < prog_best - 0.03:
+                        prog_best, prog_t = err_, time.monotonic()
+                    elif time.monotonic() - prog_t > 6.0:
+                        self.send_vel()
+                        raise Retryable(f'square-up blocked: no progress for 6 s (x {ex:+.2f} '
+                                        f'y {ey:+.2f} m)')
+                else:
+                    prog_best = None
                 self.send_vel(clamp(p['square_kx'] * ex, p['square_max_vx']),
                               clamp(p['square_ky'] * ey, p['square_max_vy']),
                               clamp(p['square_kyaw'] * eyaw, p['square_max_wz']))
@@ -1454,6 +1794,9 @@ class CrossingManager(Node):
         nose_check = not reverse and state.startswith('CROSS') and \
             getattr(self, 'cross_type', '') not in ('stairs', 'curtain')
         max_tilt = math.radians(p['max_tilt_deg'])
+        roll0 = abs(self.tilt[0])
+        roll_stop = math.radians(APPROACH_ROLL_STOP) if state == 'APPROACH' and \
+            APPROACH_ROLL_STOP > 0 and not reverse else None
         pushed = False
         while True:
             self.check_cancel(gh)
@@ -1478,6 +1821,10 @@ class CrossingManager(Node):
                 self.send_vel()
                 raise Aborted(f'{state}: tilt {math.degrees(max(map(abs, self.tilt))):.0f} deg '
                               f'over limit, needs a person')
+            if roll_stop is not None and abs(self.tilt[0]) - roll0 > roll_stop:
+                self.send_vel()
+                raise Aborted(f'{state}: rolled {math.degrees(abs(self.tilt[0]) - roll0):.0f} deg '
+                              f'during the approach at {along:.2f} m, stopped')
             if now - t0 > timeout:
                 self.send_vel()
                 raise Retryable(f'{state}: timed out after {along:.2f} of {distance:.2f} m',
@@ -1487,7 +1834,8 @@ class CrossingManager(Node):
             if now - best_t > stall_s and not pushed and not reverse and STALL_PUSH > speed and \
                     state.startswith('CROSS') and \
                     ((getattr(self, 'stepup', False) and getattr(self, 'cross_type', '') != 'stairs')
-                     or (STAIRS_PUSH and getattr(self, 'cross_type', '') == 'stairs')):
+                     or (STAIRS_PUSH and getattr(self, 'cross_type', '') == 'stairs')) and \
+                    not self.wall_stop_near(state, distance, along):
                 # one harder push over what stopped it (the pipe, a stairs step), same gait, up
                 # to 20 s
                 pushed = True
@@ -1512,7 +1860,14 @@ class CrossingManager(Node):
                     half = self.config.robot_length / 2
                     free = free_distance(Grid.from_msg(self.map), *g, skip=0.2,
                                          max_range=half + 0.4, half_width=0.15)
-                    if free < half + 0.12 and not self.curtain_at(g, free):
+                    skip_ = getattr(self, 'nose_skip', None)
+                    own = False
+                    if skip_ is not None:
+                        # the hit, along the crossing's start heading from where it began
+                        hx, hy = g[0] + free * math.cos(g[2]), g[1] + free * math.sin(g[2])
+                        own = math.cos(skip_[2]) * (hx - skip_[0]) + \
+                            math.sin(skip_[2]) * (hy - skip_[1]) < skip_[3]
+                    if free < half + 0.12 and not self.curtain_at(g, free) and not own:
                         self.send_vel()
                         raise Retryable(f'{state}: stalled at {along:.2f} of {distance:.2f} m '
                                         f'(a wall {free - half:.2f} m off the nose)',
@@ -1537,7 +1892,15 @@ class CrossingManager(Node):
         except Overridden:
             raise
         except Aborted as e:
-            raise Aborted(f'back-out failed ({e}), needs a person')
+            m_ = re.search(r'stalled at ([0-9.]+) of ([0-9.]+) m', str(e))
+            if m_ is None or float(m_.group(1)) < 0.8 * float(m_.group(2)) or self.on_box():
+                raise Aborted(f'back-out failed ({e}), needs a person')
+            # stalled with 80%+ of the back-out done, level and not up on a box: out, not a
+            # case for a person. E tr393 t1: "stalled at 0.33 of 0.35 m, needs a person" by
+            # a start-wedge phantom, which then skipped the no-rise write-off
+            self.get_logger().warn(f'back-out stalled at {m_.group(1)} of {m_.group(2)} m, '
+                                   'level on the floor: taken as out')
+            self.send_vel()
         self.set_state('SETTLE', gh)
         self.hold(self.p['settle_time'], gh)
         self.to_flat(gh)
@@ -1574,7 +1937,7 @@ class CrossingManager(Node):
     def tile_beyond_end(self, o, robot):
         """How far ahead along the dog's heading the body is clear past the far side of a
         tile-like track lying right beyond o (the tile_beyond test), or None. Depth at least
-        0.9 m (a 1.02 m cell seen from the front reads short), capped at 2.4 m."""
+        1.02 m (a cell seen from the front reads short), capped at 2.4 m."""
         if self.obstacles is None:
             return None
         c, s_ = math.cos(robot[2]), math.sin(robot[2])
@@ -1587,7 +1950,10 @@ class CrossingManager(Node):
             along = c * (tx - robot[0]) + s_ * (ty - robot[1])
             lat = -s_ * (tx - robot[0]) + c * (ty - robot[1])
             if 0.0 <= along <= 1.5 and abs(lat) <= 0.7:
-                end = along + max(float(t.depth or 0.0), 0.9) + half + 0.05
+                # (a full 1.02 m cell and the tail 10 cm past it: 0.9 + half + 0.05 left the
+                # hind feet on the pipe tile's far edge behind curtain 1, tilt 12, frozen to the
+                # end: B tr240 t2, K tr239 t2, D tr230 t2, about half the trial-2 losses)
+                end = along + max(float(t.depth or 0.0), 1.02) + half + 0.10
                 best = end if best is None else min(best, end)
         return None if best is None else min(best, 2.4)
 
@@ -1665,7 +2031,38 @@ class CrossingManager(Node):
             along = c * (r[0] - tx) + s_ * (r[1] - ty)
             lat = -s_ * (r[0] - tx) + c * (r[1] - ty)
             if 0.05 < along < max(t.depth, 0.3) - 0.05 and abs(lat) < t.face_width / 2:
+                if self.step_edge_near(r, 0.6) is False:
+                    # level, not raised, no LiDAR-measured step edge within 0.6 m: floor
+                    # under a wrong track (C15, as the mission's on_box_tile since a787a84).
+                    # G tr372 t1: "on a box tile: no Nav2 leg (on course_step 7)" ~40 times in
+                    # trial 1's level (2,1) pocket to the end
+                    continue
                 self.box_why = f'on {t.type} {t.id}'
+                return True
+        return False
+
+    def on_step_edges(self, m):
+        self.step_edges = m
+        self.step_edges_t = time.monotonic()
+
+    def step_edge_near(self, robot, r):
+        """True if the step-edge map has an edge within r m of the body (half a body length
+        either way along the heading), False if none, None with no fresh map."""
+        m = getattr(self, 'step_edges', None)
+        if m is None or time.monotonic() - getattr(self, 'step_edges_t', 0.0) > 5.0:
+            return None
+        info = m.info
+        res = info.resolution
+        data = np.asarray(m.data, dtype=np.int16).reshape(info.height, info.width)
+        hl = self.config.robot_length / 2
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        rr = int(math.ceil(r / res))
+        for k in (-1.0, -0.5, 0.0, 0.5, 1.0):
+            x, y = robot[0] + k * hl * c, robot[1] + k * hl * s_
+            i = int((x - info.origin.position.x) / res)
+            j = int((y - info.origin.position.y) / res)
+            win = data[max(0, j - rr):max(0, j + rr + 1), max(0, i - rr):max(0, i + rr + 1)]
+            if win.size and np.any(win == 100):
                 return True
         return False
 
@@ -1744,16 +2141,57 @@ class CrossingManager(Node):
         else:
             self.get_logger().warn('SLAM pause service did not answer')
 
+    def wall_stop_near(self, state, distance, along):
+        """True in the last 0.45 m of the last step of a crossing cut short to stop at a wall
+        or the course outline: a stall there is the wall, not the tile (caven card 2026-11-25:
+        no 0.3 m/s stall push into a wall)"""
+        if not getattr(self, 'wall_capped', False) or distance - along > 0.45:
+            return False
+        m = re.match(r'CROSS:(\d+)/(\d+)$', state)
+        if m is None or m.group(1) != m.group(2):
+            return False
+        self.get_logger().warn(f'{state}: stalled at {along:.2f} of {distance:.2f} m, within '
+                               '0.45 m of the planned stop at a wall: no stall push into it '
+                               '(caven 2026-11-25)')
+        return True
+
     def cap_at_wall(self, o, plan):
         """Shorten the plan so the nose stops wall_clearance short of a wall straight ahead on
         the SLAM map, but never so short that base_link doesn't reach the far side."""
         p = self.p
         t = self.config.type_by_name(o.type)
+        # set when the plan is cut to stop short of a wall or the course outline: a stall in
+        # its last 0.45 m is the wall, and gets no stall push (caven card 2026-11-25)
+        self.wall_capped = False
         if p['wall_clearance'] < 0 or self.map is None or (t is not None and t.push_through):
             return plan
         robot = self.robot(p['global_frame'])
         if robot is None:
             return plan
+        if BOX_TILES and self.grid is not None and o.type != 'stairs':
+            # never past the course outline, wall on the map or not (as the curtain's
+            # carry-through): G tr554 t1 planned 2.21 m west over trial 1's triangles from x
+            # 1.58, 0.6 m past the outer wall (missing from the map there), and stalled into it
+            (gx, gy, gyaw), (xmin, xmax, ymin, ymax), _ = self.grid
+            u0 = math.cos(gyaw) * (robot[0] - gx) + math.sin(gyaw) * (robot[1] - gy)
+            v0 = -math.sin(gyaw) * (robot[0] - gx) + math.cos(gyaw) * (robot[1] - gy)
+            du, dv = math.cos(robot[2] - gyaw), math.sin(robot[2] - gyaw)
+            t_out = float('inf')
+            for d_, lo_, hi_, p_ in ((du, xmin, xmax, u0), (dv, ymin, ymax, v0)):
+                if d_ > 1e-3:
+                    t_out = min(t_out, (hi_ - p_) / d_)
+                elif d_ < -1e-3:
+                    t_out = min(t_out, (lo_ - p_) / d_)
+            # (base_link 0.60 m+ off the outline, not half a body + 0.15: room to turn on the
+            # tile there. E tr603 t1 stopped at (0.41,1.50) on trial 1's triangles, the west
+            # wall inside the turning circle, every turn refused for 370 s)
+            cap = t_out - max(self.config.robot_length / 2 + 0.15, 0.60)
+            total = sum(seg.distance for seg in plan)
+            if cap < total and cap > p['cross_standoff'] + 0.35:
+                self.get_logger().info(f'the course outline {t_out:.2f} m ahead: crossing '
+                                       f'{o.type} {o.id} {cap:.2f} m, not {total:.2f}')
+                plan = cap_plan(plan, cap)
+                self.wall_capped = True
         # Only look beyond the obstacle: the scan slice sees the obstacle's own high parts (the
         # triangles' ramps and ledge), and stopping on them left the dog on a 19 deg ramp in
         # Gazebo when it switched back to the flat gait.
@@ -1803,6 +2241,7 @@ class CrossingManager(Node):
             # middle of the last cell, nose ~0.15 m off the wall, and turn there
             self.get_logger().info(f'wall {free:.2f} m ahead at the far edge of the {o.type}: '
                                    f'a cell in a turn, crossing {turn_stop:.2f} m to its middle')
+            self.wall_capped = True
             return cap_plan(plan, turn_stop)
         if allowed < far + half + 0.05 and o.type == 'stairs':
             # always all the way off the stairs: the "wall" behind them is their own top step
@@ -1814,6 +2253,10 @@ class CrossingManager(Node):
             # on the step down, "raised +0.075, tilt 17", every move after refused; the real
             # wall was 2.3 m on. The stall handling covers a real wall)
             far_off = far + half + 0.05
+            # (no nose-off stop at a "wall" past the far edge, 3b37234 reverted: A tr190 t2
+            # read "wall 1.10 m ahead, past the far edge (0.95 m)", stopped at 0.72 m with the
+            # hind feet on the steps and froze at tilt 25 to the end. That wall was the stairs'
+            # own far side in the scan; the trial-2 landing cell is 1.02 m of open floor)
             self.get_logger().warn(f'wall {free:.2f} m ahead behind the stairs: crossing the '
                                    f'{far_off:.2f} m off them anyway')
             allowed = max(allowed, far_off)
@@ -1829,6 +2272,7 @@ class CrossingManager(Node):
             return plan
         self.get_logger().info(f'wall {free:.2f} m ahead on the map: crossing {allowed:.2f} m '
                                f'instead of {total:.2f} m')
+        self.wall_capped = True
         return cap_plan(plan, allowed)
 
     def wall_at_nose(self):
@@ -1857,9 +2301,55 @@ class CrossingManager(Node):
                 return True
         return False
 
+    def stairs_shaped_step(self, o):
+        """caven 2026-11-25 card ("Yes, H-Step when stairs-shaped"): a course_step with
+        rail-high sides (0.60 m to RAIL_MAX over the floor) and a 0.6-1.0 m face, no confirmed
+        curtain within 0.75 m, is crossed as the stairs (their plan, H-Step), not as a 20 cm
+        box in rugged General. Measured: no tile stands 0.60 m+ tall. Sim I tr298/tr289: the
+        real stairs read as course_step and were climbed in rugged General.
+        Widened to any tile-like type (caven 2026-11-25 card "Yes, any tile-like type"):
+        terrain types (triangles, blocks, ...) and unknown too. H tr395 / A tr360: trial 2's real
+        stairs typed triangles, h 0.62, climbed in rugged General."""
+        if o is None:
+            return False
+        ty_ = str(o.type)
+        if not (ty_ in ('course_step', 'unknown') or ty_.startswith('terrain')):
+            return False
+        from .obstacle_types import RAIL_MAX
+        h = float(getattr(o, 'max_height', 0.0) or 0.0)
+        w = float(getattr(o, 'face_width', 0.0) or 0.0)
+        # (0.55, was 0.60: caven 2026-11-25 card "Yes, 0.55 m"; A tr443 t2's real stairs read
+        # h 0.57 as triangles and were climbed in rugged General)
+        # (0.50 m with an 18 cm+ step: caven 2026-11-25 card "Yes, 0.50 m"; H tr539 t2's real
+        # stairs read h 0.54, step 0.19, w 0.76, typed triangles and crossed in rugged General)
+        step_ = float(getattr(o, 'entry_step_height', 0.0) or 0.0)
+        h_min = 0.50 if step_ >= 0.18 else 0.55
+        if not (h_min <= h <= RAIL_MAX and 0.6 <= w <= 1.0):
+            return False
+        if step_ > STAIRS_SHAPED_MAX_STEP:
+            # a first step over 22 cm is no stairs (caven 2026-11-25 card "Yes, not over 22
+            # cm"; B tr608 t2: troughs/pipe at step 0.24 h 0.60 crossed in H-Step, fell at a
+            # 16 cm edge). Real stairs read 0.14-0.19
+            return False
+        ox, oy, _ = pose_xyyaw(o.entry_pose)
+        for t in (self.obstacles.obstacles if self.obstacles is not None else []):
+            if t.type == 'curtain' and t.confirmed and t.id != o.id:
+                cx, cy, _ = pose_xyyaw(t.entry_pose)
+                if math.hypot(cx - ox, cy - oy) < 0.75:
+                    return False
+        return True
+
+    def plan_type(self, o):
+        """The type whose plan and gait a crossing of o uses."""
+        return 'stairs' if self.stairs_shaped_step(o) else o.type
+
     def multi_cell(self, o, plan):
         """A track deeper than multi_cell_depth is cells back to back that the detector saw as
         one: cross it all in multi_cell_gait, whatever the first cell needed."""
+        if self.stairs_shaped_step(o):
+            self.get_logger().info(f'{o.type} {o.id}: stairs-shaped (h {o.max_height:.2f}, face '
+                                   f'{o.face_width:.2f}): crossing it as the stairs')
+            return plan
         t = self.config.type_by_name(o.type)
         gait = self.p['multi_cell_gait']
         tight = self.p['walk_gait'] == gait
@@ -1872,6 +2362,25 @@ class CrossingManager(Node):
             total = sum(seg.distance for seg in plan)
             robot = self.robot(self.p['global_frame'])
             far = self.tile_beyond_end(o, robot) if robot is not None else None
+            if far is not None:
+                # the tile starts at the cloth at the earliest: its far side is a full cell past
+                # the cloth whatever its track's entry says. E tr245 t2: the tile track's entry
+                # read 0.02 m ahead of the line-up (the cloth 0.3 m on), 1.44 m left the hind
+                # feet on the pipe tile (it spans the cloth to 1.02 m past it), tilt 12 to the end
+                cx_, cy_, _ = pose_xyyaw(o.entry_pose)
+                cl_ = math.cos(robot[2]) * (cx_ - robot[0]) + math.sin(robot[2]) * (cy_ - robot[1])
+                if cl_ > 0.0:
+                    far = min(max(far, cl_ + 1.02 + self.config.robot_length / 2 + 0.10), 2.4)
+            if far is None and robot is not None:
+                # no tile tracked behind the cloth (the cloth hides it): the same full cell past
+                # it anyway, a box tile may be there and a stop on it straddles its edge or
+                # sits on its pipe. Trial 2's pipe tile starts at curtain 1: E tr383/tr374/
+                # tr361, A tr373, G tr381 t2 all ended the crossing on it at tilt 12-28 and
+                # never got off. The wall cap below still stops it short of a wall
+                cx_, cy_, _ = pose_xyyaw(o.entry_pose)
+                cl_ = math.cos(robot[2]) * (cx_ - robot[0]) + math.sin(robot[2]) * (cy_ - robot[1])
+                if cl_ > 0.0:
+                    far = min(cl_ + 1.02 + self.config.robot_length / 2 + 0.10, 2.4)
             if far is not None and far > total:
                 # a tracked tile behind the cloth: on over all of it in the same move, not a
                 # stop on its middle. A tr80 t2: the 1.16 m crossing onto the pipe tile ended
@@ -1889,12 +2398,40 @@ class CrossingManager(Node):
                 ex, ey, _ = pose_xyyaw(o.entry_pose)
                 along = math.cos(robot[2]) * (ex - robot[0]) + math.sin(robot[2]) * (ey - robot[1])
                 free = free_distance(Grid.from_msg(self.map), *robot,
-                                     skip=max(0.2, along + 0.25), max_range=total + half + 0.5)
-                cap = free - half - 0.15
+                                     skip=max(0.2, along + 0.25), max_range=total + half + 0.5,
+                                     half_width=0.22)
+                cap = free - max(half + 0.15, 0.60)     # (room to turn there, F tr607 t1)
                 if cap < total and cap >= along + half + 0.1:
                     self.get_logger().info(f'curtain {o.id}: a wall {free:.2f} m ahead past the '
                                            f'cloth: crossing {cap:.2f} m, not {total:.2f}')
                     total = cap
+            if robot is not None and self.grid is not None:
+                # nor past the course outline, wall on the map or not: E tr474 t1 crossed curtain
+                # 6 west 2.15 m from x 1.9, trial 1's west wall at x 0 missing from the map
+                # there (a ~1.8 m hole at y 3.4-3.8 in many runs), into the wall, tilt 19.8
+                (gx, gy, gyaw), (xmin, xmax, ymin, ymax), _ = self.grid
+                half = self.config.robot_length / 2
+                u0 = math.cos(gyaw) * (robot[0] - gx) + math.sin(gyaw) * (robot[1] - gy)
+                v0 = -math.sin(gyaw) * (robot[0] - gx) + math.cos(gyaw) * (robot[1] - gy)
+                du, dv = math.cos(robot[2] - gyaw), math.sin(robot[2] - gyaw)
+                t_out = float('inf')
+                for d_, lo_, hi_, p_ in ((du, xmin, xmax, u0), (dv, ymin, ymax, v0)):
+                    if d_ > 1e-3:
+                        t_out = min(t_out, (hi_ - p_) / d_)
+                    elif d_ < -1e-3:
+                        t_out = min(t_out, (lo_ - p_) / d_)
+                ex, ey, _ = pose_xyyaw(o.entry_pose)
+                along = math.cos(robot[2]) * (ex - robot[0]) + math.sin(robot[2]) * (ey - robot[1])
+                cap = t_out - max(half + 0.15, 0.60)    # (room to turn there, E tr603 t1)
+                if cap < total:
+                    # (never past the outline: with the outline nearer than the tail clearing
+                    # the cloth, just clear of the cloth, not the whole plan. F tr540 t1 planned
+                    # 1.59-1.75 m west from x 1.90 into trial 1's west wall, hit it twice)
+                    cap = max(cap, along + half + 0.1)
+                    if cap < total:
+                        self.get_logger().info(f'curtain {o.id}: the course outline {t_out:.2f} m '
+                                               f'ahead: crossing {cap:.2f} m, not {total:.2f}')
+                        total = cap
             self.get_logger().info(f'curtain {o.id}: maybe a box tile behind it, crossing '
                                    f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s')
             return [Segment(gait, total, min(STEPUP_SPEED, min(seg.speed for seg in plan)))]
@@ -2016,7 +2553,7 @@ class CrossingManager(Node):
             # tilt 25, square-up turning 73 deg). Level off first (the mission's frozen moves)
             raise Aborted(f'{o.type} {o.id}: leaning {lean:.0f} deg (half over an edge): not '
                           'starting a crossing from here')
-        self.stepup = is_step_up(getattr(o, 'entry_step_height', 0.0), o.type) or \
+        self.stepup = is_step_up(getattr(o, 'entry_step_height', 0.0), self.plan_type(o)) or \
             (BOX_TILES and o.type == 'curtain')
         self.planned_type = o.type
         self.planned_gaits = {'rug_h_step'}
@@ -2031,6 +2568,10 @@ class CrossingManager(Node):
         # 1. Nav2 to the pre-stage pose, backing off if Nav2 refuses it.
         self.set_state('NAV_TO_PRESTAGE', gh)
         first = self.fitted_standoff(o)
+        o2 = self.side_room_nudge(o, first)
+        if o2 is not o:
+            o = o2
+            first = self.fitted_standoff(o)
         self.standoff = first
         ok = False
         # already in line in front of it (the next cell of a run, just stepped off the last
@@ -2163,6 +2704,21 @@ class CrossingManager(Node):
                 if not (0.0 <= a_ <= float(on_t.depth) + 0.1 and
                         abs(b_) < on_t.face_width / 2):
                     on_t = None
+            if on_t is not None and on_t.id in getattr(self, 'written_off', set()) and \
+                    a_ < 0.3:
+                # within 0.3 m of a written-off track's face: the wall itself. E tr383 t1:
+                # "line-up spot (1.85,0.41) on triangles 10, written off as a wall ... lining
+                # up anyway" x12, Nav2 pressing into that wall, 15 body hits
+                raise Aborted(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) {a_:.2f} m past the face '
+                              f'of {on_t.type} {on_t.id}, written off as a wall: pre-stage pose '
+                              'in a wall')
+            if on_t is not None and on_t.id in getattr(self, 'written_off', set()):
+                # written off by the mission as a wall (2+ crossings with no rise): not a tile
+                # to get onto first (I tr308 t1: phantom triangles 11 refused 3 other crossings)
+                self.get_logger().info(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
+                                       f'{on_t.id}, written off as a wall: not a tile, lining '
+                                       'up anyway')
+                on_t = None
             if on_t is not None and on_t.id != o.id and on_t.type != 'stairs':
                 raise Retryable(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
                                 f'{on_t.id}: onto that tile first', 0.0)
@@ -2221,13 +2777,16 @@ class CrossingManager(Node):
             room_ = None
             if self.map is not None:
                 g_ = Grid.from_msg(self.map)
-                room_ = min(free_distance(g_, sx_, sy_, syaw_ + k * math.pi / 2, skip=0.0,
-                                          max_range=1.0, half_width=0.05) for k in range(4))
+                rooms_ = [free_distance(g_, sx_, sy_, syaw_ + k * math.pi / 2, skip=0.0,
+                                        max_range=1.0, half_width=0.05) for k in range(4)]
+                room_ = min(rooms_)
             self.get_logger().warn(
                 f'{o.type} {o.id}: pre-stage pose ({sx_:.2f},{sy_:.2f}) yaw '
                 f'{math.degrees(syaw_):.0f}: '
                 f'{"on " + on_t.type + " " + str(on_t.id) if on_t is not None else "no tile"}, '
-                f'nearest wall {room_ if room_ is None else f"{room_:.2f} m"}')
+                f'nearest wall {room_ if room_ is None else f"{room_:.2f} m"}'
+                + ('' if room_ is None else
+                   ' (ahead/left/behind/right ' + '/'.join(f'{r:.2f}' for r in rooms_) + ')'))
             raise Retryable('Nav2 could not reach the pre-stage pose')
         self.to_flat(gh)        # left in a rough gait on a cell earlier; now on the floor?
 
@@ -2244,7 +2803,8 @@ class CrossingManager(Node):
             self.curtain_check(o, gh)
         # The plan uses the depth seen from close up, which is the most accurate.
         self.planned_type = o.type      # what it was crossed as, for the result
-        plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
+        plan = self.config.plan(self.plan_type(o), o.depth, o.entry_step_height,
+                                p['cross_standoff'])
         if not plan:
             raise Retryable(f'no crossing plan for type {o.type} seen close up '
                             f'(step {o.entry_step_height:.2f} m)')
@@ -2391,7 +2951,8 @@ class CrossingManager(Node):
         self.to_flat(gh)
         self.slam_pause(True)
         o = self.track_by_id(o.id) or o
-        plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
+        plan = self.config.plan(self.plan_type(o), o.depth, o.entry_step_height,
+                                p['cross_standoff'])
         if not plan:
             raise Retryable(f'no crossing plan for type {o.type} (step '
                             f'{o.entry_step_height:.2f} m)')
@@ -2401,7 +2962,21 @@ class CrossingManager(Node):
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         plan = self.cap_at_wall(o, plan)    # the far wall of a corner cell, along the start yaw
-        self.run_terrain(o, plan, gh, start=(x, y, yaw))
+        # under LITE3_BOX_TILES the nose check skips the tile's own full cell: a box tile is a
+        # whole 1.02 m cell, and its far frame or ribs read as "a wall 0.05 m off the nose"
+        # (E tr311 t1: troughs, "wall 1.81 m ahead" when planning, stopped at 1.15 of 1.45 m
+        # with the nose at the tile's far edge, taken as crossed, tilt 21 roll 21 on the ribs)
+        self.nose_skip = None
+        r_ = self.robot(p['global_frame'])
+        if BOX_TILES and r_ is not None and \
+                (str(o.type).startswith('terrain') or o.type == 'course_step'):
+            ex_, ey_, _ = pose_xyyaw(o.entry_pose)
+            ent = math.cos(r_[2]) * (ex_ - r_[0]) + math.sin(r_[2]) * (ey_ - r_[1])
+            self.nose_skip = (r_[0], r_[1], r_[2], max(0.0, ent) + max(float(o.depth), 1.02))
+        try:
+            self.run_terrain(o, plan, gh, start=(x, y, yaw))
+        finally:
+            self.nose_skip = None
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         self.to_flat(gh)
@@ -2425,9 +3000,31 @@ class CrossingManager(Node):
                           '(half over an edge): not crossing from here')
         zt0 = lookup_z_tilt(self.tf_buffer, p['global_frame'], p['robot_frame'])
         self.cross_z0 = zt0[0] if zt0 is not None else None
+        if HSTEP_FRONT is not None and BOX_TILES and plan and \
+                getattr(self, 'cross_type', o.type) not in ('stairs', 'curtain') and \
+                plan[0].gait == 'rug_general' and \
+                is_step_up(getattr(o, 'entry_step_height', 0.0), o.type):
+            # opt-in (caven 2026-11-25 real dog, triangles from the far side: "rugged general
+            # seems to be indeed the wrong choice here ... h-step for stepping up the 2 front
+            # legs, then general for the traversing"): H-Step from the start until base_link
+            # is HSTEP_FRONT m past the entry edge (front feet ~0.3 m further, up on the box),
+            # stop, settle, switch to rugged General, on over the top and down in it
+            d1 = p['cross_standoff'] + HSTEP_FRONT
+            s0 = plan[0]
+            if s0.distance > d1 + 0.05:
+                plan = [Segment('rug_h_step', d1, s0.speed, s0.auto),
+                        Segment('rug_general', s0.distance - d1, s0.speed, s0.auto)] + plan[1:]
+                self.hstep_split = True
+                self.get_logger().info(f'{o.type} {o.id}: H-Step for the front legs up '
+                                       f'({d1:.2f} m), then rug_general')
+        split_ = getattr(self, 'hstep_split', False)
+        self.hstep_split = False
         for i, seg in enumerate(plan):
             if seg.gait != self.current_gait:
-                self.switch_gait(seg.gait, gh)
+                if split_ and i == 1 and self.current_gait == 'rug_h_step':
+                    seg = self.hstep_switch(seg, gh)
+                else:
+                    self.switch_gait(seg.gait, gh)
             timeout = seg.distance / max(seg.speed, 0.02) * p['cross_timeout_factor'] \
                 + p['cross_timeout_extra'] + self.climb_extra(seg.gait, seg.speed)
             try:
@@ -2442,6 +3039,22 @@ class CrossingManager(Node):
                     # and the mission reported complete
                     self.get_logger().warn(f'{e}: {went_in:.2f} m in but the body rose only '
                                            f'{self.rise():+.2f} m: not up, not crossed')
+                    # (0.25, was 0.15: E tr334 t1 rerun, triangles 9 on trial 1's start-cell
+                    # wall stalled 0.15 and 0.20 m in, each with a 20 s push, 6 collisions,
+                    # before a 0.14 m stall at 407 s wrote it off)
+                    # (0.15-0.25 m in only with the body level, under 3 deg: a climb that
+                    # stalled on the face pitches up first)
+                    if self.rise() < 0.02 and o.type not in ('stairs', 'curtain') and \
+                            (went_in < 0.15 or
+                             (went_in < 0.25 and
+                              max(abs(self.tilt[0]), abs(self.tilt[1])) < math.radians(3.0))):
+                        # stopped dead at the line-up, nothing climbed: a wall, not a tile face
+                        # (the face is 0.3 m+ on from the line-up spot). No 3/4-speed retry
+                        # into it. E tr322 t1: phantom triangles 9/8 on trial 1's start-cell
+                        # walls, stalled 0.09 m in, retried, 8 collisions, ~8 min
+                        self.send_vel()
+                        raise Aborted(f'{o.type} {o.id}: stalled {went_in:.2f} m in with no '
+                                      'rise: a wall, not a tile')
                 elif i == len(plan) - 1 and went_in >= total - 0.35:
                     # stalled with the last 35 cm or less to go (a wall or the next cell's edge just
                     # past the end): the body is over it. Done, not a call for a person
@@ -2460,7 +3073,11 @@ class CrossingManager(Node):
                 if not self.below_box() and \
                         i == len(plan) - 1 and went_in >= least_in and not (t is not None and
                                                                  t.push_through) \
-                        and o.type != 'stairs' and self.wall_at_nose():
+                        and o.type != 'stairs' and not self.stairs_shaped_step(o) \
+                        and self.wall_at_nose():
+                    # (nor stairs-shaped under another label: E tr729 t2, triangles 19 crossed
+                    # as the stairs, stalled at 0.77 of 1.15 m on the top step, tilt 28, "a
+                    # cell in a turn, taking it as crossed", frozen there to the end)
                     # stalled with the nose at a wall the map didn't show when planning: a cell
                     # in a 90 deg turn (4x5 seed 302, rounds 21-28: "too far to back out, needs
                     # a person" on the first crossing every round). The dog is on the cell;
@@ -2521,15 +3138,28 @@ class CrossingManager(Node):
         highest-step gait at 3/4 speed, and a 10 cm side shift (left on the 2nd attempt, right on
         the 3rd) when the cell is wide enough for the body to stay clear of its side walls."""
         gait = 'rug_h_step'
-        if is_step_up(o.entry_step_height, o.type) or (BOX_TILES and o.type == 'curtain'):
+        stairs_ = o.type == 'stairs' or self.stairs_shaped_step(o)
+        if stairs_:
+            # crossed as the stairs (stairs-shaped under another label): keep the stairs plan's
+            # gait. K tr733 t2: course_step 23 "stairs-shaped: crossing it as the stairs", then
+            # "retry 2: rug_general at 3/4 speed" (the step-up gait for a 0.11 m entry) took
+            # the real stairs in rug_general, a gait FAIL on a complete run
+            gait = plan[0].gait if plan else gait
+        elif is_step_up(o.entry_step_height, o.type) or (BOX_TILES and o.type == 'curtain'):
             gait = step_up_gait(gait, BOX_STEP, 'terrain')   # a box tile: its own gait
         # 3/4 speed, but never under TERRAIN_MIN_SPEED off the stairs (caven 24 Nov: 0.20 m/s
         # least on every terrain; a retry at 0.15 broke that)
-        lo = 0.0 if o.type == 'stairs' else STEPUP_SPEED    # = TERRAIN_MIN_SPEED
+        lo = 0.0 if stairs_ else STEPUP_SPEED    # = TERRAIN_MIN_SPEED
         out = [Segment(gait, seg.distance, max(seg.speed * 0.75, min(seg.speed, lo)), seg.auto)
                for seg in plan]
         shift = 0.10 if attempt % 2 == 0 else -0.10
         room = o.face_width / 2 - 0.20 - 0.08          # body 40 cm wide, 8 cm to spare
+        if stairs_:
+            # no side shift on the stairs: the landing past them is a 1.02 m cell. G tr232 t2's
+            # retry 2 went 10 cm left, drifted to yaw 186 on the way down, hit the landing's
+            # side wall (1.19,4.32), stalled at 0.99 of 1.30 m with the hind feet on the step
+            # (tilt 17) and froze there for the last 280 s
+            room = 0.0
         msg = f'retry {attempt}: {gait} at 3/4 speed'
         if room >= abs(shift):
             msg += f', {abs(shift) * 100:.0f} cm to the {"left" if shift > 0 else "right"}'
@@ -2559,6 +3189,7 @@ class CrossingManager(Node):
             self.tile_asked = {req.obstacle_id: req.obstacle_type} \
                 if BOX_TILES and req.obstacle_id and \
                 str(req.obstacle_type).startswith('terrain') else {}
+            self.side_nudge = {}         # side_room_nudge: per crossing
             o = None
             for _ in range(20):          # give /obstacles a moment after start-up
                 o = self.find_track(req.obstacle_id, req.obstacle_type)

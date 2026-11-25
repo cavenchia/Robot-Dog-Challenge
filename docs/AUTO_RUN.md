@@ -1,6 +1,8 @@
 # Auto run: the dog explores, crosses and leaves on its own
 
-How to start the competition mission (`config/mission_auto.yaml`) on the real dog. It runs on
+How to start the competition mission (`config/mission_auto.yaml`) on the real dog. Updated
+24 Nov for the launch defaults and the 12-minute run; mission behaviour rules live in
+[CONFIRMED_RULES.md](CONFIRMED_RULES.md), bring-up in [ROBOT_BRINGUP.md](ROBOT_BRINGUP.md). It runs on
 top of [ROBOT_BRINGUP.md](ROBOT_BRINGUP.md): do that procedure (steps 0 to 6) once first. Until
 then, nothing below has run on the dog. `robot.launch.py`, `explore`, `exit` and
 `teleop_override` have only been run in Gazebo.
@@ -36,7 +38,10 @@ ros2 run lite3_obstacle_crossing teleop_override
 ros2 topic pub --once /simple_cmd transfer_interfaces/msg/MotionSimpleCMD "{cmd_code: 553716739, size: 0, type: 0}"
 ros2 action send_goal /navigate_to_pose nav2_msgs/action/NavigateToPose "{pose: {header: {frame_id: map}, pose: {position: {x: 1.0, y: 0.0}, orientation: {w: 1.0}}}}"
 ```
-On 2026-11-13 it ran with `terrain_gate:=false`; the default (`true`) is untested on the dog.
+Since 24 Nov the `robot.launch.py` defaults are the driving setup that works on the dog:
+`terrain_gate:=false fastlio_imu:=body lidar_once:=true`. Also pass `floor_level:=false
+depth_snapshot:=false` (depth snapshots still cause IMU gaps). Press g only once `/imu/data`
+is steady near 200 Hz: it dips to 5-40 Hz for the first 20-40 s after launch.
 If the drivers stop mid-session (no `/livox/points`, `frame base_link does not exist`, nothing on
 `/simple_cmd`), power-cycle the NUC and wait ~3 min.
 
@@ -71,9 +76,9 @@ If the drivers stop mid-session (no `/livox/points`, `frame base_link does not e
    and right negative. For example, start 0.5 m from the back wall, an 8 m deep and 8 m wide
    arena, centred: `[-0.5, 8.0, -4.0, 4.0]`. The exit is any open space found **outside** these
    bounds, so they must follow the walls. Leave out a few cm of slack. Also check `cell` (the
-   cell size, ~1.1 m) and keep `time_limit: 300` and `depth_first: true`: they switch on the
-   clock-based endgame, the room scan cap and the curtain-then-stairs order the sim was trained
-   with. The 5 minutes count from pressing g.
+   cell size, 1.02 m on the real 3x5 course) and keep `time_limit: 720` (the run's 12 minutes,
+   caven 23 Nov) and `depth_first: true`: they switch on the clock-based endgame, the room scan
+   cap and the curtain-then-stairs order. The 12 minutes count from pressing g.
 5. Put the dog at the start, facing into the arena, **on level floor**. FAST-LIO keeps the tilt
    it starts with.
 6. Stop any `lite3.launch.py` that is running on the VC. Our launch starts the base layer

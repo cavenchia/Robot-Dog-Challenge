@@ -361,13 +361,26 @@ if [[ "$LAUNCH" != none ]]; then
     PKGFILE="lite3_obstacle_crossing obstacle_crossing.launch.py"
   fi
   ARGS="$ARGS $LAUNCH_ARGS"
+  # Code switches read from the environment (LITE3_HSTEP_FRONT=0.05, LITE3_GAP_WALK_ON=false, ...):
+  # any LITE3_* set on the laptop is exported on the VC for this launch, except deploy's own.
+  ENVS=""
+  while IFS='=' read -r k v; do
+    # laptop-side settings (deploy's own, and LITE3_WS_LOCAL / LITE3_SKIP_APT from
+    # tools/laptop/setup_wsl_humble.sh's ~/.bashrc block) are not code switches
+    case "$k" in LITE3_HOST|LITE3_WS|LITE3_DOMAIN|LITE3_WS_LOCAL|LITE3_SKIP_APT) continue ;; esac
+    if [[ ! "$v" =~ ^[A-Za-z0-9._,:+/=-]*$ ]]; then
+      echo "    not passing $k to the VC (characters a shell would read): $v"; continue
+    fi
+    ENVS="${ENVS}export $k=$v; "
+  done < <(env | grep -E '^LITE3_[A-Z0-9_]+=' | sort)
   say "launching ${PKGFILE#* } $ARGS"
+  [[ -n "$ENVS" ]] && echo "    with ${ENVS//export /}"
   [[ $ROBOT == 1 ]] && echo "    this starts the lab base layer itself: stop any lite3_launcher lite3.launch.py first"
   remote "
     mkdir -p \"\$WS/lite3_logs\"
     LOG=\"\$WS/lite3_logs/launch_$STAMP.log\"
     PIDF=\"\$WS/lite3_logs/launch.pid\"
-    CMD=\"export ROS_DOMAIN_ID=\$DOMAIN; source \$WS/install/setup.bash; ros2 launch $PKGFILE $ARGS\"
+    CMD=\"export ROS_DOMAIN_ID=\$DOMAIN; ${ENVS}source \$WS/install/setup.bash; ros2 launch $PKGFILE $ARGS\"
     if command -v tmux >/dev/null; then
       if tmux has-session -t \$SESSION 2>/dev/null; then
         # Ctrl-C first and wait for ros2 launch to end: killing the tmux session straight away

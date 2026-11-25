@@ -35,4 +35,6 @@ steps:
   # right -0.51, left 2.55)
   - explore: {bounds: [-0.51, 4.59, -2.55, 2.55], timeout: 720, depth_first: true, cell: 1.02,
               scan_walls: true}
-  - exit: {timeout: 120}
+  # final_outside: the final cell is one more cell OUTSIDE the 3x5 maze, past the exit gap
+  #   (caven 2026-11-25): after the stop inside the gap, walk on to that cell's middle
+  - exit: {timeout: 120, final_outside: true}
