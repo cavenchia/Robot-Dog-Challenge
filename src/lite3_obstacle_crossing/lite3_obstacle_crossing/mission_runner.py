@@ -6878,7 +6878,26 @@ class MissionRunner(Node):
         if self.bounds is None:
             return True
         x, y, _ = pose_xyyaw(o.entry_pose)
-        return self.bounds.inside(x, y, -margin) and not self.stairs_in_wall(o)
+        return self.bounds.inside(x, y, -margin) and not self.stairs_in_wall(o) and \
+            not self.tile_in_wall(o)
+
+    def tile_in_wall(self, o):
+        """A shallow 'tile' (under 0.35 m deep) facing into the outer wall with its far face
+        at the outline: the wall's own face, not a tile (no real tile fits there; one crossed
+        toward a wall starts ~1 m off it). H tr574 t2: 'route: crossing terrain_triangles 17'
+        at trial 2's west wall in the final cell, two wall hits, ~230 s lost; same track in
+        H539, K562, H571, L557."""
+        b = getattr(self, 'bounds', None)
+        if b is None or o.type in ('stairs', 'curtain') or o.depth >= 0.35:
+            return False
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        if b.inside(x, y, 0.6):
+            return False
+        ux, uy = b.outward(x, y)
+        if math.cos(yaw) * ux + math.sin(yaw) * uy <= 0.7:
+            return False
+        fx, fy = x + math.cos(yaw) * o.depth, y + math.sin(yaw) * o.depth
+        return not b.inside(fx, fy, 0.15)
 
     def stairs_in_wall(self, o, bounds=None):
         """A stairs track at the outer wall that climbs into it: the wall's 10 cm base read as a
