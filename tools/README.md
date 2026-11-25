@@ -37,6 +37,31 @@ The launch runs detached on the group computer (tmux or setsid), so a Wi-Fi drop
 After a mission completes or an e-stop, start a fresh launch: g only works while the mission waits at READY. **That also
 means losing the laptop doesn't stop the dog: the remote (manual mode) is the stop button.**
 
+## Recording a real-dog run, and depth on vs off offline
+
+Record in a **VC** terminal while the launch runs (`depth_snapshot:=true` in the launch args, so
+the relay publishes a depth cloud at each cell stop). Name each bag with `-o`:
+
+```bash
+cd ~ && ros2 bag record -o run1 /tf /tf_static /odom /obstacles /lite3_nav/relay/livox \
+  /lite3_nav/relay/camera /lite3_nav/depth_snapshot /imu/data /cmd_vel /rosout \
+  /scene/events /scene/status /mission/grid /obstacles/footprints /scene/debug_image/compressed
+```
+
+Copy it to the laptop (WSL): `scp -r user@192.168.1.84:~/run1 ~/d/`. Then replay it through the
+detector twice, LiDAR only and LiDAR + depth snapshots, and see what depth changed:
+
+```bash
+source /opt/ros/humble/setup.bash && source ~/lite3_ws/install/setup.bash
+LITE3_GRID_SNAP=true python3 ~/lite3_ws/tools/bag_replay/depth_compare.py ~/d/run1
+```
+
+It uses the detector from `src/` (the code the dog runs after a deploy) and prints each mode's
+tracks (type, cell from the start, step, height, votes, what the depth snapshots voted), the
+cells where the two differ, and the "tall terrain" tracks (a terrain type over 0.35 m: the
+wall-end / furniture phantoms of 25 Nov). About 2 minutes per 3 minutes of bag.
+`REPLAY_SECONDS=60` stops after the first minute.
+
 ## Shortcuts added to `~/.bashrc`
 
 `lite3_ssh`, `lite3_deploy`, `lite3_check`, `lite3_lab` / `lite3_hotspot` (pick network),
