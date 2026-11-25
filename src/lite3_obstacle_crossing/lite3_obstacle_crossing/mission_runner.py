@@ -1788,7 +1788,7 @@ class MissionRunner(Node):
                     return t
         return None
 
-    def stairs_on_leg(self, robot, heading, d):
+    def stairs_on_leg(self, robot, heading, d, crossed_only=False):
         """A track the line d m along heading passes over that is the stairs in any form:
         typed stairs, ever typed stairs, or the track the stairs credit went to (0.6 m), e.g.
         the real stairs crossed as terrain_triangles. None if clear. (569d967: never a planned
@@ -1804,7 +1804,7 @@ class MissionRunner(Node):
         pts = [(robot[0] + c * k * 0.1, robot[1] + s_ * k * 0.1) for k in range(1, n + 1)]
         for t in self.obstacles.obstacles:
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
-            if t.id == under_id:
+            if t.id == under_id or (crossed_only and not t.crossed):
                 continue
             if not (t.type == 'stairs' or t.id in ever or
                     (sc_ is not None and math.hypot(tx - sc_[0], ty - sc_[1]) < 0.6)):
@@ -5454,6 +5454,15 @@ class MissionRunner(Node):
                 skipped_nb.append(f'{nb} {"unvisited" if nb not in cells.first else "walled"}')
                 continue
             (bx, by), _ = cell_centre(cells, nb)
+            back_ = self.stairs_on_leg((bx, by, 0.0), math.atan2(y - by, x - bx),
+                                       math.hypot(x - bx, y - by), crossed_only=True)
+            if back_ is not None:
+                # not back over the stairs once crossed (569d967), the unvisited-cell walk too:
+                # E tr463 t2 crossed stairs 21 into (4, 2), picked "into cell (4, 1) square on
+                # from (4, 2)", and its "to the middle of (4, 2) first" Nav2 leg drove back onto
+                # the steps, tilt 27.5
+                skipped_nb.append(f'{nb} back over crossed {back_.type} {back_.id}')
+                continue
             near = math.hypot(robot[0] - bx, robot[1] - by) <= 0.25
             if not near and BOX_TILES and cells.of(robot[0], robot[1]) == nb and \
                     (self.track_under(robot) is not None or self.on_box_tile()):
@@ -5509,12 +5518,17 @@ class MissionRunner(Node):
                 self.face(x, y, min_deg=5.0, dwell=3.0, look=True)
                 return True
             self.log(f'explore: {why}: into cell {n} square on from {nb} (maybe a box tile)')
+            t_goto = time.monotonic()
             if not near and not self.goto(bx, by, yaw, timeout=30.0):
                 # it moved (or backed off a box edge): pick again, but not forever. 3x5_real D
                 # real_710: "into cell (0, 0) square on from (1, 0)", Nav2 "no way there" or
                 # "no progress", every ~14 s from 52 s to the end
                 fails = self.__dict__.setdefault('square_stuck', {})
                 fails[n] = fails.get(n, 0) + 1
+                if any(wt_ >= t_goto for _, _, _, wt_ in getattr(self, 'wall_cancels', [])):
+                    # stopped pressing a wall: twice is enough. G tr462 t2 wedged between the
+                    # stairs' end and a wall, three tries into (4, 1), a collision each
+                    fails[n] = max(fails[n], 2)
                 if fails[n] >= 3:
                     self.log(f'explore: {why}: no way to the middle of {nb} for a square-on walk '
                              f'into {n} three times: not again')
