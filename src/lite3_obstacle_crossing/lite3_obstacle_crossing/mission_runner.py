@@ -4306,6 +4306,13 @@ class MissionRunner(Node):
                 return f'one hind corner would cross the edge of {t.type} {t.id} at a slant'
             if all(crossed) and not on(0.0, 0.20):
                 return f'the tail would back onto {t.type} {t.id}'
+            if not any(crossed) and on(0.0, -0.20) and on(0.0, 0.20) and \
+                    self.leaning_steep(10.0):
+                # leaning 10+ with both hind corners on the tile before and after: the back-off
+                # walks the hind feet over the tile's inside (ribs, ramps), never off it. F
+                # tr359 t1 inside the troughs, A tr357 t2 on the triangles: "move stopped after
+                # 0.02-0.10 m: tilt 21 (a foot onto something)"
+                return f'the hind feet would stay on {t.type} {t.id} (backing over its inside)'
             # (both corners off its edge together: a square step off, the back-off caven chose)
         return None
 
