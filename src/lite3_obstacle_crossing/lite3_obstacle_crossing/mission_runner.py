@@ -12002,7 +12002,19 @@ class MissionRunner(Node):
                 # trial 1's curtain was never tracked (the cloth masks it), the dog on it at
                 # tilt 19-20 took "(-0.0,3.8)" in the west wall as the exit
                 return True
+            cells_ = getattr(self, 'cells', None)
             for t in self.obstacles.obstacles:
+                if cells_ is not None and t.crossed and t.type == 'curtain':
+                    # the cell behind a crossed curtain: often a tile (both trial mazes), and
+                    # the cloth masks it from the tracker. D tr477 t1 crossed curtain 6 west
+                    # onto trial 1's blocks tile, took the west-wall hole beside it at
+                    # (-0.0,3.5) "100% seen free", "stopped in the final cell" one cell short
+                    tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+                    behind = cells_.of(tx + 0.6 * math.cos(tyaw), ty + 0.6 * math.sin(tyaw))
+                    n_ = self.bounds.outward(r[1], r[2])
+                    if behind is not None and \
+                            cells_.of(r[1] - 0.3 * n_[0], r[2] - 0.3 * n_[1]) == behind:
+                        return True
                 if not t.confirmed or t.type.startswith('curtain') or \
                         t.id in getattr(self, 'not_cells', ()):
                     continue
@@ -12070,7 +12082,17 @@ class MissionRunner(Node):
             # no Nav2 plan out (terrain cells on the way are blocked on its costmap): the
             # route on the SLAM map, crossing the cells on the way, nearest exit first
             routed = True
-            for x, y in self.gap_routes(grid, robot)[:3]:
+            routes_ = self.gap_routes(grid, robot)
+            gx_ = getattr(self, 'gap_route_cross', {})
+            kept_ = [xy for xy in routes_
+                     if not side_by_tile((0.0, *gx_.get((round(xy[0], 2), round(xy[1], 2)),
+                                                        xy)))]
+            if kept_ and len(kept_) < len(routes_):
+                # (the same side-wall-by-a-tile test as the Nav2 ways out above)
+                self.log(f'exit: {len(routes_) - len(kept_)} SLAM route(s) out through a side '
+                         'wall beside a tile left out')
+                routes_ = kept_
+            for x, y in routes_[:3]:
                 self.log(f'exit: no Nav2 plan; taking the route on the SLAM map to ({x:.1f},'
                          f'{y:.1f})')
                 tx, ty = x, y
