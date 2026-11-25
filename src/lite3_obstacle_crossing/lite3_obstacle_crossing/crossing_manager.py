@@ -92,6 +92,8 @@ APPROACH_ROLL_STOP = float(os.environ.get('LITE3_APPROACH_ROLL_STOP', '0') or 0.
 # 0.38, 0.47 and 0.95 of 1.30 m up and waited for a person until time ran out);
 # LITE3_STAIRS_PUSH=false keeps the stairs out of it. The AI stairs gait has no stall rule
 STAIRS_PUSH = os.environ.get('LITE3_STAIRS_PUSH', 'true').strip().lower() not in ('false', '0', 'no')
+# caven 2026-11-25 card: a tile reading a first step over this is never stairs-shaped
+STAIRS_SHAPED_MAX_STEP = float(os.environ.get('LITE3_STAIRS_SHAPED_MAX_STEP', '0.22') or 0.22)
 
 
 NOT_PASSABLE = 'did not give way'   # in the result message: the explorer drops that obstacle
@@ -2315,6 +2317,11 @@ class CrossingManager(Node):
         step_ = float(getattr(o, 'entry_step_height', 0.0) or 0.0)
         h_min = 0.50 if step_ >= 0.18 else 0.55
         if not (h_min <= h <= RAIL_MAX and 0.6 <= w <= 1.0):
+            return False
+        if step_ > STAIRS_SHAPED_MAX_STEP:
+            # a first step over 22 cm is no stairs (caven 2026-11-25 card "Yes, not over 22
+            # cm"; B tr608 t2: troughs/pipe at step 0.24 h 0.60 crossed in H-Step, fell at a
+            # 16 cm edge). Real stairs read 0.14-0.19
             return False
         ox, oy, _ = pose_xyyaw(o.entry_pose)
         for t in (self.obstacles.obstacles if self.obstacles is not None else []):

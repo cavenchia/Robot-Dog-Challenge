@@ -100,6 +100,8 @@ NAV_STEP_BACK_PITCH = float(os.environ.get('LITE3_NAV_STEP_BACK_PITCH', '5') or 
 # hind legs caught in a gap: one slow 0.30 m walk on (caven 2026-11-25 card).
 # LITE3_GAP_WALK_ON=false turns it off
 GAP_WALK_ON = os.environ.get('LITE3_GAP_WALK_ON', 'true').lower() not in ('false', '0', 'no')
+# caven 2026-11-25 card: a tile reading a first step over this is never stairs-shaped
+STAIRS_SHAPED_MAX_STEP = float(os.environ.get('LITE3_STAIRS_SHAPED_MAX_STEP', '0.22') or 0.22)
 # caven 2026-11-25 card "Yes, only from 6 cm up":
 # no gap walk on under +6 cm (troughs ribs). LITE3_GAP_WALK_MIN_Z=0 turns the limit off
 GAP_WALK_MIN_Z = float(os.environ.get('LITE3_GAP_WALK_MIN_Z', '0.06') or 0)
@@ -3131,6 +3133,10 @@ class MissionRunner(Node):
         step_ = float(getattr(now or o, 'entry_step_height', 0.0) or 0.0)
         h_min = 0.50 if step_ >= 0.18 else 0.55
         if o.type == 'terrain_blocks' or not (h_min <= h <= RAIL_MAX) or not (0.6 <= w <= 1.0):
+            return False
+        if step_ > STAIRS_SHAPED_MAX_STEP:
+            # a first step over 22 cm is no stairs (caven 2026-11-25 card "Yes, not over 22
+            # cm"; B tr608 t2: troughs/pipe at step 0.24 h 0.60 crossed in H-Step, fell)
             return False
         ox, oy, _ = pose_xyyaw(o.entry_pose)
         for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):

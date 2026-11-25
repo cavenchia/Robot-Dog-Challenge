@@ -148,6 +148,9 @@ Last updated 2026-11-22.
     card "Yes, any tile-like type"). Height floor 0.55 m, was 0.60 (25 Nov, caven card "Yes,
     0.55 m"). With an 18 cm+ entry step the floor is 0.50 m (25 Nov, caven card
     "Yes, 0.50 m"; H tr539 t2's real stairs read h 0.54, step 0.19).
+    Never stairs-shaped with a first step over 22 cm (25 Nov, caven card "Yes, not over 22 cm";
+    B tr608 t2 crossed the troughs/pipe at step 0.24 in H-Step and fell; real stairs read
+    0.14-0.19). `LITE3_STAIRS_SHAPED_MAX_STEP` sets it.
 13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
     The curtain is crossed with the cloth and the step-up in one committed move in the walking
     gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
