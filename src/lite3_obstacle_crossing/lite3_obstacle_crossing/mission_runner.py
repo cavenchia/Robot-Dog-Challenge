@@ -2688,8 +2688,21 @@ class MissionRunner(Node):
         # 1.2 m for a step-like track (the flight's own steps or landing re-tracked: L tr217
         # t2 crossed course_step 24 at the stairs' foot after the credit and froze at tilt 17
         # to the end), 0.6 m for anything else
-        reach = 1.2 if o.type in ('stairs', 'course_step', 'unknown') else 0.6
-        return math.hypot(x - sx[0], y - sx[1]) < reach
+        step_like = o.type in ('stairs', 'course_step', 'unknown') or self.stairs_shaped(o)
+        reach = 1.2 if step_like else 0.6
+        if math.hypot(x - sx[0], y - sx[1]) < reach:
+            return True
+        sp = getattr(self, 'stairs_credit_pose', None)
+        if step_like and sp is not None:
+            # or within 0.8 m of the crossed flight's footprint (entry to far end): G tr569 t2
+            # crossed stairs 21, then "course_step 25: stairs-shaped (h 0.62): crossing it as
+            # the stairs" from the far end, back on the wrong side, frozen at tilt 12
+            c, s_ = math.cos(sp[2]), math.sin(sp[2])
+            a = c * (x - sp[0]) + s_ * (y - sp[1])
+            b = -s_ * (x - sp[0]) + c * (y - sp[1])
+            da = max(0.0, -a, a - sp[3])
+            return math.hypot(da, max(0.0, abs(b) - 0.5)) < 0.8
+        return False
 
     def curtain_in_tile(self, o):
         """The confirmed terrain track whose footprint holds a curtain track's entry point
@@ -2890,6 +2903,7 @@ class MissionRunner(Node):
             self.crossed_types.add(o.type)
             if o.type == 'stairs':
                 self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
+                self.stairs_credit_pose = (*pose_xyyaw(o.entry_pose), max(float(o.depth), 0.95))
         if 'curtain' not in self.crossed_types and self.walked_through_curtain():
             self.crossed_types.add('curtain')
         if str(o.type).startswith('curtain'):
@@ -2966,6 +2980,7 @@ class MissionRunner(Node):
                      f'rail-high sides: the stairs are done')
             self.crossed_types.add('stairs')
             self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
+            self.stairs_credit_pose = (*pose_xyyaw(o.entry_pose), max(float(o.depth), 0.95))
         if box_ok and rise is not None and (across or o.type == 'stairs') and \
                 rise >= (0.12 if unk_stairs else
                          0.13 if other or o.type.startswith('terrain') else
@@ -2980,6 +2995,7 @@ class MissionRunner(Node):
             self.log(f'{o.type} {o.id}: climbed {rise:.2f} m on that crossing: the stairs are done')
             self.crossed_types.add('stairs')
             self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
+            self.stairs_credit_pose = (*pose_xyyaw(o.entry_pose), max(float(o.depth), 0.95))
         # only where the pose z is live (an earlier crossing rose 3 cm or more): a robot whose
         # z never moves must not undo its real stairs
         z_live = getattr(self, 'z_live', False)
