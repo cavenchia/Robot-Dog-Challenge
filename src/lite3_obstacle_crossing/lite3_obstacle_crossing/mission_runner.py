@@ -13059,6 +13059,28 @@ class MissionRunner(Node):
         if self.track_under(robot) is not None or self.raised():
             return                      # no turning on terrain or a step
         yaw = math.atan2(d[1], d[0])
+        cells = getattr(self, 'cells', None)
+        c_ = cells.of(robot[0], robot[1]) if cells is not None else None
+        if c_ is not None and (self.time_left() or 0.0) >= 10.0:
+            # off to one side of the cell (along the exit wall): a short side walk to its
+            # middle line first. K tr578 t2 sat in trial 2's final cell for 300 s, then the
+            # time-up stop at (1.04,4.64), 2 cm past its side edge x 1.02: FAIL
+            (mx, my), _ = cell_centre(cells, c_)
+            lat = -math.sin(yaw) * (mx - robot[0]) + math.cos(yaw) * (my - robot[1])
+            if abs(lat) > 0.25:
+                side = yaw + (math.pi / 2 if lat > 0 else -math.pi / 2)
+                go = min(abs(lat), 0.5)
+                free_s = free_distance(Grid.from_msg(self.map), robot[0], robot[1], side,
+                                       skip=0.2, max_range=go + 0.5, half_width=0.22)
+                go = min(go, free_s - 0.35)
+                if go >= 0.15:
+                    self.log(f'exit: {abs(lat):.2f} m off the middle of cell {c_} along the '
+                             f'exit wall: {go:.2f} m towards it before stopping')
+                    self.face(robot[0] + math.cos(side), robot[1] + math.sin(side),
+                              min_deg=10.0, dwell=0.0)
+                    self.walk_straight(go, gait, ignore=None)
+                    self.stop()
+                    robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
         free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], yaw,
                              skip=0.35, max_range=1.2, half_width=0.22)
         if free < 0.7:
