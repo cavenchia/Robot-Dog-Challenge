@@ -3017,9 +3017,12 @@ class MissionRunner(Node):
             self.log(f'{o.type} {o.id}: rose {rise:+.2f} m but did not end across it along its '
                      f'axis: no stairs credit')
         if BOX_TILES and not box_ok and not other and not other_done and \
-                rise is not None and 0.10 <= rise < 0.17 and \
+                rise is not None and 0.12 <= rise < 0.17 and \
                 across and 'stairs' not in self.crossed_types and \
                 self.stairs_shaped_crossing(o, now):
+            # (0.12 m+, was 0.10: G tr720 t2 "terrain_cell 11: rose +0.10 m on a stairs-wide
+            # face": the scorer said stairs no, and the false credit then refused routes over
+            # triangles 25 as "the stairs crossed before")
             # the real stairs crossed under another label: 3x5_real sp1 D n_711 (triangles 19,
             # crossed "(course_step)", h 0.63 w 0.82, +0.15 m) and D s_711 (triangles 18, h 0.62
             # w 0.80, +0.15 m), both "no exit gap seen and the stairs not found: exploring on"
