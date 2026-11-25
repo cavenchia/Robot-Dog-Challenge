@@ -13012,6 +13012,29 @@ class MissionRunner(Node):
                 not near_any(f.goal, dead, 0.8)]
         if not back:
             return False
+        cells = getattr(self, 'cells', None)
+        if cells is not None and state.get('recross_deferred', 0) < 2:
+            # the stairs not done and an unvisited cell on this side, open to a visited one:
+            # the cell walk there first, twice at most. H tr584 t2 (and K551): through trial
+            # 2's curtain into (4,0), "dead end past curtain 1: 5 frontiers back", back
+            # through it and frozen at tilt 29; the stairs are entered from (4,2), this side
+            ahead_ = []
+            for v in list(cells.first):
+                for dv in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    n = (v[0] + dv[0], v[1] + dv[1])
+                    if not (0 <= n[0] < cells.ni and 0 <= n[1] < cells.nj) or \
+                            n in cells.first or n in ahead_:
+                        continue
+                    (nx, ny), _ = cell_centre(cells, n)
+                    if (nx - x) * ux + (ny - y) * uy > 0.5 and self.cell_open_to(v, n) and \
+                            n not in self.room_cells():
+                        ahead_.append(n)
+            if ahead_:
+                state['recross_deferred'] = state.get('recross_deferred', 0) + 1
+                self.log(f'explore: past curtain {c.id}, stairs not done: unvisited cell(s) '
+                         f'{sorted(ahead_)} on this side open to a visited one: not back '
+                         f'through it yet ({state["recross_deferred"]}/2)')
+                return False
         state['recrossed'] = True
         dead += list(state['no_plan']) + list(state['failed_goals'])
         self.log(f'explore: dead end past curtain {c.id}: {len(back)} frontiers back the way '
