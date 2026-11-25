@@ -5342,6 +5342,12 @@ class MissionRunner(Node):
             if o.id in done or o.type in ('stairs', 'curtain'):
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
+            sc_ = getattr(self, 'stairs_credit_xy', None)
+            if sc_ is not None and math.hypot(x - sc_[0], y - sc_[1]) < 0.6:
+                # the track the stairs credit went to (a course_step or other type that
+                # "climbed ...: the stairs are done"): never back over the stairs (569d967).
+                # G tr372 t2: back over course_step 15, the real stairs, stuck at tilt 17
+                continue
             ux, uy = math.cos(yaw), math.sin(yaw)
             along = (robot[0] - x) * ux + (robot[1] - y) * uy
             lateral = -(robot[0] - x) * uy + (robot[1] - y) * ux
