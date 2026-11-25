@@ -8027,8 +8027,12 @@ class MissionRunner(Node):
         sc_ = set()
         for x_, y_ in getattr(self, 'scene_room_xy', set()):
             # (walked or not: real dog 25 Nov room1_2030 decided the rooms after walking in,
-            # and the walked filter dropped all of them)
-            c = cells.of(x_, y_)
+            # and the walked filter dropped all of them). scene_agnes's cells are arena
+            # coordinates (start cell centre, +x = start forward), not map: back to the map
+            # frame first (real dog room1_2030: SLAM's map origin is not the start)
+            sx, sy, syaw = cells.bounds.start
+            co, si = math.cos(syaw), math.sin(syaw)
+            c = cells.of(sx + co * x_ - si * y_, sy + si * x_ + co * y_)
             if c is not None:
                 sc_.add(c)
         if sc_ != getattr(self, 'scene_room_cells_logged', None) and hasattr(self, 'log'):
