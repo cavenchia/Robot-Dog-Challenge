@@ -12285,6 +12285,12 @@ class MissionRunner(Node):
             if not self.exit_side_ok(ox, oy, robot[0], robot[1]):
                 continue
             far = math.cos(sp_[2]) * ox + math.sin(sp_[2]) * oy > 0.7
+            if not far and BOX_TILES and (self.on_box_tile() or self.up_on_box()):
+                # up on a box beside a side wall, tracked or not: the wall reads open past the
+                # box. E tr597 t1: "time up in a cell on the exit wall at (0.4,3.5), facing
+                # (-1.0,0.0)" on trial 1's untracked blocks (z +0.11), 239 s left, one cell
+                # short of the final cell
+                continue
             if not far and self.leaning_steep(10.0):
                 # tilted 10+ deg beside a side wall: on a tile against it, tracked or not
                 # (G tr398 t1, "time up in a cell on the exit wall at (0.4,3.6)" at tilt 19-20
@@ -13071,8 +13077,12 @@ class MissionRunner(Node):
                             n in cells.first or n in ahead_:
                         continue
                     (nx, ny), _ = cell_centre(cells, n)
+                    # (never a cell that may hold the stairs: K tr596 t2, trial 2, the only
+                    # unvisited cell past the curtain was (4, 1), the stairs' back end; the
+                    # way to their foot in (4, 2) is back through the curtain and round)
                     if (nx - x) * ux + (ny - y) * uy > 0.5 and self.cell_open_to(v, n) and \
-                            n not in self.room_cells():
+                            n not in self.room_cells() and not self.maybe_stairs_cell(n) and \
+                            self.stairs_like_in(n) is None:
                         ahead_.append(n)
             if ahead_:
                 state['recross_deferred'] = state.get('recross_deferred', 0) + 1
