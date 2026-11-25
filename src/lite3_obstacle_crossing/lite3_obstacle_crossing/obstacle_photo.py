@@ -268,12 +268,37 @@ def evaluate(det, folder):
     return sum(1 for t, k, _, _ in rows if t == k), len(rows), rows
 
 
+def watch(det, node, every=2.0, on_enter=False, tag='watch', out=print, sleep=time.sleep,
+          read=input, count=None):
+    """Drive the dog yourself; this just reports what it sees. Every `every` s (or each time you
+    press Enter when `on_enter`) it takes a photo and prints the answer, one line each:
+        12:03:41  blocks      (blocks 63, wall_wood 9)
+        12:03:44  unknown     (weak match (7 < 12))
+    `count` stops after that many answers (for tests); otherwise Ctrl-C ends it."""
+    n = 0
+    while count is None or n < count:
+        if on_enter:
+            read('Enter = photo (Ctrl-C to stop) ')
+        r = det.detect(node, tag=tag)
+        top = sorted(r.scores.items(), key=lambda kv: -kv[1])[:2]
+        detail = ', '.join(f'{k} {v}' for k, v in top) if top else r.why
+        if r.kind is None and top:
+            detail = f'{r.why}; {detail}'
+        out(f'{time.strftime("%H:%M:%S")}  {(r.kind or "unknown"):<10}  ({detail})')
+        n += 1
+        if not on_enter and (count is None or n < count):
+            sleep(every)
+    return n
+
+
 def main(argv=None):
     """Test the detector on its own:
 
       python3 -m lite3_obstacle_crossing.obstacle_photo --refs DIR --image a.jpg b.jpg
       python3 -m lite3_obstacle_crossing.obstacle_photo --refs DIR --check TESTDIR
       python3 -m lite3_obstacle_crossing.obstacle_photo --refs DIR --camera     (on the dog, ROS)
+      python3 -m lite3_obstacle_crossing.obstacle_photo --refs DIR --watch      (drive by hand)
+      python3 -m lite3_obstacle_crossing.obstacle_photo --refs DIR --watch --enter   (photo on Enter)
     """
     import argparse
     ap = argparse.ArgumentParser(description=main.__doc__,
@@ -282,6 +307,10 @@ def main(argv=None):
     ap.add_argument('--image', nargs='*', help='photo files to identify')
     ap.add_argument('--check', help='folder of test photos, one subfolder per true type')
     ap.add_argument('--camera', action='store_true', help='take a photo with the camera')
+    ap.add_argument('--watch', action='store_true',
+                    help='keep reporting the obstacle in front, every --every s (drive by hand)')
+    ap.add_argument('--every', type=float, default=2.0, help='seconds between photos in --watch')
+    ap.add_argument('--enter', action='store_true', help='with --watch: photo only on Enter')
     ap.add_argument('--topic', default='/camera/color/image_raw/compressed')
     ap.add_argument('--log', default='', help='save the photo and scores here')
     a = ap.parse_args(argv)
@@ -300,7 +329,7 @@ def main(argv=None):
             print(f'{"ok " if true == said else "BAD"} {true}/{name}: said {said or "unknown"} '
                   f'{scores}')
         print(f'{right}/{total} right')
-    if a.camera:
+    if a.camera or a.watch:
         import threading
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
@@ -309,9 +338,16 @@ def main(argv=None):
         ex = SingleThreadedExecutor()
         ex.add_node(node)
         threading.Thread(target=ex.spin, daemon=True).start()
-        r = det.detect(node, tag='camera')
-        print(f'camera: {r.kind or "unknown"}  scores {r.scores}  {r.why}')
-        rclpy.shutdown()
+        try:
+            if a.watch:
+                watch(det, node, a.every, a.enter)
+            else:
+                r = det.detect(node, tag='camera')
+                print(f'camera: {r.kind or "unknown"}  scores {r.scores}  {r.why}')
+        except KeyboardInterrupt:
+            print('stopped')
+        finally:
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':
