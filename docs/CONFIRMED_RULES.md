@@ -141,6 +141,11 @@ Last updated 2026-11-22.
     gets one push at 0.3 m/s in the same gait for up to 20 s before giving up (caven 23 Nov: the
     real dog got over the 34 cm pipe only with ~15 s of full forward). `LITE3_STALL_PUSH=0`
     turns it off; another value sets the push speed. (23 Nov)
+    Opt-in two-phase box step-up (`LITE3_HSTEP_FRONT`, `on` = 0.45): H-Step until the body
+    centre is 0.45 m past the edge (all four feet up), a 0.5 s settle (not 2 s), switch to
+    rugged General, on over the top and down. If the nose drops 5 deg+ or the body slides back
+    5 cm+ during that hold, it drives on at once. (25 Nov, caven "go", after the 0.05 m switch
+    point let the front feet slide back off the triangles and the dog fell)
 14. Rooms can open off a terrain tile (test maze 1: two rooms off the triangles tile): room
     photos may be taken from a tile. (22 Nov)
     A tile can sit in a junction whose side opening is a room (caven 25 Nov, live test): when
