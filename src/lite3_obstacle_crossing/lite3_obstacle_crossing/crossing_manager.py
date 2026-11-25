@@ -34,6 +34,7 @@ Failure recovery (one crossing goal makes up to cross_attempts attempts):
 import copy
 import collections
 import math
+import re
 import os
 import threading
 import time
@@ -1786,7 +1787,15 @@ class CrossingManager(Node):
         except Overridden:
             raise
         except Aborted as e:
-            raise Aborted(f'back-out failed ({e}), needs a person')
+            m_ = re.search(r'stalled at ([0-9.]+) of ([0-9.]+) m', str(e))
+            if m_ is None or float(m_.group(1)) < 0.8 * float(m_.group(2)) or self.on_box():
+                raise Aborted(f'back-out failed ({e}), needs a person')
+            # stalled with 80%+ of the back-out done, level and not up on a box: out, not a
+            # case for a person. E tr393 t1: "stalled at 0.33 of 0.35 m, needs a person" by
+            # a start-wedge phantom, which then skipped the no-rise write-off
+            self.get_logger().warn(f'back-out stalled at {m_.group(1)} of {m_.group(2)} m, '
+                                   'level on the floor: taken as out')
+            self.send_vel()
         self.set_state('SETTLE', gh)
         self.hold(self.p['settle_time'], gh)
         self.to_flat(gh)
