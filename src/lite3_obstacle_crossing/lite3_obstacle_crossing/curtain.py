@@ -73,8 +73,26 @@ class CurtainView:
             self.log.warn('CURTAIN_CHECK: no camera image')
             return None
         p = self.cm.p
-        return vlm.ask(p['vlm_url'], p['vlm_group'], prompt, image_msg=img,
-                       timeout=timeout or p['vlm_timeout'], log=self.log)
+        hold = self._scene_hold()
+        try:
+            if hold is not None:    # the scene node (scene_agnes) pauses its own queries meanwhile
+                hold(float((timeout or p['vlm_timeout']) + 2.0))
+            return vlm.ask(p['vlm_url'], p['vlm_group'], prompt, image_msg=img,
+                           timeout=timeout or p['vlm_timeout'], log=self.log)
+        finally:
+            if hold is not None:
+                hold(0.0)
+
+    def _scene_hold(self):
+        """Publisher of /scene/vlm_hold (s): the gateway takes one query per group at a time."""
+        try:
+            from std_msgs.msg import Float32
+            pub = getattr(self.cm, '_scene_hold_pub', None)
+            if pub is None:
+                pub = self.cm._scene_hold_pub = self.cm.create_publisher(Float32, '/scene/vlm_hold', 10)
+            return lambda s: pub.publish(Float32(data=s))
+        except Exception:
+            return None
 
     def truth(self, r=1.3):
         """Sim only: is there a curtain in the scenario within r m of this track? None if the
