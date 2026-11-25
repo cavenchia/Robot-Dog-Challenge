@@ -1864,8 +1864,10 @@ class MissionRunner(Node):
         trial 1 on 509c83b: on triangles 3 by a wall, "turning 164 deg in 30 deg steps" six
         times, none of it turned, no slow back-off tried, frozen from ~140 s to the end."""
         sgn_ = 1 if err > 0 else -1
+        # (10 min, not 2: B tr644 t2 turned into the same wall at (2.82,2.47) 11 times, 3
+        # stalls per 2-min window, -110 pts)
         here_ = [h for h in getattr(self, 'turn_stalls', [])
-                 if time.monotonic() - h[0] < 120.0 and
+                 if time.monotonic() - h[0] < 600.0 and
                  math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3 and
                  (len(h) < 4 or h[3] == sgn_)]
         if len(here_) >= 3:
@@ -1891,7 +1893,7 @@ class MissionRunner(Node):
                 self.log(f'stepped turn stalled: {math.degrees(done):.0f} of '
                          f'{math.degrees(abs(part)):.0f} deg')
                 self.turn_stalls = [h for h in getattr(self, 'turn_stalls', [])
-                                    if time.monotonic() - h[0] < 120.0] + \
+                                    if time.monotonic() - h[0] < 600.0] + \
                     [(time.monotonic(), robot[0], robot[1], sgn_)]
                 return False
             err -= part
