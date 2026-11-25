@@ -15,6 +15,8 @@ and run.next_gait; the gait is switched at the END of this cell, standing still 
 The first terrain cell of a run is not covered (nothing to photograph it from). A photo that
 fails never stops the crossing. The photo and its scores are saved to Tuning.photo_log_dir.
 The text below is custom_code's.
+2026-11-25: the roller cell and the slot cells are no longer on the course, so the roller
+crossing is gone from this copy (custom_code.py still has it).
 
 custom_code: terrain crossings built from the real-dog findings (group 14, 2026-11-20).
 
@@ -34,7 +36,7 @@ request on your own branch for Caven to merge, not an edit to his files):
 
 What the real dog showed, and what each part does about it:
 
-  Troughs (type terrain_cell; also the slats and pipe cells that share it)
+  Troughs (type terrain_cell)
     RUG General crosses best but fails while rotating. H-Step is stable while rotating, but the
     dog needs 3 to 5 s to settle after every rotation and after every step into or out of a
     trough. Walking backwards out of the cell in H-Step is allowed (2026-11-20) but risky, so it
@@ -59,10 +61,6 @@ What the real dog showed, and what each part does about it:
     pauses. The mission's TERRAIN hook is NOT called for course_step (terrain.TERRAIN_TYPES), so
     only the terrain_auto node uses this one.
 
-The roller cell (a 10 cm cell with a roller 15 cm high across it, 2026-11-24): roller_crossing,
-  H-Step set once on the flat before the edge, the same retry loop as every other crossing here.
-  Off unless Tuning.roller_cell is True (or run.kind() is 'roller'): the detector can not name it.
-
 Blocks have no finding yet: blocks_crossing is a placeholder (H-Step 0.08 m/s, one committed move,
 settle after), like Caven's default. The real triangles cell often reads as terrain_blocks from
 the front (names.py), so a slope may arrive on that branch.
@@ -80,7 +78,7 @@ import time
 from dataclasses import dataclass
 
 from . import obstacle_photo
-from .terrain import TERRAIN_TYPES, default_start, default_terrain, gait_for_step
+from .terrain import default_start, default_terrain
 
 
 @dataclass
@@ -101,17 +99,10 @@ class Tuning:
     settle_timeout: float = 10.0        # s to wait for that before giving up (abort)
     back_chunk: float = 0.15            # m per move while backing out of a trough
     back_speed: float = 0.05            # m/s while backing out
-    # the cell with the roller on it (2026-11-24): a 10 cm cell with a roller lying across it, its
-    # top 15 cm above the cell floor (25 cm above the ground), 0.438 m / 0.45 m from the entry
-    # edge. The detector has no type for it (it reads as terrain_triangles or terrain_cell), so
-    # set roller_cell = True when the cell in front of the dog is that one (or give run.kind()
-    # 'roller', e.g. from a photo classifier). The gait comes from the step height.
-    roller_cell: bool = False
-    roller_step: float = 0.15
     # a stall anywhere on the way over: back up this far (slowly, then settle) and walk at it
     # again, with no limit on the tries (the Lite3 remote is the emergency stop)
     retry_backup: float = 0.10
-    # halfway across a troughs / blocks / slopes cell (not the roller, which is a straight path):
+    # halfway across a troughs / blocks / slopes cell:
     # stop, settle, read the four sides off the SLAM map at once (side_view), and turn once to
     # the way on. Turns are in bouts of at most 30 deg with a settle between.
     mid_check: bool = True
@@ -137,7 +128,8 @@ class Tuning:
     photo_gaits: tuple = (('step', 'rug_h_step'), ('block', 'rug_h_step'), ('blocks', 'rug_h_step'))
     photo_set_gait: bool = True
     photo_params: object = None         # obstacle_photo.PhotoParams, None = defaults
-    photo_grab: object = None           # callable(run, tuning) -> [BGR frames]; None = the camera
+    # the detector to call (see photo_detector); None = obstacle_photo.Detector on the settings above
+    detector: object = None
     turn_bout: float = 30.0             # deg per rotation on a cell (rule C2)
     block_gait: str = 'rug_h_step'      # no finding yet for blocks: Caven's default, H-Step
     block_speed: float = 0.08
@@ -486,39 +478,35 @@ def find_opening(run, tuning, reach):
     return turned
 
 
-_REFS = {}
+_DETECTORS = {}
 
 
-def photo_references(tuning):
-    """The reference photos, read once per folder."""
-    key = tuning.photo_dir
-    if key not in _REFS:
-        _REFS[key] = obstacle_photo.load_references(key, tuning.photo_params)
-    return _REFS[key]
+def photo_detector(tuning):
+    """The detector the crossing calls: tuning.detector when given (anything callable as
+    detector(node, tag=...) -> Identified, e.g. a test double), else an obstacle_photo.Detector on
+    the photo_* settings, built once per folder."""
+    if tuning.detector is not None:
+        return tuning.detector
+    key = (tuning.photo_dir, tuning.photo_topic, tuning.photo_frames, tuning.photo_span,
+           tuning.photo_log_dir)
+    if key not in _DETECTORS:
+        det = obstacle_photo.Detector(tuning.photo_dir, tuning.photo_topic, tuning.photo_frames,
+                                      tuning.photo_span, tuning.photo_params,
+                                      tuning.photo_log_dir)
+        _DETECTORS[key] = lambda node, tag='', _d=det: _d.detect(
+            node, tag=tag, callback_group=getattr(node, 'cb', None))
+    return _DETECTORS[key]
 
 
 def photo_next(run, tuning):
-    """Standing still and settled, facing the way on: take the photo and name the next obstacle.
+    """Standing still and settled, facing the way on: ask the detector what the next obstacle is.
     Sets run.next_obstacle (the type, or None for unknown) and run.next_gait (its gait, or None).
-    A photo that fails is never fatal: the crossing carries on with what it had."""
+    The detector takes the photo and does the comparing; this only uses the answer, and an answer
+    of unknown (or a detector that failed) changes nothing."""
     run.next_obstacle = run.next_gait = None
-    if not tuning.photo_dir:
+    if not tuning.photo_dir and tuning.detector is None:
         return None
-    try:
-        refs = photo_references(tuning)
-        if not refs:
-            run.log.warn(f'no reference photos in {tuning.photo_dir}: not identifying')
-            return None
-        grab = tuning.photo_grab or (lambda r, t: obstacle_photo.grab_frames(
-            r.cm, t.photo_topic, t.photo_frames, t.photo_span,
-            callback_group=getattr(r.cm, 'cb', None)))
-        frames = grab(run, tuning)
-        result = obstacle_photo.identify(frames, refs, tuning.photo_params)
-    except Exception as e:                      # no camera, no OpenCV, bad folder: not fatal
-        run.log.warn(f'photo not taken or not read ({e}): carrying on without it')
-        return None
-    if tuning.photo_log_dir:
-        obstacle_photo.save_log(tuning.photo_log_dir, frames, result, tag=run.kind())
+    result = photo_detector(tuning)(run.cm, tag=run.kind())
     if result.kind is None:
         run.log.info(f'next obstacle: unknown ({result.why}); scores {result.scores}')
         return result
@@ -585,27 +573,6 @@ def troughs_crossing(run, tuning=TUNING):
     exit_turn(run, tuning)
 
 
-def roller_crossing(run, tuning=TUNING):
-    """The cell with the roller: the gait is chosen by the biggest step (gait_for_step: 15 cm is
-    rug_h_step, at its limit) and set ONCE, standing still on the flat before the edge: the 0.61 m
-    dog may not fit on a cell with the roller 0.44 m in, so never switch on the cell. Then the
-    same short, paused, settled moves as the troughs, with the retry loop (a stall backs up 10 cm
-    and tries again, no limit). Nothing here turns while it walks."""
-    gait = gait_for_step(tuning.roller_step)
-    if gait is None:
-        run.abort(f'roller step {tuning.roller_step:.2f} m is beyond the gaits, needs a person')
-    total = sum(seg.distance for seg in run.plan)
-    edge = float(run.cm.p.get('cross_standoff', 0.45))
-    if total <= 0:
-        return
-    run.log.info(f'roller cell: {gait}, {tuning.pause:.0f} s pauses')
-    run.gait(gait)
-    cross_with_retries(run, total, edge, tuning.trough_speed, tuning,
-                       chunk=float('inf') if tuning.committed else tuning.trough_chunk,
-                       last_speed=tuning.exit_speed)
-    exit_turn(run, tuning)
-
-
 def blocks_crossing(run, tuning=TUNING):
     """Placeholder until blocks are tested on the real dog: H-Step at 0.08 m/s in one straight
     committed move, settling after (what Caven's default does). A stall backs up retry_backup m
@@ -663,9 +630,7 @@ def custom_start(cell):
 def custom_terrain(run, tuning=TUNING):
     """Cross a terrain cell using what the real dog showed, per kind."""
     kind = run.kind()
-    if kind == 'roller' or (tuning.roller_cell and kind in TERRAIN_TYPES):
-        roller_crossing(run, tuning)
-    elif kind == 'terrain_cell':
+    if kind == 'terrain_cell':
         troughs_crossing(run, tuning)
     elif kind == 'terrain_triangles':
         slopes_crossing(run, tuning)
@@ -677,6 +642,6 @@ def custom_terrain(run, tuning=TUNING):
         default_terrain(run)
 
 
-__all__ = ['Tuning', 'TUNING', 'back_out_slowly', 'back_up_a_little', 'cross_with_retries', 'roller_crossing', 'blocks_crossing', 'chunk_plan', 'retryable', 'custom_start', 'custom_terrain',
+__all__ = ['Tuning', 'TUNING', 'back_out_slowly', 'back_up_a_little', 'cross_with_retries', 'blocks_crossing', 'chunk_plan', 'retryable', 'custom_start', 'custom_terrain',
            'slopes_crossing', 'stabilise', 'step_up_crossing', 'troughs_crossing',
            'turn_in_place', 'wait_settled', 'walk_with_pauses']

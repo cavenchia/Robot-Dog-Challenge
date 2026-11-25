@@ -206,3 +206,113 @@ def grab_frames(cm, topic, count=3, span=2.0, timeout=5.0, callback_group=None):
     finally:
         cm.destroy_subscription(sub)
     return frames
+
+
+class Detector:
+    """The whole detector behind one call, so it can be tested without any movement code:
+
+        det = Detector('/home/user/obstacle_pictures')
+        result = det.detect(node)                  # takes the photo, compares, answers
+        result = det.detect(frames=[cv2.imread('a.jpg')])    # or from photos you give it
+
+    `result` is an Identified (kind, scores, frame, why). The movement code only calls this."""
+
+    def __init__(self, photo_dir, topic='/camera/color/image_raw/compressed', frames=3,
+                 span=2.0, params=None, log_dir=''):
+        self.photo_dir, self.topic = photo_dir, topic
+        self.count, self.span = frames, span
+        self.params = params or PhotoParams()
+        self.log_dir = log_dir
+        self._refs = None
+
+    @property
+    def refs(self):
+        if self._refs is None:
+            self._refs = load_references(self.photo_dir, self.params)
+        return self._refs
+
+    def detect(self, node=None, frames=None, tag='', callback_group=None):
+        """Photo (from `frames`, or from the camera through `node`) -> Identified. Never raises:
+        a camera or OpenCV problem comes back as kind None with the reason in `why`."""
+        try:
+            if not self.refs:
+                return Identified(None, {}, -1, f'no reference photos in {self.photo_dir}')
+            if frames is None:
+                if node is None:
+                    return Identified(None, {}, -1, 'no node to take a photo with')
+                frames = grab_frames(node, self.topic, self.count, self.span,
+                                     callback_group=callback_group)
+            result = identify(frames, self.refs, self.params)
+        except Exception as e:
+            return Identified(None, {}, -1, f'detector failed: {e}')
+        if self.log_dir:
+            save_log(self.log_dir, frames, result, tag=tag)
+        return result
+
+
+def evaluate(det, folder):
+    """Accuracy on a folder of test photos laid out as folder/<true type>/*.jpg (photos NOT in the
+    reference folder). Returns (right, total, rows) with a row (true, said, scores, file) each."""
+    cv2 = _cv2()
+    rows = []
+    folder = os.path.expanduser(folder)
+    for path in sorted(glob.glob(os.path.join(folder, '*', '*'))):
+        if not path.lower().endswith(EXTS):
+            continue
+        img = cv2.imread(path)
+        if img is None:
+            continue
+        res = det.detect(frames=[img])
+        rows.append((os.path.basename(os.path.dirname(path)), res.kind, res.scores,
+                     os.path.basename(path)))
+    return sum(1 for t, k, _, _ in rows if t == k), len(rows), rows
+
+
+def main(argv=None):
+    """Test the detector on its own:
+
+      python3 -m lite3_obstacle_crossing.obstacle_photo --refs DIR --image a.jpg b.jpg
+      python3 -m lite3_obstacle_crossing.obstacle_photo --refs DIR --check TESTDIR
+      python3 -m lite3_obstacle_crossing.obstacle_photo --refs DIR --camera     (on the dog, ROS)
+    """
+    import argparse
+    ap = argparse.ArgumentParser(description=main.__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--refs', required=True, help='the reference photo folder')
+    ap.add_argument('--image', nargs='*', help='photo files to identify')
+    ap.add_argument('--check', help='folder of test photos, one subfolder per true type')
+    ap.add_argument('--camera', action='store_true', help='take a photo with the camera')
+    ap.add_argument('--topic', default='/camera/color/image_raw/compressed')
+    ap.add_argument('--log', default='', help='save the photo and scores here')
+    a = ap.parse_args(argv)
+    det = Detector(a.refs, topic=a.topic, log_dir=a.log)
+    print('references:', det.refs.names() or 'none found')
+    if a.image:
+        cv2 = _cv2()
+        for path in a.image:
+            img = cv2.imread(path)
+            r = Identified(None, {}, -1, 'cannot read the file') if img is None \
+                else det.detect(frames=[img], tag='file')
+            print(f'{path}: {r.kind or "unknown"}  scores {r.scores}  {r.why}')
+    if a.check:
+        right, total, rows = evaluate(det, a.check)
+        for true, said, scores, name in rows:
+            print(f'{"ok " if true == said else "BAD"} {true}/{name}: said {said or "unknown"} '
+                  f'{scores}')
+        print(f'{right}/{total} right')
+    if a.camera:
+        import threading
+        import rclpy
+        from rclpy.executors import SingleThreadedExecutor
+        rclpy.init()
+        node = rclpy.create_node('obstacle_photo_test')
+        ex = SingleThreadedExecutor()
+        ex.add_node(node)
+        threading.Thread(target=ex.spin, daemon=True).start()
+        r = det.detect(node, tag='camera')
+        print(f'camera: {r.kind or "unknown"}  scores {r.scores}  {r.why}')
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
