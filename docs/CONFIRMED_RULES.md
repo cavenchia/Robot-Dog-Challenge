@@ -34,6 +34,10 @@ Last updated 2026-11-22.
    final cell. No walking back in for room scans still to do, whatever the time left
    (`LITE3_SCAN_BACK_IN`, now off by default). (25 Nov, caven card: all 4 trial-2 sim runs
    that went back in lost ~100 s finding the exit again)
+   The final cell on the real course is one more cell OUTSIDE the 3x5 maze, past the exit gap
+   (caven 25 Nov): after the stop just inside the gap, the dog walks on through it to that
+   cell's middle (`final_outside: true` on the exit step in mission_auto.yaml, or
+   `LITE3_FINAL_OUTSIDE=true`; off in the sims until their courses have that cell).
 
 ## B. Exploration and backtracking
 
@@ -87,6 +91,10 @@ Last updated 2026-11-22.
    cell, and the dog can't turn back out between the walls. An outer side counts as a wall
    unless a way out was seen there. (25 Nov, caven card "Yes, skip tile dead ends"; trial 1's
    (2, 1): D tr485, K tr483, F tr489)
+   The stuck-twice fallback (walk to a neighbour cell) never walks back into a visited cell
+   holding a tile the dog already crossed; it tries other moves, then the teleop handover.
+   (25 Nov, caven card "Yes, not back onto them"; L tr501 t2 climbed the crossed pipe's 19 cm
+   edge to tilt 33)
 2. Turning on terrain only in bouts of ≤ 30° with a settle pause between them. (21 Nov)
 3. Stairs: never more than 30° of turning in total on the stairs. (21 Nov)
 4. Terrain gaits: per-type gaits (troughs General, blocks/triangles H-Step). H-Step between

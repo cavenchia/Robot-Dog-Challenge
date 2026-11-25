@@ -129,6 +129,9 @@ STUCK_HANDOVER_S = float(os.environ.get('LITE3_STUCK_HANDOVER_S', '150') or 0.0)
 # (d976f35). Off since 25 Nov (caven card: with the stairs and the curtain done, reaching the
 # exit ends the run in the final cell; all 4 trial-2 runs that went back in lost ~100 s finding
 # the exit again, E tr505 failed outside). LITE3_SCAN_BACK_IN=true brings it back
+# the final cell is one more cell outside the maze, past the exit gap (caven 25 Nov, real
+# course). LITE3_FINAL_OUTSIDE=true or the exit step's final_outside: true (mission_auto.yaml)
+FINAL_OUTSIDE = os.environ.get('LITE3_FINAL_OUTSIDE', 'false').lower() in ('true', '1', 'yes')
 SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'false').lower() in ('true', '1', 'yes')
 # the frozen 0.15 m back-off while rolled 12+ deg: off since e64ca55 (D tr151 t1 fell doing it),
 # but D tr152 t2 then froze 700 s at roll 20 on the blocks (passed with it on older pins).
@@ -5371,6 +5374,35 @@ class MissionRunner(Node):
             return 20.0
         return 45.0
 
+    def crossed_tile_cell(self, n):
+        """Visited cell n holds a tile (terrain or course-step track, never the stairs) the
+        dog already crossed: the stuck-twice walk never goes back onto it (caven card 25 Nov).
+        L tr501 t2: "stuck here twice: into cell (3, 0) square on from (4, 0)" walked back onto
+        the crossed pipe tile, climbed a 19 cm edge and reached tilt 33."""
+        cells = getattr(self, 'cells', None)
+        if not BOX_TILES or cells is None or n not in cells.first or self.obstacles is None:
+            return False
+        done = getattr(self, 'crossed_ids', set()) | getattr(self, 'passed_over_ids', set())
+        (cx, cy), _ = cell_centre(cells, n)
+        for t in self.obstacles.obstacles:
+            if not (t.crossed or t.id in done) or t.type == 'stairs' or \
+                    not (str(t.type).startswith('terrain') or t.type == 'course_step'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            mid = max(t.depth, 0.3) / 2
+            mx, my = tx + mid * math.cos(tyaw), ty + mid * math.sin(tyaw)
+            c_, s_ = math.cos(tyaw), math.sin(tyaw)
+            a = c_ * (cx - tx) + s_ * (cy - ty)
+            b = -s_ * (cx - tx) + c_ * (cy - ty)
+            if cells.of(mx, my) == n or (0.0 < a < max(t.depth, 0.3) and
+                                         abs(b) < max(t.face_width, t.entry_width) / 2):
+                if getattr(self, 'crossed_tile_logged', None) != (n, t.id):
+                    self.crossed_tile_logged = (n, t.id)
+                    self.log(f'explore: stuck here twice: not back into cell {n}, '
+                             f'{t.type} {t.id} there was crossed already')
+                return True
+        return False
+
     def walk_to_new_cell(self, robot):
         """Stuck a second time in the same spot: walk to the middle of a neighbouring cell
         the dog has never stood in (one Nav2 has a plan to), so the explore loop starts from
@@ -5398,6 +5430,8 @@ class MissionRunner(Node):
         for n in cells.neighbours(c):
             (x, y), _ = cell_centre(cells, n)
             if near_any((x, y), curt, 0.6 * cells.cell):
+                continue
+            if self.crossed_tile_cell(n):
                 continue
             if not self.cell_open_to(c, n):
                 # a wall on the map between: 559 r419 H walked at (0,2) through the sealed
@@ -5449,6 +5483,8 @@ class MissionRunner(Node):
             grid = Grid.from_msg(self.map)
             best = None
             for n in (pocket or cells.neighbours(c)):
+                if self.crossed_tile_cell(n):
+                    continue
                 if n in getattr(self, 'straight_failed', set()):
                     # a straight walk at it stalled before: 543 r280 J walked 1.47 m at cell
                     # (4,3) four times from the same spot, into the wall at (1.0,3.25), 11
@@ -11673,8 +11709,16 @@ class MissionRunner(Node):
                     self.log(f'exit: at ({robot[0]:.1f},{robot[1]:.1f}), outside the outline: '
                              'not the final cell')
                     return False
+                outside = FINAL_OUTSIDE or (isinstance(spec, dict) and
+                                            bool(spec.get('final_outside', False)))
+                if outside:
+                    # the real course (caven 25 Nov): the final cell is one more cell OUTSIDE
+                    # the 3x5 maze, past the exit gap. From the stop just inside the gap, on
+                    # through it to that cell's middle, half a cell past the outline
+                    robot = self.final_cell_outside(robot, ox, oy) or robot
+                    self.stop()
                 self.log(f'exit: stopped in the final cell at ({robot[0]:.1f},{robot[1]:.1f}), '
-                         f'facing the drone target')
+                         f'{"outside the maze, " if outside else ""}facing the drone target')
             return True
         gait = self.get_parameter('explore_walk_gait').value
         if robot is not None and gait and self.bounds is not None:
@@ -11690,6 +11734,47 @@ class MissionRunner(Node):
                 self.log(f'exit: out, walking {d:.2f} m on clear of the line')
                 self.walk_straight(d, gait)
         return True
+
+    def final_cell_outside(self, robot, ox, oy):
+        """Walk out through the exit gap to the middle of the final cell outside the maze
+        (half a cell past the outline), straight along (ox, oy). The SLAM map ahead caps the
+        walk. Returns the pose after, or None with no walk."""
+        gait = self.get_parameter('explore_walk_gait').value
+        b = self.bounds
+        if not gait or b is None or robot is None:
+            return None
+        cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.02
+        self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
+        here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        he = math.atan2(oy, ox) - here[2]
+        if abs(math.atan2(math.sin(he), math.cos(he))) > math.radians(25):
+            self.log(f'exit: not facing out through the gap ({math.degrees(he):.0f} deg off): '
+                     'no walk into the final cell outside')
+            return None
+        u, v = b.local(here[0], here[1])
+        c_, s_ = math.cos(b.start[2]), math.sin(b.start[2])
+        lu, lv = c_ * ox + s_ * oy, -s_ * ox + c_ * oy
+        if abs(lu) >= abs(lv):
+            din = b.xmax - u if lu > 0 else u - b.xmin
+        else:
+            din = b.ymax - v if lv > 0 else v - b.ymin
+        d = din + cell / 2
+        if self.map is not None:
+            free = free_distance(Grid.from_msg(self.map), here[0], here[1], here[2],
+                                 skip=0.35, max_range=d + 0.6, half_width=0.2)
+            cap = free - self.config.robot_length / 2 - 0.1
+            if cap < d:
+                self.log(f'exit: map clear {free:.2f} m out through the gap: '
+                         f'{max(cap, 0.0):.2f} m of {d:.2f} m')
+                d = cap
+        if d < din + 0.30:
+            # (not even 0.3 m past the outline: the cell outside not reached, stop where it is)
+            self.log(f'exit: no room to walk into the final cell outside the maze '
+                     f'({d:.2f} m, outline {din:.2f} m ahead)')
+            return None
+        self.log(f'exit: {d:.2f} m out through the gap into the final cell outside the maze')
+        self.walk_straight(d, gait)
+        return lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
 
     def final_mode(self):
         return bool(self.get_parameter('exit_final_cell').value)
