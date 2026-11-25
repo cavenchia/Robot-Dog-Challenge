@@ -146,7 +146,11 @@ Last updated 2026-11-22.
     tall, so it is measured, not a label. (25 Nov, caven card "Yes, H-Step when stairs-shaped")
     Widened to any tile-like type (terrain types and unknown, same shape test) (25 Nov, caven
     card "Yes, any tile-like type"). Height floor 0.55 m, was 0.60 (25 Nov, caven card "Yes,
-    0.55 m").
+    0.55 m"). With an 18 cm+ entry step the floor is 0.50 m (25 Nov, caven card
+    "Yes, 0.50 m"; H tr539 t2's real stairs read h 0.54, step 0.19).
+    Never stairs-shaped with a first step over 22 cm (25 Nov, caven card "Yes, not over 22 cm";
+    B tr608 t2 crossed the troughs/pipe at step 0.24 in H-Step and fell; real stairs read
+    0.14-0.19). `LITE3_STAIRS_SHAPED_MAX_STEP` sets it.
 13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
     The curtain is crossed with the cloth and the step-up in one committed move in the walking
     gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
@@ -162,6 +166,9 @@ Last updated 2026-11-22.
     gets one push at 0.3 m/s in the same gait for up to 20 s before giving up (caven 23 Nov: the
     real dog got over the 34 cm pipe only with ~15 s of full forward). `LITE3_STALL_PUSH=0`
     turns it off; another value sets the push speed. (23 Nov)
+    No stall push into a wall: when the crossing was cut short to stop at a wall or the course
+    outline, a stall in the last 0.45 m of its last step gives up without the push (caven card
+    25 Nov). (25 Nov)
     Opt-in two-phase box step-up (`LITE3_HSTEP_FRONT`, `on` = 0.45): H-Step until the body
     centre is 0.45 m past the edge, then on in H-Step 5 cm at a time (up to 0.30 m more) while
     the nose still points up 5 deg+, i.e. fully on the tile; then the full 2 s settle, switch to
@@ -215,13 +222,36 @@ Last updated 2026-11-22.
     to 0.40 m as far as the map is clear ahead) to get level, once per spot. It overrides the
     18 deg and raised-untracked no-walk cuts for that one walk; never when rolled 12+ deg to the
     side. `LITE3_FROZEN_WALK_ON=false` turns it off.
+    Not under +6 cm over the start floor either (the troughs ribs): no walk on there (25 Nov,
+    caven card "Yes, skip it under +6 cm" for the walk-on; G tr537 / E tr543 t1 12 -> 21 deg).
+    The hind-legs-in-a-gap walk on (`LITE3_GAP_WALK_ON`) is not run under +6 cm either (caven
+    card 25 Nov "Yes, only from 6 cm up"; trial-1 sims F618/F619/E614/L612/G602 12 -> 21 deg).
+    `LITE3_GAP_WALK_MIN_Z=0` turns that limit off. (25 Nov)
+    Tilted 6+ deg in this cell in the last 15 s (no tile tracked under it, the ribs): the
+    30 deg stepped turn is not started while leaning 10+ deg now (caven card 25 Nov "Yes, no
+    turn at 10+"; E tr615 t2 turned at tilt 12 and ended rolled 21). (25 Nov)
+    The frozen 10 deg stepped turn is not run under +6 cm either (the troughs ribs; caven card
+    25 Nov "Yes, skip it under +6 cm"; L tr661 t1 12 -> 21 deg). (25 Nov)
+    Exception (caven card 25 Nov "Walk on slowly after 30 s"): frozen 30 s at one spot on the
+    ribs under +6 cm with every move refused -> one slow walk forward across them at 0.10 m/s
+    in the box gait, as far as the map is clear (0.8 m at most), then the settle; once per
+    spot, not towards a stairs hint. `LITE3_RIBS_WALK_S=0` turns it off (E664/K668/F653 t1
+    froze to the end). (25 Nov)
+    Before that walk, if 20+ deg off the grid: square to the nearest grid axis in 10 deg steps
+    with the settle pause, stopping (no walk) if the tilt rises 3+ deg (caven card 25 Nov "Yes,
+    turn to the grid first", an exception to the no turn under +6 cm; square walks got loose
+    2/2, ~60 deg slants tipped 4/4). (25 Nov)
     Frozen the same way with a wall at the nose (no walk on possible): a 10 deg stepped turn
     away from the wall with the settle pauses, if the body's sweep clears the map, under 25 deg
-    tilt and not rolled 12+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
+    tilt and not rolled 15+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
     or less stay allowed on box tops" (22 Nov); added 23 Nov (proposed, not yet confirmed).
     The same 10 deg turn also when leaning 10-12 deg with a wall at the nose and no ramp turn
     (raised on an untracked cell), without waiting for a refused back-off (E tr101 t2, 506 s
     frozen at 11.8 deg); added 23 Nov (proposed, not yet confirmed).
+    Stepped 30 deg turns on a tile (the ramp-face turn, leaning under 18 deg) and the 10 deg
+    frozen turn are allowed rolled up to 15 deg, was 12 (25 Nov, caven card "Yes, up to 15 deg
+    roll"; trial 1's blocks behind the curtain hold the dog at roll 13, tilt 16).
+    `LITE3_TURN_ROLL_MAX=12` restores the old limit.
     Rolled 12-30 deg on a tile edge with the back-off refused (or no room behind): one slow
     0.15 m side step towards the low side (0.20 m/s, box gait), only where the map is clear
     that side, once per spot. caven 24 Nov chose this on a card ("slow side step down the
