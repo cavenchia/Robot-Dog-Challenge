@@ -1723,7 +1723,18 @@ class MissionRunner(Node):
             if e2 is None:
                 self.log(f'stuck on a terrain cell: not turning {math.degrees(err):.0f} deg, '
                          'both ways sweep a wall here')
-                return
+                # walls block every turn on a nearly level box top: caven's one slow move
+                # toward the cell middle (2026-11-24 card, box_centre_move's own limits), then
+                # the turn again. E780 t1 (flat trial 1): on triangles 5's top at tilt 8, this
+                # line x24 and 'not side-stepping' x14 to the end
+                if self.box_centre_move(robot, 'stuck on a terrain cell'):
+                    r2 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                    e2 = self.sweep_ok(r2, err)
+                    if e2 is None:
+                        return
+                    robot = r2
+                else:
+                    return
             err = e2
             self.log(f'stuck on a terrain cell: turning {math.degrees(err):.0f} '
                      f'deg in {math.degrees(step):.0f} deg steps' + self.lean_txt())
