@@ -2747,6 +2747,20 @@ class MissionRunner(Node):
             b = -s_ * (x - sp[0]) + c * (y - sp[1])
             da = max(0.0, -a, a - sp[3])
             return math.hypot(da, max(0.0, abs(b) - 0.5)) < 0.8
+        if sp is not None:
+            # any other label too, facing back the way the stairs were crossed (120+ deg off)
+            # with its entry within 0.7 m of the flight's footprint: the stairs from their far
+            # end. H tr742 t2 crossed them as course_step 20 into (4, 2), then "terrain_triangles
+            # 15: stairs-shaped (h 0.66, face 0.99): crossing it as the stairs" back into (4, 0).
+            # (A tile past the stairs faces the same way: not caught)
+            oyaw = pose_xyyaw(o.entry_pose)[2]
+            dyaw = math.atan2(math.sin(oyaw - sp[2]), math.cos(oyaw - sp[2]))
+            if abs(dyaw) > math.radians(120.0):
+                c, s_ = math.cos(sp[2]), math.sin(sp[2])
+                a = c * (x - sp[0]) + s_ * (y - sp[1])
+                b = -s_ * (x - sp[0]) + c * (y - sp[1])
+                da = max(0.0, -a, a - sp[3])
+                return math.hypot(da, max(0.0, abs(b) - 0.5)) < 0.7
         return False
 
     def curtain_in_tile(self, o):
