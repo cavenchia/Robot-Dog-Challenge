@@ -115,7 +115,7 @@ RIBS_WALK_SPEED = 0.10
 # rails, so the band leaves them). Run 1's terrain_triangles 8 (h 0.43-0.51) on the
 # kitchen/market divider end was a gateway into flat (2,0); run 3's 11/12/17 (h 0.48-0.55)
 # backed the dog into the kitchen. LITE3_FURNITURE_H=0.35 turns it on
-FURNITURE_H = float(os.environ.get('LITE3_FURNITURE_H', '0') or 0)
+FURNITURE_H = float(os.environ.get('LITE3_FURNITURE_H', '0.35') or 0)
 FURNITURE_H_TOP = 0.62
 # frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
@@ -3798,6 +3798,46 @@ class MissionRunner(Node):
         self.sleep(1.0)
         return best
 
+    def square_to_grid_first(self, robot, why):
+        """Before a leaning walk on off a tile (caven 2026-11-25 card, as the ribs walk): more
+        than 20 deg off the course grid, turn to its nearest axis in 10 deg steps with the
+        settle pause between, stopping if the tilt rises 3 deg+. 'ok' (square already),
+        'turned', or 'tilt' (stopped: no walk on from here). A spot where the tilt rose is
+        not tried again."""
+        gy = self.bounds.start[2] if getattr(self, 'bounds', None) is not None else 0.0
+        ax_ = gy + round((robot[2] - gy) / (math.pi / 2)) * (math.pi / 2)
+        off_ = math.atan2(math.sin(ax_ - robot[2]), math.cos(ax_ - robot[2]))
+        if abs(off_) <= math.radians(20.0):
+            return 'ok'
+        bad = self.__dict__.setdefault('square_tilt_spots', [])
+        if any(math.hypot(robot[0] - q[0], robot[1] - q[1]) < 0.3 for q in bad):
+            self.log(f'{why}: {math.degrees(off_):.0f} deg off the grid, the square-up tilted '
+                     'the dog here before: no walk on')
+            return 'tilt'
+        zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        t0_ = zt0[1] if zt0 is not None else 0.0
+        self.log(f'{why}: leaning, {math.degrees(off_):.0f} deg off the grid: squaring up in '
+                 '10 deg steps before the walk on (caven 2026-11-25 card)' + self.lean_txt())
+        self.box_gait_if_raised('square-up before the walk on')
+        self.stop()
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        rem = off_
+        while abs(rem) > math.radians(5.0):
+            part = max(-math.radians(10.0), min(math.radians(10.0), rem))
+            done_t = self.turn(part)
+            self.sleep(self.get_parameter('terrain_turn_pause').value)
+            zt1 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if zt1 is not None and zt1[1] > t0_ + math.radians(3.0):
+                self.log(f'{why}: tilt rose to {math.degrees(zt1[1]):.0f} deg in the square-up: '
+                         'no more turning, no walk on')
+                bad.append((robot[0], robot[1]))
+                return 'tilt'
+            if done_t is not None and done_t < abs(part) / 3:
+                self.log(f'{why}: the square-up stalled: walking on from here')
+                break
+            rem -= part
+        return 'turned'
+
     def level_first(self, why, deg=None):
         """Under LITE3_BOX_TILES: leaning 10+ deg (on a box edge), one committed straight walk
         on before any goal or turn. 3x5_real trial 2 on b24b971: "raised: z +0.100, tilt
@@ -3828,6 +3868,15 @@ class MissionRunner(Node):
             return True
         self._leveling = True
         try:
+            if robot is not None:
+                # caven 2026-11-25 card "Yes, on any tile": square to the grid first (D747 t1
+                # fell: a 20 deg turn on the triangles left it 28 deg off their axis, the
+                # 0.40 m walk on slanted across a triangle face, tilt 15 -> 32)
+                sq_ = self.square_to_grid_first(robot, why)
+                if sq_ == 'tilt':
+                    return not self.leaning_steep(deg)
+                if sq_ == 'turned':
+                    robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
             d = 0.4
             if robot is not None and self.map is not None:
                 # only as far as the map is clear: walked into the wall in front 9 times a
@@ -6271,6 +6320,8 @@ class MissionRunner(Node):
                 self.log(f'explore: {why}: the square-on walk into {n} runs over {over_.type} '
                          f'{over_.id} (tracked from another cell): not walking it')
                 return False
+            if not self.dead_end_look_ok(n, nb, why):
+                return False
             walk_d = min(math.hypot(x - now[0], y - now[1]), cap or 9.0)
             if off > 8.0 and self.map is not None:
                 # 8-20 deg off (a turn refused, "both ways sweep a wall"): the walk goes along
@@ -6322,6 +6373,43 @@ class MissionRunner(Node):
             self.get_logger().info(f'explore: {why}: no square-on way into {n}: ' +
                                    ', '.join(skipped_nb), throttle_duration_sec=5.0)
         return False
+
+    def dead_end_look_ok(self, n, nb, why):
+        """caven 25 Nov card 'Yes, photo and VLM first': before a square-on walk into a dead-end
+        cell holding a raised track (it reads as a box tile), a photo to the VLM from where the
+        dog stands, lined up on it. In only if the answer is no room (rooms sit only in dead
+        ends). Real dog 25 Nov flat_rooms: Room 1's furniture at its entrance read as
+        'unknown 14 ... h 0.48', walked on square in the box gait, the room decided after.
+        No answer: not in this time; after two unanswered looks, in."""
+        if getattr(self, 'scene_look_pub', None) is None or self.obstacles is None:
+            return True
+        cells = self.cells
+        if not any(not o.crossed and o.type not in ('stairs', 'course_step') and
+                   cells.of(*pose_xyyaw(o.entry_pose)[:2]) == n
+                   for o in self.obstacles.obstacles):
+            return True
+        others = [m for m in cells.neighbours(n) if m != nb]
+        if any(self.cell_open_to(n, m) for m in others):
+            return True             # not a dead end
+        if n in getattr(self, 'dead_end_clear', set()):
+            return True
+        looks = self.__dict__.setdefault('dead_end_looks', {})
+        looks[n] = looks.get(n, 0) + 1
+        if looks[n] > 2:
+            self.log(f'explore: {why}: dead end {n}: two looks with no answer: walking in')
+            return True
+        ans = self.scene_look(f'dead end {n} before walking in', wait=8.0)
+        if ans is None or ans.get('brain') == 'none' or ans.get('error'):
+            self.log(f'explore: {why}: dead end {n}: no VLM answer: not walking in now')
+            return False
+        st_ = str(ans.get('scene_type') or 'none').strip().lower()
+        if st_ not in ('', 'none', 'null', 'corridor', 'empty'):
+            self.__dict__.setdefault('look_room_cells', set()).add(n)
+            self.log(f'explore: {why}: dead end {n}: the VLM says {st_}: a room, not walking in')
+            return False
+        self.__dict__.setdefault('dead_end_clear', set()).add(n)
+        self.log(f'explore: {why}: dead end {n}: the VLM says no room: walking in')
+        return True
 
     def walk_to_unvisited(self, robot):
         """Walk to the nearest cell the dog has never stood in that Nav2 plans to. True if
@@ -8063,6 +8151,8 @@ class MissionRunner(Node):
             self.scene_room_cells_logged = sc_
             self.log(f'scene room cells: {sorted(sc_)} (from {sorted(getattr(self, "scene_room_xy", set()))})')
         out |= sc_
+        # dead ends the VLM called a room from their opening (dead_end_look_ok)
+        out |= getattr(self, 'look_room_cells', set())
         for it in (getattr(self, 'items', None) or {}).values():
             if not str(it.get('type', '')).startswith('room_'):
                 continue
