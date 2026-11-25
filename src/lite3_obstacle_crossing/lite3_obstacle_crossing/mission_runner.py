@@ -4996,6 +4996,9 @@ class MissionRunner(Node):
             d = min(dist if k == 0 else min(dist0, 0.15), room[sg] - 0.17 - 0.05)
             side = "left" if sg > 0 else "right"
             if d < 0.05:
+                # (say so: D tr485 t1 logged only the right side's refusal 50 times)
+                self.get_logger().info(f'not side-stepping {side}: {room[sg]:.2f} m of room on '
+                                       'the map that side', throttle_duration_sec=10.0)
                 continue
             why = self.edge_guard(robot, sg)
             if why is None and BOX_TILES:
