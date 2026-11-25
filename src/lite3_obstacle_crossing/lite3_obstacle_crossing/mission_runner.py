@@ -1819,6 +1819,24 @@ class MissionRunner(Node):
                     return t
         return None
 
+    def pitch_edge_on_leg(self, robot, heading, d, margin=0.35):
+        """An edge the dog pitched up on earlier (pitch_edges) within margin of the body's
+        path d m along heading (plus half a body length), or None. J tr454 t2: stepped back
+        from trial 2's untracked stairs at 91 s, then an exit route leg walked onto them."""
+        pe = getattr(self, 'pitch_edges', [])
+        if not pe:
+            return None
+        c, s_ = math.cos(heading), math.sin(heading)
+        L = d + self.config.robot_length / 2
+        for ex_, ey_, t_ in pe:
+            if time.monotonic() - t_ > 240.0:
+                continue        # (4 min: not for good, it may be the only way on)
+            a = c * (ex_ - robot[0]) + s_ * (ey_ - robot[1])
+            b = -s_ * (ex_ - robot[0]) + c * (ey_ - robot[1])
+            if 0.0 < a < L + margin and abs(b) < 0.25 + margin:
+                return (ex_, ey_)
+        return None
+
     def mid_cell_mark(self, robot, free, margin=0.25):
         """Is the map mark `free` m ahead of the dog inside a cell, at least `margin` m from
         every cell edge line? Course walls stand on the cell edges (1.02 m grid, ~0.1 m off at
@@ -3105,6 +3123,12 @@ class MissionRunner(Node):
                         if self.enter_cell_square(n_c, robot, f'{label} onto a tile'):
                             continue
                         return False
+            pe_ = self.pitch_edge_on_leg(robot, math.atan2(wy - robot[1], wx - robot[0]), d) \
+                if BOX_TILES else None
+            if over is None and pe_ is not None:
+                self.log(f'{label}: the leg to ({wx:.1f},{wy:.1f}) runs past an edge it pitched '
+                         f'up on at ({pe_[0]:.2f},{pe_[1]:.2f}): not walking it')
+                return False
             if over is not None:
                 # a route leg is a plain walk in the walk gait: not over a tile (C12), crossed
                 # or not. D tr65 t1: the curtain line-up route's 1.20 m leg ran over the
@@ -3323,7 +3347,8 @@ class MissionRunner(Node):
                     # side steps (G tr449 t2: stepped back, then a stuck side step went onto it)
                     hl_ = self.config.robot_length / 2
                     self.__dict__.setdefault('pitch_edges', []).append(
-                        (cur[0] + hl_ * math.cos(cur[2]), cur[1] + hl_ * math.sin(cur[2])))
+                        (cur[0] + hl_ * math.cos(cur[2]), cur[1] + hl_ * math.sin(cur[2]),
+                         time.monotonic()))
                     break
             if along > best + (0.02 if stall_s else 0.03):
                 best, best_t = along, time.monotonic()
@@ -4980,7 +5005,7 @@ class MissionRunner(Node):
                 continue
             pe_ = None
             hl_ = self.config.robot_length / 2
-            for ex_, ey_ in getattr(self, 'pitch_edges', []):
+            for ex_, ey_, _t in getattr(self, 'pitch_edges', []):
                 # the body after the step (its rectangle, 0.25 m half width with the legs)
                 cx_ = robot[0] + d * math.cos(heading)
                 cy_ = robot[1] + d * math.sin(heading)
@@ -5423,8 +5448,10 @@ class MissionRunner(Node):
                 risky = None
             else:
                 return False
+        skipped_nb = []
         for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
             if nb not in cells.first or not self.cell_open_to(nb, n):
+                skipped_nb.append(f'{nb} {"unvisited" if nb not in cells.first else "walled"}')
                 continue
             (bx, by), _ = cell_centre(cells, nb)
             near = math.hypot(robot[0] - bx, robot[1] - by) <= 0.25
@@ -5588,6 +5615,11 @@ class MissionRunner(Node):
                              'times: not again')
                     return False
             return True
+        if skipped_nb:
+            # (say why: H tr460 t2 "a square-on walk into cell (2, 0)" returned with no line,
+            # up on a box to the end)
+            self.get_logger().info(f'explore: {why}: no square-on way into {n}: ' +
+                                   ', '.join(skipped_nb), throttle_duration_sec=5.0)
         return False
 
     def walk_to_unvisited(self, robot):
@@ -8436,6 +8468,13 @@ class MissionRunner(Node):
                      f'{gait} at {STEPUP_SPEED:.2f} m/s after a pause')
             self.stop()
             self.sleep(self.get_parameter('terrain_turn_pause').value)
+        pe_ = self.pitch_edge_on_leg(p0, p0[2], walk) if BOX_TILES else None
+        if pe_ is not None:
+            self.log(f'walk: plan step {cur} -> {tgt} runs past an edge it pitched up on at '
+                     f'({pe_[0]:.2f},{pe_[1]:.2f}): no straight walk')
+            self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
+            self.cw_pick_t = time.monotonic()
+            return 'acted'
         self.pitch_stopped = None
         if not kw and STEP_BACK_PITCH > 0.0:
             # plain floor: stop if the front feet pitch up in the first 0.3 m (caven card)
