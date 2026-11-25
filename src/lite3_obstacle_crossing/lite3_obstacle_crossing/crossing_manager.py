@@ -2385,7 +2385,7 @@ class CrossingManager(Node):
                 free = free_distance(Grid.from_msg(self.map), *robot,
                                      skip=max(0.2, along + 0.25), max_range=total + half + 0.5,
                                      half_width=0.22)
-                cap = free - half - 0.15
+                cap = free - max(half + 0.15, 0.60)     # (room to turn there, F tr607 t1)
                 if cap < total and cap >= along + half + 0.1:
                     self.get_logger().info(f'curtain {o.id}: a wall {free:.2f} m ahead past the '
                                            f'cloth: crossing {cap:.2f} m, not {total:.2f}')
@@ -2407,7 +2407,7 @@ class CrossingManager(Node):
                         t_out = min(t_out, (lo_ - p_) / d_)
                 ex, ey, _ = pose_xyyaw(o.entry_pose)
                 along = math.cos(robot[2]) * (ex - robot[0]) + math.sin(robot[2]) * (ey - robot[1])
-                cap = t_out - half - 0.15
+                cap = t_out - max(half + 0.15, 0.60)    # (room to turn there, E tr603 t1)
                 if cap < total:
                     # (never past the outline: with the outline nearer than the tail clearing
                     # the cloth, just clear of the cloth, not the whole plan. F tr540 t1 planned
