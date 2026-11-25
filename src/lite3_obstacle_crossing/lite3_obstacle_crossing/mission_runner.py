@@ -11320,6 +11320,37 @@ class MissionRunner(Node):
         # r251 E crossed its stairs, saw no gap, walked to a side wall and "stopped in the
         # final cell" 2.7 m from the real one (also 548 r250 E, 547 r233 E)
         other = [r for r in other if far_wall(r)]
+
+        def side_by_tile(r):
+            # a side-wall way out (not the wall the dog started facing) beside a tracked tile
+            # (stairs, terrain, unknown; not the curtain): the wall behind a box reads open on
+            # the map. F tr365 t1 (stairs + curtain done, the post-curtain blocks tile against
+            # trial 1's west wall): "way out at (-0.0,3.6)", stopped in (0,3), one cell short;
+            # also K tr350, D tr355, E tr346 on the same box
+            if self.obstacles is None or self.bounds is None:
+                return False
+            n = self.bounds.outward(r[1], r[2])
+            if math.cos(sy0) * n[0] + math.sin(sy0) * n[1] > 0.7:
+                return False
+            for t in self.obstacles.obstacles:
+                if not t.confirmed or t.type.startswith('curtain') or \
+                        t.id in getattr(self, 'not_cells', ()):
+                    continue
+                tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+                c, s_ = math.cos(tyaw), math.sin(tyaw)
+                a = c * (r[1] - tx) + s_ * (r[2] - ty)
+                b = -s_ * (r[1] - tx) + c * (r[2] - ty)
+                if -0.35 < a < max(t.depth, 0.3) + 0.35 and \
+                        abs(b) < max(t.face_width, t.entry_width) / 2 + 0.35:
+                    return True
+            return False
+        n_bt = len(good) + len(other)
+        good = [r for r in good if not side_by_tile(r)]
+        other = [r for r in other if not side_by_tile(r)]
+        if len(good) + len(other) < n_bt:
+            self.log(f'exit: {n_bt - len(good) - len(other)} side-wall way(s) out beside a '
+                     'tracked tile left out (the wall behind a box reads open)')
+
         def wide(r):
             # a gap seen open the width of a missing wall first, nearest after that: 548 r260 H
             # and 545 r259 F left "at (3.5,6.1)" and "(3.2,6.1)", the nearest of 7 and 36 seen
