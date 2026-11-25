@@ -24,7 +24,9 @@ from . import shortcut_course as S
 
 CELL = 1.02
 TIME_LIMIT = 360.0
-REAL_TERRAIN = ('terrain_triangles', 'terrain_troughs', 'terrain_blocks', 'terrain_pipe')
+# caven 25 Nov 2026 19:53Z: troughs and pipe removed from the real course; their cells are bare
+# floor now (his card: 'plain floor in their cells')
+REAL_TERRAIN = ('terrain_triangles', 'terrain_blocks')
 # box height under each tile model, so its top is a ~20 cm step from the floor (caven
 # 2026-11-22). The triangles model already has a 10 cm base and a 20 cm ledge
 # pipe (caven 23 Nov): a 10 cm platform (6 cm cell floor + 4 cm box), pipe top 34 cm up
@@ -35,7 +37,7 @@ PIPE_TOP = 0.34
 LIFT = {'terrain_troughs': 0.10, 'terrain_blocks': 0.05, 'terrain_pipe': 0.04,
         'terrain_triangles': 0.0}
 BLOCK_HEIGHTS = [0.10, 0.15]          # on the 5 cm box: block tops 15-20 cm up
-BEHIND_CURTAIN = ('terrain_blocks', 'terrain_pipe')
+BEHIND_CURTAIN = ('terrain_blocks',)
 D4 = S.D4
 
 
@@ -211,8 +213,9 @@ TRIALS = {
     1: dict(
         title='trial maze 1 (photos 22 Nov)',
         cols=3, rows=5, start=(1, 0), exit=(0, 4),
-        kinds={(0, 1): 'terrain_triangles', (1, 1): 'terrain_troughs',
-               (0, 3): 'terrain_blocks', (0, 4): 'terrain_pipe', (2, 2): 'stairs'},
+        # (1, 1) troughs and (0, 4) pipe removed 25 Nov: bare floor
+        kinds={(0, 1): 'terrain_triangles',
+               (0, 3): 'terrain_blocks', (2, 2): 'stairs'},
         curtain=((1, 3), (0, 3)),
         rooms={(0, 0): 'room_workshop', (0, 2): 'room_medical', (2, 0): 'room_kitchen',
                (2, 4): 'room_bathroom'},
@@ -226,8 +229,9 @@ TRIALS = {
     2: dict(
         title='trial maze 2 (photos 22 Nov)',
         cols=3, rows=5, start=(2, 0), exit=(0, 4),
-        kinds={(1, 1): 'terrain_triangles', (1, 2): 'terrain_troughs',
-               (2, 1): 'terrain_blocks', (2, 3): 'terrain_pipe', (1, 4): 'stairs'},
+        # (1, 2) troughs and (2, 3) pipe removed 25 Nov: bare floor
+        kinds={(1, 1): 'terrain_triangles',
+               (2, 1): 'terrain_blocks', (1, 4): 'stairs'},
         curtain=((2, 2), (2, 3)),
         # (0, 3): a room left of the market stall, open to (0, 2) (caven 2026-11-22)
         rooms={(1, 0): 'room_workshop', (1, 3): 'room_electrical', (0, 0): 'room_bathroom',
@@ -274,7 +278,8 @@ def real_course(seed, cols=3, rows=5, rooms=(3, 4), tries=50):
             kinds[cur] = t
             terrain.remove(t)
             # caven 2026-11-22: the curtain can hang between two tiles, box on both sides
-            if rng.random() < 0.5 and front in free:
+            if rng.random() < 0.5 and front in free and \
+                    any(x != 'terrain_triangles' for x in terrain):
                 kinds[front] = next(x for x in terrain if x != 'terrain_triangles')
                 terrain.remove(kinds[front])
                 free.remove(front)
@@ -290,13 +295,13 @@ def real_course(seed, cols=3, rows=5, rooms=(3, 4), tries=50):
         tri = [c for c, t in kinds.items() if t == 'terrain_triangles']
         if tri and not straight(tri[0]):
             # the sim's triangles model has no safe way out sideways (shortcut_course): swap
-            # with a straight tile, else make it troughs
+            # with a straight tile, else make it blocks (troughs removed 25 Nov)
             sw = [c for c, t in kinds.items() if t not in ('stairs', 'terrain_triangles')
                   and c != cur and straight(c)]
             if sw:
                 kinds[tri[0]], kinds[sw[0]] = kinds[sw[0]], 'terrain_triangles'
             else:
-                kinds[tri[0]] = 'terrain_troughs'
+                kinds[tri[0]] = 'terrain_blocks'
         edges = L['edges'] - {frozenset((front, cur))}
         room_kinds = list(ROOM_TYPES)
         rng.shuffle(room_kinds)
