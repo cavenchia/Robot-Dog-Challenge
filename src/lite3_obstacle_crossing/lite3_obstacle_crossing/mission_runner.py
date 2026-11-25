@@ -5469,6 +5469,12 @@ class MissionRunner(Node):
                       cells.of(*pose_xyyaw(o.entry_pose)[:2]) in (n, nb) and
                       abs(pose_xyyaw(o.entry_pose)[0] - x) + abs(pose_xyyaw(o.entry_pose)[1] - y)
                       <= 1.0}
+            # nor the tile the dog stands on: walking off it is the way off, not a walk over
+            # it (E851 t1: level on the triangles top, "runs over terrain_cell 5 (tracked from
+            # another cell)" x3 for its own tile, then every other move refused, 480 s)
+            under_ = self.track_under(now)
+            if under_ is not None:
+                ignore.add(under_[0].id)
             over_ = self.tile_on_leg(now, now[2], math.hypot(x - now[0], y - now[1])) \
                 if BOX_TILES else None
             if over_ is not None and over_.id not in ignore and \
