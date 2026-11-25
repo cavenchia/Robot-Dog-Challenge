@@ -47,6 +47,7 @@ or skips it if the operator chose skip (for example after driving the dog over t
 The dog finds obstacles itself: nothing in the mission says where an obstacle is.
 """
 
+import collections
 import json
 import math
 import os
@@ -542,6 +543,10 @@ class MissionRunner(Node):
             return
         self.track_walk_out(p)
         self.stuck_watch(p)
+        zt_r = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if zt_r is not None:
+            self.__dict__.setdefault('tilt_hist', collections.deque(maxlen=40)).append(
+                (time.monotonic(), p[0], p[1], zt_r[1]))
         tr = self.__dict__.setdefault('walk_trail', [])
         if not tr:
             # the whole body's footprint where it stands first (the start)
@@ -1340,8 +1345,12 @@ class MissionRunner(Node):
             return False
         if BOX_TILES and self.up_on_box():
             return self.box_goto(x, y)
-        if BOX_TILES and self.raised():
+        if BOX_TILES:
             zt_g = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            here_g = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+            if zt_g is not None and here_g is not None:
+                # (the largest tilt in this cell in the last 15 s: F tr521 t1, troughs ribs)
+                zt_g = (zt_g[0], max(zt_g[1], self.recent_tilt_here(here_g)))
             if zt_g is not None and zt_g[1] >= math.radians(6.0):
                 # leaning 6+ deg on a tile (troughs ribs: no measured edge, so not "up on a
                 # box"): no Nav2 leg, it turns in place as it goes. E tr497 t1: tilt 12, a 10 deg
@@ -1599,6 +1608,23 @@ class MissionRunner(Node):
         self.stop()
         return abs(turned)
 
+    def recent_tilt_here(self, robot, secs=15.0, r=0.4):
+        """The largest body tilt (rad) sampled in the last secs s in the dog's own cell (or
+        within r m of it with no cells): on trial 1's troughs the body reads level for a moment
+        between tilts of 12+. F tr521 t1: tilt 12.4 at 43.7 at the troughs' near edge, then at
+        49.3 on their far edge, same cell, the frontier's face() turned 165 deg in one go and
+        Nav2 followed, tilt 21."""
+        now = time.monotonic()
+        cells = getattr(self, 'cells', None)
+        c = cells.of(robot[0], robot[1]) if cells is not None else None
+
+        def near(h):
+            if c is not None:
+                return cells.of(h[1], h[2]) == c
+            return math.hypot(h[1] - robot[0], h[2] - robot[1]) < r
+        recent = [h[3] for h in getattr(self, 'tilt_hist', ()) if now - h[0] < secs and near(h)]
+        return max(recent) if recent else 0.0
+
     def face(self, x, y, min_deg=35.0, dwell=1.0, force=False, look=False):
         """Turn on the spot to face (x, y) and look for dwell s before driving there, so the
         camera has seen the floor on the way. Nav2 turns while it drives, and the camera
@@ -1620,6 +1646,18 @@ class MissionRunner(Node):
             return
         step = math.radians(self.get_parameter('terrain_turn_max_deg').value)
         under = self.track_under(robot)
+        if BOX_TILES and not look and abs(err) > step and under is None and \
+                self.recent_tilt_here(robot) >= math.radians(6.0):
+            # tilted 6+ deg in this cell in the last 15 s, no tile tracked under it (ribs):
+            # a terrain turn, 30 deg steps with a pause between (caven's terrain turn rule),
+            # not one big turn. F tr521 t1 turned 165 deg in one go mid-rib, tilt 21
+            self.log(f'tilted 6+ deg in this cell just now: turning {math.degrees(err):.0f} deg in '
+                     f'{math.degrees(step):.0f} deg steps')
+            self.stop()
+            self.sleep(self.get_parameter('terrain_turn_pause').value)
+            self.stepped_turn(robot, err, step, min_deg)
+            self.sleep(dwell)
+            return
         if force and under is not None and under[0].type in NO_TURN_TYPES:
             # never on the stairs, not even when the forced turn (nose against a wall, no other
             # way) asks for one (caven 2026-11-21: no turning on the stairs). Every terrain
