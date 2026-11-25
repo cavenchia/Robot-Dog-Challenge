@@ -5019,6 +5019,17 @@ class MissionRunner(Node):
                      f'{max(d, 0.0) + 0.08:.2f} m off the nose: no walk on')
             done.append((robot[0], robot[1]))
             return False
+        d0 = d
+        while d >= 0.1 and self.tile_on_leg(robot, robot[2], d) is not None:
+            # across the ribs, not on up the next tile: L tr706 / B tr704 t1 walked 0.80 m west
+            # off the ribs up the triangles ledge, tilt 12 -> 20 -> 23, frozen
+            d -= 0.05
+        if d < 0.1:
+            o_ = self.tile_on_leg(robot, robot[2], d0)
+            self.log(f'{why}: frozen on the ribs {now - rs[0]:.0f} s, but {o_.type} {o_.id} '
+                     'right ahead: no walk on')
+            done.append((robot[0], robot[1]))
+            return False
         done.append((robot[0], robot[1]))
         zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         tilt = f'{math.degrees(zt[1]):.0f}' if zt is not None else '?'
@@ -5029,7 +5040,9 @@ class MissionRunner(Node):
         self.sleep(self.get_parameter('terrain_turn_pause').value)
         t = Twist()
         t.linear.x = RIBS_WALK_SPEED
-        self.timed_move(t, d, RIBS_WALK_SPEED, robot, robot[2], max_tilt=math.radians(25.0))
+        # stop on a 5+ deg rise (a foot climbing something), under 20
+        cap_ = min(math.radians(20.0), (zt[1] if zt is not None else 0.0) + math.radians(5.0))
+        self.timed_move(t, d, RIBS_WALK_SPEED, robot, robot[2], max_tilt=cap_)
         self.stop()
         self.sleep(self.get_parameter('terrain_turn_pause').value)
         self.ribs_stuck = None
