@@ -2660,6 +2660,40 @@ class MissionRunner(Node):
                 return t
         return None
 
+    def mark_passed_over(self, o, start, end):
+        """After a curtain crossing: a confirmed terrain or course-step track (never the
+        stairs) whose footprint the straight line from start to end ran along, with the dog
+        ending past its far edge, was crossed too. H tr513 t2: the trial 2 curtain hangs on
+        the pipe tile; course_step 20 stayed uncrossed after curtain 1 went through at 87 s,
+        and the explore gateway took the dog back over the pipe at 122 s (frozen to the end)."""
+        if start is None or end is None or self.obstacles is None:
+            return
+        done = getattr(self, 'crossed_ids', set())
+        seg = math.hypot(end[0] - start[0], end[1] - start[1])
+        if seg < 0.5:
+            return
+        for t in self.obstacles.obstacles:
+            if t.id == o.id or t.crossed or t.id in done or not t.confirmed or \
+                    not (str(t.type).startswith('terrain') or t.type == 'course_step'):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+
+            def ab(px, py):
+                return (c * (px - tx) + s_ * (py - ty), -s_ * (px - tx) + c * (py - ty))
+            a0, _ = ab(start[0], start[1])
+            a1, b1 = ab(end[0], end[1])
+            depth = max(t.depth, 0.3)
+            w = max(t.face_width, t.entry_width) / 2
+            # started at or before its entry face, ended past its far edge, along its axis
+            # (the travel within 30 deg of the track's yaw) and inside its width at the end
+            heading = math.atan2(end[1] - start[1], end[0] - start[0])
+            along = math.cos(heading - tyaw) > math.cos(math.radians(30))
+            if a0 < 0.15 and a1 > depth and abs(b1) < w and along:
+                self.__dict__.setdefault('passed_over_ids', set()).add(t.id)
+                self.log(f'{t.type} {t.id}: passed over on the {o.type} {o.id} crossing: '
+                         'crossed too')
+
     def cross_track(self, o):
         """Cross track o with the crossing manager. True if crossed."""
         if not self.track_in_course(o):
@@ -2768,6 +2802,8 @@ class MissionRunner(Node):
                 self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
         if 'curtain' not in self.crossed_types and self.walked_through_curtain():
             self.crossed_types.add('curtain')
+        if str(o.type).startswith('curtain'):
+            self.mark_passed_over(o, start_pose, end_pose)
         if msg:
             # the crossing manager's own type at the end ("crossed obstacle 11 (stairs)"):
             # the stairs picked as triangles and relabelled course_step afterwards left the
@@ -6816,7 +6852,8 @@ class MissionRunner(Node):
                      if t.type == 'stairs' and t.crossed] if musts_done else []
         for o in (self.obstacles.obstacles if self.obstacles else []) + \
                 self.stairs_hints(state):
-            if o.crossed or o.id in state['blocked'] or o.id in state['crossed']:
+            if o.crossed or o.id in state['blocked'] or o.id in state['crossed'] or \
+                    o.id in getattr(self, 'passed_over_ids', ()):
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
