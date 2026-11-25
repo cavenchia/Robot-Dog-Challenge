@@ -4621,8 +4621,10 @@ class MissionRunner(Node):
                  'clear: one slow 0.30 m walk on (hind legs caught in a gap)')
         t = Twist()
         t.linear.x = STEPUP_SPEED
+        # (tilt + 4 deg stop, was + 8: K tr444 t1 walked on at 12, stopped at 21 rolled,
+        # frozen to the end)
         self.timed_move(t, 0.30, STEPUP_SPEED, robot, robot[2],
-                        max_tilt=min(math.radians(24.0), zt[1] + math.radians(8.0)))
+                        max_tilt=min(math.radians(20.0), zt[1] + math.radians(4.0)))
         self.stop()
         self.sleep(self.get_parameter('terrain_turn_pause').value)
         return True
@@ -5326,7 +5328,7 @@ class MissionRunner(Node):
                      'into the outer wall: square on in anyway, in the box gait')
             risky = None
         if risky is not None and n in getattr(self, 'square_looked', set()) \
-                and float(getattr(risky, 'max_height', 0.0) or 0.0) < 0.60 and \
+                and float(getattr(risky, 'max_height', 0.0) or 0.0) < 0.48 and \
                 risky.type not in ('stairs', 'course_step'):
             # looked at, still untyped, not rail-high, and square to the walk in (entry yaw
             # within 20 deg of the axis from the dog's cell): head on in the box gait, as any
