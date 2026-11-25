@@ -11892,8 +11892,13 @@ class MissionRunner(Node):
                     if cells_.of(qx - 0.3 * ox, qy - 0.3 * oy) == here and \
                             self.map is not None and \
                             seen_exit_gap(Grid.from_msg(self.map), self.bounds, [e]) and \
-                            self.in_sight(qx - 0.4 * ox, qy - 0.4 * oy,
-                                          qx + 0.4 * ox, qy + 0.4 * oy, near=0.0):
+                            self.in_sight(*cell_centre(cells_, here)[0],
+                                          cell_centre(cells_, here)[0][0] + 1.0 * ox,
+                                          cell_centre(cells_, here)[0][1] + 1.0 * oy,
+                                          near=0.0):
+                        # (open straight out from the cell's MIDDLE, not from where the exit
+                        # point meets the outline: J tr830 real_708, a frontier at the gap's end
+                        # counted the cell beside it, stopped one cell east, final cell no)
                         self.gap_cell_out = (ox, oy)
                         return True
                     break
