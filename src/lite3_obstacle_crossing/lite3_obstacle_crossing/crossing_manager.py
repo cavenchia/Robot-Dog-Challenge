@@ -65,6 +65,10 @@ LEDGE_TYPES = ('terrain_triangles', 'terrain_blocks', 'stairs')
 from .override import OverrideListener
 from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, fit_standoff, free_distance, free_standoff
+# opt-in two-phase box-tile step-up: H-Step until base_link is this many m past the entry
+# edge, then rugged General (LITE3_HSTEP_FRONT=0.05; unset = off, one gait as before)
+HSTEP_FRONT = float(os.environ['LITE3_HSTEP_FRONT']) \
+    if os.environ.get('LITE3_HSTEP_FRONT', '') not in ('', 'false', 'off') else None
 from .obstacle_types import (BOX_STEP, BOX_TILES, STEPUP_SPEED, Segment, cap_plan, is_step_up,
                              load_config, step_up_gait)
 from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, lookup_z_tilt,
@@ -2134,8 +2138,14 @@ class CrossingManager(Node):
         rail-high sides (0.60 m to RAIL_MAX over the floor) and a 0.6-1.0 m face, no confirmed
         curtain within 0.75 m, is crossed as the stairs (their plan, H-Step), not as a 20 cm
         box in rugged General. Measured: no tile stands 0.60 m+ tall. Sim I tr298/tr289: the
-        real stairs read as course_step and were climbed in rugged General."""
-        if o is None or o.type != 'course_step':
+        real stairs read as course_step and were climbed in rugged General.
+        Widened to any tile-like type (caven 2026-11-25 card "Yes, any tile-like type"):
+        terrain types (triangles, blocks, ...) and unknown too. H tr395 / A tr360: trial 2's real
+        stairs typed triangles, h 0.62, climbed in rugged General."""
+        if o is None:
+            return False
+        ty_ = str(o.type)
+        if not (ty_ in ('course_step', 'unknown') or ty_.startswith('terrain')):
             return False
         from .obstacle_types import RAIL_MAX
         h = float(getattr(o, 'max_height', 0.0) or 0.0)
@@ -2783,6 +2793,22 @@ class CrossingManager(Node):
                           '(half over an edge): not crossing from here')
         zt0 = lookup_z_tilt(self.tf_buffer, p['global_frame'], p['robot_frame'])
         self.cross_z0 = zt0[0] if zt0 is not None else None
+        if HSTEP_FRONT is not None and BOX_TILES and plan and \
+                getattr(self, 'cross_type', o.type) not in ('stairs', 'curtain') and \
+                plan[0].gait == 'rug_general' and \
+                is_step_up(getattr(o, 'entry_step_height', 0.0), o.type):
+            # opt-in (caven 2026-11-25 real dog, triangles from the far side: "rugged general
+            # seems to be indeed the wrong choice here ... h-step for stepping up the 2 front
+            # legs, then general for the traversing"): H-Step from the start until base_link
+            # is HSTEP_FRONT m past the entry edge (front feet ~0.3 m further, up on the box),
+            # stop, settle, switch to rugged General, on over the top and down in it
+            d1 = p['cross_standoff'] + HSTEP_FRONT
+            s0 = plan[0]
+            if s0.distance > d1 + 0.05:
+                plan = [Segment('rug_h_step', d1, s0.speed, s0.auto),
+                        Segment('rug_general', s0.distance - d1, s0.speed, s0.auto)] + plan[1:]
+                self.get_logger().info(f'{o.type} {o.id}: H-Step for the front legs up '
+                                       f'({d1:.2f} m), then rug_general')
         for i, seg in enumerate(plan):
             if seg.gait != self.current_gait:
                 self.switch_gait(seg.gait, gh)
