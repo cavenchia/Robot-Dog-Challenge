@@ -221,3 +221,20 @@ def test_guard_switching_ai_off_stops_the_walk():
         STAIRS(Run(cm, None, stairs_track(), []))
     assert 'moved outside AI' not in cm.calls
     assert not cm.in_ai
+
+
+def test_stairs_shaped_other_label_goes_ai():
+    # caven 2026-11-25 card "Yes, AI when stairs-shaped": measured stairs shape, any label
+    cm = FakeManager()
+    cm.planned_type = 'terrain_triangles'
+    cm.stairs_shaped_step = lambda o: True
+    STAIRS(Run(cm, None, stairs_track(type='terrain_triangles'), []))
+    assert cm.calls == ['enter_ai', 'exit_ai']
+
+
+def test_stairs_shaped_still_needs_the_1_cell_rule():
+    cm = FakeManager()
+    cm.stairs_shaped_step = lambda o: True
+    cm.x = -1.0                     # 1.45 m from the first step
+    ok, why = S.ai_label_check(Run(cm, None, stairs_track(type='course_step'), []))
+    assert not ok and '1-cell rule' in why

@@ -1121,7 +1121,8 @@ class MissionRunner(Node):
             if stop_if is not None and stop_if():
                 return None
             try:
-                self.last_stop_check()
+                if not str(getattr(self, 'manager_state', '')).startswith('STAIRS:AI'):
+                    self.last_stop_check()      # (never stop the dog mid-stairs in AI)
             except LastStop:
                 if on_pause:
                     on_pause()          # cancels the goal: the dog must stand still now
@@ -1282,6 +1283,12 @@ class MissionRunner(Node):
             if nav:
                 cancel()
             raise
+        if r is None and not stopped and name == 'cross_obstacle' and \
+                self.manager_state.startswith('STAIRS:AI'):
+            # in the AI stairs gait: never cancel it on the stairs. stairs.py has its own caps
+            # (2.3 m, 60 s) and the crossing manager's AI guard, and Exit AI always runs
+            self.log(f'{name}: over time in {self.manager_state}; letting the AI stairs finish')
+            r = self.wait_future(res, 65.0)
         if r is None and not stopped and name == 'cross_obstacle' and \
                 self.manager_state.startswith(('CROSS', 'SETTLE', 'SWITCH')):
             # never cut a crossing with the feet on the cell: the dog stopped half on it, still
@@ -11885,8 +11892,13 @@ class MissionRunner(Node):
                     if cells_.of(qx - 0.3 * ox, qy - 0.3 * oy) == here and \
                             self.map is not None and \
                             seen_exit_gap(Grid.from_msg(self.map), self.bounds, [e]) and \
-                            self.in_sight(qx - 0.4 * ox, qy - 0.4 * oy,
-                                          qx + 0.4 * ox, qy + 0.4 * oy, near=0.0):
+                            self.in_sight(*cell_centre(cells_, here)[0],
+                                          cell_centre(cells_, here)[0][0] + 1.0 * ox,
+                                          cell_centre(cells_, here)[0][1] + 1.0 * oy,
+                                          near=0.0):
+                        # (open straight out from the cell's MIDDLE, not from where the exit
+                        # point meets the outline: J tr830 real_708, a frontier at the gap's end
+                        # counted the cell beside it, stopped one cell east, final cell no)
                         self.gap_cell_out = (ox, oy)
                         return True
                     break

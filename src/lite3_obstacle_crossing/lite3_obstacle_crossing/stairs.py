@@ -144,6 +144,13 @@ def ai_label_check(run):
     """(ok, why): enter AI only on a track that really is the stairs. Points scored in AI on any
     other cell don't count, so a wrong label must never put the dog in AI."""
     cm, o = run.cm, run.obstacle
+    shaped = getattr(o, 'type', 'stairs') != 'stairs' and \
+        getattr(cm, 'stairs_shaped_step', lambda _o: False)(o)
+    if shaped:
+        # measured stairs-shaped (0.50-0.88 m tall, a 0.6-1.0 m face, first step up to 22 cm;
+        # no tile stands that tall): the AI stairs whatever its label (caven 2026-11-25 card
+        # "Yes, AI when stairs-shaped"). The level and 1-cell checks below still apply
+        return _ai_pose_check(run)
     if getattr(o, 'type', 'stairs') != 'stairs':
         return False, f'track type is {o.type}'
     if getattr(cm, 'planned_type', 'stairs') != 'stairs':
@@ -156,6 +163,9 @@ def ai_label_check(run):
         t = cfg.type_by_name('stairs')
     lo, hi = getattr(t, 'entry_step_height', (0.13, 0.18)) if t is not None else (0.13, 0.18)
     h = float(o.entry_step_height)
+    # a track already typed stairs: its first step may drift a little after typing (sims read
+    # the real stairs 0.14-0.19); up to the stairs-shaped cap (22 cm), not the typing range
+    hi = max(hi, 0.22)
     if not lo <= h <= hi:
         return False, f'first step {h:.3f} m outside the stairs range {lo:.2f}-{hi:.2f} m'
     inner = getattr(t, 'inner_height', None) if t is not None else None
@@ -164,6 +174,11 @@ def ai_label_check(run):
     live = cm.track_by_id(o.id) if hasattr(cm, 'track_by_id') and hasattr(o, 'id') else None
     if live is not None and live.type != 'stairs':
         return False, f'live track {o.id} now reads {live.type}'
+    return _ai_pose_check(run)
+
+
+def _ai_pose_check(run):
+    """(ok, why): standing level, within the 1-cell rule of the first step."""
     tilt = run.tilt()
     if tilt is not None and max(abs(math.degrees(a)) for a in tilt) > LEVEL_START_DEG:
         return False, 'not standing level before the stairs'
