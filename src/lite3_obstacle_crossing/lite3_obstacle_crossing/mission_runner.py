@@ -2949,6 +2949,7 @@ class MissionRunner(Node):
             if o.type == 'stairs':
                 self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
                 self.stairs_credit_pose = (*pose_xyyaw(o.entry_pose), max(float(o.depth), 0.95))
+                self.stairs_credit_id = o.id
         if 'curtain' not in self.crossed_types and self.walked_through_curtain():
             self.crossed_types.add('curtain')
         if str(o.type).startswith('curtain'):
@@ -3029,6 +3030,7 @@ class MissionRunner(Node):
             self.crossed_types.add('stairs')
             self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
             self.stairs_credit_pose = (*pose_xyyaw(o.entry_pose), max(float(o.depth), 0.95))
+            self.stairs_credit_id = o.id
         if box_ok and rise is not None and (across or o.type == 'stairs') and \
                 rise >= (0.12 if unk_stairs else
                          0.13 if other or o.type.startswith('terrain') else
@@ -3044,6 +3046,7 @@ class MissionRunner(Node):
             self.crossed_types.add('stairs')
             self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
             self.stairs_credit_pose = (*pose_xyyaw(o.entry_pose), max(float(o.depth), 0.95))
+            self.stairs_credit_id = o.id
         # only where the pose z is live (an earlier crossing rose 3 cm or more): a robot whose
         # z never moves must not undo its real stairs
         z_live = getattr(self, 'z_live', False)
@@ -5901,9 +5904,14 @@ class MissionRunner(Node):
         (x, y), _ = cell_centre(cells, n)
         gait = self.get_parameter('explore_walk_gait').value
         if self.obstacles is not None and any(
-                o.crossed and o.type == 'stairs' and
+                o.crossed and (o.type == 'stairs' or
+                               o.id == getattr(self, 'stairs_credit_id', None)) and
                 cells.of(*pose_xyyaw(o.entry_pose)[:2]) == n
                 for o in self.obstacles.obstacles):
+            # (the track that got the stairs credit too, whatever its label: L tr677 t2 crossed
+            # the stairs as course_step 21 into the final cell, "climbed 0.15 m: the stairs are
+            # done", then a plan step walked back onto them from the far end and over to (4, 0)
+            # with 398 s left; the exit then refused them and it stopped in the wrong cell)
             # crossed stairs there: never a plain square-on walk onto them (E real_701r9 froze
             # on the steps at tilt 17 for 340 s walking back (4, 0) -> (3, 0))
             self.log(f'explore: {why}: cell {n} holds the crossed stairs: no plain walk in')
@@ -9509,7 +9517,8 @@ class MissionRunner(Node):
                 k = kind_of.get(o.id) or self.obstacle_kind(o)
                 if k == 'tall':
                     return None
-                if (o.crossed and k == 'stairs') or \
+                if (o.crossed and (k == 'stairs' or
+                                   o.id == getattr(self, 'stairs_credit_id', None))) or \
                         getattr(self, 'on_crossed_stairs', lambda _o: False)(o):
                     # not back over the stairs once crossed: E real_701r9 planned (0, 0) by
                     # (4, 0) (3, 0) (2, 0) back over crossed stairs 8/12, walked into (3, 0)
