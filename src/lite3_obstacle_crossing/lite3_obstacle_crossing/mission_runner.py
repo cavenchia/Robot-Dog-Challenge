@@ -4043,6 +4043,12 @@ class MissionRunner(Node):
         if zt is None or zt[1] >= math.radians(25.0) or \
                 (side is not None and side > math.radians(TURN_ROLL_MAX)):
             return False
+        if self.floor_z is not None and zt[0] - self.floor_z < 0.06:
+            # caven 2026-11-25 card "Yes, skip it under +6 cm": on the troughs ribs the 10 deg
+            # turn never freed the dog and tipped L tr661 t1 from 12 to 21
+            self.log(f'{why}: frozen, but only {100 * (zt[0] - self.floor_z):+.0f} cm up '
+                     '(troughs ribs): no 10 deg turn under +6 cm')
+            return False
         g = Grid.from_msg(self.map)
         half = self.config.robot_length / 2
         room = {sg: free_distance(g, robot[0], robot[1], robot[2] + sg * math.pi / 2, skip=0.1,
