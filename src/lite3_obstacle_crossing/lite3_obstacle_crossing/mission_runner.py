@@ -13185,6 +13185,23 @@ class MissionRunner(Node):
                 not near_any(f.goal, dead, 0.8)]
         if not back:
             return False
+        cells_ = getattr(self, 'cells', None)
+        looked_ = self.__dict__.setdefault('recross_looked', set())
+        for n_ in sorted(getattr(self, 'cw_nav_failed', set())):
+            if cells_ is None or n_ in looked_ or n_ in cells_.first:
+                continue
+            (cx_, cy_), _ = cell_centre(cells_, n_)
+            if (cx_ - x) * ux + (cy_ - y) * uy < 0.5:
+                continue
+            # the stairs still to do and a cell on this side "blocked that way" (the stairs'
+            # steps in the way, not yet typed): one look at it before going back. K tr668 t2:
+            # (4, 1) blocked twice at 94 s, back through the curtain at 133 s, the stairs
+            # there tracked only at 152 s
+            looked_.add(n_)
+            self.log(f'explore: dead end past curtain {c.id}? cell {n_} on this side was '
+                     'blocked, the stairs still to do: a look at it first')
+            self.face(cx_, cy_, min_deg=5.0, dwell=3.0, look=True)
+            return False
         state['recrossed'] = True
         self.recross_n = getattr(self, 'recross_n', 0) + 1
         dead += list(state['no_plan']) + list(state['failed_goals'])
