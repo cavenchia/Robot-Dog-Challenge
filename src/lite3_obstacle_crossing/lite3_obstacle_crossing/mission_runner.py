@@ -6215,6 +6215,13 @@ class MissionRunner(Node):
                 and math.hypot(here[0] - last[0], here[1] - last[1]) < 0.3:
             self.log('look round: looked round here under 60 s ago, not again')
             return
+        if here is not None and any(math.hypot(here[0] - q[0], here[1] - q[1]) < 0.4
+                                    for q in getattr(self, 'look_hit_spots', ())):
+            # a look round here already turned into something: never again at this spot. D
+            # tr550 t1: ~25 look rounds at (1.66,0.38), the tail at a wall the map lacked, 27
+            # collisions
+            self.log('look round: a turn here hit something before: no look round here')
+            return
         if here is not None:
             self.look_last = (here[0], here[1], time.monotonic())
         sign = 1.0
@@ -6250,6 +6257,8 @@ class MissionRunner(Node):
                 # pinned against a wall: 541 and 546 spent 52-58 s at (2.0,0.6) turning on the
                 # spot by the curtain cell, a collision each time (r192-r211)
                 self.log('look round: not turning (against something?): stopping it')
+                if here is not None:
+                    self.look_hit_spots = getattr(self, 'look_hit_spots', []) + [here[:2]]
                 # and off whatever it is against: 547 r260 I stayed pinned at the curtain's
                 # far side 64 s after this, 3 collisions, until a get-loose (also r255, r258)
                 self.back_off(0.3)
@@ -8581,7 +8590,14 @@ class MissionRunner(Node):
             if tgt not in looked:
                 looked.add(tgt)
                 self.log(f'walk: no Nav2 way into cell {tgt}: a look at it first')
+                t_look = time.monotonic()
                 self.face(tx, ty, min_deg=5.0, dwell=2.0)
+                # 2 s standing even when already facing it (face() returns at once then): B
+                # tr548 t2b's look took 0.1 s, then the square-on climbed the untracked stairs
+                rest = 2.0 - (time.monotonic() - t_look)
+                if rest > 0.0:
+                    self.stop()
+                    self.sleep(rest)
                 self.cw_pick_t = time.monotonic()   # a look is not a failed try
                 return 'acted'
             # else straight at it in the walking gait, over whatever low terrain is there
