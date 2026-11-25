@@ -78,6 +78,11 @@ Last updated 2026-11-22.
    up 5 deg+ stops and does the same step back, and that goal ends (instead of the settle and
    0.4 m walk on). `LITE3_NAV_STEP_BACK_PITCH=0` turns it off. (25 Nov, caven card "Yes, stop
    and step back", D tr464 t2)
+   No crossing onto a terrain tile (stairs and curtain excepted) whose cell, or the unvisited
+   cell just past it, has walls seen on its other three sides: a tile dead end only visits a
+   cell, and the dog can't turn back out between the walls. An outer side counts as a wall
+   unless a way out was seen there. (25 Nov, caven card "Yes, skip tile dead ends"; trial 1's
+   (2, 1): D tr485, K tr483, F tr489)
 2. Turning on terrain only in bouts of ≤ 30° with a settle pause between them. (21 Nov)
 3. Stairs: never more than 30° of turning in total on the stairs. (21 Nov)
 4. Terrain gaits: per-type gaits (troughs General, blocks/triangles H-Step). H-Step between
