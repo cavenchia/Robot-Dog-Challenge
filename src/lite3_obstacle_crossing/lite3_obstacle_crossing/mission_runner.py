@@ -5011,6 +5011,36 @@ class MissionRunner(Node):
             self.log(f'{why}: frozen on the ribs {now - rs[0]:.0f} s, but {sh_}: no walk on')
             done.append((robot[0], robot[1]))
             return False
+        ax_ = round(robot[2] / (math.pi / 2)) * (math.pi / 2)
+        off_ = math.atan2(math.sin(ax_ - robot[2]), math.cos(ax_ - robot[2]))
+        if abs(off_) > math.radians(20.0):
+            # caven 2026-11-25 card "Yes, turn to the grid first" (an exception to the no turn
+            # under +6 cm): square to the grid in 10 deg steps with the pause between, stopping
+            # if the tilt rises. Square walks got loose (D671 yaw -4, E690 yaw 91); ~60 deg
+            # slants tipped to 21 within 0.5 m (F714, F715, F726)
+            zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            t0_ = zt0[1] if zt0 is not None else 0.0
+            self.log(f'{why}: frozen on the ribs, {math.degrees(off_):.0f} deg off the grid: '
+                     'squaring up in 10 deg steps first (caven 2026-11-25 card)' + self.lean_txt())
+            self.box_gait_if_raised('ribs square-up')
+            self.stop()
+            self.sleep(self.get_parameter('terrain_turn_pause').value)
+            rem = off_
+            while abs(rem) > math.radians(5.0):
+                part = max(-math.radians(10.0), min(math.radians(10.0), rem))
+                done_t = self.turn(part)
+                self.sleep(self.get_parameter('terrain_turn_pause').value)
+                zt1 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                if zt1 is not None and zt1[1] > t0_ + math.radians(3.0):
+                    self.log(f'{why}: tilt rose to {math.degrees(zt1[1]):.0f} deg in the '
+                             'square-up: no more turning, no walk')
+                    done.append((robot[0], robot[1]))
+                    return False
+                if done_t is not None and done_t < abs(part) / 3:
+                    self.log(f'{why}: the square-up stalled: walking from here')
+                    break
+                rem -= part
+            robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
         d = 0.8
         if self.map is not None:
             half = self.config.robot_length / 2
