@@ -5606,6 +5606,9 @@ class MissionRunner(Node):
             if nb not in cells.first or not self.cell_open_to(nb, n):
                 skipped_nb.append(f'{nb} {"unvisited" if nb not in cells.first else "walled"}')
                 continue
+            if self.tile_dead_end(n, nb):
+                skipped_nb.append(f'{nb} (a tile dead end that way: caven 25 Nov)')
+                continue
             (bx, by), _ = cell_centre(cells, nb)
             back_ = self.stairs_on_leg((bx, by, 0.0), math.atan2(y - by, x - bx),
                                        math.hypot(x - bx, y - by), crossed_only=True)
@@ -7099,6 +7102,23 @@ class MissionRunner(Node):
                 fx = state.setdefault('fail_at', {}).get(o.id)
                 if fx is not None and self.same_cell(robot, fx):
                     later, must = 5.0, 0.0
+                cm_d = getattr(self, 'cells', None)
+                if cm_d is not None and self.obstacle_kind(o) == 'terrain':
+                    # the cell the crossing ends in: the tile's own, or the one past it
+                    tc_ = cm_d.of(*self.far_side(o, 0.3, grid=True))
+                    fc_ = cm_d.of(*self.far_side(o, max(o.depth, 0.3) + 0.5, grid=True))
+                    sc_ = cm_d.of(sx, sy)
+                    dead_ = (tc_ is not None and tc_ != sc_ and self.tile_dead_end(tc_, sc_)) or \
+                        (fc_ is not None and tc_ is not None and fc_ not in (tc_, sc_) and
+                         fc_ not in cm_d.first and
+                         self.tile_dead_end(fc_, tc_, need_tile=False))
+                    if dead_:
+                        ds_ = self.__dict__.setdefault('tile_dead_end_logged', set())
+                        if o.id not in ds_:
+                            ds_.add(o.id)
+                            self.log(f'explore: {o.type} {o.id} leads into a tile dead end '
+                                     f'{fc_}: not crossing it (caven 2026-11-25)')
+                        continue
                 out.append((d - gw_bonus - must + later, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id in state['inspected'] and cross_ok and \
                     o.depth >= 0.4 and self.config.plan('unknown', o.depth,
@@ -8442,6 +8462,31 @@ class MissionRunner(Node):
         facing = math.atan2(gy - robot[1], gx - robot[0])
         return (0.0, 'frontier', SimpleNamespace(goal=(gx, gy), centroid=(tx, ty), size=1.0,
                                                  facing=facing))
+
+    def tile_dead_end(self, n, frm, need_tile=True):
+        """caven 2026-11-25 card "Yes, skip tile dead ends": is cell n, entered from cell frm,
+        a tile cell with walls seen on its other three sides? Then crossing onto it only visits
+        it, and on the tile the dog can't turn back out between the walls (trial 1's (2, 1):
+        D tr485, K tr483, F tr489 t1 wedged there to the end). An outer side counts as a wall
+        unless a way out was seen at it. Never the stairs or the curtain."""
+        cells = getattr(self, 'cells', None)
+        if cells is None or n is None or frm is None or not BOX_TILES or \
+                (need_tile and self.terrain_in_cell(cells, n) is None):
+            return False
+        (cx, cy), _ = cell_centre(cells, n)
+        for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
+            if nb == frm:
+                continue
+            if 0 <= nb[0] < cells.ni and 0 <= nb[1] < cells.nj:
+                if self.cell_open_to(n, nb):
+                    return False
+                continue
+            # an outer side: the middle of that edge
+            (ox, oy), _ = cell_centre(cells, nb)
+            ex, ey = (cx + ox) / 2, (cy + oy) / 2
+            if near_any((ex, ey), getattr(self, 'exits', []), 0.9):
+                return False
+        return True
 
     def terrain_in_cell(self, cells, c):
         """A live terrain track (or course step) whose middle is in cell c, or None."""
