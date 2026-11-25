@@ -1253,6 +1253,14 @@ class MissionRunner(Node):
         if BOX_TILES and self.up_on_box():
             return self.box_goto(x, y)
         here_w = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if BOX_TILES and here_w is not None and self.crossed_tile_under(here_w) is not None:
+            # level on a tile it crossed (troughs ribs on the floor: z barely up): no Nav2 leg
+            # over its inside either (C12), a square-on walk off it. G tr392 t1: at tilt 0 on
+            # terrain_cell 16 (trial 1's troughs) after the box-centre move, a Nav2 goal put a
+            # foot on a rib (tilt 12), settled, rolled to 21 for the rest of the run
+            t_ = self.crossed_tile_under(here_w)
+            self.log(f'goto: on {t_.type} {t_.id} (crossed): no Nav2 leg over it')
+            return self.box_goto(x, y)
         if here_w is not None and math.hypot(x - here_w[0], y - here_w[1]) > 0.2:
             bw = math.atan2(y - here_w[1], x - here_w[0])
             for wx_, wy_, wb_, wt_ in getattr(self, 'wall_cancels', []):
@@ -3805,6 +3813,23 @@ class MissionRunner(Node):
         if zt is None or getattr(self, 'floor_z', None) is None:
             return False
         return zt[0] - self.floor_z >= min_dz
+
+    def crossed_tile_under(self, robot):
+        """A confirmed terrain track the dog crossed (so a real tile, not a phantom) with the
+        body's centre on its footprint, or None. Written-off tracks never count."""
+        nr_ = getattr(self, 'no_rise_fails', {})
+        done = getattr(self, 'crossed_ids', set())
+        for t in (self.obstacles.obstacles if self.obstacles else []):
+            if not t.confirmed or not str(t.type).startswith('terrain') or \
+                    nr_.get(t.id, 0) >= 2 or not (t.crossed or t.id in done):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            a = c * (robot[0] - tx) + s_ * (robot[1] - ty)
+            b = -s_ * (robot[0] - tx) + c * (robot[1] - ty)
+            if 0.05 < a < max(t.depth, 0.3) - 0.05 and abs(b) < t.face_width / 2:
+                return t
+        return None
 
     def box_goto(self, x, y):
         """goto while measured up on a box (C12: a tile is never walked over with Nav2): into
