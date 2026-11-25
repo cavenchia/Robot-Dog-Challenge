@@ -45,6 +45,11 @@ class DetectorParams:
     split_cell: float = 1.02 if os.environ.get('LITE3_SPLIT_CLUSTERS', '').lower() in \
         ('1', 'true', 'on') else 0.0
     split_min_length: float = 1.45
+    # opt-in (LITE3_LOW_JOIN_M, e.g. 0.20): low cells up to this far apart join one cluster, so
+    # the troughs' 10 cm ribs with bare floor between them read as one tile, not thin strips
+    # (F tr599 t1: trial 1's troughs only ever came out as a 0.17 m deep strip at its far end,
+    # entry y 1.88 not 1.07, and Nav2 legs ran over the near ribs). 0 = off
+    low_join: float = float(os.environ.get('LITE3_LOW_JOIN_M', '0') or 0)
     face_band: float = 0.12            # depth of the strip behind an edge used for its height (m)
     flush_band: float = 0.35           # ... for edge bins with nothing raised in face_band (m)
     profile_bin: float = 0.04          # bin size along the edge (m)
@@ -183,8 +188,9 @@ def estimate_floor_near(u, v, z, p: DetectorParams):
     return estimate_floor_z(zn[band], replace(p, floor_min_fraction=p.floor_near_fraction))
 
 
-def cluster_cells(ij):
-    """8-connected components of integer cells. Returns list of index arrays into ij."""
+def cluster_cells(ij, reach=1):
+    """8-connected components of integer cells (cells up to `reach` apart join). Returns list
+    of index arrays into ij."""
     if len(ij) == 0:
         return []
     lookup = {}
@@ -201,8 +207,8 @@ def cluster_cells(ij):
         while stack:
             ci, cj = stack.pop()
             members.extend(lookup[(ci, cj)])
-            for di in (-1, 0, 1):
-                for dj in (-1, 0, 1):
+            for di in range(-reach, reach + 1):
+                for dj in range(-reach, reach + 1):
                     nb = (ci + di, cj + dj)
                     if nb in lookup and nb not in seen:
                         seen.add(nb)
@@ -642,7 +648,8 @@ def detect_obstacles(points, sensor_xy, p: DetectorParams = DetectorParams(), re
     cands = []
     for k in (0, 2, 1):
         sel = np.nonzero(kind == k)[0]
-        groups = [sel[members] for members in cluster_cells(ij[sel])]
+        reach_ = max(1, int(round(p.low_join / p.cell))) if k == 0 and p.low_join > 0 else 1
+        groups = [sel[members] for members in cluster_cells(ij[sel], reach_)]
         if k == 0 and p.split_cell > 0:
             n0 = len(groups)
             groups = [g for grp in groups for g in _split_long(pts[grp, :2], grp, p)]
