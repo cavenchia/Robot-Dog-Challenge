@@ -11627,6 +11627,22 @@ class MissionRunner(Node):
                 return t
         return None
 
+    def behind_crossed_curtain(self, px, py, ox, oy):
+        """Is the outline point (px, py), outward (ox, oy), a wall of the cell just past a
+        crossed curtain?"""
+        cells_ = getattr(self, 'cells', None)
+        if cells_ is None or self.obstacles is None:
+            return False
+        here = cells_.of(px - 0.3 * ox, py - 0.3 * oy)
+        if here is None:
+            return False
+        for t in self.obstacles.obstacles:
+            if t.crossed and t.type == 'curtain':
+                tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+                if cells_.of(tx + 0.6 * math.cos(tyaw), ty + 0.6 * math.sin(tyaw)) == here:
+                    return True
+        return False
+
     def final_cell_at(self, robot):
         """The final cell (the one with its outer wall missing) if the dog stands in it:
         (gap x, gap y, out x, out y), else None. The dog is within a cell of the outline, past
@@ -11666,6 +11682,12 @@ class MissionRunner(Node):
             if not self.exit_side_ok(ox, oy, robot[0], robot[1]):
                 # (with exit_far_wall on, the far wall only:
                 # 548 r251 E "stopped in the final cell" two cells east of the real one)
+                continue
+            if self.behind_crossed_curtain(px, py, ox, oy) and \
+                    math.cos(b.start[2]) * ox + math.sin(b.start[2]) * oy <= 0.7:
+                # a side wall of the cell just past a crossed curtain (a tile the cloth hid,
+                # its wall reads open): D tr477 t1 "stopped in the final cell at (0.3,3.5)"
+                # 0.9 s after setting off, one cell short
                 continue
             fxy = getattr(self, 'final_xy', None)
             if fxy is not None:
@@ -12004,17 +12026,14 @@ class MissionRunner(Node):
                 return True
             cells_ = getattr(self, 'cells', None)
             for t in self.obstacles.obstacles:
-                if cells_ is not None and t.crossed and t.type == 'curtain':
+                n_ = self.bounds.outward(r[1], r[2])
+                if cells_ is not None and t.crossed and t.type == 'curtain' and \
+                        self.behind_crossed_curtain(r[1], r[2], *n_):
                     # the cell behind a crossed curtain: often a tile (both trial mazes), and
                     # the cloth masks it from the tracker. D tr477 t1 crossed curtain 6 west
                     # onto trial 1's blocks tile, took the west-wall hole beside it at
                     # (-0.0,3.5) "100% seen free", "stopped in the final cell" one cell short
-                    tx, ty, tyaw = pose_xyyaw(t.entry_pose)
-                    behind = cells_.of(tx + 0.6 * math.cos(tyaw), ty + 0.6 * math.sin(tyaw))
-                    n_ = self.bounds.outward(r[1], r[2])
-                    if behind is not None and \
-                            cells_.of(r[1] - 0.3 * n_[0], r[2] - 0.3 * n_[1]) == behind:
-                        return True
+                    return True
                 if not t.confirmed or t.type.startswith('curtain') or \
                         t.id in getattr(self, 'not_cells', ()):
                     continue
