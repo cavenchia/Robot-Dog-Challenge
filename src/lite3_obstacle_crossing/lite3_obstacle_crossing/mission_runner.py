@@ -7424,7 +7424,11 @@ class MissionRunner(Node):
             for o in m.obstacles:
                 if (FURNITURE_H < o.max_height < FURNITURE_H_TOP and not o.crossed and
                         not o.type.startswith(('stairs', 'curtain', 'course_step')) and
-                        o.id not in spare):
+                        o.id not in spare and
+                        not (o.entry_step_height >= 0.12 and not self.done_type('stairs'))):
+                    # (a stairs-high first edge, 12 cm+, with the stairs not done: maybe the
+                    # stairs before they are typed. Random-seed flat trials 25 Nov: the filter
+                    # dropped the real stairs, the dog walked onto their side, tilt 18)
                     logged = self.__dict__.setdefault('furniture_logged', set())
                     if o.id not in logged:
                         logged.add(o.id)
