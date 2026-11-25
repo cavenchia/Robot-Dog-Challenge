@@ -4843,6 +4843,12 @@ class MissionRunner(Node):
             # m" to get loose at (2.5,3.6), "move stopped after 0.23 m: tilt 22", rolled 20 to
             # the end (the level-floor one checked this already, with 0.10 m to spare)
             te = self.tile_edge_behind(robot, dist)
+            pe_ = self.pitch_edge_on_leg(robot, robot[2] + math.pi, dist, margin=0.25)
+            if te is None and pe_ is not None:
+                # an edge the dog pitched up on earlier, behind it now: L tr486 t2 stepped back
+                # from trial 2's stairs side, then a 0.30 m back-off by the exit put a foot on
+                # something behind, tilt 12, frozen to the end
+                te = f'an edge it pitched up on at ({pe_[0]:.2f},{pe_[1]:.2f}) behind'
             if te is not None:
                 self.log(f'not backing off {dist:.2f} m: {te}')
                 self.back_refused_edge = time.monotonic()
