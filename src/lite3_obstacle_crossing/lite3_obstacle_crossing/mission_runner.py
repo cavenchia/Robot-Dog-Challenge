@@ -1335,6 +1335,16 @@ class MissionRunner(Node):
             return False
         if BOX_TILES and self.up_on_box():
             return self.box_goto(x, y)
+        if BOX_TILES and self.raised():
+            zt_g = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if zt_g is not None and zt_g[1] >= math.radians(6.0):
+                # leaning 6+ deg on a tile (troughs ribs: no measured edge, so not "up on a
+                # box"): no Nav2 leg, it turns in place as it goes. E tr497 t1: tilt 12, a 10 deg
+                # stepped turn, then a frontier goal's Nav2 leg spun the dog 34 deg, tilt 21,
+                # frozen (caven: turns on terrain 30 deg at most, with a pause)
+                self.log(f'goto ({x:.1f},{y:.1f}): leaning {math.degrees(zt_g[1]):.0f} deg on a '
+                         'tile: no Nav2 leg')
+                return False
         here_w = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if BOX_TILES and here_w is not None and self.crossed_tile_under(here_w) is not None:
             # level on a tile it crossed (troughs ribs on the floor: z barely up): no Nav2 leg
