@@ -12173,7 +12173,15 @@ class MissionRunner(Node):
         # the room cap is for exploring: 550 r519 A's exit leg into its room cell (5,2), on the
         # exit row, was stopped by "the 40 s room cap" and the exit failed
         self.room_cell = None
-        if not self.leave_arena(spec):
+        # already standing in the final cell with both must-dos done (explore's 'staying'):
+        # stop here. H776 t2 searched for a gap from inside it, 2 collisions and 48 s
+        r0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        stay = (not SCAN_BACK_IN and self.final_mode() and self.done_type('stairs') and
+                self.done_curtain() and self.in_gap_cell(r0))
+        if stay:
+            self.log(f'exit: in the final cell at ({r0[0]:.1f},{r0[1]:.1f}) with the stairs and '
+                     'the curtain done: stopping here')
+        elif not self.leave_arena(spec):
             return False
         # Nav2 "arrives" still moving: stand first (round 49, "gait switch while moving" here)
         self.stop()
@@ -12182,7 +12190,8 @@ class MissionRunner(Node):
         if self.final_mode():
             # booklet v5: stop in the final cell, facing the drone target through its open
             # side (+10 for the stop, +10 more for facing it at the launch)
-            if robot is not None and self.bounds is not None and self.start_pose is not None:
+            if robot is not None and self.bounds is not None and self.start_pose is not None \
+                    and not stay:
                 n = self.bounds.outward(robot[0], robot[1])
                 ch = getattr(self, 'exit_choice', None)
                 if ch is not None and self.final_cell_at(robot) is None:
@@ -12253,6 +12262,7 @@ class MissionRunner(Node):
                 ch = getattr(self, 'exit_choice', None)
                 # out through the gap chosen (in a corner cell the nearest side is a wall)
                 ox, oy = ch[2:] if ch else (fc[2:] if fc else
+                                            getattr(self, 'gap_cell_out', None) if stay else
                                             self.bounds.outward(robot[0], robot[1]))
                 self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
                 # 0.3 m on towards the gap first, where the floor is clear: past the cell's
@@ -12644,7 +12654,15 @@ class MissionRunner(Node):
             for k in range(0, 16):
                 qx, qy = e[0] - 0.1 * k * ox, e[1] - 0.1 * k * oy
                 if self.bounds.inside(qx, qy, 0.0):
-                    if cells_.of(qx - 0.3 * ox, qy - 0.3 * oy) == here:
+                    # and this exit's own floor seen, with the outline open on the map from the
+                    # cell out through it: J770 t2 and B tr769 t2 'stayed' in trial 2's east
+                    # cell (2.5,4.6) on another exit's seen gap, the real final cell 2 m west
+                    if cells_.of(qx - 0.3 * ox, qy - 0.3 * oy) == here and \
+                            self.map is not None and \
+                            seen_exit_gap(Grid.from_msg(self.map), self.bounds, [e]) and \
+                            self.in_sight(qx - 0.4 * ox, qy - 0.4 * oy,
+                                          qx + 0.4 * ox, qy + 0.4 * oy, near=0.0):
+                        self.gap_cell_out = (ox, oy)
                         return True
                     break
         return False
