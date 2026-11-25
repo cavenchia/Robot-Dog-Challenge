@@ -3633,10 +3633,19 @@ class MissionRunner(Node):
         step edge" x24, "not side-stepping: a step edge" 6/6. At most 270 deg at one spot.
         True if it turned."""
         under = self.track_under(robot)
+
+        def on_stairs_body(o):
+            # the robot over the stairs' (or course step's) body, 0.2-0.3 m to spare: not just
+            # within 1.5 m of its entry. E tr361 t1: level on the terrain_cell 22 box top at
+            # (0.26,1.53), z +0.19, 178 deg off its way off; a phantom stairs 13 (the blocks)
+            # 1.45 m away blocked every stepped turn, HANDOVER 272-665 s
+            ox, oy, oyaw = pose_xyyaw(o.entry_pose)
+            a = math.cos(oyaw) * (robot[0] - ox) + math.sin(oyaw) * (robot[1] - oy)
+            b = -math.sin(oyaw) * (robot[0] - ox) + math.cos(oyaw) * (robot[1] - oy)
+            w = max(o.face_width, o.entry_width, 0.9) / 2
+            return -0.3 < a < max(o.depth, 0.6) + 0.3 and abs(b) < w + 0.2
         if under is None and self.up_on_box() and not any(
-                o.type in ('stairs', 'course_step') and
-                math.hypot(pose_xyyaw(o.entry_pose)[0] - robot[0],
-                           pose_xyyaw(o.entry_pose)[1] - robot[1]) < 1.5
+                o.type in ('stairs', 'course_step') and on_stairs_body(o)
                 for o in (self.obstacles.obstacles if self.obstacles else [])):
             # measured up on a box (z 0.08+) with no tile tracked under it, nowhere near the
             # stairs: the same stepped turn (C15: what it stands on is measured, not labelled).
