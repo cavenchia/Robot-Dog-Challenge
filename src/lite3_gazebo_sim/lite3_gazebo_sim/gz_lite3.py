@@ -55,6 +55,10 @@ class GzLite3(FakeLite3):
         lx, ly, lz, lp = MID360_MOUNT
         sent.append(self._tf('base_link', 'livox_frame', lx, ly, lz,
                              rpy_to_quat(0, math.radians(lp), 0)))
+        # the colour camera (color_compress): same mount as the depth camera, as on the Gemini
+        sent += [self._tf('camera_link', 'camera_color_frame', 0, 0, 0, (0.0, 0.0, 0.0, 1.0)),
+                 self._tf('camera_color_frame', 'camera_color_optical_frame', 0, 0, 0,
+                          rpy_to_quat(-math.pi / 2, 0, -math.pi / 2))]
         real(sent)
 
     def publish_cloud(self):
