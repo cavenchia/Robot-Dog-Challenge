@@ -100,6 +100,9 @@ NAV_STEP_BACK_PITCH = float(os.environ.get('LITE3_NAV_STEP_BACK_PITCH', '5') or 
 # hind legs caught in a gap: one slow 0.30 m walk on (caven 2026-11-25 card).
 # LITE3_GAP_WALK_ON=false turns it off
 GAP_WALK_ON = os.environ.get('LITE3_GAP_WALK_ON', 'true').lower() not in ('false', '0', 'no')
+# opt-in (pending caven's card "Stop the gap walk-on when the dog is under 6 cm up?"):
+# LITE3_GAP_WALK_MIN_Z=0.06 skips the gap walk on under that rise (troughs ribs). 0 = off
+GAP_WALK_MIN_Z = float(os.environ.get('LITE3_GAP_WALK_MIN_Z', '0') or 0)
 # frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
 FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
@@ -4961,6 +4964,13 @@ class MissionRunner(Node):
             return False
         done = self.__dict__.setdefault('gap_walk_spots', [])
         if any(math.hypot(robot[0] - q[0], robot[1] - q[1]) < 0.3 for q in done):
+            return False
+        if GAP_WALK_MIN_Z > 0 and self.floor_z is not None and \
+                zt[0] - self.floor_z < GAP_WALK_MIN_Z:
+            # (F618/F619/E614/L612/G602 t1: on the troughs ribs at +2-5 cm, the walk on took
+            # the dog from tilt 12 to 21)
+            self.log(f'{why}: hind legs caught? only {100 * (zt[0] - self.floor_z):+.0f} cm up '
+                     f'(troughs ribs): no walk on under +{100 * GAP_WALK_MIN_Z:.0f} cm')
             return False
         half = self.config.robot_length / 2
         free = free_distance(Grid.from_msg(self.map), robot[0], robot[1], robot[2],
@@ -13101,6 +13111,14 @@ class MissionRunner(Node):
                 self.log(f'explore: past curtain {c.id}, stairs not done: unvisited cell(s) '
                          f'{sorted(ahead_)} on this side open to a visited one: not back '
                          f'through it yet ({state["recross_deferred"]}/2)')
+                # and walk into the nearest one now: the explore loop's next branches only
+                # cleared costmaps and the holds ran out in 3 s (K tr596, E tr615 t2: no walk
+                # into (4, 2), the stairs' foot, before going back through)
+                ahead_.sort(key=lambda n_: math.hypot(cell_centre(cells, n_)[0][0] - robot[0],
+                                                      cell_centre(cells, n_)[0][1] - robot[1]))
+                for n_ in ahead_[:2]:
+                    if self.enter_cell_square(n_, robot, f'past curtain {c.id} into {n_}'):
+                        return True
                 return False
         state['recrossed'] = True
         dead += list(state['no_plan']) + list(state['failed_goals'])
