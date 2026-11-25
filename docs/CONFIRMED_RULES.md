@@ -232,6 +232,11 @@ Last updated 2026-11-22.
     turn at 10+"; E tr615 t2 turned at tilt 12 and ended rolled 21). (25 Nov)
     The frozen 10 deg stepped turn is not run under +6 cm either (the troughs ribs; caven card
     25 Nov "Yes, skip it under +6 cm"; L tr661 t1 12 -> 21 deg). (25 Nov)
+    Exception (caven card 25 Nov "Walk on slowly after 30 s"): frozen 30 s at one spot on the
+    ribs under +6 cm with every move refused -> one slow walk forward across them at 0.10 m/s
+    in the box gait, as far as the map is clear (0.8 m at most), then the settle; once per
+    spot, not towards a stairs hint. `LITE3_RIBS_WALK_S=0` turns it off (E664/K668/F653 t1
+    froze to the end). (25 Nov)
     Frozen the same way with a wall at the nose (no walk on possible): a 10 deg stepped turn
     away from the wall with the settle pauses, if the body's sweep clears the map, under 25 deg
     tilt and not rolled 15+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
