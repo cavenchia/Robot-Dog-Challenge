@@ -3733,6 +3733,26 @@ class MissionRunner(Node):
                     self.log(f'explore: {o} at {along:.2f} m, but stepping off a box (leaning '
                              '6+ deg): on until level first')
                 o = None
+            if o is not None and not rising and started_up and isinstance(o, str):
+                # up on a box: a track ahead no higher than what the dog stands on is the way
+                # down (this tile's own far edge, a step down), not a climb. Real dog 25 Nov
+                # troughs box run: on top, "walk stopped at 0.05 m: course_step 11 0.88 m
+                # ahead" looped until the operator took over
+                mi_ = re.match(r'(\S+) (\d+) ', o)
+                tr_ = None
+                if mi_ and self.obstacles is not None:
+                    tr_ = next((t for t in self.obstacles.obstacles
+                                if str(t.id) == mi_.group(2)), None)
+                zt_u = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+                if tr_ is not None and tr_.type != 'stairs' and zt_u is not None and \
+                        self.floor_z is not None:
+                    up_ = zt_u[0] - self.floor_z
+                    if up_ >= 0.06 and float(getattr(tr_, 'max_height', 9.0)) <= up_ + 0.05:
+                        self.get_logger().info(
+                            f'explore: {o}, but up {up_:+.2f} m and it is {tr_.max_height:.2f} '
+                            'm high: the way down, not a stop', throttle_duration_sec=5.0)
+                        ignore.add(tr_.id)
+                        o = None
             if o is not None and not rising and BOX_TILES and m_ is not None and \
                     ahead_ > (dist - along) + self.config.robot_length / 2 + 0.10:
                 # the track is past where this walk ends, nose and 0.10 m to spare: no stop
