@@ -2673,31 +2673,54 @@ class MissionRunner(Node):
         and the explore gateway took the dog back over the pipe at 122 s (frozen to the end)."""
         if start is None or end is None or self.obstacles is None:
             return
-        done = getattr(self, 'crossed_ids', set())
         seg = math.hypot(end[0] - start[0], end[1] - start[1])
         if seg < 0.5:
             return
+        # kept for tracks first seen later (D tr514 t2: the pipe tracked from the far side as
+        # course_step 29 after curtain 1's +0.22 m crossing, then revisited, tilt 32)
+        self.__dict__.setdefault('curtain_passes', []).append((start, end, o.id, o.type))
         for t in self.obstacles.obstacles:
-            if t.id == o.id or t.crossed or t.id in done or not t.confirmed or \
-                    not (str(t.type).startswith('terrain') or t.type == 'course_step'):
-                continue
-            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
-            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            self.passed_over_by(t, start, end, o.id, o.type)
 
-            def ab(px, py):
-                return (c * (px - tx) + s_ * (py - ty), -s_ * (px - tx) + c * (py - ty))
-            a0, _ = ab(start[0], start[1])
-            a1, b1 = ab(end[0], end[1])
-            depth = max(t.depth, 0.3)
-            w = max(t.face_width, t.entry_width) / 2
-            # started at or before its entry face, ended past its far edge, along its axis
-            # (the travel within 30 deg of the track's yaw) and inside its width at the end
-            heading = math.atan2(end[1] - start[1], end[0] - start[0])
-            along = math.cos(heading - tyaw) > math.cos(math.radians(30))
-            if a0 < 0.15 and a1 > depth and abs(b1) < w and along:
-                self.__dict__.setdefault('passed_over_ids', set()).add(t.id)
-                self.log(f'{t.type} {t.id}: passed over on the {o.type} {o.id} crossing: '
-                         'crossed too')
+    def passed_over_by(self, t, start, end, oid, otype):
+        """Track t lies on the straight curtain crossing start -> end (mark_passed_over): mark
+        it crossed too. True if it is (or already was) marked."""
+        po = self.__dict__.setdefault('passed_over_ids', set())
+        if t.id in po:
+            return True
+        if t.id == oid or t.crossed or t.id in getattr(self, 'crossed_ids', set()) or \
+                not t.confirmed or \
+                not (str(t.type).startswith('terrain') or t.type == 'course_step'):
+            return False
+        tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+        c, s_ = math.cos(tyaw), math.sin(tyaw)
+
+        def ab(px, py):
+            return (c * (px - tx) + s_ * (py - ty), -s_ * (px - tx) + c * (py - ty))
+        a0, b0 = ab(start[0], start[1])
+        a1, b1 = ab(end[0], end[1])
+        depth = max(t.depth, 0.3)
+        w = max(t.face_width, t.entry_width) / 2
+        # along its axis either way (travel within 30 deg of the track's yaw, or of its
+        # reverse: D tr514 t2's pipe was tracked from the far side, yaw -93 against the
+        # curtain crossing's +88), from before one face to past the other, inside its width
+        cosd = math.cos(math.atan2(end[1] - start[1], end[0] - start[0]) - tyaw)
+        lim = math.cos(math.radians(30))
+        fwd = cosd > lim and a0 < 0.15 and a1 > depth and abs(b1) < w
+        rev = cosd < -lim and a0 > depth - 0.15 and a1 < 0.0 and abs(b1) < w
+        if fwd or rev:
+            po.add(t.id)
+            self.log(f'{t.type} {t.id}: passed over on the {otype} {oid} crossing: '
+                     'crossed too')
+            return True
+        return False
+
+    def passed_over_any(self, t):
+        """Track t (maybe first seen after it) lies on an earlier curtain crossing."""
+        if t.id in getattr(self, 'passed_over_ids', ()):
+            return True
+        return any(self.passed_over_by(t, st, en, oid, oty)
+                   for st, en, oid, oty in getattr(self, 'curtain_passes', ()))
 
     def cross_track(self, o):
         """Cross track o with the crossing manager. True if crossed."""
@@ -6121,6 +6144,12 @@ class MissionRunner(Node):
                 # every side seen: the turn back to the first heading showed nothing new and
                 # cost ~6 s (541 r307 J: the junction look took 26 s at ~16 deg/s)
                 break
+            zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if (zt is not None and zt[1] > math.radians(7)) or self.raised():
+                # every step, not only before the first: F tr516 t1 started level enough
+                # beside a tile, then spun 280 deg at ~17 deg/s leaning 12-21 deg
+                self.log('look round: raised or tilted now, no more turning')
+                return
             step = 2 * math.pi / steps
             # each step's body sweep checked on the SLAM map like the wall-look turns
             # (8e91dca, 7e92820): the other way round if this one sweeps a wall, no more
@@ -6891,7 +6920,7 @@ class MissionRunner(Node):
         for o in (self.obstacles.obstacles if self.obstacles else []) + \
                 self.stairs_hints(state):
             if o.crossed or o.id in state['blocked'] or o.id in state['crossed'] or \
-                    o.id in getattr(self, 'passed_over_ids', ()):
+                    self.passed_over_any(o):
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
@@ -7194,19 +7223,13 @@ class MissionRunner(Node):
                 cm_d = getattr(self, 'cells', None)
                 if cm_d is not None and self.obstacle_kind(o) == 'terrain':
                     # the cell the crossing ends in: the tile's own, or the one past it
-                    tc_ = cm_d.of(*self.far_side(o, 0.3, grid=True))
-                    fc_ = cm_d.of(*self.far_side(o, max(o.depth, 0.3) + 0.5, grid=True))
-                    sc_ = cm_d.of(sx, sy)
-                    dead_ = (tc_ is not None and tc_ != sc_ and self.tile_dead_end(tc_, sc_)) or \
-                        (fc_ is not None and tc_ is not None and fc_ not in (tc_, sc_) and
-                         fc_ not in cm_d.first and
-                         self.tile_dead_end(fc_, tc_, need_tile=False))
-                    if dead_:
+                    dead_ = self.crossing_dead_end(o, cm_d.of(sx, sy))
+                    if dead_ is not None:
                         ds_ = self.__dict__.setdefault('tile_dead_end_logged', set())
                         if o.id not in ds_:
                             ds_.add(o.id)
                             self.log(f'explore: {o.type} {o.id} leads into a tile dead end '
-                                     f'{fc_}: not crossing it (caven 2026-11-25)')
+                                     f'{dead_}: not crossing it (caven 2026-11-25)')
                         continue
                 out.append((d - gw_bonus - must + later, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id in state['inspected'] and cross_ok and \
@@ -8080,6 +8103,11 @@ class MissionRunner(Node):
                                  t[2][0].type not in ('curtain', 'stairs') and
                                  t[2][0].id not in getattr(self, 'curtain_suspects', set()) and
                                  now - gs.get(t[2][0].id, -1e9) < 120.0 and along_way(t)]
+                    if g and BOX_TILES:
+                        # (no crossing into a tile dead end this way either: G tr518 t1)
+                        cc_ = cells.of(robot[0], robot[1])
+                        g = [t for t in g if self.obstacle_kind(t[2][0]) != 'terrain' or
+                             self.crossing_dead_end(t[2][0], cc_) is None]
                     if g:
                         bx_.add(tgt)
                         g.sort(key=lambda t: math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]))
@@ -8407,7 +8435,8 @@ class MissionRunner(Node):
             g = [t for t in targets if t[1] == 'gateway' and in_tgt(t)]
             cur_c = cells.of(robot[0], robot[1])
             if g and BOX_TILES and self.obstacle_kind(g[0][2][0]) == 'terrain' and \
-                    tgt not in cells.first and self.tile_dead_end(tgt, cur_c, need_tile=False):
+                    ((tgt not in cells.first and self.tile_dead_end(tgt, cur_c, need_tile=False))
+                     or self.crossing_dead_end(g[0][2][0], cur_c) is not None):
                 # caven 2026-11-25 card "Yes, skip tile dead ends", the cell walk too: F tr502
                 # t1 crossed terrain_cell 22 (its entry fitted at the far end) into trial 1's
                 # walled (2, 1) 11 s after explore had skipped it, boxed in to the end
@@ -8562,6 +8591,24 @@ class MissionRunner(Node):
         facing = math.atan2(gy - robot[1], gx - robot[0])
         return (0.0, 'frontier', SimpleNamespace(goal=(gx, gy), centroid=(tx, ty), size=1.0,
                                                  facing=facing))
+
+    def crossing_dead_end(self, o, sc_):
+        """The tile dead end a crossing of terrain track o from cell sc_ ends in (the tile's
+        own cell, or the unvisited cell just past it), else None. Every way the mission
+        crosses a tile goes through this (caven 2026-11-25 card): G tr518 t1's cell walk
+        "(1,1) not reached by Nav2: crossing course_step 6 into it" carried the dog on into
+        trial 1's walled (2, 1), the check having looked at (1, 1) only."""
+        cm_d = getattr(self, 'cells', None)
+        if cm_d is None or o is None:
+            return None
+        tc_ = cm_d.of(*self.far_side(o, 0.3, grid=True))
+        fc_ = cm_d.of(*self.far_side(o, max(o.depth, 0.3) + 0.5, grid=True))
+        if tc_ is not None and tc_ != sc_ and self.tile_dead_end(tc_, sc_):
+            return tc_
+        if fc_ is not None and tc_ is not None and fc_ not in (tc_, sc_) and \
+                fc_ not in cm_d.first and self.tile_dead_end(fc_, tc_, need_tile=False):
+            return fc_
+        return None
 
     def tile_dead_end(self, n, frm, need_tile=True):
         """caven 2026-11-25 card "Yes, skip tile dead ends": is cell n, entered from cell frm,
