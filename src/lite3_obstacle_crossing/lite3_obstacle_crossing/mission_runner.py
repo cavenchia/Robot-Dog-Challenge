@@ -8330,6 +8330,17 @@ class MissionRunner(Node):
                     return False
                 return cells.of(ex, ey) == tgt or self.target_cell('gateway', t[2]) == tgt
             g = [t for t in targets if t[1] == 'gateway' and in_tgt(t)]
+            cur_c = cells.of(robot[0], robot[1])
+            if g and BOX_TILES and self.obstacle_kind(g[0][2][0]) == 'terrain' and \
+                    tgt not in cells.first and self.tile_dead_end(tgt, cur_c, need_tile=False):
+                # caven 2026-11-25 card "Yes, skip tile dead ends", the cell walk too: F tr502
+                # t1 crossed terrain_cell 22 (its entry fitted at the far end) into trial 1's
+                # walled (2, 1) 11 s after explore had skipped it, boxed in to the end
+                self.log(f'walk: cell {tgt} is a tile dead end: not crossing '
+                         f'{g[0][2][0].type} {g[0][2][0].id} into it (caven 2026-11-25)')
+                self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
+                self.cw_pick_t = time.monotonic()
+                return 'acted'
             if g:
                 g.sort(key=lambda t: math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]))
                 first = self.gateway_cell_first(g[0], robot)
