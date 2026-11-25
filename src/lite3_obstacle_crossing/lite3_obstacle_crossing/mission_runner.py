@@ -11140,9 +11140,34 @@ class MissionRunner(Node):
         cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
         # well inside the row, not on its inner edge: 540 r334 A stopped at (2.30,5.23) by the
         # scorer, 0.85 m off the exit wall and in the cell below the final one
+        sp_ = self.start_pose
         for ox, oy in outward_sides(self.bounds, robot[0], robot[1], near=0.6 * cell):
-            if self.exit_side_ok(ox, oy, robot[0], robot[1]):
-                return (ox, oy)
+            if not self.exit_side_ok(ox, oy, robot[0], robot[1]):
+                continue
+            far = math.cos(sp_[2]) * ox + math.sin(sp_[2]) * oy > 0.7
+            if not far and self.tile_by_point(robot[0] + 0.5 * cell * ox,
+                                              robot[1] + 0.5 * cell * oy) is not None:
+                # a side wall beside a tracked tile reads open behind the box (as 111812e
+                # for the exit gaps): F tr379 t1 "time up in a cell on the exit wall at
+                # (0.4,3.6), facing (-1.0,0.0)", trial 1's west wall by the blocks
+                continue
+            return (ox, oy)
+        return None
+
+    def tile_by_point(self, px, py, margin=0.35):
+        """A confirmed, non-curtain track whose footprint lies within margin of (px, py), or
+        None."""
+        for t in (self.obstacles.obstacles if self.obstacles else []):
+            if not t.confirmed or str(t.type).startswith('curtain') or \
+                    t.id in getattr(self, 'not_cells', ()):
+                continue
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            c, s_ = math.cos(tyaw), math.sin(tyaw)
+            a = c * (px - tx) + s_ * (py - ty)
+            b = -s_ * (px - tx) + c * (py - ty)
+            if -margin < a < max(t.depth, 0.3) + margin and \
+                    abs(b) < max(t.face_width, t.entry_width) / 2 + margin:
+                return t
         return None
 
     def final_cell_at(self, robot):
