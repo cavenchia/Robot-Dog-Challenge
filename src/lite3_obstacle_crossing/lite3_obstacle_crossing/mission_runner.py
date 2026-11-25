@@ -6019,7 +6019,11 @@ class MissionRunner(Node):
             risky = None
         if risky is not None and n in getattr(self, 'square_looked', set()) \
                 and float(getattr(risky, 'max_height', 0.0) or 0.0) < 0.48 and \
+                float(getattr(risky, 'depth', 1.0) or 0.0) >= 0.15 and \
                 risky.type not in ('stairs', 'course_step'):
+            # (0.15 m+ deep: a 5 cm deep "box face" on the cell edge is a wall's foot. K tr766
+            # t1: "unknown 13 in (0, 0) looked at, h 0.23" at (1.98,0.78) d 0.05, square on
+            # into the wall, pinned there, 15 collisions)
             # looked at, still untyped, not rail-high, and square to the walk in (entry yaw
             # within 20 deg of the axis from the dog's cell): head on in the box gait, as any
             # tile (the side-on walk that rolled 38 deg, E tr15 t2, stays refused). Real dog 25
