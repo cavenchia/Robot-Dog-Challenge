@@ -4953,7 +4953,7 @@ class MissionRunner(Node):
             # final cell's wall onto the foot of the stairs it had come down (tracked 0.30 m
             # deep, the platform 0.5 m), tilt 25, frozen there for the last 255 s
             if stairs_d < 0.08:
-                self.log('not backing off: the stairs behind')
+                self.log('not backing off: the stairs (or a tile it rose 12+ cm on) behind')
                 return
             self.log(f'backing off only {stairs_d:.2f} m: the stairs behind')
             dist = stairs_d
