@@ -6164,6 +6164,12 @@ class MissionRunner(Node):
             self.log(f'explore: {why}: into cell {n} square on from {nb} (maybe a box tile)')
             t_goto = time.monotonic()
             if not near and not self.goto(bx, by, yaw, timeout=30.0):
+                if time.monotonic() - t_goto < 1.0:
+                    # refused at once, nothing tried (leaning on a tile: no Nav2 leg). Not a
+                    # failed walk: real dog 25 Nov box_one 034051 counted three of these in
+                    # 0.4 s ("leaning 11 deg on a tile: no Nav2 leg") and gave up on (2, 0)
+                    skipped_nb.append(f'{nb} (no Nav2 leg from here now)')
+                    continue
                 # it moved (or backed off a box edge): pick again, but not forever. 3x5_real D
                 # real_710: "into cell (0, 0) square on from (1, 0)", Nav2 "no way there" or
                 # "no progress", every ~14 s from 52 s to the end
