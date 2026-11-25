@@ -3264,6 +3264,17 @@ class MissionRunner(Node):
         start = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if start is None:
             return
+        bumps = self.__dict__.setdefault('walk_bumps', [])
+        n_b = sum(1 for bx_, by_, bh_, bt_ in bumps
+                  if time.monotonic() - bt_ < 300.0 and
+                  math.hypot(start[0] - bx_, start[1] - by_) < 0.3 and
+                  abs(math.atan2(math.sin(start[2] - bh_), math.cos(start[2] - bh_))) <
+                  math.radians(30.0))
+        if n_b >= 2:
+            # bumped twice already this way from here: not a third push (D tr451 t2: 19
+            # collisions at one spot, the same square-on / middle-of walks into the stairs side)
+            self.log(f'walk: stalled twice this way from here within 5 min: not again')
+            return 0.0
         speed = speed or self.get_parameter('explore_walk_speed').value
         c, s = math.cos(start[2]), math.sin(start[2])
         best, best_t = 0.0, time.monotonic()
@@ -3338,6 +3349,8 @@ class MissionRunner(Node):
                     t_end = max(t_end, time.monotonic() + 25.0)
                     continue
                 self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m')
+                if best < 0.10:
+                    bumps.append((start[0], start[1], start[2], time.monotonic()))
                 break
             # (not while straddling a box edge, leaning 12+ deg at the start: that walk is the
             # committed move off it. 3x5_real D tr14 t2 sat tilted 25 deg on the blocks box by
