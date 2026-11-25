@@ -2463,6 +2463,14 @@ class CrossingManager(Node):
                 if not (0.0 <= a_ <= float(on_t.depth) + 0.1 and
                         abs(b_) < on_t.face_width / 2):
                     on_t = None
+            if on_t is not None and on_t.id in getattr(self, 'written_off', set()) and \
+                    a_ < 0.3:
+                # within 0.3 m of a written-off track's face: the wall itself. E tr383 t1:
+                # "line-up spot (1.85,0.41) on triangles 10, written off as a wall ... lining
+                # up anyway" x12, Nav2 pressing into that wall, 15 body hits
+                raise Aborted(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) {a_:.2f} m past the face '
+                              f'of {on_t.type} {on_t.id}, written off as a wall: pre-stage pose '
+                              'in a wall')
             if on_t is not None and on_t.id in getattr(self, 'written_off', set()):
                 # written off by the mission as a wall (2+ crossings with no rise): not a tile
                 # to get onto first (I tr308 t1: phantom triangles 11 refused 3 other crossings)

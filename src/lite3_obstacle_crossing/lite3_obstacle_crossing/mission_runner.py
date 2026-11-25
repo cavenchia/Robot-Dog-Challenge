@@ -1804,8 +1804,11 @@ class MissionRunner(Node):
         if self.obstacles is None:
             return None
         half = self.config.robot_length / 2
+        nr_ = getattr(self, 'no_rise_fails', {})
         for t in self.obstacles.obstacles:
-            if t.id in getattr(self, 'not_cells', ()):
+            if t.id in getattr(self, 'not_cells', ()) or nr_.get(t.id, 0) >= 2:
+                # (written off as a wall, 2+ crossings with no rise: E tr383 t1 sat "on
+                # triangles 10", a start-wedge phantom, its tile rules holding the dog there)
                 continue
             if t.type == 'unknown':
                 # wall feet and cell side boards beside a platform cell (challenge course
