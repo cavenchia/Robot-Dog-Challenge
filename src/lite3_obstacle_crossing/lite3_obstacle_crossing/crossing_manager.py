@@ -2144,6 +2144,16 @@ class CrossingManager(Node):
                 cl_ = math.cos(robot[2]) * (cx_ - robot[0]) + math.sin(robot[2]) * (cy_ - robot[1])
                 if cl_ > 0.0:
                     far = min(max(far, cl_ + 1.02 + self.config.robot_length / 2 + 0.10), 2.4)
+            if far is None and robot is not None:
+                # no tile tracked behind the cloth (the cloth hides it): the same full cell past
+                # it anyway, a box tile may be there and a stop on it straddles its edge or
+                # sits on its pipe. Trial 2's pipe tile starts at curtain 1: E tr383/tr374/
+                # tr361, A tr373, G tr381 t2 all ended the crossing on it at tilt 12-28 and
+                # never got off. The wall cap below still stops it short of a wall
+                cx_, cy_, _ = pose_xyyaw(o.entry_pose)
+                cl_ = math.cos(robot[2]) * (cx_ - robot[0]) + math.sin(robot[2]) * (cy_ - robot[1])
+                if cl_ > 0.0:
+                    far = min(cl_ + 1.02 + self.config.robot_length / 2 + 0.10, 2.4)
             if far is not None and far > total:
                 # a tracked tile behind the cloth: on over all of it in the same move, not a
                 # stop on its middle. A tr80 t2: the 1.16 m crossing onto the pipe tile ended
