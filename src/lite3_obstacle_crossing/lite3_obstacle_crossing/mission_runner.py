@@ -13062,6 +13062,10 @@ class MissionRunner(Node):
         the other direction"). True if it went back through."""
         if state.get('recrossed') or self.map is None:
             return False
+        if getattr(self, 'recross_n', 0) >= 2 or self.final_cell_at(robot) is not None:
+            # twice a run at most, and never from the final cell: G tr623 t2 went back through
+            # the curtain 12 times from 223 to 644 s, each "in the final cell", 16 collisions
+            return False
         if self.done_type('stairs'):
             # the stairs crossed too: the way out is ahead, past them, not back through the
             # curtain. 543 r236 C went back at 171 s with 130 s left and never got out
@@ -13088,6 +13092,7 @@ class MissionRunner(Node):
         if not back:
             return False
         state['recrossed'] = True
+        self.recross_n = getattr(self, 'recross_n', 0) + 1
         dead += list(state['no_plan']) + list(state['failed_goals'])
         self.log(f'explore: dead end past curtain {c.id}: {len(back)} frontiers back the way '
                  f'it came; going back through it')
