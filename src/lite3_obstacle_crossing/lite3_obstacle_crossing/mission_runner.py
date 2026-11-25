@@ -11850,6 +11850,10 @@ class MissionRunner(Node):
                     self.stop()
                 self.log(f'exit: stopped in the final cell at ({robot[0]:.1f},{robot[1]:.1f}), '
                          f'{"outside the maze, " if outside else ""}facing the drone target')
+                # and still for 2 s before the run ends (H tr522 t2: the stop was scored while
+                # the dog still drifted)
+                self.stop()
+                self.sleep(2.0)
             return True
         gait = self.get_parameter('explore_walk_gait').value
         if robot is not None and gait and self.bounds is not None:
