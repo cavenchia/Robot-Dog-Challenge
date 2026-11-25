@@ -36,3 +36,20 @@ def test_tall_or_own_cell_left_alone():
     assert grid_snap_candidate(c, GRID, (0.0, 0.0)) is c
     c = cand(0.1, 0.0, 0.0)
     assert grid_snap_candidate(c, GRID, (0.0, 0.0)) is c
+
+
+def test_far_half_snaps_by_its_near_part():
+    # box_0512: the tile's far half, its centre past the cell line at u 1.53
+    c = cand(1.40, 0.0, 0.0)
+    c.footprint = Rect(center=np.array([1.65, 0.0]), axes=np.array([[1.0, 0.0], [0.0, 1.0]]),
+                       half=np.array([0.25, 0.3]))
+    out = grid_snap_candidate(c, GRID, (0.0, 0.0))
+    assert np.allclose(out.entry_xy, [0.51, 0.0], atol=1e-6)
+
+
+def test_side_face_just_past_the_outline_snaps_in():
+    c = cand(1.0, -0.45, math.radians(-88))
+    c.footprint = Rect(center=np.array([1.0, -0.56]), axes=np.array([[1.0, 0.0], [0.0, 1.0]]),
+                       half=np.array([0.3, 0.04]))
+    out = grid_snap_candidate(c, GRID, (0.0, 0.0))
+    assert np.allclose(out.entry_xy, [0.51, 0.0], atol=1e-6)

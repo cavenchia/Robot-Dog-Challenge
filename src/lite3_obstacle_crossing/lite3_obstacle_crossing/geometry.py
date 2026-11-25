@@ -733,7 +733,7 @@ def odom_tilt_error(q_odom_base, up_in_base):
     return math.degrees(math.acos(max(-1.0, min(1.0, float(up_odom[2])))))
 
 
-def grid_snap_candidate(cand, grid, robot_xy, max_height=0.45):
+def grid_snap_candidate(cand, grid, robot_xy, max_height=0.55):
     """A low raised candidate (a terrain tile, max_height under max_height) re-fitted to the
     course grid cell its footprint centre lies in: the entry on the middle of that cell's edge
     facing the dog, pointing in, face width and depth one cell. grid = ((x0, y0, yaw0),
@@ -751,9 +751,24 @@ def grid_snap_candidate(cand, grid, robot_xy, max_height=0.45):
     def local(x, y):
         dx, dy = x - gx, y - gy
         return c * dx + s * dy, -s * dx + c * dy
-    u, v = local(*cand.footprint.center)
-    if not (xmin <= u <= xmax and ymin <= v <= ymax):
+    # the cell is the one the footprint's part nearest the dog lies in (0.05 m in from it):
+    # a far half seen past the blind zone otherwise snapped into the plain cell beyond
+    # (box_0512, box_0425: a phantom tile in (2, 0))
+    fp = cand.footprint
+    rel = np.asarray(robot_xy, float) - fp.center
+    loc = np.clip(fp.axes @ rel, -fp.half, fp.half)
+    near = fp.center + fp.axes.T @ loc
+    to_c = fp.center - near
+    n_ = float(np.linalg.norm(to_c))
+    if n_ > 1e-6:
+        near = near + to_c / n_ * min(0.05, n_)
+    u, v = local(*near)
+    # up to 0.15 m past the outline: on it (side faces on the side cell line, box_0422/0508/
+    # 0529 at y -0.40 to -0.52 with the outline at -0.51)
+    if not (xmin - 0.15 <= u <= xmax + 0.15 and ymin - 0.15 <= v <= ymax + 0.15):
         return cand
+    u = min(max(u, xmin + 1e-3), xmax - 1e-3)
+    v = min(max(v, ymin + 1e-3), ymax - 1e-3)
     i, j = math.floor((u - xmin) / cell), math.floor((v - ymin) / cell)
     ru, rv = local(*robot_xy)
     if math.floor((ru - xmin) / cell) == i and math.floor((rv - ymin) / cell) == j:
