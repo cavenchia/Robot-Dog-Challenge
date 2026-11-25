@@ -221,6 +221,9 @@ Last updated 2026-11-22.
     side. `LITE3_FROZEN_WALK_ON=false` turns it off.
     Not under +6 cm over the start floor either (the troughs ribs): no walk on there (25 Nov,
     caven card "Yes, skip it under +6 cm" for the walk-on; G tr537 / E tr543 t1 12 -> 21 deg).
+    The hind-legs-in-a-gap walk on (`LITE3_GAP_WALK_ON`) is not run under +6 cm either (caven
+    card 25 Nov "Yes, only from 6 cm up"; trial-1 sims F618/F619/E614/L612/G602 12 -> 21 deg).
+    `LITE3_GAP_WALK_MIN_Z=0` turns that limit off. (25 Nov)
     Frozen the same way with a wall at the nose (no walk on possible): a 10 deg stepped turn
     away from the wall with the settle pauses, if the body's sweep clears the map, under 25 deg
     tilt and not rolled 15+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
