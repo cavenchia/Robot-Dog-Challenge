@@ -237,6 +237,10 @@ Last updated 2026-11-22.
     in the box gait, as far as the map is clear (0.8 m at most), then the settle; once per
     spot, not towards a stairs hint. `LITE3_RIBS_WALK_S=0` turns it off (E664/K668/F653 t1
     froze to the end). (25 Nov)
+    Before that walk, if 20+ deg off the grid: square to the nearest grid axis in 10 deg steps
+    with the settle pause, stopping (no walk) if the tilt rises 3+ deg (caven card 25 Nov "Yes,
+    turn to the grid first", an exception to the no turn under +6 cm; square walks got loose
+    2/2, ~60 deg slants tipped 4/4). (25 Nov)
     Frozen the same way with a wall at the nose (no walk on possible): a 10 deg stepped turn
     away from the wall with the settle pauses, if the body's sweep clears the map, under 25 deg
     tilt and not rolled 15+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
