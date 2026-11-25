@@ -5005,7 +5005,16 @@ class MissionRunner(Node):
                 continue
             pe_ = None
             hl_ = self.config.robot_length / 2
-            for ex_, ey_, _t in getattr(self, 'pitch_edges', []):
+            for ex_, ey_, t_e in getattr(self, 'pitch_edges', []):
+                if time.monotonic() - t_e < 240.0 and \
+                        math.hypot(ex_ - robot[0], ey_ - robot[1]) < 1.2:
+                    # pitched up on an edge the map doesn't show, within 1.2 m in the last 4
+                    # min: how far it runs to the sides is unknown, so no side step here at all.
+                    # L tr467 t2: pitched up at 0.49 m, stepped back 0.53 m (edge 0.86 m ahead,
+                    # clear of the body box below), stuck side step 0.30 m left onto the
+                    # stairs' side, tilt 12.4, frozen
+                    pe_ = (ex_, ey_)
+                    break
                 # the body after the step (its rectangle, 0.25 m half width with the legs)
                 cx_ = robot[0] + d * math.cos(heading)
                 cy_ = robot[1] + d * math.sin(heading)
