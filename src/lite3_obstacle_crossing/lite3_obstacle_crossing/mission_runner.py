@@ -3264,6 +3264,17 @@ class MissionRunner(Node):
         start = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         if start is None:
             return
+        bumps = self.__dict__.setdefault('walk_bumps', [])
+        n_b = sum(1 for bx_, by_, bh_, bt_ in bumps
+                  if time.monotonic() - bt_ < 300.0 and
+                  math.hypot(start[0] - bx_, start[1] - by_) < 0.3 and
+                  abs(math.atan2(math.sin(start[2] - bh_), math.cos(start[2] - bh_))) <
+                  math.radians(30.0))
+        if n_b >= 2:
+            # bumped twice already this way from here: not a third push (D tr451 t2: 19
+            # collisions at one spot, the same square-on / middle-of walks into the stairs side)
+            self.log(f'walk: stalled twice this way from here within 5 min: not again')
+            return 0.0
         speed = speed or self.get_parameter('explore_walk_speed').value
         c, s = math.cos(start[2]), math.sin(start[2])
         best, best_t = 0.0, time.monotonic()
@@ -3308,6 +3319,11 @@ class MissionRunner(Node):
                     self.log(f'explore: walk pitched up {math.degrees(pu_):.0f} deg at '
                              f'{along:.2f} m: stopping (an edge the map did not show)')
                     self.pitch_stopped = max(along, 0.0)
+                    # where the front feet met it: an edge the map does not show, kept for the
+                    # side steps (G tr449 t2: stepped back, then a stuck side step went onto it)
+                    hl_ = self.config.robot_length / 2
+                    self.__dict__.setdefault('pitch_edges', []).append(
+                        (cur[0] + hl_ * math.cos(cur[2]), cur[1] + hl_ * math.sin(cur[2])))
                     break
             if along > best + (0.02 if stall_s else 0.03):
                 best, best_t = along, time.monotonic()
@@ -3333,6 +3349,8 @@ class MissionRunner(Node):
                     t_end = max(t_end, time.monotonic() + 25.0)
                     continue
                 self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m')
+                if best < 0.10:
+                    bumps.append((start[0], start[1], start[2], time.monotonic()))
                 break
             # (not while straddling a box edge, leaning 12+ deg at the start: that walk is the
             # committed move off it. 3x5_real D tr14 t2 sat tilted 25 deg on the blocks box by
@@ -4959,6 +4977,22 @@ class MissionRunner(Node):
             if self.move_blocked(robot, heading):
                 self.log(f'not side-stepping {side}: a step that way from here went nowhere '
                          'before')
+                continue
+            pe_ = None
+            hl_ = self.config.robot_length / 2
+            for ex_, ey_ in getattr(self, 'pitch_edges', []):
+                # the body after the step (its rectangle, 0.25 m half width with the legs)
+                cx_ = robot[0] + d * math.cos(heading)
+                cy_ = robot[1] + d * math.sin(heading)
+                a_ = math.cos(robot[2]) * (ex_ - cx_) + math.sin(robot[2]) * (ey_ - cy_)
+                b_ = -math.sin(robot[2]) * (ex_ - cx_) + math.cos(robot[2]) * (ey_ - cy_)
+                # (0.35 m round it: the edge runs on either side of the one point the feet met)
+                if abs(a_) < hl_ + 0.35 and abs(b_) < 0.25 + 0.35:
+                    pe_ = (ex_, ey_)
+                    break
+            if pe_ is not None:
+                self.log(f'not side-stepping {side}: an edge it pitched up on at '
+                         f'({pe_[0]:.2f},{pe_[1]:.2f}) that way')
                 continue
             sgn = sg
             break

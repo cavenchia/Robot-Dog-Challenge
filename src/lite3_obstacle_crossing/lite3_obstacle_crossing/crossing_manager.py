@@ -67,11 +67,15 @@ from .geometry import quat_to_roll_pitch, wrap_angle
 from .explore import Grid, fit_standoff, free_distance, free_standoff
 # opt-in two-phase box-tile step-up: H-Step until base_link is this many m past the entry
 # edge, then rugged General (LITE3_HSTEP_FRONT=0.05; unset = off, one gait as before)
-HSTEP_FRONT = float(os.environ['LITE3_HSTEP_FRONT']) \
-    if os.environ.get('LITE3_HSTEP_FRONT', '') not in ('', 'false', 'off') else None
+_hs = os.environ.get('LITE3_HSTEP_FRONT', '').strip().lower()
+# ('on'/'true' = 0.45: all four feet up before the switch, caven 2026-11-25 "go" after the
+# 0.05 run's front feet slid back off the triangles during the 3.5 s hold and it fell)
+HSTEP_FRONT = None if _hs in ('', 'false', 'off', '0', 'no') else \
+    (0.45 if _hs in ('on', 'true', 'yes') else float(_hs))
 from .obstacle_types import (BOX_STEP, BOX_TILES, STEPUP_SPEED, Segment, cap_plan, is_step_up,
                              load_config, step_up_gait)
 from .ros_utils import (init_keep_context_on_signal, lookup_xyyaw, lookup_z_tilt,
+                        lookup_nose_pitch,
                         make_pose_stamped,
                         pose_xyyaw, to_robot_frame, velocity_qos, simple_cmd_qos)
 # tile to tile through the curtain allowed (caven 2026-11-23); LITE3_BOX_TO_BOX=false refuses it
@@ -438,6 +442,54 @@ class CrossingManager(Node):
         self.send_code(self.config.gaits[name], name)
         self.current_gait = name
         self.hold(self.p['gait_switch_wait'], gh)
+
+    def hstep_switch(self, seg, gh):
+        """The two-phase step-up's H-Step -> rugged General switch, all four feet up (caven
+        2026-11-25 "go"): a 0.5 s settle (not settle_time), the code, gait_switch_wait; if the
+        nose drops 5+ deg or the body slides back 5+ cm during it, the hold ends and the rest
+        is driven on at once (in H-Step if the code was not sent yet). Returns the segment to
+        drive."""
+        p = self.p
+        f = p['global_frame']
+        r0 = self.robot(f)
+        pu0 = lookup_nose_pitch(self.tf_buffer, f, p['robot_frame'])
+        period = 1.0 / p['cmd_rate']
+
+        def sliding():
+            r = self.robot(f)
+            pu = lookup_nose_pitch(self.tf_buffer, f, p['robot_frame'])
+            if pu0 is not None and pu is not None and pu0 - pu >= math.radians(5.0):
+                return f'nose dropped {math.degrees(pu0 - pu):.0f} deg'
+            if r0 is not None and r is not None and \
+                    -(math.cos(r0[2]) * (r[0] - r0[0]) + math.sin(r0[2]) * (r[1] - r0[1])) >= 0.05:
+                return 'slid back 5+ cm'
+            return None
+
+        def hold_watch(seconds):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                self.check_cancel(gh)
+                self.send_vel()
+                why = sliding()
+                if why is not None:
+                    return why
+                time.sleep(period)
+            return None
+
+        self.set_state(f'SWITCH_GAIT:{seg.gait}', gh)
+        why = hold_watch(0.5)
+        if why is not None:
+            self.get_logger().warn(f'H-Step -> {seg.gait}: {why} during the settle: driving '
+                                   'on in H-Step')
+            return Segment('rug_h_step', seg.distance, seg.speed, seg.auto)
+        self.send_code(self.config.gaits[seg.gait], seg.gait)
+        self.current_gait = seg.gait
+        why = hold_watch(p['gait_switch_wait'])
+        if why is not None:
+            self.get_logger().warn(f'H-Step -> {seg.gait}: {why} after the switch: driving on')
+        else:
+            self.get_logger().info(f'H-Step -> {seg.gait}: switched with all four feet up')
+        return seg
 
     def check_cancel(self, gh):
         if self.shutting_down or not rclpy.ok():
@@ -2809,11 +2861,17 @@ class CrossingManager(Node):
             if s0.distance > d1 + 0.05:
                 plan = [Segment('rug_h_step', d1, s0.speed, s0.auto),
                         Segment('rug_general', s0.distance - d1, s0.speed, s0.auto)] + plan[1:]
+                self.hstep_split = True
                 self.get_logger().info(f'{o.type} {o.id}: H-Step for the front legs up '
                                        f'({d1:.2f} m), then rug_general')
+        split_ = getattr(self, 'hstep_split', False)
+        self.hstep_split = False
         for i, seg in enumerate(plan):
             if seg.gait != self.current_gait:
-                self.switch_gait(seg.gait, gh)
+                if split_ and i == 1 and self.current_gait == 'rug_h_step':
+                    seg = self.hstep_switch(seg, gh)
+                else:
+                    self.switch_gait(seg.gait, gh)
             timeout = seg.distance / max(seg.speed, 0.02) * p['cross_timeout_factor'] \
                 + p['cross_timeout_extra'] + self.climb_extra(seg.gait, seg.speed)
             try:
