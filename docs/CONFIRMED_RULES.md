@@ -245,10 +245,10 @@ Last updated 2026-11-22.
     deg: walking 0.40 m straight on first"), on any tile (caven card 25 Nov "Yes, on any tile";
     sim D747 t1 fell walking on 28 deg off the triangles' axis). A spot where the square-up
     raised the tilt gets no walk on again. (25 Nov)
-    Furniture: a track 0.35-0.62 m high that is not stairs, course_step or curtain is room
+    Furniture: a track 0.35-0.58 m high that is not stairs, course_step, curtain or a stairs hint is room
     furniture, a divider end or a post, never a tile: dropped from the mission's obstacle list
     (never a gateway or a box-gait walk on; Nav2's costmap still sees it). Course tiles are
-    0.10-0.20 m; the 0.62 m cap keeps stairs seen with their rails. `LITE3_FURNITURE_H=0`
+    0.10-0.20 m; the 0.58 m cap keeps the stairs (sims read them 0.62-0.67 m untyped). `LITE3_FURNITURE_H=0`
     turns it off (caven card 25 Nov "Yes, furniture over 0.35 m"; real dog runs 1 and 3). (25 Nov)
     Dead ends: before a square-on walk into a dead-end cell (no open side but the way in) that
     holds a raised non-stairs track, a photo to the VLM from the line-up; in only if it says no
