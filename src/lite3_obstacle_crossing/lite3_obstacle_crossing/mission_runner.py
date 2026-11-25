@@ -6321,6 +6321,31 @@ class MissionRunner(Node):
                     skipped.add(o.id)
                     self.log(f'explore: {o.type} {o.id} at ({x:.1f},{y:.1f}) crosses into the '
                              'outer wall: not a cell to cross')
+                ws_looks = self.__dict__.setdefault('wall_stairs_looks', {})
+                if float(getattr(o, 'max_height', 0.0)) >= 0.5 and \
+                        not self.done_type('stairs') and not self.stairs_seen() and \
+                        ws_looks.get(o.id, 0) < 2:
+                    # tall against the outer wall with no stairs found: maybe the stairs,
+                    # mistyped and fitted into the wall. A look along the wall from one grid
+                    # side, then the other. E tr346/tr374 t2: the trial-2 stairs (against the
+                    # y 5.1 wall) dropped this way as triangles 15/18, never tracked as stairs
+                    nx_, ny_ = bounds.outward(x, y)
+                    a_w = math.atan2(ny_, nx_) + (math.pi / 2 if ws_looks.get(o.id, 0) == 0
+                                                  else -math.pi / 2)
+                    spot = self.look_spot(x, y, a_w, (1.4, 1.2, 0.9),
+                                          getattr(self, 'look_fail', {}).get(o.id, []))
+                    if spot is None:
+                        a_w += math.pi
+                        spot = self.look_spot(x, y, a_w, (1.4, 1.2, 0.9),
+                                              getattr(self, 'look_fail', {}).get(o.id, []))
+                    if spot is not None:
+                        if o.id not in self.__dict__.setdefault('wall_stairs_ids', set()):
+                            self.wall_stairs_ids.add(o.id)
+                            self.log(f'explore: {o.type} {o.id} (h {o.max_height:.2f}) by the '
+                                     'outer wall: maybe the stairs, a look along the wall')
+                        vx, vy, fy = spot
+                        out.append((math.hypot(vx - robot[0], vy - robot[1]) - in_bonus - 1.0,
+                                    'inspect', (o, vx, vy, fy)))
                 if float(getattr(o, 'max_height', 0.0)) < 0.30:
                     # (a wall's foot: no walk stops for it. 0.30 m+ tall stays a walk guard,
                     # only not a crossing target: E tr346 t2's triangles 18 at (2.1,5.0) "crosses
@@ -9867,6 +9892,9 @@ class MissionRunner(Node):
                     looks = state.setdefault('curtain_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
                 looks = None
+                if o.id in getattr(self, 'wall_stairs_ids', ()):
+                    wl_ = self.__dict__.setdefault('wall_stairs_looks', {})
+                    wl_[o.id] = wl_.get(o.id, 0) + 1
                 if o.id in getattr(self, 'hint_ids', ()):
                     looks = self.__dict__.setdefault('hint_looks', {})
                     looks[o.id] = looks.get(o.id, 0) + 1
