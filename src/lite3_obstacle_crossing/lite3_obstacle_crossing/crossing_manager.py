@@ -2120,9 +2120,38 @@ class CrossingManager(Node):
                 return True
         return False
 
+    def stairs_shaped_step(self, o):
+        """caven 2026-11-25 card ("Yes, H-Step when stairs-shaped"): a course_step with
+        rail-high sides (0.60 m to RAIL_MAX over the floor) and a 0.6-1.0 m face, no confirmed
+        curtain within 0.75 m, is crossed as the stairs (their plan, H-Step), not as a 20 cm
+        box in rugged General. Measured: no tile stands 0.60 m+ tall. Sim I tr298/tr289: the
+        real stairs read as course_step and were climbed in rugged General."""
+        if o is None or o.type != 'course_step':
+            return False
+        from .obstacle_types import RAIL_MAX
+        h = float(getattr(o, 'max_height', 0.0) or 0.0)
+        w = float(getattr(o, 'face_width', 0.0) or 0.0)
+        if not (0.60 <= h <= RAIL_MAX and 0.6 <= w <= 1.0):
+            return False
+        ox, oy, _ = pose_xyyaw(o.entry_pose)
+        for t in (self.obstacles.obstacles if self.obstacles is not None else []):
+            if t.type == 'curtain' and t.confirmed and t.id != o.id:
+                cx, cy, _ = pose_xyyaw(t.entry_pose)
+                if math.hypot(cx - ox, cy - oy) < 0.75:
+                    return False
+        return True
+
+    def plan_type(self, o):
+        """The type whose plan and gait a crossing of o uses."""
+        return 'stairs' if self.stairs_shaped_step(o) else o.type
+
     def multi_cell(self, o, plan):
         """A track deeper than multi_cell_depth is cells back to back that the detector saw as
         one: cross it all in multi_cell_gait, whatever the first cell needed."""
+        if self.stairs_shaped_step(o):
+            self.get_logger().info(f'{o.type} {o.id}: stairs-shaped (h {o.max_height:.2f}, face '
+                                   f'{o.face_width:.2f}): crossing it as the stairs')
+            return plan
         t = self.config.type_by_name(o.type)
         gait = self.p['multi_cell_gait']
         tight = self.p['walk_gait'] == gait
@@ -2298,7 +2327,7 @@ class CrossingManager(Node):
             # tilt 25, square-up turning 73 deg). Level off first (the mission's frozen moves)
             raise Aborted(f'{o.type} {o.id}: leaning {lean:.0f} deg (half over an edge): not '
                           'starting a crossing from here')
-        self.stepup = is_step_up(getattr(o, 'entry_step_height', 0.0), o.type) or \
+        self.stepup = is_step_up(getattr(o, 'entry_step_height', 0.0), self.plan_type(o)) or \
             (BOX_TILES and o.type == 'curtain')
         self.planned_type = o.type
         self.planned_gaits = {'rug_h_step'}
@@ -2548,7 +2577,8 @@ class CrossingManager(Node):
             self.curtain_check(o, gh)
         # The plan uses the depth seen from close up, which is the most accurate.
         self.planned_type = o.type      # what it was crossed as, for the result
-        plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
+        plan = self.config.plan(self.plan_type(o), o.depth, o.entry_step_height,
+                                p['cross_standoff'])
         if not plan:
             raise Retryable(f'no crossing plan for type {o.type} seen close up '
                             f'(step {o.entry_step_height:.2f} m)')
@@ -2695,7 +2725,8 @@ class CrossingManager(Node):
         self.to_flat(gh)
         self.slam_pause(True)
         o = self.track_by_id(o.id) or o
-        plan = self.config.plan(o.type, o.depth, o.entry_step_height, p['cross_standoff'])
+        plan = self.config.plan(self.plan_type(o), o.depth, o.entry_step_height,
+                                p['cross_standoff'])
         if not plan:
             raise Retryable(f'no crossing plan for type {o.type} (step '
                             f'{o.entry_step_height:.2f} m)')

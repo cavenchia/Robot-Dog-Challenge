@@ -111,6 +111,10 @@ Last updated 2026-11-22.
     Under the same switch the walking gait is rugged General as well, in both the mission and the
     crossing manager (instead of H-Step). Every H-Step fall in the sim trials of the real mazes
     was at a 19-20 cm box edge. (22 Nov)
+    Exception: a course_step shaped like the stairs (sides 0.60 m up to handrail height, 0.88 m,
+    over the floor, a 0.6-1.0 m face, no confirmed curtain within 0.75 m) is crossed as the
+    stairs, with the stairs plan in H-Step, not as a box in rugged General. No tile stands that
+    tall, so it is measured, not a label. (25 Nov, caven card "Yes, H-Step when stairs-shaped")
 13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
     The curtain is crossed with the cloth and the step-up in one committed move in the walking
     gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
