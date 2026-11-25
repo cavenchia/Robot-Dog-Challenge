@@ -361,7 +361,7 @@ if [[ "$LAUNCH" != none ]]; then
     PKGFILE="lite3_obstacle_crossing obstacle_crossing.launch.py"
   fi
   ARGS="$ARGS $LAUNCH_ARGS"
-  # Code switches read from the environment (LITE3_HSTEP_FRONT=0.05, LITE3_GAP_WALK_ON=false, ...):
+  # Code switches read from the environment (LITE3_HSTEP_FRONT=0.05, LITE3_STALL_PUSH=0, ...):
   # any LITE3_* set on the laptop is exported on the VC for this launch, except deploy's own.
   ENVS=""
   while IFS='=' read -r k v; do

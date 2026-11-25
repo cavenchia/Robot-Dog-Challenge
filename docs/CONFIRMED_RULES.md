@@ -8,7 +8,7 @@ assumptions caven has removed: code that brings one back is a finding too.
 Keep this sheet current: add a rule when caven confirms one, with the date, and move a rule to E
 when caven drops it. Rules only proposed and not yet confirmed go in F, not above.
 
-Last updated 2026-11-22.
+Last updated 2026-11-25 (simplification: caven card "All five cuts").
 
 ## A. Mission order and time
 
@@ -74,18 +74,10 @@ Last updated 2026-11-22.
 
 1. Height changes: pause on flat before, cross in one committed move, pause after. Never stop
    straddling an edge. (21 Nov, flip lesson)
-   Exception: a plain-floor plan step whose nose pitches up 8 deg+ in its first 0.6 m stops,
-   then one straight step back at 0.20 m/s (as far as it came + 5 cm, 0.65 m at most, map
-   checked behind). `LITE3_STEP_BACK_PITCH=0` turns it off. (25 Nov, caven card "Yes, stop and
-   step back"; window 0.3 -> 0.6 m, caven card "Yes, first 0.6 m")
-   Hind legs caught in a gap (leaning 10-18 deg, nose up 5+ deg, rolled under 12, the map clear
-   0.5 m past the nose, no measured step edge within 0.3 m past it): one slow 0.30 m walk on at
-   0.20 m/s in the box gait, once per spot. `LITE3_GAP_WALK_ON=false` turns it off. (25 Nov,
-   caven card "Yes, one slow 0.30 m walk on", real troughs run 2)
-   A Nav2 leg from plain floor (not raised, no tracked tile under the dog) whose nose pitches
-   up 5 deg+ stops and does the same step back, and that goal ends (instead of the settle and
-   0.4 m walk on). `LITE3_NAV_STEP_BACK_PITCH=0` turns it off. (25 Nov, caven card "Yes, stop
-   and step back", D tr464 t2)
+   Exception: walking on plain floor (a plan step or a Nav2 leg) and the nose pitches up
+   6 deg+ (an unseen tile): stop, one straight step back at 0.20 m/s (as far as it came + 5 cm,
+   0.65 m at most, map checked behind), and that goal ends. One rule for both since 25 Nov
+   (were 8 and 5 deg under two flags). `LITE3_STEP_BACK_PITCH=0` turns it off. (25 Nov)
    No crossing onto a terrain tile (stairs and curtain excepted) whose cell, or the unvisited
    cell just past it, has walls seen on its other three sides: a tile dead end only visits a
    cell, and the dog can't turn back out between the walls. An outer side counts as a wall
@@ -199,94 +191,28 @@ Last updated 2026-11-22.
     on level floor (not raised) a short back-off of up to 0.30 m is allowed when the nearest
     measured edge behind stays 15 cm+ past where the tail stops after it (caven 24 Nov, card
     "Yes, tail stays 15+ cm short").
-    On a nearly level box top (raised or on a measured box, tilt and roll 14 deg or less; 10 until caven raised it
-    to 14 on 25 Nov, card "Yes, up to 14°") with
-    walls blocking every 10 deg turn: one slow move of up to 0.20 m toward the cell's middle,
-    only if no measured step edge lies in the body's sweep that way and the map shows no wall
-    there; then the turn. Once per spot (caven 24 Nov, card "Yes, one 0.20 m move to centre").
-    Widened (caven 25 Nov, card "Yes, both"): it also runs once the 10 deg turns at that spot are
-    spent (no turn after it then), and map cells on the tile the dog stands on (its own grid
-    cell, 0.12 m+ in from the cell borders) don't count as walls; measured edges still refuse.
     No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
     as on any tile. (22 Nov)
-    One exception (caven 22 Nov, "one slow back-off"): frozen on a tile or leaning 10+ deg
-    (blocked ahead by a wall, no turn clears it or allowed), one 0.15 m back-off at 0.20 m/s in
-    the step-up gait, raised or not, if no measured edge lies under the rear half of the body or
-    on its way back to 0.10 m past the tail (the footprint's width, 0.20 m either side with the
-    legs) and the floor behind is mostly seen. Never towards an edge; an
-    edge beside the body is parallel to the move. At most once per 20 s, 3 times per spot.
-    Not under +6 cm over the start floor (tilted on the troughs ribs, barely raised): no slow
-    back-off there (caven 25 Nov, card "Yes, skip it under +6 cm").
-    Second exception (caven 23 Nov, "Sure"): stuck leaning (~20 deg) on a box with that
-    back-off just refused for a step edge behind, one slow walk on (0.20 m/s, the box gait, up
-    to 0.40 m as far as the map is clear ahead) to get level, once per spot. It overrides the
-    18 deg and raised-untracked no-walk cuts for that one walk; never when rolled 12+ deg to the
-    side. `LITE3_FROZEN_WALK_ON=false` turns it off.
-    Not under +6 cm over the start floor either (the troughs ribs): no walk on there (25 Nov,
-    caven card "Yes, skip it under +6 cm" for the walk-on; G tr537 / E tr543 t1 12 -> 21 deg).
-    The hind-legs-in-a-gap walk on (`LITE3_GAP_WALK_ON`) is not run under +6 cm either (caven
-    card 25 Nov "Yes, only from 6 cm up"; trial-1 sims F618/F619/E614/L612/G602 12 -> 21 deg).
-    `LITE3_GAP_WALK_MIN_Z=0` turns that limit off. (25 Nov)
-    Tilted 6+ deg in this cell in the last 15 s (no tile tracked under it, the ribs): the
-    30 deg stepped turn is not started while leaning 10+ deg now (caven card 25 Nov "Yes, no
-    turn at 10+"; E tr615 t2 turned at tilt 12 and ended rolled 21). (25 Nov)
-    The frozen 10 deg stepped turn is not run under +6 cm either (the troughs ribs; caven card
-    25 Nov "Yes, skip it under +6 cm"; L tr661 t1 12 -> 21 deg). (25 Nov)
-    Exception (caven card 25 Nov "Walk on slowly after 30 s"): frozen 30 s at one spot on the
-    ribs under +6 cm with every move refused -> one slow walk forward across them at 0.10 m/s
-    in the box gait, as far as the map is clear (0.8 m at most), then the settle; once per
-    spot, not towards a stairs hint. `LITE3_RIBS_WALK_S=0` turns it off (E664/K668/F653 t1
-    froze to the end). (25 Nov)
-    Before that walk, if 20+ deg off the grid: square to the nearest grid axis in 10 deg steps
-    with the settle pause, stopping (no walk) if the tilt rises 3+ deg (caven card 25 Nov "Yes,
-    turn to the grid first", an exception to the no turn under +6 cm; square walks got loose
-    2/2, ~60 deg slants tipped 4/4). (25 Nov)
-    The same square-up before every leaning walk on off a tile (level_first's "leaning 10+
-    deg: walking 0.40 m straight on first"), on any tile (caven card 25 Nov "Yes, on any tile";
-    sim D747 t1 fell walking on 28 deg off the triangles' axis). A spot where the square-up
-    raised the tilt gets no walk on again. (25 Nov)
-    Furniture: a track 0.40-0.58 m high that is not stairs, course_step, curtain, a stairs hint or (stairs not done) 12 cm+ at its first edge is room
-    furniture, a divider end or a post, never a tile: dropped from the mission's obstacle list
-    (never a gateway or a box-gait walk on; Nav2's costmap still sees it). Course tiles are
-    0.10-0.20 m; the 0.58 m cap keeps the stairs (sims read them 0.62-0.67 m untyped). `LITE3_FURNITURE_H=0`
-    turns it off (caven card 25 Nov "Yes, furniture over 0.35 m", raised to 0.40 m by card "Yes, 0.40 m" after a sim blocks tile read 0.36; real dog runs 1 and 3). (25 Nov)
+    Stuck on a tile: ONE rule (caven 25 Nov, card "All five cuts"; replaces the frozen
+    0.15 m back-offs, the frozen walk on, the gap and ribs walk-ons, the 10 deg frozen turns,
+    the grid square-up, the box-centre move, the roll side step, the back-off until level and
+    the furniture filter). Leaning 10+ deg (14 on a tracked terrain ramp) before a goal or
+    turn, or walled in on a tile: settle 2 s in the box gait, then one straight move at
+    0.20 m/s until level (under 8 deg) or 0.45 m: forward if the map is clear and no stairs
+    hint or course outline is ahead, else backward if the measured-edge guard above allows it.
+    It stops if the tilt rises 8 deg. No move while rolled 12+ deg to the side. Two tries per
+    spot (0.3 m), then it waits for the operator. (`tile_recover`)
+    HANDOVER: any stop at one spot (0.3 m) for 60 s while the mission runs, level or leaning:
+    `HANDOVER: ...` on /mission/state and the teleop bell; the operator teleops it loose and
+    hands back with r. Detect only. One alarm since 25 Nov (was 60 s leaning / 150 s any; 60 s,
+    not the card's 45 s, because a room scan may hold one spot up to 40 s).
+    `LITE3_STUCK_HANDOVER_S=0` turns it off.
     Dead ends: before a square-on walk into a dead-end cell (no open side but the way in) that
     holds a raised non-stairs track, a photo to the VLM from the line-up; in only if it says no
     room, a room cell never entered; no answer: not in, after two unanswered looks in (caven
-    card 25 Nov "Yes, photo and VLM first"; real dog Room 1 furniture walked on). (25 Nov)
-    Frozen the same way with a wall at the nose (no walk on possible): a 10 deg stepped turn
-    away from the wall with the settle pauses, if the body's sweep clears the map, under 25 deg
-    tilt and not rolled 15+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
-    or less stay allowed on box tops" (22 Nov); added 23 Nov (proposed, not yet confirmed).
-    The same 10 deg turn also when leaning 10-12 deg with a wall at the nose and no ramp turn
-    (raised on an untracked cell), without waiting for a refused back-off (E tr101 t2, 506 s
-    frozen at 11.8 deg); added 23 Nov (proposed, not yet confirmed).
-    Stepped 30 deg turns on a tile (the ramp-face turn, leaning under 18 deg) and the 10 deg
-    frozen turn are allowed rolled up to 15 deg, was 12 (25 Nov, caven card "Yes, up to 15 deg
-    roll"; trial 1's blocks behind the curtain hold the dog at roll 13, tilt 16).
-    `LITE3_TURN_ROLL_MAX=12` restores the old limit.
-    Rolled 12-30 deg on a tile edge with the back-off refused (or no room behind): one slow
-    0.15 m side step towards the low side (0.20 m/s, box gait), only where the map is clear
-    that side, once per spot. caven 24 Nov chose this on a card ("slow side step down the
-    roll"), an exception to the 22 Nov "no side-step near a step edge".
-    `LITE3_ROLL_SIDESTEP=false` turns it off.
-    Rolled ~20 deg on a tile edge with that side step used: no back-off along the edge; it
-    waits for the teleop HANDOVER. caven 24 Nov chose this on a card ("wait for teleop").
-    `LITE3_ROLL_BACKOFF=true` brings back the 0.15 m back-off (test only).
-    Frozen 18+ deg half up a tile with the nose at a wall and the three 0.15 m back-offs at that
-    spot spent: one more slow back-off (0.20 m/s, box gait) that stops as soon as the tilt is
-    under 8 deg, up to 0.45 m, only with the measured-edge check clear over that whole way
-    back, once per spot. caven 24 Nov chose this on a card ("back off slowly until level").
-    `LITE3_BACK_TO_LEVEL=false` turns it off.
-    Frozen leaning 10+ deg on a tile (every move refused, e.g. the floor behind never seen)
-    for 60 s at one spot: the mission publishes `HANDOVER: ...` on /mission/state and the
-    teleop terminal rings; the operator takes over, teleops it loose (manual recovery, -10)
-    and hands back with r. Detect only, no automatic move. caven 24 Nov chose this on a card
-    ("ask for teleop after 60 s"). `LITE3_HANDOVER_S=0` turns it off.
-    The same HANDOVER (detect only) for any stop at one spot (0.3 m) for 150 s while the
-    mission runs, level or not: E tr156 t1 sat level on the floor in a pocket for 619 s, every
-    move refused (wall 0.28 m left, box behind, floor right never seen), and the leaning one never
-    fired. `LITE3_STUCK_HANDOVER_S=0` turns it off. Added 24 Nov (proposed, not yet confirmed).
+    card 25 Nov "Yes, photo and VLM first"; real dog Room 1 furniture walked on). Kept on
+    25 Nov as the one room-furniture guard now the furniture filter is gone; it only runs with
+    the scene node (real dog), so the sims don't pay for it. (25 Nov)
     Speed on terrain (caven 24 Nov, "do more momentum. increase min speed to 0.2m/s for all
     terrains"): every terrain tile, box step up/down, curtain and the slow frozen moves above go
     at 0.20 m/s (was 0.10), and no non-stairs crossing plan goes slower than 0.20. The stairs keep
@@ -358,6 +284,23 @@ Last updated 2026-11-22.
 14. ~~Moving out of a touch is always allowed~~: no back-off or side step near a box edge (C15).
     Frontiers outside the explore bounds never trigger a revisit. (22 Nov)
 
+15. Removed 25 Nov (caven card "All five cuts", troughs and pipe off the course): the ribs
+    rules (slow ribs walk-on after 30 s, every "+6 cm" limit, no turn at 10+ after leaning 6+
+    in the cell, the mid-cell rib mark, low-cell joins), the hind-legs-in-a-gap walk on, the
+    frozen 0.15 m back-offs, the frozen walk on, the 10 deg frozen turns, the grid square-up
+    before a walk on, the box-centre move, the roll side step, the back-off until level, the
+    separate leaning HANDOVER and the furniture filter (it dropped real tiles and the stairs
+    in most flat sim runs). Flags gone: LITE3_RIBS_WALK_S, LITE3_GAP_WALK_ON,
+    LITE3_GAP_WALK_MIN_Z, LITE3_RIB_MARK, LITE3_LOW_JOIN_M, LITE3_FROZEN_WALK_ON,
+    LITE3_ROLL_SIDESTEP, LITE3_ROLL_BACKOFF, LITE3_BACK_TO_LEVEL, LITE3_BOX_CENTRE_MAX_TILT,
+    LITE3_TURN_ROLL_MAX, LITE3_HANDOVER_S, LITE3_NAV_STEP_BACK_PITCH, LITE3_FURNITURE_H.
+    Process (25 Nov): no new rule from a single sim run; a cap or a removal beats a new
+    exception.
+
 ## F. Proposed, waiting for caven
+
+- Stairs crossed away from the exit: allow recrossing them when it is the only route to the
+  final cell (card 25 Nov said yes; not built yet: it needs a proper re-cross in the stairs
+  gait, more code, so held until a sim round shows the case on the real-like courses).
 
 - Exit replaced by a drone launch step: being built in its own thread.
