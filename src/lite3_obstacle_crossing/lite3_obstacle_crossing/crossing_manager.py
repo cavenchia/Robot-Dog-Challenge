@@ -2360,10 +2360,15 @@ class CrossingManager(Node):
                 ex, ey, _ = pose_xyyaw(o.entry_pose)
                 along = math.cos(robot[2]) * (ex - robot[0]) + math.sin(robot[2]) * (ey - robot[1])
                 cap = t_out - half - 0.15
-                if cap < total and cap >= along + half + 0.1:
-                    self.get_logger().info(f'curtain {o.id}: the course outline {t_out:.2f} m '
-                                           f'ahead: crossing {cap:.2f} m, not {total:.2f}')
-                    total = cap
+                if cap < total:
+                    # (never past the outline: with the outline nearer than the tail clearing
+                    # the cloth, just clear of the cloth, not the whole plan. F tr540 t1 planned
+                    # 1.59-1.75 m west from x 1.90 into trial 1's west wall, hit it twice)
+                    cap = max(cap, along + half + 0.1)
+                    if cap < total:
+                        self.get_logger().info(f'curtain {o.id}: the course outline {t_out:.2f} m '
+                                               f'ahead: crossing {cap:.2f} m, not {total:.2f}')
+                        total = cap
             self.get_logger().info(f'curtain {o.id}: maybe a box tile behind it, crossing '
                                    f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s')
             return [Segment(gait, total, min(STEPUP_SPEED, min(seg.speed for seg in plan)))]
