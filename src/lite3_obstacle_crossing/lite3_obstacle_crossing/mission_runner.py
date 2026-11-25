@@ -13085,41 +13085,6 @@ class MissionRunner(Node):
                 not near_any(f.goal, dead, 0.8)]
         if not back:
             return False
-        cells = getattr(self, 'cells', None)
-        if cells is not None and state.get('recross_deferred', 0) < 2:
-            # the stairs not done and an unvisited cell on this side, open to a visited one:
-            # the cell walk there first, twice at most. H tr584 t2 (and K551): through trial
-            # 2's curtain into (4,0), "dead end past curtain 1: 5 frontiers back", back
-            # through it and frozen at tilt 29; the stairs are entered from (4,2), this side
-            ahead_ = []
-            for v in list(cells.first):
-                for dv in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                    n = (v[0] + dv[0], v[1] + dv[1])
-                    if not (0 <= n[0] < cells.ni and 0 <= n[1] < cells.nj) or \
-                            n in cells.first or n in ahead_:
-                        continue
-                    (nx, ny), _ = cell_centre(cells, n)
-                    # (never a cell that may hold the stairs: K tr596 t2, trial 2, the only
-                    # unvisited cell past the curtain was (4, 1), the stairs' back end; the
-                    # way to their foot in (4, 2) is back through the curtain and round)
-                    if (nx - x) * ux + (ny - y) * uy > 0.5 and self.cell_open_to(v, n) and \
-                            n not in self.room_cells() and not self.maybe_stairs_cell(n) and \
-                            self.stairs_like_in(n) is None:
-                        ahead_.append(n)
-            if ahead_:
-                state['recross_deferred'] = state.get('recross_deferred', 0) + 1
-                self.log(f'explore: past curtain {c.id}, stairs not done: unvisited cell(s) '
-                         f'{sorted(ahead_)} on this side open to a visited one: not back '
-                         f'through it yet ({state["recross_deferred"]}/2)')
-                # and walk into the nearest one now: the explore loop's next branches only
-                # cleared costmaps and the holds ran out in 3 s (K tr596, E tr615 t2: no walk
-                # into (4, 2), the stairs' foot, before going back through)
-                ahead_.sort(key=lambda n_: math.hypot(cell_centre(cells, n_)[0][0] - robot[0],
-                                                      cell_centre(cells, n_)[0][1] - robot[1]))
-                for n_ in ahead_[:2]:
-                    if self.enter_cell_square(n_, robot, f'past curtain {c.id} into {n_}'):
-                        return True
-                return False
         state['recrossed'] = True
         dead += list(state['no_plan']) + list(state['failed_goals'])
         self.log(f'explore: dead end past curtain {c.id}: {len(back)} frontiers back the way '
