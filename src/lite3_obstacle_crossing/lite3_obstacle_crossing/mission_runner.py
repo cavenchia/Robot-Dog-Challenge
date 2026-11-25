@@ -1208,6 +1208,15 @@ class MissionRunner(Node):
                 self.log(f'{name} stopped: {stopped[0]}')
                 if stopped[0].startswith('no progress'):
                     here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    if here is not None and 'against a wall' in stopped[0] and \
+                            name == 'navigate_to_pose':
+                        # the bearing to the goal from here: goto won't send the dog that way
+                        # from here again for 90 s (H tr370 t2: 27 wall cancels, each next goal
+                        # into the same wall, 17 collisions)
+                        gp = goal.pose.pose.position
+                        self.__dict__.setdefault('wall_cancels', []).append(
+                            (here[0], here[1], math.atan2(gp.y - here[1], gp.x - here[0]),
+                             time.monotonic()))
                     again = 0
                     if here is not None:
                         spots = self.__dict__.setdefault('stall_spots', [])
@@ -1243,6 +1252,17 @@ class MissionRunner(Node):
             return False
         if BOX_TILES and self.up_on_box():
             return self.box_goto(x, y)
+        here_w = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if here_w is not None and math.hypot(x - here_w[0], y - here_w[1]) > 0.2:
+            bw = math.atan2(y - here_w[1], x - here_w[0])
+            for wx_, wy_, wb_, wt_ in getattr(self, 'wall_cancels', []):
+                if time.monotonic() - wt_ < 90.0 and \
+                        math.hypot(here_w[0] - wx_, here_w[1] - wy_) < 0.2 and \
+                        abs(math.atan2(math.sin(bw - wb_), math.cos(bw - wb_))) < \
+                        math.radians(30.0):
+                    self.log(f'goto ({x:.1f},{y:.1f}): a goal this way from here stopped '
+                             'against a wall within 90 s: not again')
+                    return False
         g = NavigateToPose.Goal()
         g.pose = make_pose_stamped(self.frame, self.get_clock().now().to_msg(), x, y,
                                    math.radians(yaw_deg))
@@ -2983,6 +3003,22 @@ class MissionRunner(Node):
                     (robot[0], robot[1], wx, wy, time.monotonic()))
                 return False
             before = now
+            he_ = math.atan2(wy - now[1], wx - now[0]) - now[2]
+            if abs(math.atan2(math.sin(he_), math.cos(he_))) > math.radians(8.0) and \
+                    self.map is not None:
+                # facing up to 35 deg off the leg (a turn refused, "both ways sweep a wall"):
+                # the walk goes along the nose, so the map must be clear that way, not just
+                # along the leg. H tr370 t2: "leg of 0.82 m" after "not turning -30 deg",
+                # vx +0.20 into the wall, 4 times
+                free_n = free_distance(Grid.from_msg(self.map), now[0], now[1], now[2],
+                                       skip=0.35, max_range=d + 0.5, half_width=0.22)
+                if free_n - 0.48 < 0.2:
+                    self.log(f'{label}: {math.degrees(he_):+.0f} deg off the leg and the map '
+                             f'blocked {free_n:.2f} m along the nose: no walk')
+                    self.__dict__.setdefault('stalled_legs', []).append(
+                        (now[0], now[1], wx, wy, time.monotonic()))
+                    return False
+                d = min(d, free_n - 0.48)
             # a copy: typed_ahead adds the track that stops the walk to its ignore set
             self.walk_straight(d, gait, ignore=set(failed_cross) | (
                 self.edge_tracks() if label == 'exit' else set()))
