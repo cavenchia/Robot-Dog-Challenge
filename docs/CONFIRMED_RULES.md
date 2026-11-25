@@ -241,6 +241,19 @@ Last updated 2026-11-22.
     with the settle pause, stopping (no walk) if the tilt rises 3+ deg (caven card 25 Nov "Yes,
     turn to the grid first", an exception to the no turn under +6 cm; square walks got loose
     2/2, ~60 deg slants tipped 4/4). (25 Nov)
+    The same square-up before every leaning walk on off a tile (level_first's "leaning 10+
+    deg: walking 0.40 m straight on first"), on any tile (caven card 25 Nov "Yes, on any tile";
+    sim D747 t1 fell walking on 28 deg off the triangles' axis). A spot where the square-up
+    raised the tilt gets no walk on again. (25 Nov)
+    Furniture: a track 0.35-0.62 m high that is not stairs, course_step or curtain is room
+    furniture, a divider end or a post, never a tile: dropped from the mission's obstacle list
+    (never a gateway or a box-gait walk on; Nav2's costmap still sees it). Course tiles are
+    0.10-0.20 m; the 0.62 m cap keeps stairs seen with their rails. `LITE3_FURNITURE_H=0`
+    turns it off (caven card 25 Nov "Yes, furniture over 0.35 m"; real dog runs 1 and 3). (25 Nov)
+    Dead ends: before a square-on walk into a dead-end cell (no open side but the way in) that
+    holds a raised non-stairs track, a photo to the VLM from the line-up; in only if it says no
+    room, a room cell never entered; no answer: not in, after two unanswered looks in (caven
+    card 25 Nov "Yes, photo and VLM first"; real dog Room 1 furniture walked on). (25 Nov)
     Frozen the same way with a wall at the nose (no walk on possible): a 10 deg stepped turn
     away from the wall with the settle pauses, if the body's sweep clears the map, under 25 deg
     tilt and not rolled 15+, at most 90 deg per spot. Within caven's "stepped turns of 30 deg
