@@ -4124,7 +4124,12 @@ class MissionRunner(Node):
                  f'down to the {"left" if sgn > 0 else "right"} (the low side)')
         t = Twist()
         t.linear.y = sgn * STEPUP_SPEED
-        self.timed_move(t, d, STEPUP_SPEED, robot, heading)
+        # stop if it tilts 5+ deg more on the way (under the 30 deg fall line): E tr689 t1
+        # side-stepped at roll 20 right by a step edge, 0.04 of 0.13 m, FALL at 32 deg
+        zt_r = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        cap_r = min(math.radians(27.0), (zt_r[1] if zt_r is not None else rs[1]) +
+                    math.radians(5.0))
+        self.timed_move(t, d, STEPUP_SPEED, robot, heading, max_tilt=cap_r)
         self.stop()
         self.sleep(self.get_parameter('terrain_turn_pause').value)
         return True
