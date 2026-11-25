@@ -1788,6 +1788,37 @@ class MissionRunner(Node):
                     return t
         return None
 
+    def stairs_on_leg(self, robot, heading, d):
+        """A track the line d m along heading passes over that is the stairs in any form:
+        typed stairs, ever typed stairs, or the track the stairs credit went to (0.6 m), e.g.
+        the real stairs crossed as terrain_triangles. None if clear. (569d967: never a planned
+        way back over the stairs; A tr443 t2's exit walk went back over 'triangles 14'.)"""
+        if self.obstacles is None:
+            return None
+        sc_ = getattr(self, 'stairs_credit_xy', None)
+        ever = getattr(self, 'ever_stairs', set())
+        under = self.track_under(robot)          # (not the one it stands on: walking off it)
+        under_id = under[0].id if under is not None else None
+        c, s_ = math.cos(heading), math.sin(heading)
+        n = max(1, int((d + self.config.robot_length / 2) / 0.1))
+        pts = [(robot[0] + c * k * 0.1, robot[1] + s_ * k * 0.1) for k in range(1, n + 1)]
+        for t in self.obstacles.obstacles:
+            tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+            if t.id == under_id:
+                continue
+            if not (t.type == 'stairs' or t.id in ever or
+                    (sc_ is not None and math.hypot(tx - sc_[0], ty - sc_[1]) < 0.6)):
+                continue
+            ct, st = math.cos(tyaw), math.sin(tyaw)
+            depth = max(float(t.depth), 0.3)
+            w2 = max(float(t.face_width), float(getattr(t, 'entry_width', 0.0) or 0.0)) / 2
+            for px, py in pts:
+                a = ct * (px - tx) + st * (py - ty)
+                b = -st * (px - tx) + ct * (py - ty)
+                if -0.05 < a < depth + 0.05 and abs(b) < w2:
+                    return t
+        return None
+
     def mid_cell_mark(self, robot, free, margin=0.25):
         """Is the map mark `free` m ahead of the dog inside a cell, at least `margin` m from
         every cell edge line? Course walls stand on the cell edges (1.02 m grid, ~0.1 m off at
@@ -12585,13 +12616,8 @@ class MissionRunner(Node):
                 # walked "6.85 m straight out towards (-0.6,6.6)" after a 0.52 m jump, west
                 # through the side wall, and time ran out
                 continue
-            over_ = self.tile_on_leg(robot, yaw, d) if BOX_TILES else None
-            sc_ = getattr(self, 'stairs_credit_xy', None)
-            if over_ is not None and (
-                    over_.type == 'stairs' or over_.id in getattr(self, 'ever_stairs', set()) or
-                    (sc_ is not None and math.hypot(pose_xyyaw(over_.entry_pose)[0] - sc_[0],
-                                                    pose_xyyaw(over_.entry_pose)[1] - sc_[1])
-                     < 0.6)):
+            over_ = self.stairs_on_leg(robot, yaw, d) if BOX_TILES else None
+            if over_ is not None:
                 # never back over the stairs (569d967), the straight fallback too. G tr424 t2:
                 # "leg runs over stairs 22: not walking it" x3, then "walking 1.85 m straight
                 # out" went back over them, tilt 27.5, a collision
@@ -12656,6 +12682,14 @@ class MissionRunner(Node):
                                    max_range=d1 + 0.3, half_width=0.22)
                 f2 = free_distance(grid, lx, ly, math.atan2(oy, ox), skip=0.0,
                                    max_range=1.7, half_width=0.22)
+                st1 = self.stairs_on_leg(robot, y1, d1) if BOX_TILES else None
+                st2 = self.stairs_on_leg((lx, ly, 0.0), math.atan2(oy, ox), 1.6) \
+                    if BOX_TILES and st1 is None else None
+                if st1 is not None or st2 is not None:
+                    t_ = st1 or st2
+                    self.log(f'exit: the two legs out via ({lx:.1f},{ly:.1f}) run over '
+                             f'{t_.type} {t_.id} (the stairs): not walking them')
+                    f1 = -1.0
                 if f1 >= d1 and f2 >= 1.6:
                     self.log(f'exit: no straight line out; {d1:.2f} m to ({lx:.1f},{ly:.1f}) '
                              f'in front of the gap, then 1.6 m out in {gait}')
