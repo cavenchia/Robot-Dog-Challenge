@@ -365,8 +365,12 @@ if [[ "$LAUNCH" != none ]]; then
   # any LITE3_* set on the laptop is exported on the VC for this launch, except deploy's own.
   ENVS=""
   while IFS='=' read -r k v; do
-    case "$k" in LITE3_HOST|LITE3_WS|LITE3_DOMAIN) continue ;; esac
-    [[ "$v" =~ ^[A-Za-z0-9._,:+-]*$ ]] || die "$k has characters deploy will not pass on: $v"
+    # laptop-side settings (deploy's own, and LITE3_WS_LOCAL / LITE3_SKIP_APT from
+    # tools/laptop/setup_wsl_humble.sh's ~/.bashrc block) are not code switches
+    case "$k" in LITE3_HOST|LITE3_WS|LITE3_DOMAIN|LITE3_WS_LOCAL|LITE3_SKIP_APT) continue ;; esac
+    if [[ ! "$v" =~ ^[A-Za-z0-9._,:+/=-]*$ ]]; then
+      echo "    not passing $k to the VC (characters a shell would read): $v"; continue
+    fi
     ENVS="${ENVS}export $k=$v; "
   done < <(env | grep -E '^LITE3_[A-Z0-9_]+=' | sort)
   say "launching ${PKGFILE#* } $ARGS"
