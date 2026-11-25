@@ -5547,6 +5547,13 @@ class MissionRunner(Node):
                 # "off the box towards triangles 13" -> Nav2 to the middle of (1, 2) on the
                 # box, no progress 12 s, tilt 19.9, a fall at 32 deg a second later
                 continue
+            if not near and BOX_TILES and self.raised():
+                # tilted on a tile (troughs ribs: no measured edge, so not "on a box"): no Nav2
+                # leg to nb's middle, it turns as it goes. F tr471 t1: tilt 11-12 on trial 1's
+                # troughs, "into cell (1, 0) square on from (1, 1)", Nav2 turned 39 deg in 2 s
+                # with no pause, rolled 21, frozen (caven: turns on terrain 30 deg at most)
+                skipped_nb.append(f'{nb} (raised: no Nav2 leg to its middle)')
+                continue
             if not near and self.plan_path(bx, by) is None:
                 continue
             yaw = math.degrees(math.atan2(y - by, x - bx))
@@ -7590,6 +7597,23 @@ class MissionRunner(Node):
                     self.log(f'walk: curtain {o.id}: no Nav2 way to its line-up spot '
                              f'({lx:.2f},{ly:.2f}): into its line-up cell {lc} first (one go)')
                 lineup_cell = lc
+                ct = []
+            elif need and lc not in cells.first and len(cells.first) < cells.ni * cells.nj \
+                    and self.plan_path(lx, ly) is None and \
+                    getattr(self, 'curtain_wait_visits', {}).get(o.id) != len(cells.first):
+                # its line-up cell never stood in and no Nav2 way there: the only way in may be
+                # past something not crossed yet (trial 1: curtain 8's line-up cell (3, 1) is
+                # reached only from (3, 2), after the stairs). Crossing from here is two failed
+                # pre-stage tries, ~20 s each (D tr485 / G tr484 t1). Later, once a new cell
+                # has been visited
+                self.__dict__.setdefault('curtain_wait_visits', {})[o.id] = len(cells.first)
+                self.log(f'walk: curtain {o.id}: line-up cell {lc} never reached and no Nav2 '
+                         'way there: on with the rest, back when a new cell is visited')
+                self.decision('walk', f'curtain {o.id}', 'line-up cell unreachable for now')
+                ct = []
+            elif need and getattr(self, 'curtain_wait_visits', {}).get(o.id) == \
+                    len(cells.first) and lc not in cells.first and \
+                    len(cells.first) < cells.ni * cells.nj:
                 ct = []
             elif need:
                 self.get_logger().info(f'walk: curtain {o.id}: line-up cell {lc} not reached '
