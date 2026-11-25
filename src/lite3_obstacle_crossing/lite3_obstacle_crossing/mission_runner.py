@@ -2726,9 +2726,13 @@ class MissionRunner(Node):
         po = self.__dict__.setdefault('passed_over_ids', set())
         if t.id in po:
             return True
+        tile_like = str(t.type).startswith('terrain') or t.type == 'course_step' or \
+            (t.type == 'unknown' and float(getattr(t, 'max_height', 0.0)) < 0.42 and
+             not self.stairs_shaped(t))
+        # (an unknown too, under stairs height: the detector has no pipe type. G tr526 t2's
+        # pipe was unknown 20, tracked from the far side after curtain 1)
         if t.id == oid or t.crossed or t.id in getattr(self, 'crossed_ids', set()) or \
-                not t.confirmed or \
-                not (str(t.type).startswith('terrain') or t.type == 'course_step'):
+                not t.confirmed or not tile_like:
             return False
         tx, ty, tyaw = pose_xyyaw(t.entry_pose)
         c, s_ = math.cos(tyaw), math.sin(tyaw)
@@ -2746,7 +2750,15 @@ class MissionRunner(Node):
         lim = math.cos(math.radians(30))
         fwd = cosd > lim and a0 < 0.15 and a1 > depth and abs(b1) < w
         rev = cosd < -lim and a0 > depth - 0.15 and a1 < 0.0 and abs(b1) < w
-        if fwd or rev:
+        # or its middle on the path walked, whatever its fitted yaw (G tr526 t2: triangles 15
+        # fitted at yaw -139 on the pipe tile curtain 1 had crossed)
+        mx, my = tx + depth / 2 * c, ty + depth / 2 * s_
+        seg = math.hypot(end[0] - start[0], end[1] - start[1])
+        ux, uy = (end[0] - start[0]) / seg, (end[1] - start[1]) / seg
+        along_m = ux * (mx - start[0]) + uy * (my - start[1])
+        lat_m = -uy * (mx - start[0]) + ux * (my - start[1])
+        on_path = 0.2 < along_m < seg - 0.1 and abs(lat_m) < 0.4
+        if fwd or rev or on_path:
             po.add(t.id)
             self.log(f'{t.type} {t.id}: passed over on the {otype} {oid} crossing: '
                      'crossed too')
