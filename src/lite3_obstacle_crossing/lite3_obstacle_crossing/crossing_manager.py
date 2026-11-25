@@ -3073,7 +3073,11 @@ class CrossingManager(Node):
                 if not self.below_box() and \
                         i == len(plan) - 1 and went_in >= least_in and not (t is not None and
                                                                  t.push_through) \
-                        and o.type != 'stairs' and self.wall_at_nose():
+                        and o.type != 'stairs' and not self.stairs_shaped_step(o) \
+                        and self.wall_at_nose():
+                    # (nor stairs-shaped under another label: E tr729 t2, triangles 19 crossed
+                    # as the stairs, stalled at 0.77 of 1.15 m on the top step, tilt 28, "a
+                    # cell in a turn, taking it as crossed", frozen there to the end)
                     # stalled with the nose at a wall the map didn't show when planning: a cell
                     # in a 90 deg turn (4x5 seed 302, rounds 21-28: "too far to back out, needs
                     # a person" on the first crossing every round). The dog is on the cell;
