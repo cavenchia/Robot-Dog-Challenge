@@ -11872,11 +11872,14 @@ class MissionRunner(Node):
         the exit step chooses it: H tr743 t2 stood in trial 2's final cell for 70 s after both
         must-dos and the explore stop never fired."""
         cells_ = getattr(self, 'cells', None)
-        if robot is None or cells_ is None or self.bounds is None or not self.exits or \
-                self.leaning_steep(10.0) or not self.exit_gap_seen():
+        if robot is None or cells_ is None or self.bounds is None or self.leaning_steep(10.0):
             return False
         here = cells_.of(robot[0], robot[1])
         if here is None:
+            return False
+        if self.outer_wall_open_at(here):
+            return True
+        if not self.exits or not self.exit_gap_seen():
             return False
         for e in self.exits:
             ox, oy = self.bounds.outward(e[0], e[1])
@@ -11902,6 +11905,38 @@ class MissionRunner(Node):
                         self.gap_cell_out = (ox, oy)
                         return True
                     break
+        return False
+
+    def outer_wall_open_at(self, c):
+        """Cell c is on the outline and its outer wall, straight out from its middle, is seen
+        open floor on the map (0.5 m wide, 0.65-0.95 m out), not only an exit frontier. R75/R76
+        trial 2 (K838, H810, H835, H815 t2): in the final cell with both must-dos done for
+        70-100 s, no 'staying', because no exit frontier was listed then."""
+        if self.map is None:
+            return False
+        g = Grid.from_msg(self.map)
+        (cx, cy), _ = cell_centre(self.cells, c)
+        syaw = self.bounds.start[2]
+        for k in range(4):
+            a = syaw + k * math.pi / 2
+            ox, oy = math.cos(a), math.sin(a)
+            if self.cells.of(cx + self.cells.cell * ox, cy + self.cells.cell * oy) is not None:
+                continue            # an inner side
+            if not self.exit_side_ok(ox, oy, cx, cy):
+                continue
+            ok = True
+            for lat in (-0.25, 0.0, 0.25):
+                for d in (0.65, 0.8, 0.95):
+                    i, j = g.cell(cx + d * ox - lat * oy, cy + d * oy + lat * ox)
+                    if not (0 <= i < g.data.shape[0] and 0 <= j < g.data.shape[1]) or \
+                            not (0 <= g.data[i, j] <= FREE_MAX):
+                        ok = False
+                        break
+                if not ok:
+                    break
+            if ok and self.in_sight(cx, cy, cx + 1.0 * ox, cy + 1.0 * oy, near=0.0):
+                self.gap_cell_out = (ox, oy)
+                return True
         return False
 
     def final_cell_at(self, robot):
