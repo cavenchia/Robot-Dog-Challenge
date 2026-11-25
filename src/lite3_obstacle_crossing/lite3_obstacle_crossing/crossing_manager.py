@@ -2140,6 +2140,26 @@ class CrossingManager(Node):
         robot = self.robot(p['global_frame'])
         if robot is None:
             return plan
+        if BOX_TILES and self.grid is not None and o.type != 'stairs':
+            # never past the course outline, wall on the map or not (as the curtain's
+            # carry-through): G tr554 t1 planned 2.21 m west over trial 1's triangles from x
+            # 1.58, 0.6 m past the outer wall (missing from the map there), and stalled into it
+            (gx, gy, gyaw), (xmin, xmax, ymin, ymax), _ = self.grid
+            u0 = math.cos(gyaw) * (robot[0] - gx) + math.sin(gyaw) * (robot[1] - gy)
+            v0 = -math.sin(gyaw) * (robot[0] - gx) + math.cos(gyaw) * (robot[1] - gy)
+            du, dv = math.cos(robot[2] - gyaw), math.sin(robot[2] - gyaw)
+            t_out = float('inf')
+            for d_, lo_, hi_, p_ in ((du, xmin, xmax, u0), (dv, ymin, ymax, v0)):
+                if d_ > 1e-3:
+                    t_out = min(t_out, (hi_ - p_) / d_)
+                elif d_ < -1e-3:
+                    t_out = min(t_out, (lo_ - p_) / d_)
+            cap = t_out - self.config.robot_length / 2 - 0.15
+            total = sum(seg.distance for seg in plan)
+            if cap < total and cap > p['cross_standoff'] + 0.35:
+                self.get_logger().info(f'the course outline {t_out:.2f} m ahead: crossing '
+                                       f'{o.type} {o.id} {cap:.2f} m, not {total:.2f}')
+                plan = cap_plan(plan, cap)
         # Only look beyond the obstacle: the scan slice sees the obstacle's own high parts (the
         # triangles' ramps and ledge), and stopping on them left the dog on a 19 deg ramp in
         # Gazebo when it switched back to the flat gait.
