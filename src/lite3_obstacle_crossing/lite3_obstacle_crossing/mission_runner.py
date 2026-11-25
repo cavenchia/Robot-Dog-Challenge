@@ -109,6 +109,14 @@ GAP_WALK_MIN_Z = float(os.environ.get('LITE3_GAP_WALK_MIN_Z', '0.06') or 0)
 # -> one slow walk forward across them. LITE3_RIBS_WALK_S=0 turns it off
 RIBS_WALK_S = float(os.environ.get('LITE3_RIBS_WALK_S', '30') or 0)
 RIBS_WALK_SPEED = 0.10
+# opt-in until caven's card (real dog 25 Nov runs 1 and 3): a non-stairs, non-curtain track
+# standing 0.35-0.62 m high is room furniture, a divider end or a post, never a tile (every
+# terrain tile on the course is 0.10-0.20 m; the stairs read ~0.25 m, or 0.64 m+ with their
+# rails, so the band leaves them). Run 1's terrain_triangles 8 (h 0.43-0.51) on the
+# kitchen/market divider end was a gateway into flat (2,0); run 3's 11/12/17 (h 0.48-0.55)
+# backed the dog into the kitchen. LITE3_FURNITURE_H=0.35 turns it on
+FURNITURE_H = float(os.environ.get('LITE3_FURNITURE_H', '0') or 0)
+FURNITURE_H_TOP = 0.62
 # frozen leaning on a box, the step edge behind: one slow walk on to get level (caven
 # 2026-11-23). LITE3_FROZEN_WALK_ON=false turns it off for an A/B
 FROZEN_WALK_ON = os.environ.get('LITE3_FROZEN_WALK_ON', 'true').lower() not in ('false', '0', 'no')
@@ -7295,6 +7303,22 @@ class MissionRunner(Node):
         return state['reserve']
 
     def on_obstacles(self, m):
+        if FURNITURE_H > 0:
+            keep = []
+            for o in m.obstacles:
+                if (FURNITURE_H < o.max_height < FURNITURE_H_TOP and not o.crossed and
+                        not o.type.startswith(('stairs', 'curtain'))):
+                    logged = self.__dict__.setdefault('furniture_logged', set())
+                    if o.id not in logged:
+                        logged.add(o.id)
+                        x_, y_, _ = pose_xyyaw(o.entry_pose)
+                        self.get_logger().info(
+                            f'{o.type} {o.id} at ({x_:.2f},{y_:.2f}) h {o.max_height:.2f}: '
+                            f'furniture, not a tile (over {FURNITURE_H:.2f} m)')
+                    continue
+                keep.append(o)
+            if len(keep) != len(m.obstacles):
+                m = ObstacleArray(header=m.header, obstacles=keep)
         self.obstacles = m
         seen = self.__dict__.setdefault('track_seen', {})
         now = time.monotonic()
