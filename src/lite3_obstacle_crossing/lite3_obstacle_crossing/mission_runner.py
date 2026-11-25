@@ -5896,6 +5896,9 @@ class MissionRunner(Node):
                 return False
         skipped_nb = []
         for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
+            if (nb, n) in getattr(self, 'square_nogo', set()):
+                skipped_nb.append(f'{nb} walled (a walk from it never got going twice)')
+                continue
             if nb not in cells.first or not self.cell_open_to(nb, n):
                 skipped_nb.append(f'{nb} {"unvisited" if nb not in cells.first else "walled"}')
                 continue
@@ -6070,6 +6073,15 @@ class MissionRunner(Node):
                 # never got going: not "it went" again and again from the same spot
                 fails = self.__dict__.setdefault('square_stuck', {})
                 fails[n] = max(fails.get(n, 0) + 1, 2)      # twice at 0 m is enough
+                if not self.raised() and not self.up_on_box():
+                    # from level floor, 0 m twice: a wall between nb and n the map doesn't
+                    # show, for good (not reset after 2 min). B tr594 t1: "into cell (0, 0)
+                    # square on from (0, 1)", stalled at 0.00 into the start cell's wall, the
+                    # 2-min reset brought it back 33 times, 24 collisions
+                    ng = self.__dict__.setdefault('square_nogo_n', {})
+                    ng[(nb, n)] = ng.get((nb, n), 0) + 1
+                    if ng[(nb, n)] >= 2:
+                        self.__dict__.setdefault('square_nogo', set()).add((nb, n))
                 if fails[n] >= 3:
                     self.log(f'explore: {why}: square-on walk into {n} never got going twice: '
                              'not again')
