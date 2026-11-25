@@ -4629,6 +4629,13 @@ class MissionRunner(Node):
                     self.stop()
                     self.log(f'move stopped after {moved:.2f} m: tilt '
                              f'{math.degrees(zt_[1]):.0f} deg (a foot onto something)')
+                    # not on that way from here, nor from where it stopped, however far it got:
+                    # F tr378 t1 on the troughs, a 0.10 m back-off stopped at 0.09 m (tilt 12),
+                    # then the frozen 0.15 m back-off the same way from there, tilt 21 to the end
+                    end_ = now if now is not None else robot
+                    self.blind_blocked = getattr(self, 'blind_blocked', []) + \
+                        [(time.monotonic(), robot[0], robot[1], heading),
+                         (time.monotonic(), end_[0], end_[1], heading)]
                     break
         self.stop()
         if moved < 0.4 * dist:
