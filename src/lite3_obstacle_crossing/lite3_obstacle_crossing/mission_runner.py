@@ -13058,6 +13058,18 @@ class MissionRunner(Node):
                             (self.time_left() or 0.0) > 20.0:
                         self.far_swept = True
                         self.far_row_sweep()        # raises LastStop in the final cell
+                        # the sweep got nowhere and both must-dos are done: still in a cell on
+                        # the exit wall, stop there rather than explore again. J tr441 t2: in
+                        # trial 2's final cell at 300 s, "walking the row", every row leg over
+                        # the stairs or with no route, "exploring again", ended 2 cells away
+                        now_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                        d2_ = self.exit_wall_dir(now_) if now_ is not None else None
+                        if d2_ is not None:
+                            self.log(f'exit: the row sweep got nowhere, both must-dos done, in a '
+                                     f'cell on the exit wall: stopping here')
+                            self.last_stop_done = True
+                            self.last_stop_dir = d2_
+                            raise LastStop()
                     if exit_walked and self.get_parameter('plan_commit').value and \
                             not skipped_stop:
                         # (not after skipping the exit-wall stop: that is for exploring again.
