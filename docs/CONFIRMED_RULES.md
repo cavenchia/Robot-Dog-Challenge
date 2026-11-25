@@ -74,6 +74,10 @@ Last updated 2026-11-22.
    0.5 m past the nose, no measured step edge within 0.3 m past it): one slow 0.30 m walk on at
    0.20 m/s in the box gait, once per spot. `LITE3_GAP_WALK_ON=false` turns it off. (25 Nov,
    caven card "Yes, one slow 0.30 m walk on", real troughs run 2)
+   A Nav2 leg from plain floor (not raised, no tracked tile under the dog) whose nose pitches
+   up 5 deg+ stops and does the same step back, and that goal ends (instead of the settle and
+   0.4 m walk on). `LITE3_NAV_STEP_BACK_PITCH=0` turns it off. (25 Nov, caven card "Yes, stop
+   and step back", D tr464 t2)
 2. Turning on terrain only in bouts of ≤ 30° with a settle pause between them. (21 Nov)
 3. Stairs: never more than 30° of turning in total on the stairs. (21 Nov)
 4. Terrain gaits: per-type gaits (troughs General, blocks/triangles H-Step). H-Step between
@@ -187,6 +191,8 @@ Last updated 2026-11-22.
     on its way back to 0.10 m past the tail (the footprint's width, 0.20 m either side with the
     legs) and the floor behind is mostly seen. Never towards an edge; an
     edge beside the body is parallel to the move. At most once per 20 s, 3 times per spot.
+    Not under +6 cm over the start floor (tilted on the troughs ribs, barely raised): no slow
+    back-off there (caven 25 Nov, card "Yes, skip it under +6 cm").
     Second exception (caven 23 Nov, "Sure"): stuck leaning (~20 deg) on a box with that
     back-off just refused for a step edge behind, one slow walk on (0.20 m/s, the box gait, up
     to 0.40 m as far as the map is clear ahead) to get level, once per spot. It overrides the
@@ -266,6 +272,9 @@ Last updated 2026-11-22.
    wall, even behind the start (−x, −y), the start cell's own included. If the
    course on the day has its final cell in the far wall, `LITE3_EXIT_FAR_WALL=true` turns the
    old rule back on. (21 Nov)
+   One exclusion (caven 25 Nov, card "Yes, rule them out"): a side wall (not the wall the dog
+   started facing) of the cell just past a crossed curtain is not an exit or final-cell side;
+   the cloth hides the tile there and its wall reads open (D tr477 t1).
 2. ~~The exit is never in the start half~~ / ~~never behind the start~~. (21 Nov)
 3. ~~The stairs are never in the start cell or the first 2 rows~~. Curtain first is the planner's
    job instead. (21 Nov)
