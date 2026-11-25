@@ -4981,6 +4981,26 @@ class MissionRunner(Node):
                                        max_range=dist + half + 0.1, half_width=0.05)
                          for off in (-0.15, -0.05, 0.05, 0.15))
             dist = min(dist, behind - half - 0.03)
+        b_ = getattr(self, 'bounds', None)
+        if b_ is not None and b_.inside(robot[0], robot[1], 0.0):
+            # nor the tail past the course outline less 0.12 m, wall on the map or not: the
+            # wall right behind the start is in the LiDAR's body-crop blind spot. L tr572,
+            # J538, E552, G537 t1: "level floor ...: a 0.10 m back-off" from the start pose
+            # (tail 0.16 m off the south wall), collision at (1.54,0.38) in most trial-1 runs
+            half = self.config.robot_length / 2
+            hb = robot[2] + math.pi
+            cb, sb = math.cos(hb), math.sin(hb)
+            d_ok = dist
+            while d_ok > 0.0:
+                if all(b_.inside(robot[0] + cb * (d_ok + half) - sb * off,
+                                 robot[1] + sb * (d_ok + half) + cb * off, 0.12)
+                       for off in (-0.15, 0.15)):
+                    break
+                d_ok -= 0.02
+            if d_ok < dist - 1e-6:
+                self.log(f'back-off {dist:.2f} m cut to {max(d_ok, 0.0):.2f} m: the course '
+                         'outline behind')
+                dist = max(d_ok, 0.0)
         stairs_d = self.stairs_free_behind(robot, dist)
         if stairs_d < dist:
             # never backwards onto the stairs: local trial 2 on 5b33de6 backed 0.40 m off the
@@ -5685,8 +5705,11 @@ class MissionRunner(Node):
             # (or remembered as maybe the stairs: G tr398 t2, "remembering unknown? 16 at
             # (1.1,4.2) as maybe the stairs", then "square-on into (4,1) from (4,0) (maybe a
             # box tile)" climbed the stairs' first step, tilt 25)
+            # (never for its height alone when typed curtain: the cloth is ~0.9 m tall. B tr567
+            # t2: "cell (2,0) has curtain 1 (stairs-like)" blocked the way on to the curtain;
+            # the dog turned on the blocks instead and froze at tilt 17)
             if o.type in ('stairs', 'course_step') or o.id in hints or \
-                    float(getattr(o, 'max_height', 0.0)) >= 0.5 or \
+                    (float(getattr(o, 'max_height', 0.0)) >= 0.5 and o.type != 'curtain') or \
                     (o.type == 'unknown' and (self.stairs_shaped(o) or
                                               float(getattr(o, 'max_height', 0.0)) >= 0.42)):
                 # (an unknown 0.42 m+ tall too: A tr327 t2, the trial-2 stairs seen from the
@@ -6101,7 +6124,20 @@ class MissionRunner(Node):
         ways were a room and walls, and spent 190 s there on goals with no plan: Nav2 doesn't
         plan back over a cell. True if it walked."""
         done = self.__dict__.setdefault('backed_over', set())
-        for o in reversed(getattr(self, 'crossed_order', [])):
+        order = list(getattr(self, 'crossed_order', []))
+        sc0 = getattr(self, 'stairs_credit_xy', None)
+        for i_ in range(len(order) - 1, -1, -1):
+            ex_, ey_, _ = pose_xyyaw(order[i_].entry_pose)
+            if order[i_].type == 'stairs' or \
+                    (sc0 is not None and math.hypot(ex_ - sc0[0], ey_ - sc0[1]) < 0.6):
+                # the stairs crossed: only tiles crossed after them, never one from before
+                # (that way leads back round past the stairs, 569d967). E tr568 t2: in (4,0)
+                # after the stairs at 318 s, "boxed in beside terrain_triangles 15" (crossed
+                # at 150 s) took it round the stairs' far end, and every exit leg after that
+                # ran over the stairs
+                order = order[i_ + 1:]
+                break
+        for o in reversed(order):
             if o.id in done or o.type in ('stairs', 'curtain'):
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
@@ -6845,7 +6881,26 @@ class MissionRunner(Node):
         if self.bounds is None:
             return True
         x, y, _ = pose_xyyaw(o.entry_pose)
-        return self.bounds.inside(x, y, -margin) and not self.stairs_in_wall(o)
+        return self.bounds.inside(x, y, -margin) and not self.stairs_in_wall(o) and \
+            not self.tile_in_wall(o)
+
+    def tile_in_wall(self, o):
+        """A shallow 'tile' (under 0.35 m deep) facing into the outer wall with its far face
+        at the outline: the wall's own face, not a tile (no real tile fits there; one crossed
+        toward a wall starts ~1 m off it). H tr574 t2: 'route: crossing terrain_triangles 17'
+        at trial 2's west wall in the final cell, two wall hits, ~230 s lost; same track in
+        H539, K562, H571, L557."""
+        b = getattr(self, 'bounds', None)
+        if b is None or o.type in ('stairs', 'curtain') or o.depth >= 0.35:
+            return False
+        x, y, yaw = pose_xyyaw(o.entry_pose)
+        if b.inside(x, y, 0.6):
+            return False
+        ux, uy = b.outward(x, y)
+        if math.cos(yaw) * ux + math.sin(yaw) * uy <= 0.7:
+            return False
+        fx, fy = x + math.cos(yaw) * o.depth, y + math.sin(yaw) * o.depth
+        return not b.inside(fx, fy, 0.15)
 
     def stairs_in_wall(self, o, bounds=None):
         """A stairs track at the outer wall that climbs into it: the wall's 10 cm base read as a
