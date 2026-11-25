@@ -2300,7 +2300,8 @@ class CrossingManager(Node):
                 ex, ey, _ = pose_xyyaw(o.entry_pose)
                 along = math.cos(robot[2]) * (ex - robot[0]) + math.sin(robot[2]) * (ey - robot[1])
                 free = free_distance(Grid.from_msg(self.map), *robot,
-                                     skip=max(0.2, along + 0.25), max_range=total + half + 0.5)
+                                     skip=max(0.2, along + 0.25), max_range=total + half + 0.5,
+                                     half_width=0.22)
                 cap = free - half - 0.15
                 if cap < total and cap >= along + half + 0.1:
                     self.get_logger().info(f'curtain {o.id}: a wall {free:.2f} m ahead past the '
