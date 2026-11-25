@@ -12271,6 +12271,12 @@ class MissionRunner(Node):
             # gap, wandered 1 m west outside, and "time up in a cell on the exit wall at
             # (-1.0,4.4)" stopped it there
             return None
+        if BOX_TILES and self.leaning_steep(10.0) and (self.time_left() or 0.0) > 30.0:
+            # frozen leaning (on the stairs, a tile) with minutes left: not the stop yet, the
+            # teleop handover may free it. B tr585 t2: "time up in a cell on the exit wall at
+            # (2.1,4.7)" at 276 s of 720, frozen on trial 2's stairs at tilt 18, waiting for
+            # teleop
+            return None
         cell = self.cells.cell if getattr(self, 'cells', None) is not None else 1.0
         # well inside the row, not on its inner edge: 540 r334 A stopped at (2.30,5.23) by the
         # scorer, 0.85 m off the exit wall and in the cell below the final one
