@@ -140,6 +140,11 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
     card "Yes, any tile-like type"). Height floor 0.55 m, was 0.60 (25 Nov, caven card "Yes,
     0.55 m"). With an 18 cm+ entry step the floor is 0.50 m (25 Nov, caven card
     "Yes, 0.50 m"; H tr539 t2's real stairs read h 0.54, step 0.19).
+    With the AI stairs gait on (`stairs_ai`), a stairs-shaped track is crossed in the AI gait,
+    whatever its label, with the same level and 1-cell checks (caven 25 Nov card "Yes, AI when
+    stairs-shaped"). A track typed stairs passes the AI check with a first step up to 22 cm.
+    The mission never cancels an AI stairs crossing (crossing timeout or the time-up stop);
+    stairs.py's own 2.3 m / 60 s caps and the manager's AI guard bound it. (25 Nov)
     Never stairs-shaped with a first step over 22 cm (25 Nov, caven card "Yes, not over 22 cm";
     B tr608 t2 crossed the troughs/pipe at step 0.24 in H-Step and fell; real stairs read
     0.14-0.19). `LITE3_STAIRS_SHAPED_MAX_STEP` sets it.

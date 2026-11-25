@@ -2847,7 +2847,9 @@ class CrossingManager(Node):
         # teammate can replace; its default runs this same plan (docs/STAIRS_FUNCTION.md)
         start = self.robot(p['global_frame'])
         total = sum(seg.distance for seg in plan)
-        if o.type == 'stairs':
+        if o.type == 'stairs' or (p.get('stairs_ai', False) and self.stairs_shaped_step(o)):
+            # (stairs-shaped under another label: the AI stairs too, caven 2026-11-25 card
+            # "Yes, AI when stairs-shaped"; with stairs_ai off it runs the same H-Step plan)
             from .stairs import STAIRS, StairsRun
             STAIRS(StairsRun(self, gh, o, plan))
         elif o.type == 'curtain':
