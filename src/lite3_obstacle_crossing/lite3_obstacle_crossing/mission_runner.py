@@ -5705,8 +5705,11 @@ class MissionRunner(Node):
             # (or remembered as maybe the stairs: G tr398 t2, "remembering unknown? 16 at
             # (1.1,4.2) as maybe the stairs", then "square-on into (4,1) from (4,0) (maybe a
             # box tile)" climbed the stairs' first step, tilt 25)
+            # (never for its height alone when typed curtain: the cloth is ~0.9 m tall. B tr567
+            # t2: "cell (2,0) has curtain 1 (stairs-like)" blocked the way on to the curtain;
+            # the dog turned on the blocks instead and froze at tilt 17)
             if o.type in ('stairs', 'course_step') or o.id in hints or \
-                    float(getattr(o, 'max_height', 0.0)) >= 0.5 or \
+                    (float(getattr(o, 'max_height', 0.0)) >= 0.5 and o.type != 'curtain') or \
                     (o.type == 'unknown' and (self.stairs_shaped(o) or
                                               float(getattr(o, 'max_height', 0.0)) >= 0.42)):
                 # (an unknown 0.42 m+ tall too: A tr327 t2, the trial-2 stairs seen from the
