@@ -115,7 +115,7 @@ RIBS_WALK_SPEED = 0.10
 # rails, so the band leaves them). Run 1's terrain_triangles 8 (h 0.43-0.51) on the
 # kitchen/market divider end was a gateway into flat (2,0); run 3's 11/12/17 (h 0.48-0.55)
 # backed the dog into the kitchen. LITE3_FURNITURE_H=0.35 turns it on
-FURNITURE_H = float(os.environ.get('LITE3_FURNITURE_H', '0.35') or 0)
+FURNITURE_H = float(os.environ.get('LITE3_FURNITURE_H', '0.40') or 0)
 # the troughs are off the real course (caven 25 Nov, bare floor in their cells): a mid-cell
 # map mark is no longer a rib to walk over. H786 t2 (flat trial 2) walked "over" one onto
 # the stairs' side and froze rolled 16. LITE3_RIB_MARK=true brings it back
