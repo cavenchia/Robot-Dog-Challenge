@@ -9661,6 +9661,19 @@ class MissionRunner(Node):
                                 self.plan_path(data[1], data[2]) is None and \
                                 self.two_step_into(pc_, here_, f'explore: {o.type} {o.id} line-up'):
                             continue
+                    if BOX_TILES and o.type in ('stairs', 'curtain') and 'pre-stage' in msg and \
+                            here_ is not None and not self.raised() and \
+                            not self.leaning_steep(6.0) and \
+                            self.plan_path(data[1], data[2]) is None and \
+                            self.back_over_last(here_):
+                        # no floor way to the line-up from a pocket entered over a tile: back
+                        # over that tile (once per tile), then try again from there. E tr356
+                        # t1: over the troughs into trial 1's (1,2) dead end, curtain and
+                        # stairs pre-stages unreachable x8/x5 (the crossed troughs stay a Nav2
+                        # keep-out); back_over_last ran only once no unvisited cell was left
+                        self.log(f'explore: {o.type} {o.id}: line-up unreachable from a pocket '
+                                 'past a crossed tile: walked back over it')
+                        continue
                     n = state['cross_fail'].get(o.id, 0) + 1
                     if 'faces behind the dog' in msg and here_ is not None:
                         # the line-up behind the dog again from the same spot, over the whole

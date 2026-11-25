@@ -1217,7 +1217,17 @@ class CrossingManager(Node):
         self.get_logger().warn(f'{"backing" if back else "driving"} the {d:.2f} m to the '
                                'pre-stage pose straight')
         self.set_state('DIRECT', gh)
-        self.turn_to(heading + math.pi if back else heading, gh)
+        want = heading + math.pi if back else heading
+        self.turn_to(want, gh)
+        r2 = self.robot(self.p['global_frame'])
+        if r2 is not None and abs(wrap_angle(want - r2[2])) > math.radians(20.0):
+            # the turn was refused or fell short (leaning 10+ deg on a tile): a straight drive
+            # now goes the wrong way. F tr358 t1 after stairs 15: "not turning -88 deg here",
+            # then drove 0.43 m sideways into the wall, rolled 21 deg
+            self.get_logger().info(f'no direct drive to the pre-stage pose: still '
+                                   f'{math.degrees(abs(wrap_angle(want - r2[2]))):.0f} deg off '
+                                   'after the turn')
+            return False
         v = min(self.p['approach_speed'], self.box_prep(gh, 'direct drive') or 9.0)
         try:
             self.drive_straight(d, v, gh, 'DIRECT', d / v * 3 + 5, not back, reverse=back)
