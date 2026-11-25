@@ -5003,6 +5003,21 @@ class MissionRunner(Node):
                 self.log(f'not side-stepping {side}: a step that way from here went nowhere '
                          'before')
                 continue
+            # (not towards the stairs, maybe-stairs included: H tr466 t2 side-stepped 0.28 m
+            # left at (2.5,4.7) onto the stairs' side, tilt 12, "stairs 24 seen" a second
+            # later, frozen to the end)
+            st_ = self.stairs_on_leg(robot, heading, d + 0.25)
+            cells_ = getattr(self, 'cells', None)
+            if st_ is None and cells_ is not None:
+                fx_ = robot[0] + (d + 0.45) * math.cos(heading)
+                fy_ = robot[1] + (d + 0.45) * math.sin(heading)
+                c_ = cells_.of(fx_, fy_)
+                if c_ is not None and c_ != cells_.of(robot[0], robot[1]):
+                    st_ = self.stairs_like_in(c_)
+            if st_ is not None:
+                self.log(f'not side-stepping {side}: towards {st_.type} {st_.id} '
+                         '(maybe the stairs)')
+                continue
             pe_ = None
             hl_ = self.config.robot_length / 2
             for ex_, ey_, t_e in getattr(self, 'pitch_edges', []):
