@@ -124,7 +124,8 @@ Last updated 2026-11-22.
     stairs, with the stairs plan in H-Step, not as a box in rugged General. No tile stands that
     tall, so it is measured, not a label. (25 Nov, caven card "Yes, H-Step when stairs-shaped")
     Widened to any tile-like type (terrain types and unknown, same shape test) (25 Nov, caven
-    card "Yes, any tile-like type").
+    card "Yes, any tile-like type"). Height floor 0.55 m, was 0.60 (25 Nov, caven card "Yes,
+    0.55 m").
 13. A terrain tile can sit right behind the curtain (both test mazes: blocks or pipe on a box).
     The curtain is crossed with the cloth and the step-up in one committed move in the walking
     gait (H-Step on the dog, `walk_gait`), ending fully on the tile, then a pause. (22 Nov)
