@@ -12396,7 +12396,11 @@ class MissionRunner(Node):
                     # test, settled to 4.33; the scorer wants 0.30 m past the entry edge (4.38)
                     (mx, my), _ = cell_centre(cells_, cells_.of(*fxy))
                     lat = abs(-oy * (robot[0] - mx) + ox * (robot[1] - my))
-                    if d <= cell - 0.45 and lat < 0.25:
+                    # (0.35 m, not 0.25: K tr578 t2 stood at (0.79,4.90) in trial 2's final
+                    # cell, 0.28 m off its middle along the wall, for 300 s, every walk to
+                    # the target stalled, and stopped at time-up 2 cm past the cell's side;
+                    # the stop's side walk to the middle line then centres it)
+                    if d <= cell - 0.45 and lat < 0.35:
                         return (px, py, ox, oy)
                 continue
             # no final cell chosen yet: none. Judging it from the map alone took a wall
