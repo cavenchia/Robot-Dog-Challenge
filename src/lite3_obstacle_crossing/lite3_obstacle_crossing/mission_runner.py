@@ -8483,11 +8483,19 @@ class MissionRunner(Node):
                 # caven 2026-11-25 card "Yes, skip tile dead ends", the cell walk too: F tr502
                 # t1 crossed terrain_cell 22 (its entry fitted at the far end) into trial 1's
                 # walled (2, 1) 11 s after explore had skipped it, boxed in to the end
-                self.log(f'walk: cell {tgt} is a tile dead end: not crossing '
-                         f'{g[0][2][0].type} {g[0][2][0].id} into it (caven 2026-11-25)')
-                self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
-                self.cw_pick_t = time.monotonic()
-                return 'acted'
+                # (a floor cell: only that crossing is dropped, not the cell. E tr528 t1 marked
+                # trial 1's (1, 2), the floor cell on the only way to the stairs, as walled 4
+                # times off a triangles track nowhere near its gate)
+                dl_ = self.__dict__.setdefault('cw_dead_logged', set())
+                if (tgt, g[0][2][0].id) not in dl_:
+                    dl_.add((tgt, g[0][2][0].id))
+                    self.log(f'walk: cell {tgt} is a tile dead end: not crossing '
+                             f'{g[0][2][0].type} {g[0][2][0].id} into it (caven 2026-11-25)')
+                if self.terrain_in_cell(cells, tgt) is not None:
+                    self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
+                    self.cw_pick_t = time.monotonic()
+                    return 'acted'
+                g = []
             if g:
                 g.sort(key=lambda t: math.hypot(t[2][1] - robot[0], t[2][2] - robot[1]))
                 first = self.gateway_cell_first(g[0], robot)
@@ -8644,6 +8652,12 @@ class MissionRunner(Node):
         cm_d = getattr(self, 'cells', None)
         if cm_d is None or o is None:
             return None
+        if not self.done_type('stairs') and (
+                o.type in ('stairs', 'course_step') or
+                float(getattr(o, 'max_height', 0.0)) >= 0.36 or
+                (o.type == 'unknown' and self.stairs_shaped(o))):
+            # maybe the stairs themselves, typed otherwise: never skipped as a dead end
+            return None
         tc_ = cm_d.of(*self.far_side(o, 0.3, grid=True))
         fc_ = cm_d.of(*self.far_side(o, max(o.depth, 0.3) + 0.5, grid=True))
         if tc_ is not None and tc_ != sc_ and self.tile_dead_end(tc_, sc_):
@@ -8663,12 +8677,23 @@ class MissionRunner(Node):
         if cells is None or n is None or frm is None or not BOX_TILES or \
                 (need_tile and self.terrain_in_cell(cells, n) is None):
             return False
+        if not self.done_type('stairs') and self.maybe_stairs_cell(n):
+            # the stairs' own cell reads walled on three sides (rails, side walls, the flight's
+            # top): never a dead end. Trial 1's (2, 2) and trial 2's (4, 1)/(4, 2) were
+            # skipped as "a tile dead end" until the track was retyped (R29: F502, K504, E528,
+            # D524, H522, B525, L515)
+            return False
         (cx, cy), _ = cell_centre(cells, n)
+        stairs_open = not self.done_type('stairs')
         for nb in ((n[0] - 1, n[1]), (n[0] + 1, n[1]), (n[0], n[1] - 1), (n[0], n[1] + 1)):
             if nb == frm:
                 continue
             if 0 <= nb[0] < cells.ni and 0 <= nb[1] < cells.nj:
                 if self.cell_open_to(n, nb):
+                    return False
+                if stairs_open and self.maybe_stairs_cell(nb):
+                    # the stairs' face reads as a wall: the cell in front of them is their
+                    # approach, a way on (E tr528 t1, trial 1's (1, 2) before (2, 2))
                     return False
                 continue
             # an outer side: the middle of that edge
@@ -8677,6 +8702,22 @@ class MissionRunner(Node):
             if near_any((ex, ey), getattr(self, 'exits', []), 0.9):
                 return False
         return True
+
+    def maybe_stairs_cell(self, n):
+        """Cell n may hold the stairs: a stairs-like track in or entering it (stairs_like_in),
+        or any uncrossed track whose middle is in it standing 0.36 m+ tall (rail height)."""
+        if self.stairs_like_in(n) is not None:
+            return True
+        cells = self.cells
+        for o in (self.obstacles.obstacles if self.obstacles else []):
+            if o.crossed or float(getattr(o, 'max_height', 0.0)) < 0.36 or \
+                    str(o.type).startswith('curtain'):
+                continue
+            ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+            d = 0.5 * max(o.depth, 0.3)
+            if cells.of(ex + d * math.cos(eyaw), ey + d * math.sin(eyaw)) == n:
+                return True
+        return False
 
     def terrain_in_cell(self, cells, c):
         """A live terrain track (or course step) whose middle is in cell c, or None."""
