@@ -2222,6 +2222,15 @@ class MissionRunner(Node):
                                    throttle_duration_sec=10.0)
             self.turn_spots = st_
             return False
+        zt_s = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        rl_s = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+        if BOX_TILES and (self.raised() or self.up_on_box()) and (
+                (zt_s is not None and zt_s[1] >= math.radians(8.0)) or
+                (rl_s is not None and rl_s >= math.radians(8.0))):
+            # no stepped turn from a tilt or roll of 8+ deg on a tile (real dog 26 Nov fullB1:
+            # 175-177 deg stepped turns at tilt 9 roll 8-9 on tile tops)
+            self.log('stepped turn: tilted 8+ deg on a tile: not starting' + self.lean_txt())
+            return False
         self.turn_spots = st_ + [(now_t, robot[0], robot[1])]
         lean0 = self.leaning_steep(10.0)
         # (what each step really turned comes off err, not what it asked: F tr1309 t1 on the

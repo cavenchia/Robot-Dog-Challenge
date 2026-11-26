@@ -311,6 +311,14 @@ def _phase(run, name, speed, max_m, done, start, trk, real=False):
             run.log.warn(f'{name}: no pitch change after {w_:.2f} m'
                          + (' (odometry)' if real else ''))
             return False
+        if real and time.monotonic() - trk.get('t_kick', trk['t0']) > 3.0 and \
+                _odom_went(run, start, trk) < 0.03 + trk.get('kick_at', 0.0) and \
+                speed < AI_MAX_SPEED - 1e-3:
+            # not moving in AI at this speed (real dog stairs_one: vx 0.12 for 12 s, odom
+            # 0.04 m): a little faster, up to the AI cap
+            speed = min(AI_MAX_SPEED, speed + 0.04)
+            trk['t_kick'], trk['kick_at'] = time.monotonic(), _odom_went(run, start, trk)
+            run.log.warn(f'{name}: no progress in AI for 3 s: {speed:.2f} m/s')
         run.velocity(speed, 0.0, _heading_hold(run, trk))
         trk['est'] += speed / RATE
         time.sleep(1.0 / RATE)
