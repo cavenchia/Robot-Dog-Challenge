@@ -7805,7 +7805,13 @@ class MissionRunner(Node):
                     # it heads at the wall: 550 r456 A's real curtain (edge column, crossed
                     # along the wall) tracked at (4.00,2.24) yaw 76, its far side 0.1 m out,
                     # was dropped and never tried
-                    (not bounds.inside(*self.far_side(o, 0.8), 0.0) and
+                    # (not a confirmed curtain seen 10+ times, its middle 0.4 m+ in: K tr1534/
+                    # 1548, the real trial-1 curtain at (0.7,3.4) dropped by its yaw, never
+                    # crossed)
+                    (not (getattr(o, 'confirmed', False) and
+                          int(getattr(o, 'observations', 0) or 0) >= 10 and
+                          bounds.inside(x, y, 0.4)) and
+                     not bounds.inside(*self.far_side(o, 0.8), 0.0) and
                      abs(math.cos(yaw) * bounds.outward(*self.far_side(o, 0.8))[0] +
                          math.sin(yaw) * bounds.outward(*self.far_side(o, 0.8))[1]) > 0.4)):
                 # (crossed along the wall, it's a curtain in an edge column seen at one end:
@@ -8387,6 +8393,12 @@ class MissionRunner(Node):
         curtain 16 0.88 m ahead" on the stairs' face kept the dog off the stairs. Worked out
         afresh on every update (a phantom stairs track that goes away frees its curtains)."""
         stairs = [s for s in obs if s.type == 'stairs' and MissionRunner.stairs_sized(self, s)]
+        if not self.done_curtain():
+            # the curtain still to do: only beside stairs crossed or camera-checked. B tr1546:
+            # triangles 9 retyped by height absorbed the real curtain, never crossed
+            stairs = [s for s in stairs if getattr(s, 'crossed', False) or
+                      s.id in getattr(self, 'stairs_retyped', ()) or
+                      s.id in getattr(self, 'curtain_was_stairs', ())]
         out = set()
         logged = self.__dict__.setdefault('stairs_curtain_logged', set())
         for t in obs:
