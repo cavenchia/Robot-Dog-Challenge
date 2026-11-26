@@ -5308,7 +5308,10 @@ class MissionRunner(Node):
             ss_ = getattr(self, 'stuck_since', None)
             (cx_, cy_), _ = cell_centre(cells, n)
             e_ = math.atan2(cy_ - robot[1], cx_ - robot[0]) - robot[2]
+            # (not into a rail-high track: that is the stairs' body. K tr915 t2's last resort
+            # into unknown 20, h 0.84 step 0.24, tipped to 27 on the stairs)
             if BOX_TILES and self.on_box_tile() and ss_ is not None and \
+                    float(getattr(risky, 'max_height', 0.0) or 0.0) < 0.64 and \
                     time.monotonic() - ss_[0] >= 90.0 and \
                     math.hypot(robot[0] - ss_[1], robot[1] - ss_[2]) < 0.3 and \
                     abs(math.atan2(math.sin(e_), math.cos(e_))) <= math.radians(15.0) and \
