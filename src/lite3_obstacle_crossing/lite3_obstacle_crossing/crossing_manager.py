@@ -2524,9 +2524,10 @@ class CrossingManager(Node):
             # a thin wall, not stairs (real stairs read d 0.13+): G tr1575, d 0.09 h 0.77
             # "crossing it as the stairs" x6, 6 collisions
             return False
-        if 0.0 < step_ < float(os.environ.get('LITE3_TALL_STAIRS_STEP_MIN', '0.12')):
-            # a measured first step under the stairs' floor (0.12 sims, 0.08 real dog): no
-            # stairs. K tr1632 t1: course_step 21 step 0.06 h 0.95 crossed as stairs-shaped
+        if 0.0 < step_ < 0.08:
+            # a measured first step under 0.08 m: no stairs. K tr1632 t1: course_step 21 step
+            # 0.06 h 0.95 crossed as stairs-shaped. (0.08, not the 0.12 retype floor: trial 2's
+            # stairs read step 0.097-0.10, D tr1645 crossed in rug_general on 0.12)
             return False
         if step_ > (0.25 if h >= 0.75 else STAIRS_SHAPED_MAX_STEP):
             # (up to 25 cm when 0.75 m+ tall: caven 2026-11-26 card "Yes, over 22 cm ok if
