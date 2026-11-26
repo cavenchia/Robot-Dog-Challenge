@@ -1995,10 +1995,13 @@ class MissionRunner(Node):
                     self.log(f'not turning {math.degrees(err):.0f} deg for a look: both ways '
                              'sweep a wall here')
                     return
-                elif not force:
+                elif not force and not MissionRunner.sweep_refused_long(self, robot):
                     # a turn the body can't make without a hit, either way: not at all. D tr162
                     # t2: 10 spin hits at (0.51,4.39) in trial 2's exit corner, turning to the
                     # SLAM route's 0.24 m legs. The caller sees it didn't turn
+                    # (refused at one spot for 45 s+: the forced 30 deg steps below, which stop
+                    # at a stall, once a stall there. F tr1396/1419: level on the blocks past
+                    # the curtain, every move refused to the end)
                     self.log(f'not turning {math.degrees(err):.0f} deg: both ways sweep a wall '
                              'here')
                     return
@@ -2021,6 +2024,19 @@ class MissionRunner(Node):
                     return
         self.turn(err)
         self.sleep(dwell)
+
+    def sweep_refused_long(self, robot):
+        """A both-ways-sweep turn refused within 0.3 m of here for 45 s+ (the first refusal
+        noted now): True once that has gone on long enough for the forced 30 deg steps."""
+        if robot is None:
+            return False
+        now = time.monotonic()
+        sp = self.__dict__.setdefault('sweep_refusals', [])
+        for h in sp:
+            if math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3:
+                return now - h[0] >= 45.0
+        sp.append((now, robot[0], robot[1]))
+        return False
 
     def lean_turn(self, robot, err):
         """caven 26 Nov 13:00Z card "Yes, stepped turns": leaning 10-15 deg on a tile (not the
@@ -11690,6 +11706,20 @@ class MissionRunner(Node):
                         cyaw = pose_xyyaw(o.entry_pose)[2]
                         if abs(math.cos(byaw - cyaw)) < 0.9:
                             b = None
+                    if b is not None and o.type == 'stairs' and b.type != 'curtain' and \
+                            self.map is not None:
+                        # a tile in front of the stairs' line-up crossing into a wall on the map
+                        # is a phantom (G tr1423 t1: terrain_triangles 16, 7 votes, crossed 0.87 m
+                        # into the (2,1)/(3,1) wall at 0.20 m/s): not crossed first
+                        bx0, by0, byaw0 = pose_xyyaw(b.entry_pose)
+                        need_ = max(float(b.depth), 0.3) + 0.3
+                        fd_ = free_distance(Grid.from_msg(self.map), bx0, by0, byaw0, skip=0.1,
+                                            max_range=need_ + 0.1, half_width=0.15)
+                        if fd_ < need_:
+                            self.log(f'explore: {o.type} {o.id} line-up spot past {b.type} {b.id},'
+                                     f' but a wall {fd_:.2f} m into it on the map: not crossing '
+                                     'it first')
+                            b = None
                     if b is not None:
                         # the line-up spot is on another cell: Nav2 can't plan onto it and
                         # the straight drive stalls at its edge. 544's curtain sat right behind
@@ -13487,10 +13517,23 @@ class MissionRunner(Node):
                 self.bounds is None or self.start_pose is None:
             return
         left = self.time_left()
+        if left is None or left > 20.0:
+            return
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame, timeout=0.2)
+        if robot is not None and (not self.done_type('stairs') or not self.done_curtain()):
+            # in the final cell in the last 20 s, a must-do not credited: stop there anyway
+            # (the scorer counts the final stop on its own). H tr1413 t2: over the untracked
+            # stairs blind, in the final cell, no credit, wandered and never stopped
+            fc_ = self.final_cell_at(robot)
+            if fc_ is not None:
+                self.log(f'exit: {left:.0f} s left, in the final cell, stairs/curtain not '
+                         'credited: stopping here anyway')
+                self.last_stop_done = True
+                self.last_stop_dir = fc_[2:4]
+                raise LastStop()
         # final cell outside the maze: 15 s, time for the walk out through the gap first
         if left is None or left > (15.0 if self.final_outside_on() else 6.0):
             return
-        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame, timeout=0.2)
         if not self.done_type('stairs') or not self.done_curtain():
             # must-dos not both counted, but beside a gap the dog walked out through: stop
             # there anyway, the last seconds are worth nothing else. H tr227 t2 stood 0.4 m
