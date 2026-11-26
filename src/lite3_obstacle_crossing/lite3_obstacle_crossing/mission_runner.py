@@ -13383,14 +13383,23 @@ class MissionRunner(Node):
                             self.face(mx_, my_, min_deg=8.0, dwell=0.3)
                             here_ = lookup_xyyaw(self.tf_buffer, self.frame,
                                                  self.robot_frame) or robot
-                            free_ = free_distance(Grid.from_msg(self.map), here_[0], here_[1],
-                                                  here_[2], skip=0.2, max_range=1.0,
-                                                  half_width=0.2)
+                            # (a terrain track's map cells count as floor, and its walk stop
+                            # is off: in the final cell it is a phantom. H tr1564 t2: phantom
+                            # triangles 18 in the final cell, Nav2 refused, no straight walk,
+                            # stopped 0.18 m from the edge, "NOT STOPPED")
+                            free_ = self.free_over_terrain(Grid.from_msg(self.map), here_[0],
+                                                           here_[1], here_[2], skip=0.2,
+                                                           max_range=1.0, half_width=0.2)
                             dw = min(d_m, free_ - self.config.robot_length / 2 - 0.08)
+                            fc_ = self.cells.of(here_[0], here_[1])
+                            ign_ = {t.id for t in (self.obstacles.obstacles
+                                                   if self.obstacles else [])
+                                    if t.type != 'stairs' and
+                                    self.cells.of(*pose_xyyaw(t.entry_pose)[:2]) == fc_}
                             if dw >= 0.1:
                                 self.log(f'exit: no Nav2 way to the middle: {dw:.2f} m straight '
                                          'towards it')
-                                self.walk_straight(dw, gait)
+                                self.walk_straight(dw, gait, ignore=ign_)
                             robot = lookup_xyyaw(self.tf_buffer, self.frame,
                                                  self.robot_frame) or robot
                         self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
