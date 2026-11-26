@@ -223,8 +223,15 @@ def setup(context):
         # and fastlio_imu:=body then failed with "local variable 'Node' referenced before assignment")
         drone = {'cmd_vel_topic': lc('cmd_vel_out'), 'target_finder': lc('drone_finder'),
                  'trigger': lc('drone_trigger'), 'confirm': lc('drone_confirm').lower() == 'true'}
-        if lc('drone_image_topic'):
-            drone['image_topic'] = lc('drone_image_topic')
+        img = lc('drone_image_topic')
+        if img == 'auto':
+            # the colour camera copy already on the VC (scene_agnes's /scene/frame): no extra
+            # stream over the NUC link; without it the camera itself, subscribed only while
+            # aiming. The ball is found in any colour; the LiDAR finder backs it up.
+            img = '/scene/frame' if scene and lc('scene_node') == 'agnes' else \
+                '/camera/color/image_raw/compressed'
+        if img and img != 'none':
+            drone['image_topic'] = img
         if lc('drone_colour'):
             drone['colour_hsv'] = lc('drone_colour')
         if lc('drone_url'):
@@ -371,10 +378,13 @@ def generate_launch_description():
         DeclareLaunchArgument('drone_confirm', default_value='false',
                               description='true: wait for teleop f before launching (f fires '
                                           'by hand at any time either way)'),
-        DeclareLaunchArgument('drone_image_topic', default_value='',
-                              description="the dog's front camera ('' = LiDAR only)"),
+        DeclareLaunchArgument('drone_image_topic', default_value='auto',
+                              description="camera for the ball: auto (/scene/frame with "
+                                          "scene:=true, else the Orbbec colour), a topic, or "
+                                          "none (LiDAR only)"),
         DeclareLaunchArgument('drone_colour', default_value='',
-                              description="ball colour as OpenCV HSV ranges 'h,s,v,h,s,v;...'"),
+                              description="'' or glow = lit ball in any colour; or OpenCV HSV "
+                                          "ranges 'h,s,v,h,s,v;...'"),
         DeclareLaunchArgument('drone_token_file', default_value='~/drone_token',
                               description='file with the RPi listener token (not in git)'),
         DeclareLaunchArgument('log_level', default_value='info'),
