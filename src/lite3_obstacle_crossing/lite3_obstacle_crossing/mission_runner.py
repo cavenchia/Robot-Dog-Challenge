@@ -2049,16 +2049,23 @@ class MissionRunner(Node):
         if robot is None or zt0 is None or zt0[1] >= math.radians(10.0):
             return
         under = self.track_under(robot)
-        if not (self.raised() or self.up_on_box() or under is not None) or \
-                (under is not None and under[0].type in NO_TURN_TYPES):
+        if under is None or under[0].type in NO_TURN_TYPES:
+            # (the tile's own middle, so a tracked tile only: B tr1326 t1 on R144 re-centred
+            # 0.15 m towards the CELL middle on triangles 6 three times, the third tipped it to
+            # 19 deg, then down into the room cell beside it)
             return
-        c_ = self.cells.of(robot[0], robot[1])
-        if c_ is None:
-            return
-        (mx, my), _ = cell_centre(self.cells, c_)
+        t_ = under[0]
+        tx_, ty_, tyaw_ = pose_xyyaw(t_.entry_pose)
+        dep_ = max(float(t_.depth), 0.3)
+        mx, my = tx_ + dep_ / 2 * math.cos(tyaw_), ty_ + dep_ / 2 * math.sin(tyaw_)
         dx, dy = mx - robot[0], my - robot[1]
         off = math.hypot(dx, dy)
         if off < 0.08:
+            return
+        # (once per turn spot: the moves added up, 3 in one turn in B tr1326)
+        sp_ = self.__dict__.setdefault('recentre_spots', [])
+        if any(math.hypot(a - robot[0], b - robot[1]) < 0.25 and time.monotonic() - t < 60.0
+               for a, b, t in sp_):
             return
         mv = math.atan2(dy, dx)
         rel = mv - robot[2]
@@ -2066,10 +2073,11 @@ class MissionRunner(Node):
         ext = abs(math.cos(rel)) * self.config.robot_length / 2 + abs(math.sin(rel)) * 0.19
         room = free_distance(g, robot[0], robot[1], mv, skip=0.0, max_range=1.0,
                              half_width=0.15) - ext - 0.05
-        d = min(off, 0.15, room)
+        d = min(off, 0.10, room)
         if d < 0.04:
             return
-        self.log(f'turning on a tile{why}: {off:.2f} m off the cell middle, {d:.2f} m back '
+        sp_.append((robot[0], robot[1], time.monotonic()))
+        self.log(f'turning on {t_.type} {t_.id}{why}: {off:.2f} m off its middle, {d:.2f} m back '
                  'towards it (caven 26 Nov)')
         sp = 0.08
         vx, vy = sp * math.cos(rel), sp * math.sin(rel)
@@ -2082,7 +2090,16 @@ class MissionRunner(Node):
             time.sleep(0.05)
             zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
             if zt is not None and zt[1] > zt0[1] + math.radians(3.0):
-                self.log(f're-centre: tilt rose to {math.degrees(zt[1]):.0f} deg: stopped')
+                self.log(f're-centre: tilt rose to {math.degrees(zt[1]):.0f} deg: stopped, '
+                         'back the way it came')
+                self.cmd_pub.publish(Twist())
+                # undo what it moved, slowly (the edge is that way)
+                back_end = time.monotonic() + max(0.0, d / sp - (end - time.monotonic()))
+                while time.monotonic() < back_end:
+                    t = Twist()
+                    t.linear.x, t.linear.y = -vx, -vy
+                    self.cmd_pub.publish(t)
+                    time.sleep(0.05)
                 break
         self.stop()
         self.sleep(0.5)

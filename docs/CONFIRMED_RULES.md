@@ -399,9 +399,10 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   rises 5 deg or reaches 15 or a step stalls, once a spot; then the straight walk in (lean_turn).
 - 26 Nov 2026 13:20Z (caven, live run full8: "after every 90deg it recentres itself, or constantly keep
   centre"): turning on a tile (stepped turns, junction look, lean turn), after each step, level under
-  10 deg and 0.08+ m off the cell middle: one slow 0.08 m/s move towards the middle, at most 0.15 m and
-  only as far as the map is clear, stopping if the tilt rises 3 deg. Not on the stairs
-  (LITE3_TURN_RECENTRE).
+  10 deg and 0.08+ m off the middle of the tracked tile under it: one slow 0.08 m/s move towards that
+  middle, at most 0.10 m (was 0.15 m to the cell middle until B tr1326 tipped to 19 deg), once a spot a
+  minute, only as far as the map is clear; a tilt rise of 3 deg stops it and backs it out the way it
+  came. Not on the stairs, not on an untracked tile (LITE3_TURN_RECENTRE).
 - 26 Nov 2026 13:20Z (caven via live testing): DEPTH_STAIRS next to STAIRS_CHECK, never instead: one
   depth snapshot at the stairs line-up. Stairs-like (first step <= 0.25 m high, 2+ rising treads) agrees;
   a first face over 0.35 m is furniture and is not climbed unless STAIRS_CHECK gives a clear yes;
