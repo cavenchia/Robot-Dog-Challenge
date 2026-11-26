@@ -118,6 +118,10 @@ SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'false').lower() in ('true',
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
+# no Nav2 way into a cell and no tracked tile there: marked blocked from this side, no blind
+# square-on walk (caven 2026-11-26 card, 6a46262). LITE3_BLOCKED_MARK=false: the square-on walk
+# as before (A/B: trial 2 passes fell from ~62% to 2 of 8 with it, (1,0)'s untyped blocks)
+BLOCKED_MARK = os.environ.get('LITE3_BLOCKED_MARK', 'true').lower() not in ('false', '0', 'no')
 # up on a tile, the walk off ahead refused: tile_walk_off's straight back-off may go over the
 # measured step edge behind (the tile's own edge), caven 2026-11-26 card. LITE3_EDGE_BACKOFF=false
 # refuses it again
@@ -5758,7 +5762,7 @@ class MissionRunner(Node):
             # never let Nav2 pick the way into a cell nobody has typed: it may be a ~20 cm box,
             # and a Nav2 path onto its edge at a slant rolled the dog 34 deg (3x5_real B tr6 t2)
             for _, x, y, n in sorted(options)[:4]:
-                if n in getattr(self, 'cw_wall_hit', set()) and \
+                if BLOCKED_MARK and n in getattr(self, 'cw_wall_hit', set()) and \
                         self.terrain_in_cell(cells, n) is None:
                     # marked blocked (no Nav2 way in, no tracked tile): no blind square-on walk
                     # in here either (caven 26 Nov card). G tr1008 t2 walked into blocked (4,1)
@@ -8445,7 +8449,8 @@ class MissionRunner(Node):
                          'not walking at it')
                 tries[tgt] = max(tries.get(tgt, 0), 2)
                 return 'acted'
-            if BOX_TILES and tgt not in hit and self.terrain_in_cell(cells, tgt) is None:
+            if BOX_TILES and BLOCKED_MARK and tgt not in hit and \
+                    self.terrain_in_cell(cells, tgt) is None:
                 # no Nav2 way in and no tracked tile there to cross: that cell is blocked from
                 # this side, no blind square-on walk (caven 2026-11-26 card "Yes, cell blocked
                 # instead": it walked onto the stairs' side or a blocks tile and froze, H927,
