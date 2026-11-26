@@ -131,6 +131,7 @@ SIDE_WALK_SPEED = 0.10
 # caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
 TURN_BACKOFF = os.environ.get('LITE3_TURN_BACKOFF', 'false').lower() not in ('0', 'false', 'off', 'no')  # ~180 deg on a tile: back off first (real dog only: robot.launch.py sets it; caven card 16:20Z)
 TURN_TILT_MAX = float(os.environ.get('LITE3_TURN_TILT_MAX', '12'))  # deg: no stepped turn on a tile from here
+STAIRS_FAR_FINAL = os.environ.get('LITE3_STAIRS_FAR_FINAL', 'false').lower() in ('1', 'true', 'on')
 OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.0'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
@@ -4017,6 +4018,7 @@ class MissionRunner(Node):
         crosses it the proper way)."""
         on_stairs = False
         just_crossed = False
+        box_walk_ = None
         if BOX_TILES:
             rw0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             tu0 = self.track_under(rw0) if rw0 is not None else None
@@ -4062,6 +4064,18 @@ class MissionRunner(Node):
                 self.log(f'walk: raised and leaning {math.degrees(zt_w[1]):.0f} deg on an '
                          'untracked cell: no walk')
                 return 0.0
+            now_b = time.monotonic()
+            if rw is not None and sum(
+                    1 for h in getattr(self, 'box_walk_stalls', [])
+                    if now_b - h[3] < 300.0 and math.hypot(h[0] - rw[0], h[1] - rw[1]) < 0.3 and
+                    abs(math.atan2(math.sin(h[2] - rw[2]), math.cos(h[2] - rw[2]))) <
+                    math.radians(20.0)) >= 2:
+                # two walks off this box from here this way went under 0.10 m: a wall that
+                # way, not a step down. D tr1523: "off it in rug_general" x58 at yaw 175, 5 hits
+                self.get_logger().info('walk: on a box tile: two walks off it this way stalled '
+                                       'here already: not this way', throttle_duration_sec=5.0)
+                return 0.0
+            box_walk_ = rw
             box_gait = step_up_gait(gait, BOX_STEP, 'terrain')
             if box_gait != gait or (speed or 1.0) > STEPUP_SPEED:
                 self.log(f'walk: on a box tile: off it in {box_gait} at {STEPUP_SPEED:.2f} m/s')
@@ -4257,6 +4271,9 @@ class MissionRunner(Node):
             time.sleep(0.05)
         self.stop()
         self.sleep(1.0)
+        if box_walk_ is not None and best < 0.10:
+            self.__dict__.setdefault('box_walk_stalls', []).append(
+                (box_walk_[0], box_walk_[1], box_walk_[2], time.monotonic()))
         return best
 
     def level_first(self, why, deg=None):
@@ -5722,6 +5739,7 @@ class MissionRunner(Node):
         for o in self.obstacles.obstacles:
             if o.crossed or not o.confirmed or o.type == 'unknown' or o.id in ignore or \
                     self.walkable(o) or o.id in getattr(self, 'no_guard', ()) or \
+                    o.id in getattr(self, 'stairs_curtain_ids', ()) or \
                     MissionRunner.start_weak_track(self, o, robot):
                 continue
             dx = o.entry_pose.position.x - robot[0]
@@ -8342,18 +8360,32 @@ class MissionRunner(Node):
             self.log(f'room cells: {sorted(out)}; dropped: {", ".join(why) or "none"}')
         return out
 
+    def stairs_sized(self, s):
+        """A stairs track that looks like the real stairs, not a phantom: crossed, confirmed by
+        the camera check, or 0.60 m+ tall on a 0.5-1.2 m face. E tr1530 t1: phantom stairs 20
+        hid both real curtains (33fc7e9) and un-roomed the medical room."""
+        if getattr(s, 'crossed', False) or s.id in getattr(self, 'stairs_retyped', ()) or \
+                s.id in getattr(self, 'curtain_was_stairs', ()):
+            return True
+        h_ = float(getattr(s, 'max_height', 0.0) or 0.0)
+        w_ = float(getattr(s, 'face_width', 0.0) or 0.0)
+        # (confirmed and no taller than the rails: E tr1530 stairs 20 was an unconfirmed
+        # one-sighting 'stairs?' h 1.01 w 1.05 inside the medical room)
+        # (0.95, not RAIL_MAX 0.88: the real stairs read 0.86-0.87)
+        return bool(getattr(s, 'confirmed', False)) and 0.60 <= h_ <= 0.95 and \
+            0.5 <= w_ <= 1.2
+
     def mark_stairs_curtains(self, obs):
-        """Curtain tracks on the stairs: entry within 0.6 m of a stairs track's entry, on the
-        track, or a handrail of it. They are the stairs, not a curtain: no walk stops for them
-        and they are never a crossing target. Real dog 26 Nov fullA_1804: "walk stopped at
-        0.00 m: curtain 16 0.88 m ahead" on the stairs' face kept the dog off the stairs."""
-        stairs = [s for s in obs if s.type == 'stairs']
-        if not stairs:
-            return
-        out = self.__dict__.setdefault('stairs_curtain_ids', set())
-        ng = self.__dict__.setdefault('no_guard', set())
+        """Curtain tracks on the stairs: entry within 0.6 m of a stairs-sized track's entry, on
+        it, or a handrail of it. They are the stairs, not a curtain: no walk stops for them and
+        they are never a crossing target. Real dog 26 Nov fullA_1804: "walk stopped at 0.00 m:
+        curtain 16 0.88 m ahead" on the stairs' face kept the dog off the stairs. Worked out
+        afresh on every update (a phantom stairs track that goes away frees its curtains)."""
+        stairs = [s for s in obs if s.type == 'stairs' and MissionRunner.stairs_sized(self, s)]
+        out = set()
+        logged = self.__dict__.setdefault('stairs_curtain_logged', set())
         for t in obs:
-            if t.type not in ('curtain', 'curtain?') or t.crossed or t.id in out:
+            if t.type not in ('curtain', 'curtain?') or t.crossed:
                 continue
             tx, ty, _ = pose_xyyaw(t.entry_pose)
             for s in stairs:
@@ -8362,11 +8394,13 @@ class MissionRunner(Node):
                         MissionRunner.handrail_of(self, t, x, y, yaw) or \
                         MissionRunner.point_on_track(self, s, tx, ty, 0.15):
                     out.add(t.id)
-                    ng.add(t.id)
-                    self.get_logger().info(f'{t.type} {t.id} at ({tx:.2f},{ty:.2f}) is on stairs '
-                                           f'{s.id}: the stairs, not a curtain (no walk stop, '
-                                           'not a crossing)')
+                    if (t.id, s.id) not in logged:
+                        logged.add((t.id, s.id))
+                        self.get_logger().info(
+                            f'{t.type} {t.id} at ({tx:.2f},{ty:.2f}) is on stairs {s.id}: the '
+                            'stairs, not a curtain (no walk stop, not a crossing)')
                     break
+        self.stairs_curtain_ids = out
 
     def handrail_of(self, t, x, y, yaw):
         """Is curtain track t a handrail of the stairs-shaped track entered at (x, y, yaw)? Its
@@ -8566,9 +8600,11 @@ class MissionRunner(Node):
         # approach cell), the real clinic one cell back; its walls read as a dead end
         way = set()
         for o in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
-            if o.type in ('stairs', 'curtain', 'curtain?') or (
+            if (o.type == 'stairs' and MissionRunner.stairs_sized(self, o)) or \
+                    o.type in ('curtain', 'curtain?') or (
                     o.type == 'unknown' and o.confirmed and self.stairs_shaped_crossing(o)):
-                # (full2's stairs were 'unknown 48', stairs-shaped)
+                # (full2's stairs were 'unknown 48', stairs-shaped; a stairs track stairs-sized
+                # only: E tr1530 t1, phantom stairs 20 un-roomed the medical room (2, 2))
                 ex_, ey_, eyaw_ = pose_xyyaw(o.entry_pose)
                 # (the entry pose is on the face: 0.3 m before it, and the middle past it)
                 # (and the cell past it: real_710 "dead end (1,0): not entering" on the cell
@@ -11010,6 +11046,22 @@ class MissionRunner(Node):
                 self.log(f'explore: walked out through the gap at ({g[0]:.1f},{g[1]:.1f}) with '
                          'the stairs and the curtain done: heading for the exit')
                 return True
+            if STAIRS_FAR_FINAL and self.done_type('stairs') and \
+                    getattr(self, 'cells', None) is not None and \
+                    'stairs_land_cell' not in self.__dict__ and not self.raised() and \
+                    not self.leaning_steep(6.0) and self.track_under(robot) is None:
+                # the first cell the dog stands level in once the stairs are done: the one
+                # straight off their far side
+                self.stairs_land_cell = self.cells.of(robot[0], robot[1])
+                self.log(f'explore: stairs done, landed in cell {self.stairs_land_cell}')
+            land_ = getattr(self, 'stairs_land_cell', None)
+            if MissionRunner.stairs_far_final(self, robot):
+                # caven card 26 Nov ~18:40Z: the outline cell straight off the stairs' far side,
+                # curtain and stairs done, is the final cell. B tr1503 t2, J tr1487, G1465,
+                # E1475: in it, the exit gap never seen, walked off and lost the run
+                self.log(f'explore: in cell {land_} straight off the stairs, on the outline, '
+                         'with the stairs and the curtain done: the final cell, staying')
+                return True
             if not SCAN_BACK_IN and self.final_mode() and self.done_type('stairs') and \
                     self.done_curtain() and self.in_gap_cell(robot):
                 # the sims' final cell is inside the outline: standing in it with both must-dos
@@ -13153,7 +13205,8 @@ class MissionRunner(Node):
         # stop here. H776 t2 searched for a gap from inside it, 2 collisions and 48 s
         r0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         stay = (not SCAN_BACK_IN and self.final_mode() and self.done_type('stairs') and
-                self.done_curtain() and self.in_gap_cell(r0))
+                self.done_curtain() and self.in_gap_cell(r0)) or \
+            MissionRunner.stairs_far_final(self, r0)
         if stay:
             self.log(f'exit: in the final cell at ({r0[0]:.1f},{r0[1]:.1f}) with the stairs and '
                      'the curtain done: stopping here')
@@ -13777,6 +13830,25 @@ class MissionRunner(Node):
                 if cells_.of(tx + 0.6 * math.cos(tyaw), ty + 0.6 * math.sin(tyaw)) == here:
                     return True
         return False
+
+    def stairs_far_final(self, robot):
+        """Standing level in the outline cell the dog first stood in once the stairs were done
+        (straight off their far side), stairs and curtain done, not the crossed curtain's cell:
+        the final cell (caven card 26 Nov ~18:40Z, LITE3_STAIRS_FAR_FINAL)."""
+        land_ = getattr(self, 'stairs_land_cell', None)
+        cells_ = getattr(self, 'cells', None)
+        if not STAIRS_FAR_FINAL or land_ is None or cells_ is None or robot is None or \
+                not self.final_mode() or not self.done_type('stairs') or \
+                not self.done_curtain() or cells_.of(robot[0], robot[1]) != land_ or \
+                not cells_.on_outline(land_) or self.raised() or self.leaning_steep(6.0) or \
+                self.track_under(robot) is not None:
+            return False
+        for t in (self.obstacles.obstacles if self.obstacles else []):
+            if t.type == 'curtain' and getattr(t, 'crossed', False):
+                tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+                if cells_.of(tx + 0.3 * math.cos(tyaw), ty + 0.3 * math.sin(tyaw)) == land_:
+                    return False
+        return True
 
     def in_gap_cell(self, robot):
         """Standing in an outline cell whose outer wall has a seen exit gap (on an allowed

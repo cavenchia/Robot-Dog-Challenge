@@ -3104,6 +3104,9 @@ class CrossingManager(Node):
             # 1): 3 of 4 unreachable pre-stage poses were on a neighbouring tile
             sp = self.staging_pose(o, first)
             on_t = self.standing_on(sp)
+            if on_t is not None and on_t.type != 'stairs' and \
+                    max(float(on_t.face_width), float(on_t.depth)) > 1.3:
+                on_t = None     # more than a cell: no tile (F tr1520, triangles 26 w 2.19)
             if on_t is not None:
                 # on its measured footprint only, not the type's full extent less half a body
                 # (A tr104 t1: curtain 9 refused 12 times, its spot 0.75 m past the entry of
