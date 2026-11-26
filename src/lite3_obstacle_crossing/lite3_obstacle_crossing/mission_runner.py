@@ -11844,6 +11844,29 @@ class MissionRunner(Node):
                                 if t.id == o.id), None)
                     if now is not None and now.crossed:
                         ok, msg = True, 'crossed (timed out in the look round after it)'
+                if not ok and g.obstacle_type == 'stairs' and \
+                        'stairs' not in getattr(self, 'crossed_types', set()):
+                    # timed out / aborted on the far side: credit it when the climb rose 0.12 m+
+                    # and the dog stands past the stairs' far edge in another cell. D tr1463 t2:
+                    # stairs 22 "timed out after 60 s" with the dog in the final cell (4,2), no
+                    # credit, then hunting a way back over them to the end
+                    cl_ = getattr(self, '_climb', None)
+                    now_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    fr_ = getattr(self, 'cross_from', None)
+                    if cl_ is not None and (cl_.get('high') or cl_.get('top', 0.0) >= 0.12) and \
+                            now_ is not None and fr_ is not None and \
+                            self.cells.of(now_[0], now_[1]) != self.cells.of(fr_[0], fr_[1]):
+                        tx_, ty_, tyaw_ = pose_xyyaw(o.entry_pose)
+                        al_ = math.cos(tyaw_) * (now_[0] - tx_) + math.sin(tyaw_) * (now_[1] - ty_)
+                        if al_ >= float(o.depth) - 0.15:
+                            self.log(f'explore: cross stairs {o.id} ended {msg}, but the dog rose '
+                                     f'{cl_.get("top", 0.0):+.2f} m and stands {al_:.2f} m past '
+                                     'their entry in another cell: the stairs are done')
+                            self.__dict__.setdefault('crossed_types', set()).add('stairs')
+                            self.stairs_credit_xy = (tx_, ty_)
+                            self.stairs_credit_pose = (tx_, ty_, tyaw_, max(float(o.depth), 0.95))
+                            self.stairs_credit_id = o.id
+                            ok = True
                 self.log(f'explore: cross {o.type} {o.id}: {ok} {msg}')
                 if not ok:
                     spent = self.__dict__.setdefault('cross_spent', {})
