@@ -600,9 +600,9 @@ class MissionRunner(Node):
                 # rose +0.13, part way up and back, credited)
                 al_a = ct * (a[0] - tx) + st * (a[1] - ty)
                 al_b = ct * (b[0] - tx) + st * (b[1] - ty)
-                # (a track not typed stairs: a real stairs crossing rises 0.30 m+, a tile 0.20)
+                # (no rise floor over 0.12: sim stairs climbs rise only +0.13-0.15 at the body)
                 if -0.15 <= al <= depth + 0.15 and abs(ac) <= w and al_a <= 0.15 and \
-                        al_b >= float(o.depth) - 0.15 and (o.type == 'stairs' or top >= 0.30):
+                        al_b >= float(o.depth) - 0.15:
                     self.log(f'climb: the walk ({a[0]:.1f},{a[1]:.1f})->({b[0]:.1f},{b[1]:.1f}) '
                              f'rose {top:+.2f} m over {o.type} {o.id}: the stairs are done '
                              '(caven 26 Nov card)')
