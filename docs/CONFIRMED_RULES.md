@@ -205,8 +205,14 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
     turn, or walled in on a tile: settle 2 s in the box gait, then one straight move at
     0.20 m/s until level (under 8 deg) or 0.45 m: forward if the map is clear and no stairs
     hint or course outline is ahead, else backward if the measured-edge guard above allows it.
-    It stops if the tilt rises 8 deg. No move while rolled 12+ deg to the side. Two tries per
+    It stops if the tilt rises 8 deg. At any roll (caven card 26 Nov "Yes, at any roll";
+    the old no-move-while-rolled-12+ rule left the dog frozen). Two tries per
     spot (0.3 m), then it waits for the operator. (`tile_recover`)
+    No blind walk into a cell: when Nav2 has no way into the next cell and no tracked tile is
+    there to cross, that cell counts as blocked from this side (marked like a wall hit), not
+    walked into square-on blind. A Nav2 leg or another neighbouring cell may still reach it
+    (B5). (caven card 26 Nov "Yes, cell blocked instead"; blind walks went onto the stairs'
+    side or a blocks tile and froze)
     HANDOVER: any stop at one spot (0.3 m) for 60 s while the mission runs, level or leaning:
     `HANDOVER: ...` on /mission/state and the teleop bell; the operator teleops it loose and
     hands back with r. Detect only. One alarm since 25 Nov (was 60 s leaning / 150 s any; 60 s,
