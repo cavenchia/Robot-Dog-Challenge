@@ -147,6 +147,9 @@ SQUARE_PITCH_STOP = float(os.environ.get('LITE3_SQUARE_PITCH_STOP', '0'))
 # real dog (robot.launch.py sets it): no sim-made refusal vetoes the curtain or the stairs
 # outright; the must-dos get 4 failed tries, not 2 (live testing 26 Nov)
 MUSTDO_FIRST = os.environ.get('LITE3_MUSTDO_FIRST', 'false').lower() in ('1', 'true', 'on')
+# a climb nose up 25 deg+ that rises 0.12 m+ and comes down level in another cell is the stairs,
+# tracked or not (pending caven's card 26 Nov ~22:55Z; LITE3_CLIMB_CREDIT_ANY)
+CLIMB_CREDIT_ANY = os.environ.get('LITE3_CLIMB_CREDIT_ANY', 'false').lower() in ('1', 'true', 'on')
 SCAN_PENDING = os.environ.get('LITE3_SCAN_PENDING', 'true').lower() in ('1', 'true', 'on')
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
@@ -592,9 +595,27 @@ class MissionRunner(Node):
                 segs.append((cl['xy'], (robot[0], robot[1]), cl['top'], cl['top_xy']))
                 self.log(f'climb: rose {cl["top"]:+.2f} m from {cl["cell"]} and came down in '
                          f'{c}: a stairs crossing if a stairs track lies on that path')
+                if CLIMB_CREDIT_ANY and cl.get('pitch', 0.0) >= math.radians(25.0) and \
+                        zt[1] < math.radians(6.0):
+                    # nose up 25+ (steeper than any box tile's edge) and level again in another
+                    # cell: the stairs, no track needed. K tr1683, G1673, B1677 t2 climbed the
+                    # untracked stairs, no credit, lost or stuck after
+                    a_, b_ = cl['xy'], (robot[0], robot[1])
+                    yaw_ = math.atan2(b_[1] - a_[1], b_[0] - a_[0])
+                    self.__dict__.setdefault('crossed_types', set()).add('stairs')
+                    self.stairs_credit_xy = cl['top_xy']
+                    self.stairs_credit_pose = (a_[0], a_[1], yaw_, 0.95)
+                    self.log(f'climb: nose up {math.degrees(cl["pitch"]):.0f} deg, rose '
+                             f'{cl["top"]:+.2f} m from {cl["cell"]}, level in {c}: the stairs '
+                             'are done (no track needed)')
+                    return
             self._climb = {'cell': c, 'xy': (robot[0], robot[1]), 'high': False, 'top': 0.0,
                            'top_xy': (robot[0], robot[1])}
         elif cl is not None:
+            if CLIMB_CREDIT_ANY:
+                np_ = lookup_nose_pitch(self.tf_buffer, self.frame, self.robot_frame)
+                if np_ is not None and np_ > cl.get('pitch', 0.0):
+                    cl['pitch'] = np_
             if rise > cl['top']:
                 cl['top'], cl['top_xy'] = rise, (robot[0], robot[1])
             if rise >= 0.12:
