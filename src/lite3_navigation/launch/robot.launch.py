@@ -83,6 +83,12 @@ def setup(context):
         # full2/full5 the same). The sims keep 30 (sim A/B 4/6 vs 2/6)
         actions += [SetEnvironmentVariable('LITE3_TERRAIN_NOISE_X', '8'),
                     LogInfo(msg='real dog: LITE3_TERRAIN_NOISE_X 8')]
+    if not os.environ.get('LITE3_TALL_STAIRS_H'):
+        # the real dog: the stairs read h 0.65-0.66, step 0.11-0.15, w 0.89-0.92 in 4 runs on 26
+        # Nov (stairs4: unknown 1 h 0.65 left as a wall). 0.55 m+ with a stairs step and face is
+        # the stairs; STAIRS_CHECK / DEPTH_STAIRS confirm at the line-up. The sims keep 0.70
+        actions += [SetEnvironmentVariable('LITE3_TALL_STAIRS_H', '0.55'),
+                    LogInfo(msg='real dog: LITE3_TALL_STAIRS_H 0.55')]
     pre, actions = actions, []      # pre: environment, set before the IMU gate and everything
 
     lab = lc('lab_launch').strip()

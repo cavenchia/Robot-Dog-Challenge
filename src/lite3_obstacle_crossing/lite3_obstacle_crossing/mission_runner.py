@@ -129,6 +129,7 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 SIDE_WALK_OFF = os.environ.get('LITE3_SIDE_WALK_OFF', 'false').lower() not in ('false', '0', 'no')
 SIDE_WALK_SPEED = 0.10
 # caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
+OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.40'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
@@ -4573,7 +4574,11 @@ class MissionRunner(Node):
             if until == 'off' and zt is not None and self.floor_z is not None and \
                     zt[0] - self.floor_z < 0.06 and zt[1] < math.radians(8.0) and moved > 0.10:
                 break           # down on the floor
-            if zt is not None and zt[1] > tilt0 + math.radians(8.0):
+            if zt is not None and zt[1] > tilt0 + math.radians(8.0) and (
+                    until != 'off' or moved >= OFF_TILT_MIN_M or zt[1] > math.radians(30.0)):
+                # (a walk off the tile's edge: the tilt rises as the hind feet drop, so not
+                # before OFF_TILT_MIN_M, 30 deg at most. R153 sims: the 180 deg back-off stopped
+                # at 0.16-0.25 m on a 12-22 deg rise, half over the edge, 0 of 4 got off)
                 self.log(f'{why}: tilt rose to {math.degrees(zt[1]):.0f} deg: stopping')
                 break
             if time.monotonic() - t0 > 2.0 and moved < 0.03:
@@ -7478,7 +7483,7 @@ class MissionRunner(Node):
         # terrain_cell 16 past the curtain read 0.06)
         # (0.70, was 0.75: real dog full8, the stairs as terrain_triangles 44 h 0.74; they read
         # 0.74-0.87 across runs. STAIRS_CHECK still confirms at the line-up)
-        return TALL_STAIRS_H <= h <= RAIL_MAX and 0.10 <= st <= 0.25 and 0.6 <= w <= 1.0
+        return TALL_STAIRS_H <= h <= RAIL_MAX and 0.08 <= st <= 0.25 and 0.6 <= w <= 1.0
 
     def stairs_hints(self, state):
         """Stairs glimpsed once and lost: unconfirmed tracks typed stairs, or unknown with a
@@ -7567,8 +7572,11 @@ class MissionRunner(Node):
             # J tr1174)
             for t_ in (self.obstacles.obstacles if self.obstacles else []):
                 h_t = float(getattr(t_, 'max_height', 0.0) or 0.0)
-                if getattr(t_, 'confirmed', False) and t_.type not in ('curtain', 'curtain?') and (
-                        t_.type == 'stairs' or MissionRunner.tall_stairs(t_) or
+                # (an unconfirmed 'stairs?' too: K tr1387, '2:stairs? ... h 0.73' in (2,2), the
+                # cell made a room)
+                if (getattr(t_, 'confirmed', False) or str(t_.type).startswith('stairs')) and \
+                        t_.type not in ('curtain', 'curtain?') and (
+                        str(t_.type).startswith('stairs') or MissionRunner.tall_stairs(t_) or
                         self.stairs_shaped_crossing(t_) or
                         # (or any track 0.60-0.95 m tall and 0.5 m+ deep: J real_711 R144, the
                         # stairs seen as triangles 7 / 20, their cells (3,2)/(4,2) made rooms)
