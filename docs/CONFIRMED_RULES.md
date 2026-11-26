@@ -452,3 +452,4 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 18:21Z (caven card): AI walk-off past the stairs is 0.45 m (LITE3_AI_EXIT_M default, was 0.5; fullA_1804 stopped ~5 cm too far).
 - 26 Nov 2026 18:27Z (caven card): once stairs and curtain are done, scans only from the dog's own cell (no scan walk out of a likely final cell).
 - 26 Nov 2026 19:15Z (caven card): the outline cell straight off the stairs' far side (first level cell after the stairs), with stairs and curtain done, is the final cell: settle and stop there (LITE3_STAIRS_FAR_FINAL).
+  - 26 Nov 2026 20:50Z refinement (sim J tr1550c): that landing cell must be walled, with at most one inner side seen open (the way the stairs came in).
