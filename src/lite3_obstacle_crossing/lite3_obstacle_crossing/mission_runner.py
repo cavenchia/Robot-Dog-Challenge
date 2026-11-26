@@ -12064,11 +12064,10 @@ class MissionRunner(Node):
                     timed_out = self.time_limit and r is None and \
                         not (o.type in ('curtain', 'stairs') and n < 2)
                     h_c = float(getattr(o, 'max_height', 0.0) or 0.0)
-                    if o.type == 'curtain' and NOT_PASSABLE in msg and \
-                            'CURTAIN_CHECK' not in msg and 0.55 <= h_c <= 0.95 and \
+                    if o.type == 'curtain' and NOT_PASSABLE in msg and 0.55 <= h_c <= 0.95 and \
                             0.6 <= float(getattr(o, 'face_width', 0.0) or 0.0) <= 1.0 and \
                             0.08 <= float(getattr(o, 'entry_step_height', 0.0) or 0.0) <= 0.25:
-                        # pushed and did not give way, stairs-tall with a first step on a
+                        # not a curtain (CURTAIN_CHECK no, or pushed and did not give way), stairs-tall with a first step on a
                         # stairs-wide face: the stairs, not given up (H tr1457 t2: curtain 22
                         # h 0.63 step 0.08 w 0.74 was the real stairs, never typed stairs)
                         self.__dict__.setdefault('curtain_was_stairs', set()).add(o.id)
