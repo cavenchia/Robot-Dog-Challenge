@@ -8371,7 +8371,9 @@ class MissionRunner(Node):
                 # (full2's stairs were 'unknown 48', stairs-shaped)
                 ex_, ey_, eyaw_ = pose_xyyaw(o.entry_pose)
                 # (the entry pose is on the face: 0.3 m before it, and the middle past it)
-                for k_ in (-0.3, 0.5 * max(float(o.depth), 0.3)):
+                # (and the cell past it: real_710 "dead end (1,0): not entering" on the cell
+                # past the curtain)
+                for k_ in (-0.3, 0.5 * max(float(o.depth), 0.3), max(float(o.depth), 0.3) + 0.5):
                     c = cells.of(ex_ + k_ * math.cos(eyaw_), ey_ + k_ * math.sin(eyaw_))
                     if c is not None:
                         way.add(c)
@@ -11041,7 +11043,7 @@ class MissionRunner(Node):
                 spare = False
             cells = getattr(self, 'cells', None)
             if spec.get('stop_when_all_visited') and cells is not None and \
-                    len(cells.first | self.room_cells()) >= cells.ni * cells.nj and \
+                    len(set(cells.first) | self.room_cells()) >= cells.ni * cells.nj and \
                     not (BOX_TILES and self.leaning_steep(10.0)):
                 # (not while leaning 10+ deg: real dog 25 Nov troughs, "all 3 cells visited",
                 # MISSION COMPLETE with the hind legs in the last gap at tilt 11.5)
@@ -11172,7 +11174,7 @@ class MissionRunner(Node):
                     (left is None or left > reserve + 60.0) and \
                     state.get('unvisited_walks', 0) < 6 and \
                     getattr(self, 'cells', None) is not None and \
-                    len(self.cells.first | self.room_cells()) < self.cells.ni * self.cells.nj:
+                    len(set(self.cells.first) | self.room_cells()) < self.cells.ni * self.cells.nj:
                 # nothing on the map to go for, but cells never stood in and minutes left: the
                 # rooms and their items are in those (12 min runs, caven: spend spare time
                 # exploring). E tr113 t2: "exploration done" at 250 s with 7 of 15 cells
@@ -11187,7 +11189,7 @@ class MissionRunner(Node):
                     state['failed_goals'].clear()
                     continue
             if not targets and spec.get('stop_when_all_visited') and cells is not None and \
-                    len(cells.first | self.room_cells()) < cells.ni * cells.nj:
+                    len(set(cells.first) | self.room_cells()) < cells.ni * cells.nj:
                 # a test course whose target is every cell: never "done" with one unvisited.
                 # Real dog 24 Nov (box_0813, blocks): backed off the 23 cm box at tilt 25, called
                 # the box cell "a look, not walk in", "exploration done in 14 s" and MISSION
