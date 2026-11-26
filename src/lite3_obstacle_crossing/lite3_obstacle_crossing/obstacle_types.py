@@ -30,6 +30,11 @@ ANCHOR_R = 0.4         # m: candidates further than this from the pinned spot st
 RAIL_MAX = 0.88        # max_height over this is a curtain post or bar, not a handrail
 
 @dataclass
+
+# one or two terrain votes against this many times as many unknown: no type (8526bea; was 30).
+# LITE3_TERRAIN_NOISE_X=30 brings the old rule back (sim A/B, R113 G tr1124)
+TERRAIN_NOISE_X = float(os.environ.get('LITE3_TERRAIN_NOISE_X', '8') or 8)
+
 class Segment:
     """One straight leg of a crossing, driven at constant speed in one gait."""
     gait: str
@@ -512,7 +517,8 @@ class Tracker:
                     named = {}
                 if named and max(named.values()) < 3 and \
                         best.type_votes.get('unknown', 0) >= (
-                            8 if all(k.startswith('terrain') for k in named) else 30) * \
+                            TERRAIN_NOISE_X if all(k.startswith('terrain') for k in named)
+                            else 30) * \
                         max(named.values()):
                     # (8x for terrain types, was 30x: real dog 26 Nov full2 replay, triangles 26 {unknown 22,
                     # triangles 1} in the start cell, blocks 24 {unknown 10, blocks 1} past the
