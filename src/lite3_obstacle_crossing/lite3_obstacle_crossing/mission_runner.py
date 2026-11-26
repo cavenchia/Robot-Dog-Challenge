@@ -131,7 +131,7 @@ SIDE_WALK_SPEED = 0.10
 # caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
 TURN_BACKOFF = os.environ.get('LITE3_TURN_BACKOFF', 'false').lower() not in ('0', 'false', 'off', 'no')  # ~180 deg on a tile: back off first (real dog only: robot.launch.py sets it; caven card 16:20Z)
 TURN_TILT_MAX = float(os.environ.get('LITE3_TURN_TILT_MAX', '12'))  # deg: no stepped turn on a tile from here
-STAIRS_FAR_FINAL = os.environ.get('LITE3_STAIRS_FAR_FINAL', 'true').lower() in ('1', 'true', 'on')
+STAIRS_FAR_FINAL = os.environ.get('LITE3_STAIRS_FAR_FINAL', 'false').lower() in ('1', 'true', 'on')
 OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.0'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
@@ -4018,6 +4018,7 @@ class MissionRunner(Node):
         crosses it the proper way)."""
         on_stairs = False
         just_crossed = False
+        box_walk_ = None
         if BOX_TILES:
             rw0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             tu0 = self.track_under(rw0) if rw0 is not None else None
@@ -4063,6 +4064,18 @@ class MissionRunner(Node):
                 self.log(f'walk: raised and leaning {math.degrees(zt_w[1]):.0f} deg on an '
                          'untracked cell: no walk')
                 return 0.0
+            now_b = time.monotonic()
+            if rw is not None and sum(
+                    1 for h in getattr(self, 'box_walk_stalls', [])
+                    if now_b - h[3] < 300.0 and math.hypot(h[0] - rw[0], h[1] - rw[1]) < 0.3 and
+                    abs(math.atan2(math.sin(h[2] - rw[2]), math.cos(h[2] - rw[2]))) <
+                    math.radians(20.0)) >= 2:
+                # two walks off this box from here this way went under 0.10 m: a wall that
+                # way, not a step down. D tr1523: "off it in rug_general" x58 at yaw 175, 5 hits
+                self.get_logger().info('walk: on a box tile: two walks off it this way stalled '
+                                       'here already: not this way', throttle_duration_sec=5.0)
+                return 0.0
+            box_walk_ = rw
             box_gait = step_up_gait(gait, BOX_STEP, 'terrain')
             if box_gait != gait or (speed or 1.0) > STEPUP_SPEED:
                 self.log(f'walk: on a box tile: off it in {box_gait} at {STEPUP_SPEED:.2f} m/s')
@@ -4258,6 +4271,9 @@ class MissionRunner(Node):
             time.sleep(0.05)
         self.stop()
         self.sleep(1.0)
+        if box_walk_ is not None and best < 0.10:
+            self.__dict__.setdefault('box_walk_stalls', []).append(
+                (box_walk_[0], box_walk_[1], box_walk_[2], time.monotonic()))
         return best
 
     def level_first(self, why, deg=None):
