@@ -3970,8 +3970,8 @@ class MissionRunner(Node):
         go, the workshop and kitchen never looked at)."""
         try:
             if not JUNCTION_LOOK or not BOX_TILES or getattr(self, 'cells', None) is None or \
-                    self.obstacle_kind(o) != 'terrain':
-                return
+                    self.obstacle_kind(o) != 'terrain' or self.leaning_steep(8.0):
+                return      # (not when leaning: E tr1263 t2 noted one at 23 deg)
             lt = self.time_left()
             if lt is not None and lt <= 120.0:      # (the exit reserve ~60 s + 60 s)
                 return
@@ -7106,7 +7106,9 @@ class MissionRunner(Node):
         h = float(getattr(o, 'max_height', 0.0) or 0.0)
         st = float(getattr(o, 'entry_step_height', 0.0) or 0.0)
         w = float(getattr(o, 'face_width', 0.0) or 0.0)
-        return 0.75 <= h <= RAIL_MAX and 0.0 < st <= 0.25 and 0.6 <= w <= 1.0
+        # (a first step of 0.10 m+: the real stairs read 0.13-0.24; E tr1263 t2's phantom
+        # terrain_cell 16 past the curtain read 0.06)
+        return 0.75 <= h <= RAIL_MAX and 0.10 <= st <= 0.25 and 0.6 <= w <= 1.0
 
     def stairs_hints(self, state):
         """Stairs glimpsed once and lost: unconfirmed tracks typed stairs, or unknown with a
