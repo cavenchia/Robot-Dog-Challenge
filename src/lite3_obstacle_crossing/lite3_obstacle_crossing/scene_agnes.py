@@ -239,6 +239,11 @@ CLIP_MIN_GAP_S = 1.5    # between local CLIP queries (CPU)
 CLIP_THREADS   = 2
 REVISIT_S      = 30.0   # the same cell from the same heading is judged again only after this ...
 HEADING_BIN    = 45.0   # ... heading bins in degrees
+FLAT_STD       = 8.0    # integration (real dog 26 Nov full2): grey std of the 32x24 thumbnail below this = one flat
+                        # colour (a wall or the floor point-blank): no VLM query (it answers 'nothing there')
+ROOM_GUESS_S   = 20.0   # integration (full2: M05 'waiting' all run): a survivor with no room after this long takes the
+                        # room of the nearest decided cell (within ROOM_GUESS_M), so it is reported at all
+ROOM_GUESS_M   = 1.6
 SAME_VIEW_DIFF = 6.0    # mean grey change of a 32x24 thumbnail below this = same view as the last query
 OTHER_VIEW_DIFF = 14.0  # ... above this vs. the last query of the same cell+heading = worth judging again
 VLM_WEIGHT, CLIP_WEIGHT = 1.0, 0.6
@@ -1451,8 +1456,11 @@ class SceneNew(Node):
         fresh = (now - qt > (revisit / (2 if cues else 1)) or qthumb is None
                  or np.abs(thumb - qthumb).mean() > OTHER_VIEW_DIFF)        # same cell, but a different picture
         reason = None
+        flat = float(thumb.std()) < FLAT_STD   # integration: one flat colour (wall / floor point-blank)
         if sharp < BLUR_MIN and not cues:
             self.n_skipped['blank/blurry'] += 1
+        elif flat and not cues:
+            self.n_skipped['flat colour'] += 1
         elif cd is not None and cd < 0.25 and not cues:
             self.n_skipped['too close'] += 1
         elif not new_view:
@@ -1461,6 +1469,11 @@ class SceneNew(Node):
             self.n_skipped['cell seen'] += 1
         else:
             reason = 'cues' if cues else 'new view'
+        if look is not None and flat and not cues:
+            # integration: the mission asked, but the camera sees one flat colour: say so at once (no VLM time)
+            self.publish_judged({'look': look['id'], 'error': 'flat colour frame (wall or floor point-blank)'})
+            self.look = None
+            look = None
         if look is not None:                # integration: the mission asked for this view (a room photo)
             reason = 'look'
         if reason and self.brain_mode != 'none':
@@ -1790,7 +1803,8 @@ class SceneNew(Node):
                                  'brain': mode, 'scene_type': ans.get('scene_type'),
                                  'scene_confidence': ans.get('scene_confidence'),
                                  'objects': ans.get('objects') or [], 'hazard': ans.get('hazard'),
-                                 'survivor': bool(ans.get('survivor')), 'dt': round(dt, 2)})
+                                 'survivor': bool(ans.get('survivor')),
+                                 'survivor_qr': ans.get('survivor_qr'), 'dt': round(dt, 2)})
             time.sleep(max(0.0, (VLM_MIN_GAP_S if mode == 'vlm' else CLIP_MIN_GAP_S) - dt))
 
     def near_w(self, pose, scan, box, w, h):
@@ -2039,6 +2053,18 @@ class SceneNew(Node):
         r = self.room_before(thing.first)
         if r:
             return r, 'last room before'
+        # integration (real dog 26 Nov full2: survivor #2 seen at 1:09 and never reported, M05 'waiting' all run):
+        # after ROOM_GUESS_S with no room from any view, the nearest decided room cell, so it is sent at all (a
+        # better answer later replaces it)
+        if thing.kind == 'survivor' and time.time() - thing.first > ROOM_GUESS_S and thing.xy() is not None:
+            best, bd = None, ROOM_GUESS_M
+            for c in list(self.cells):
+                rc, _ = self.cell_room(c)
+                d = math.dist(c, thing.xy())
+                if rc and d < bd:
+                    best, bd = rc, d
+            if best:
+                return best, f'nearest room cell {bd:.1f} m (guess)'
         return None, ''
 
     def room_around(self, t1, t2, pad=ROOM_WINDOW_S / 2):
