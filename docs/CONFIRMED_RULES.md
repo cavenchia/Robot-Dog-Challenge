@@ -378,3 +378,8 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   crossing) that rises 0.12 m+ over the start floor and comes down in another cell gives the stairs
   credit once a confirmed stairs or stairs-shaped track lies on its path, even one tracked later
   (climb_watch).
+- 26 Nov 2026 ~11:48Z (caven, live testing): "so anything that is tall is the stairs, but take a
+  photo to confirm that its stairs, and take a photo to confirm majority of the image is stairs
+  (metallic shiny) to know that the dog is in front of the stairs". STAIRS_CHECK on every stairs
+  candidate at the line-up: a clear "no" (twice) is not climbed; "yes" not filling the frame gets
+  one more square-up and the question again, then climbs; no answer climbs on shape.
