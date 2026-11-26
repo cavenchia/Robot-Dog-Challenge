@@ -4474,6 +4474,18 @@ class MissionRunner(Node):
                                    'waiting for the operator (HANDOVER)',
                                    throttle_duration_sec=10.0)
             return False
+        if (self.raised() or self.leaning_steep(6.0)) and \
+                time.monotonic() - getattr(self, 'cross_done_t', -1e9) <= 120.0 and \
+                getattr(self, 'curtain_xy', None) is not None:
+            # just past the crossed curtain, up on its tile: back out the way it came first
+            # (caven 26 Nov 21:15Z card). F tr1638 t1: the slow walk on went first, the tilt
+            # rose 15 -> 24 and nothing could start after
+            self.recover_tries = getattr(self, 'recover_tries', []) + [(robot[0], robot[1])]
+            self.box_gait_if_raised('tile recover')
+            cb_ = self.curtain_backout(robot, why)
+            if cb_ is not None:
+                return cb_
+            self.recover_tries.pop()
         if self.leaning_steep(15.0) and not self.leaning_steep(25.0) and \
                 getattr(self, 'cells', None) is not None:
             # leaning 15-25 deg: the one slow walk straight ahead into the next cell first
@@ -4564,6 +4576,9 @@ class MissionRunner(Node):
         one slow back-off the way it came, through the cloth, until off the tile, at most
         0.35 m past the cloth. Once a spot (tile_recover's tries). None if it does not
         apply. F tr1603/tr1604, L tr1634, D tr1616: frozen on trial 1's blocks past curtain 5."""
+        if any(math.hypot(a - robot[0], b - robot[1]) < 0.3
+               for a, b in self.__dict__.get('curtain_backout_spots', [])):
+            return None
         if not CURTAIN_BACKOUT or getattr(self, 'curtain_xy', None) is None or \
                 getattr(self, 'curtain_yaw', None) is None:
             return None
@@ -4577,6 +4592,7 @@ class MissionRunner(Node):
                 abs(math.cos(robot[2] - self.curtain_yaw)) < 0.8:
             return None
         d_ = min(-al_ + 0.35, 1.2)
+        self.__dict__.setdefault('curtain_backout_spots', []).append((robot[0], robot[1]))
         self.log(f'{why}: no room either way, the crossed curtain {-al_:.2f} m behind: one slow '
                  f'back-off through it, {d_:.2f} m at most (caven 26 Nov card)')
         return self._move_till_level(robot, d_, -1.0, why, until='off')
