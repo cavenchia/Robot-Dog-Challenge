@@ -803,7 +803,8 @@ class CrossingManager(Node):
         STAIRS_CHECK'd before a blind refusal."""
         h = float(getattr(o, 'max_height', 0.0) or 0.0)
         ty_ = str(getattr(o, 'type', ''))
-        return ty_ == 'stairs' or self.stairs_shaped_step(o) or (h >= 0.40 and (
+        # (0.55 m+, the stairs band: 0.40 backed off a 0.46 m terrain tile on the real dog)
+        return ty_ == 'stairs' or self.stairs_shaped_step(o) or (h >= 0.55 and (
             ty_.startswith('terrain') or ty_ in ('course_step', 'unknown', 'stairs?')))
 
     def box_face_to_dog(self, o):
@@ -2510,7 +2511,8 @@ class CrossingManager(Node):
 
     def vlm_stairs(self, o):
         """STAIRS_CHECK said yes for this track (stairs_check.py)."""
-        return o is not None and self.__dict__.get('stairs_verdicts', {}).get(o.id) is True
+        return o is not None and self.__dict__.get('stairs_verdicts', {}).get(o.id) is True and \
+            self.__dict__.get('stairs_fills', {}).get(o.id) is not False
 
     def depth_stairs(self, gh):
         """DEPTH_STAIRS (depth_stairs.py, caven 26 Nov: next to STAIRS_CHECK, not instead):
@@ -2645,6 +2647,7 @@ class CrossingManager(Node):
                     v2, fills, frac = STAIRS_CHECK(CurtainView(self, o))
                     v = v if v2 is None else v2
                 verdicts[o.id] = v
+                self.__dict__.setdefault('stairs_fills', {})[o.id] = fills
             except (Aborted, Retryable):
                 raise
             except Exception as e:      # a bug in the check: as before
@@ -2660,7 +2663,23 @@ class CrossingManager(Node):
             raise Aborted(f'STAIRS_CHECK: {ty_} {o.id} (h {h:.2f}) is not the stairs (VLM "no" '
                           f'twice): not climbing it: {NOT_PASSABLE}')
         dv = self.__dict__.get('depth_verdicts', {}).get(o.id)
-        if o.type != 'stairs' and (v is True or (dv == 'stairs' and v is not False)):
+        fills_ = self.__dict__.get('stairs_fills', {}).get(o.id)
+        g_ = self.robot(self.p['global_frame'])
+        rz = self.__dict__.get('depth_riser', {}).get(o.id)
+        riser_ok = True
+        if rz is not None and g_ is not None and getattr(o, 'entry_pose', None) is not None:
+            # the depth riser must be this track's face, not stairs behind it (full run 26 Nov:
+            # terrain_cell 42 h 0.43, riser 0.75 m on, the real stairs beyond the tile)
+            ex_, ey_, _ = pose_xyyaw(o.entry_pose)
+            c_, s_ = math.cos(g_[2]), math.sin(g_[2])
+            riser_ok = abs((c_ * (rz[0] - g_[0]) + s_ * (rz[1] - g_[1])) -
+                           (c_ * (ex_ - g_[0]) + s_ * (ey_ - g_[1]))) < 0.35
+        # (only 0.55 m+ tracks or stairs-shaped ones, and never on a VLM yes that does not fill
+        # the frame: full run 26 Nov, "is stairs yes, fills frame no (0.25)" twice on
+        # terrain_cell 42 h 0.43 with the stairs beyond it, retyped and crossed in AI)
+        tall_ = h >= 0.55 or cand
+        if o.type != 'stairs' and tall_ and fills_ is not False and (
+                v is True or (dv == 'stairs' and v is not False and riser_ok)):
             # the VLM said stairs, or the depth camera saw stairs and the VLM no clear no: the
             # stairs from here on, whatever the track's own type or height (caven 26 Nov
             # stairs_one: "is stairs yes" and "stairs-like 4/4" on a terrain_cell at h 0.66,
@@ -2668,11 +2687,11 @@ class CrossingManager(Node):
             o = copy.copy(o)
             o.type = 'stairs'
             self.__dict__.setdefault('stairs_retyped', set()).add(o.id)
+            self.__dict__.setdefault('stairs_check_from', {})[o.id] = ty_
             self.get_logger().warn(f'STAIRS_CHECK: {ty_} {o.id} retyped stairs (VLM {v}, '
                                    f'depth {dv}): the AI stairs')
-        rz = self.__dict__.get('depth_riser', {}).get(o.id)
-        g_ = self.robot(self.p['global_frame'])
-        if o.type == 'stairs' and rz is not None and g_ is not None and v is not False:
+        if o.type == 'stairs' and rz is not None and g_ is not None and v is not False and \
+                riser_ok:
             # line up on the depth camera's riser, not the (stale) track entry
             o = copy.deepcopy(o)
             o.entry_pose.position.x, o.entry_pose.position.y = rz
@@ -3688,6 +3707,14 @@ class CrossingManager(Node):
                 # planned as the stairs, relabelled triangles on the way over (the top step
                 # averaged under 11.5 cm): still the stairs (4x6c round 127 seed 510, no exit)
                 done_as = 'stairs'
+            from_ = self.__dict__.get('stairs_check_from', {}).get(o.id)
+            top_ = getattr(self, 'ai_top', None)
+            if done_as == 'stairs' and from_ is not None and top_ is not None and top_ < 0.25:
+                # retyped by the camera checks but the AI walk rose under 0.25 m (the real stairs
+                # +0.34): a tile, not the stairs done (full run 26 Nov: terrain_cell 42, +0.17)
+                self.get_logger().warn(f'{from_} {o.id}: crossed in AI but rose only '
+                                       f'{top_:+.2f} m: not the stairs, crossed as {from_}')
+                done_as = from_
             # (marked when it went the stairs way by its shape: the mission then runs its stairs
             # credit test, rise + ended across, on it. H tr1052 t2: triangles 16 crossed as the
             # stairs +0.13 m, no credit, the stairs hunted to the end)

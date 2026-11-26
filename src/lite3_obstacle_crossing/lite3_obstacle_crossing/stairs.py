@@ -323,6 +323,7 @@ def _phase(run, name, speed, max_m, done, start, trk, real=False):
         dz = None if zp is None or trk.get('z0') is None else zp[0] - trk['z0']
         if dz is not None:
             trk['zmax'] = max(trk.get('zmax', 0.0), dz)
+            run.cm.ai_top = trk['zmax']
             trk['op_max'] = max(trk.get('op_max', 0.0), abs(zp[1]))
         went = _check_ai(run, trk)
         if abs(roll_deg) > ROLL_LIMIT_DEG:
@@ -376,6 +377,7 @@ def ai_stairs(run):
     run.log.info(f'STAIRS in AI gait at {speed:.2f} m/s, at most {max_m:.2f} m in AI')
     p = run.odom_pose()
     start = (p[0], p[1]) if p else None
+    run.cm.ai_top = None
     trk = {'est': 0.0, 't0': time.monotonic(), 'start': start, 'max_m': max_m,
            'yaw0': p[2] if p else None}
     if hasattr(run.cm, 'set_ai_guard'):

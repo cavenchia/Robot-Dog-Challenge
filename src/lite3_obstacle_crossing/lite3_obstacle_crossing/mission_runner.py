@@ -129,8 +129,9 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 SIDE_WALK_OFF = os.environ.get('LITE3_SIDE_WALK_OFF', 'false').lower() not in ('false', '0', 'no')
 SIDE_WALK_SPEED = 0.10
 # caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
+TURN_BACKOFF = os.environ.get('LITE3_TURN_BACKOFF', 'true').lower() not in ('0', 'false', 'off', 'no')  # ~180 deg on a tile: back off first
 TURN_TILT_MAX = float(os.environ.get('LITE3_TURN_TILT_MAX', '12'))  # deg: no stepped turn on a tile from here
-OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.40'))  # walk off: no tilt stop before
+OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.0'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
@@ -1068,6 +1069,8 @@ class MissionRunner(Node):
         return True
 
     def set_state(self, s):
+        if s != getattr(self, 'cur_state', None):
+            self.cur_state_t = time.monotonic()
         self.cur_state = s
         try:
             self.state_pub.publish(String(data=s))
@@ -4467,7 +4470,7 @@ class MissionRunner(Node):
             return None             # looked around in 30 deg steps: face() goes on the same way
         self.walk_off_spots.append((robot[0], robot[1], now_t, robot[2]))
         self.log(f'{why}: no turn on the tile, walking straight off first')
-        if abs(err) >= math.radians(150.0) and self.map is not None and \
+        if abs(err) >= math.radians(150.0) and self.map is not None and TURN_BACKOFF and \
                 (self.raised() or self.up_on_box()):
             # ~180 deg: the way it wants is behind. One slow straight back-off down the tile's
             # own edge, the map clear behind, once a spot, the tilt-rise stop (caven 26 Nov
@@ -4623,6 +4626,12 @@ class MissionRunner(Node):
             return
         now = time.monotonic()
         ss = getattr(self, 'stuck_since', None)
+        if str(getattr(self, 'cur_state', '')).startswith('EXPLORE:ROOM') and \
+                now - getattr(self, 'cur_state_t', now) < 90.0:
+            # standing still on purpose for room photos (and the walk to the photo spot): not
+            # stuck. Real dog 26 Nov full run: HANDOVER 60 s at (3.05,-1.86), 30 s of it photos
+            self.stuck_since = None
+            return
         if ss is None or math.hypot(p[0] - ss[1], p[1] - ss[2]) > 0.3:
             self.stuck_since = (now, p[0], p[1])
             return
@@ -8298,6 +8307,10 @@ class MissionRunner(Node):
             self.log(f'room: {"LiDAR room" if r in cand else "dead end"} in cell {r}, open to '
                      + (f'terrain tile {diag[r]}: photos diagonally' if r in diag else
                         f'{cur}: photos') + f' from the middle of {cur}')
+            # a dead end or LiDAR room photographed is a room for good, whatever the VLM says
+            # (caven: never into a dead end; full run 26 Nov: (4, 0) photographed, "none" on the
+            # straight photo, "market objects" at +30, walked into at 373 s)
+            self.__dict__.setdefault('look_room_cells', set()).add(r)
             self.set_state('EXPLORE:ROOM')
             if math.hypot(cx - robot[0], cy - robot[1]) > 0.25:
                 self.goto(cx, cy, math.degrees(head), timeout=20.0)
@@ -8319,11 +8332,8 @@ class MissionRunner(Node):
                 if off == 0.0 and r in dead and r not in cand and ans and \
                         ans.get('brain') != 'none' and not ans.get('error'):
                     # the straight look also answers dead_end_look_ok's question (no second stop)
-                    st_ = str(ans.get('scene_type') or 'none').strip().lower()
-                    if st_ in ('', 'none', 'null', 'corridor', 'empty'):
-                        self.__dict__.setdefault('dead_end_clear', set()).add(r)
-                    else:
-                        self.__dict__.setdefault('look_room_cells', set()).add(r)
+                    # (no dead_end_clear from here: a photographed dead end stays a room)
+                    self.__dict__.setdefault('look_room_cells', set()).add(r)
                 if off == 0.0 and ans and not ans.get('error') and \
                         ans.get('brain') != 'none' and \
                         str(ans.get('scene_type') or 'none').strip().lower() not in \
