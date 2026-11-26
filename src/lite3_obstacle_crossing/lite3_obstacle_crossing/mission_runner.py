@@ -958,6 +958,21 @@ class MissionRunner(Node):
             if d <= max_d and (best is None or d < best[0]):
                 best = (d, o, sp)
         if best is None:
+            if cells_max >= 2 and types is not None:
+                # the detour found nothing: say why for the needed items it skipped (H tr1688,
+                # H1690 t2: QR-1 seen 2.9 m off, no detour, no line)
+                why_ = []
+                for k, o in list(self.items.items()):
+                    if k in self.scanned or not str(o['type']).startswith(types):
+                        continue
+                    sp_ = self.scan_spot(o)
+                    why_.append(f'{o["name"]} tries {self.scan_tries.get(k, 0)} wanted '
+                                f'{self.scan_wanted(o)} item {math.hypot(o["x"] - robot[0], o["y"] - robot[1]):.1f} m '
+                                + (f'spot {math.hypot(sp_[0] - robot[0], sp_[1] - robot[1]):.1f} m'
+                                   if sp_ is not None else 'no spot'))
+                if why_:
+                    self.get_logger().info('scan detour: none: ' + '; '.join(why_),
+                                           throttle_duration_sec=15.0)
             return False
         _, o, (sx, sy, syaw) = best
         k = o['id']
@@ -8624,7 +8639,11 @@ class MissionRunner(Node):
         out = set()
         logged = self.__dict__.setdefault('stairs_curtain_logged', set())
         for t in obs:
-            if t.type not in ('curtain', 'curtain?') or t.crossed:
+            if t.type not in ('curtain', 'curtain?') or t.crossed or \
+                    t.id in getattr(self, 'uncrossed', ()):
+                # (not one the dog crossed and backed out through: F tr1681 t1, curtain 4 read
+                # 'on stairs 18' (the blocks under it, retyped by height) 0.2 s after the
+                # back-out, never recrossed)
                 continue
             tx, ty, _ = pose_xyyaw(t.entry_pose)
             for s in stairs:
@@ -15718,6 +15737,8 @@ class MissionRunner(Node):
                 # and the dog stood still (or walked on to its last Nav2 goal) until time-up.
                 # It happened in sims r22, r217, r334, r354, r427. Run the step again from
                 # where the dog is, a few times, then treat it as a failed step
+                if not rclpy.ok():
+                    return False    # shut down at time-up (K tr1682: RCLError context is invalid)
                 crashes += 1
                 self.stop()
                 self.get_logger().error(f'{label} crashed ({crashes}): {e!r}\n'
