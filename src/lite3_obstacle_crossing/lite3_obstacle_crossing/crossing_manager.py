@@ -3311,7 +3311,11 @@ class CrossingManager(Node):
                 # planned as the stairs, relabelled triangles on the way over (the top step
                 # averaged under 11.5 cm): still the stairs (4x6c round 127 seed 510, no exit)
                 done_as = 'stairs'
-            result.message = f'crossed obstacle {o.id} ({done_as})'
+            # (marked when it went the stairs way by its shape: the mission then runs its stairs
+            # credit test, rise + ended across, on it. H tr1052 t2: triangles 16 crossed as the
+            # stairs +0.13 m, no credit, the stairs hunted to the end)
+            sh_ = ' stairs-shaped' if done_as != 'stairs' and self.stairs_shaped_step(o) else ''
+            result.message = f'crossed obstacle {o.id}{sh_} ({done_as})'
             gh.succeed()
         except Aborted as e:
             self.send_vel()
