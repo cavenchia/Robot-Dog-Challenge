@@ -1559,7 +1559,8 @@ class MissionRunner(Node):
         c, s = math.cos(robot[2]), math.sin(robot[2])
         for o in self.obstacles.obstacles:
             if o.crossed or o.id in ignore or o.depth < 0.10 or self.walkable(o) or \
-                    o.id in getattr(self, 'no_guard', ()):
+                    o.id in getattr(self, 'no_guard', ()) or \
+                    MissionRunner.start_weak_track(self, o, robot):
                 continue
             dx = o.entry_pose.position.x - robot[0]
             dy = o.entry_pose.position.y - robot[1]
@@ -5066,6 +5067,17 @@ class MissionRunner(Node):
         self.timed_move(t, d, speed, robot, heading,
                         max_tilt=None if self.raised() else self.tilt_cap())
 
+    def start_weak_track(self, o, robot):
+        """In the start cell, a track seen in 2 clouds or fewer (or not confirmed) is no reason
+        to stop a walk or a Nav2 leg. Real dog 26 Nov full5: terrain_cell? 6 (x1-2, h 0.47) and
+        unknown 9 (x1-2) on the start cell's front edge stopped every step out of it."""
+        cells = getattr(self, 'cells', None)
+        if cells is None or robot is None:
+            return False
+        if cells.of(robot[0], robot[1]) != cells.of(*cells.bounds.start[:2]):
+            return False
+        return not getattr(o, 'confirmed', False) or int(getattr(o, 'observations', 0) or 0) <= 2
+
     def typed_ahead(self, robot, ignore):
         """A confirmed, typed, uncrossed track with its entry within guard_ahead in front, as
         a log line (adds it to ignore)."""
@@ -5085,7 +5097,8 @@ class MissionRunner(Node):
         c, s = math.cos(robot[2]), math.sin(robot[2])
         for o in self.obstacles.obstacles:
             if o.crossed or not o.confirmed or o.type == 'unknown' or o.id in ignore or \
-                    self.walkable(o) or o.id in getattr(self, 'no_guard', ()):
+                    self.walkable(o) or o.id in getattr(self, 'no_guard', ()) or \
+                    MissionRunner.start_weak_track(self, o, robot):
                 continue
             dx = o.entry_pose.position.x - robot[0]
             dy = o.entry_pose.position.y - robot[1]
@@ -9162,7 +9175,16 @@ class MissionRunner(Node):
             return 'acted'
         p1 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or p0
         moved = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
-        if moved < min(0.35, 0.6 * walk):
+        st_c_ = self.cells.of(*self.cells.bounds.start[:2])
+        if moved < min(0.35, 0.6 * walk) and cur == st_c_ and \
+                self.__dict__.setdefault('start_step_tries', 0) < 2:
+            # the first step out of the start: no "wall the map does not show" (the start
+            # fixes walled the unseen sides; the way ahead is the one the map saw open). Real
+            # dog 26 Nov full5: blocked (1,2) from (0,2) after one stalled step
+            self.start_step_tries += 1
+            self.log(f'walk: first step out of the start cell into {tgt} stalled at {moved:.2f} m: '
+                     f'trying again ({self.start_step_tries}/2)')
+        elif moved < min(0.35, 0.6 * walk):
             self.__dict__.setdefault('cw_wall_hit', set()).add(tgt)
             self.log(f'walk: plan step at cell {tgt} stalled: a wall the map does not show; '
                      'backing off, Nav2 from here')
