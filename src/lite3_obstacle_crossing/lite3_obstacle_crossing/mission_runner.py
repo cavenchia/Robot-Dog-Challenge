@@ -11706,6 +11706,20 @@ class MissionRunner(Node):
                         cyaw = pose_xyyaw(o.entry_pose)[2]
                         if abs(math.cos(byaw - cyaw)) < 0.9:
                             b = None
+                    if b is not None and o.type == 'stairs' and b.type != 'curtain' and \
+                            self.map is not None:
+                        # a tile in front of the stairs' line-up crossing into a wall on the map
+                        # is a phantom (G tr1423 t1: terrain_triangles 16, 7 votes, crossed 0.87 m
+                        # into the (2,1)/(3,1) wall at 0.20 m/s): not crossed first
+                        bx0, by0, byaw0 = pose_xyyaw(b.entry_pose)
+                        need_ = max(float(b.depth), 0.3) + 0.3
+                        fd_ = free_distance(Grid.from_msg(self.map), bx0, by0, byaw0, skip=0.1,
+                                            max_range=need_ + 0.1, half_width=0.15)
+                        if fd_ < need_:
+                            self.log(f'explore: {o.type} {o.id} line-up spot past {b.type} {b.id},'
+                                     f' but a wall {fd_:.2f} m into it on the map: not crossing '
+                                     'it first')
+                            b = None
                     if b is not None:
                         # the line-up spot is on another cell: Nav2 can't plan onto it and
                         # the straight drive stalls at its edge. 544's curtain sat right behind
