@@ -5873,8 +5873,9 @@ class MissionRunner(Node):
         (cx, cy), _ = cell_centre(cells, n)
         for t in self.obstacles.obstacles:
             if not (t.crossed or t.id in done) or t.type == 'stairs' or \
-                    not (str(t.type).startswith('terrain') or t.type == 'course_step'):
-                continue
+                    not (str(t.type).startswith('terrain') or t.type == 'course_step') or \
+                    max(float(t.face_width), float(t.depth)) > 1.3:
+                continue        # (more than a cell is no tile: L tr1511 course_step 23 w 2.80)
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
             mid = max(t.depth, 0.3) / 2
             mx, my = tx + mid * math.cos(tyaw), ty + mid * math.sin(tyaw)

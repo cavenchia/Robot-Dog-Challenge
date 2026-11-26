@@ -2177,6 +2177,8 @@ class CrossingManager(Node):
         for t in self.obstacles.obstacles:
             if not (str(t.type).startswith('terrain') or t.type in ('course_step', 'stairs')):
                 continue
+            if t.type != 'stairs' and max(float(t.face_width), float(t.depth)) > 1.3:
+                continue        # more than a cell: not a tile (L tr1511, course_step 23 w 2.80)
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
             c, s_ = math.cos(tyaw), math.sin(tyaw)
             along = c * (r[0] - tx) + s_ * (r[1] - ty)
@@ -3130,6 +3132,16 @@ class CrossingManager(Node):
             if on_t is not None and on_t.id != o.id and on_t.type != 'stairs':
                 raise Retryable(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
                                 f'{on_t.id}: onto that tile first', 0.0)
+        if not ok and self.map is not None:
+            # the line-up spot inside a wall on the map (0.00 m of room all four ways): no
+            # Nav2 leg to it. L tr1472 curtain 21 (1.72,3.11), L tr1511 curtain 26 (1.66,3.16)
+            sx_, sy_, syaw_ = self.staging_pose(o, first)
+            g_ = Grid.from_msg(self.map)
+            if all(free_distance(g_, sx_, sy_, syaw_ + k * math.pi / 2, skip=0.0, max_range=1.0,
+                                 half_width=0.05) <= 0.0 for k in range(4)):
+                pf_[o.id] = pf_.get(o.id, 0) + 1
+                raise Retryable(f'{o.type} {o.id}: pre-stage pose ({sx_:.2f},{sy_:.2f}) in a wall '
+                                'on the map: Nav2 could not reach the pre-stage pose')
         tried_direct = False
         must = o.type in ('stairs', 'curtain')
         for i in range(0 if ok else p['nav_retries'] + 1):
