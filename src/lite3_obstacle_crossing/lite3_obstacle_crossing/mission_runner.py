@@ -3817,6 +3817,9 @@ class MissionRunner(Node):
         tries = [h for h in getattr(self, 'recover_tries', [])
                  if math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3]
         if len(tries) >= 2:
+            self.get_logger().info(f'{why}: tile_recover tried twice at this spot already: '
+                                   'waiting for the operator (HANDOVER)',
+                                   throttle_duration_sec=10.0)
             return False
         # (at any roll: caven 2026-11-26 card "Yes, at any roll"; 13 of 59 sims froze at roll
         # 12+ with no move. The tilt-rise stop and the edge guard still apply)
