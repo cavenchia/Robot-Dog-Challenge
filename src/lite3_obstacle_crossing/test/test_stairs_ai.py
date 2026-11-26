@@ -146,8 +146,8 @@ def test_not_stairs_crossed_as_what_it_is(kw, planned, live):
 
 
 @pytest.mark.parametrize('kw,exc', [
-    ({'entry_step_height': 0.08}, Abort),     # a terrain cell's edge
-    ({'entry_step_height': 0.25}, Abort),
+    ({'entry_step_height': 0.06}, Abort),     # a terrain cell's edge (range 0.08-0.28 since 26 Nov)
+    ({'entry_step_height': 0.30}, Abort),
     ({'max_height': 0.12}, Abort),            # no stairs top
     ({'confirmed': False}, Retry),            # line up again, maybe confirmed by then
 ])
