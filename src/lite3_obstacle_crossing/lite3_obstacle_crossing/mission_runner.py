@@ -595,7 +595,14 @@ class MissionRunner(Node):
                 # the start blocks' +0.18 rise was credited to a low track next to the path)
                 al = ct * (txy[0] - tx) + st * (txy[1] - ty)
                 ac = -st * (txy[0] - tx) + ct * (txy[1] - ty)
-                if -0.15 <= al <= depth + 0.15 and abs(ac) <= w:
+                # and the walk went over it end to end: up before its near edge, down past its
+                # far edge (J real_711 on R144: (2.5,2.8)->(2.5,3.8) along stairs at (2.55,3.32)
+                # rose +0.13, part way up and back, credited)
+                al_a = ct * (a[0] - tx) + st * (a[1] - ty)
+                al_b = ct * (b[0] - tx) + st * (b[1] - ty)
+                # (a track not typed stairs: a real stairs crossing rises 0.30 m+, a tile 0.20)
+                if -0.15 <= al <= depth + 0.15 and abs(ac) <= w and al_a <= 0.15 and \
+                        al_b >= float(o.depth) - 0.15 and (o.type == 'stairs' or top >= 0.30):
                     self.log(f'climb: the walk ({a[0]:.1f},{a[1]:.1f})->({b[0]:.1f},{b[1]:.1f}) '
                              f'rose {top:+.2f} m over {o.type} {o.id}: the stairs are done '
                              '(caven 26 Nov card)')
@@ -7427,9 +7434,13 @@ class MissionRunner(Node):
             # beside the stairs made their cell a room and the stairs body was dropped (also
             # J tr1174)
             for t_ in (self.obstacles.obstacles if self.obstacles else []):
-                if getattr(t_, 'confirmed', False) and t_.type != 'curtain' and (
+                h_t = float(getattr(t_, 'max_height', 0.0) or 0.0)
+                if getattr(t_, 'confirmed', False) and t_.type not in ('curtain', 'curtain?') and (
                         t_.type == 'stairs' or MissionRunner.tall_stairs(t_) or
-                        self.stairs_shaped_crossing(t_)):
+                        self.stairs_shaped_crossing(t_) or
+                        # (or any track 0.60-0.95 m tall and 0.5 m+ deep: J real_711 R144, the
+                        # stairs seen as triangles 7 / 20, their cells (3,2)/(4,2) made rooms)
+                        (0.60 <= h_t <= 0.95 and float(getattr(t_, 'depth', 0.0) or 0.0) >= 0.5)):
                     tx_, ty_, tyaw_ = pose_xyyaw(t_.entry_pose)
                     for d_ in (0.0, 0.5):
                         sc_ = self.cells.of(tx_ + d_ * math.cos(tyaw_), ty_ + d_ * math.sin(tyaw_))
