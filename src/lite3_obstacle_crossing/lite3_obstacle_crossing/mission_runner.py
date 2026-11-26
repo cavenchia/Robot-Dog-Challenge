@@ -5705,7 +5705,7 @@ class MissionRunner(Node):
                                    ', '.join(skipped_nb), throttle_duration_sec=5.0)
         return False
 
-    def dead_end_look_ok(self, n, nb, why):
+    def dead_end_look_ok(self, n, nb, why, raised_only=True):
         """caven 25 Nov card 'Yes, photo and VLM first': before a square-on walk into a dead-end
         cell holding a raised track (it reads as a box tile), a photo to the VLM from where the
         dog stands, lined up on it. In only if the answer is no room (rooms sit only in dead
@@ -5715,7 +5715,7 @@ class MissionRunner(Node):
         if getattr(self, 'scene_look_pub', None) is None or self.obstacles is None:
             return True
         cells = self.cells
-        if not any(not o.crossed and o.type not in ('stairs', 'course_step') and
+        if raised_only and not any(not o.crossed and o.type not in ('stairs', 'course_step') and
                    cells.of(*pose_xyyaw(o.entry_pose)[:2]) == n
                    for o in self.obstacles.obstacles):
             return True
@@ -7920,6 +7920,14 @@ class MissionRunner(Node):
             # L785 t1: "cell (0, 2) is a room: not walking in", then a plan step walked the
             # committed (0, 2) anyway, off a tile edge, tilt 22 to the end
             self.log(f'walk: cell {tgt} is a room: dropping it')
+            self.cw_target = None
+            tgt = None
+        if tgt is not None and cur is not None and tgt != cur and tgt not in cells.first and \
+                abs(tgt[0] - cur[0]) + abs(tgt[1] - cur[1]) == 1 and \
+                not self.dead_end_look_ok(tgt, cur, 'walk', raised_only=False):
+            # every dead end, flat too: photo and VLM from the cell before, in only on "no
+            # room" (caven 25 Nov card; real dog 26 Nov walked into the clinic and the market,
+            # their labels came only once inside)
             self.cw_target = None
             tgt = None
         if tgt is not None and (tgt == cur or (tgt in cells.first and tgt != lineup_cell)):
