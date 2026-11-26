@@ -7570,7 +7570,20 @@ class MissionRunner(Node):
 
     def room_cells(self):
         """Cells with a seen room scene well inside them (within 0.45 m of the middle), and
-        the LiDAR rooms (never entered)."""
+        the LiDAR rooms (never entered). Re-entrant safe: room_cells -> edge_seen_open ->
+        cell_open_to -> room_cells (real dog 26 Nov: RecursionError on every hand-back) gets the
+        last finished set."""
+        if getattr(self, '_room_cells_busy', False):
+            return set(getattr(self, '_room_cells_last', set()))
+        self._room_cells_busy = True
+        try:
+            out = self._room_cells()
+        finally:
+            self._room_cells_busy = False
+        self._room_cells_last = set(out)
+        return out
+
+    def _room_cells(self):
         out = set()
         cells = getattr(self, 'cells', None)
         if cells is None:
