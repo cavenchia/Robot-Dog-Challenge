@@ -26,15 +26,8 @@ def test_other_replies_are_not_pending():
     assert not f(None)
 
 
-def test_qr_room_hint():
-    import re
-    tree = ast.parse(open(SRC).read())
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'qr_room_hint')
-    st = next(n for n in tree.body if isinstance(n, ast.Assign) and
-              getattr(n.targets[0], 'id', '') == 'SCENE_TYPES')
-    ns = {'re': re}
-    exec(compile(ast.Module([st, fn], []), SRC, 'exec'), ns)
-    f = ns['qr_room_hint']
-    assert f('My friend is in the market.') == 'market'
-    assert f('My friend is at the Fitness Center!') == 'fitness_centre'
-    assert f('hello there') is None
+def test_no_qr_text_room_hint():
+    """caven 26 Nov: the QR message never decides a survivor's room (no QR-text hint for M05)."""
+    src = open(SRC).read()
+    for word in ('qr_room_hint', 'QR_HINT', 'hint_m05', 'SCENE_QR_HINT_M05'):
+        assert word not in src, word

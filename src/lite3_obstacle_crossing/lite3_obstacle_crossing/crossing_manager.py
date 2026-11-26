@@ -88,6 +88,7 @@ STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
 # many degrees above where it started (L tr467: the approach drove onto another tile's edge and
 # rolled to 21). Roll only: a step-up's approach may pitch up legitimately.
 APPROACH_ROLL_STOP = float(os.environ.get('LITE3_APPROACH_ROLL_STOP', '0') or 0.0)
+STAIRS_APPROACH_PITCH = float(os.environ.get('LITE3_STAIRS_APPROACH_PITCH', '6.0'))  # deg
 # the H-Step stairs crossing gets the same push (sim R5 trial 2: three stairs crossings stalled
 # 0.38, 0.47 and 0.95 of 1.30 m up and waited for a person until time ran out);
 # LITE3_STAIRS_PUSH=false keeps the stairs out of it. The AI stairs gait has no stall rule
@@ -275,7 +276,7 @@ class CrossingManager(Node):
         # The node default stays False so the sims (which can't do AI, and don't load
         # robot_params.yaml) keep crossing stairs in H-Step; the real-dog launch turns it on.
         P('stairs_ai', False)
-        P('stairs_ai_speed', 0.12)      # m/s in AI (AI is fast; stairs.py caps it at 0.20)
+        P('stairs_ai_speed', 0.40)      # m/s in AI (caven 26 Nov: up to 1 m/s is fine; stairs.py caps it at 1.0)
         P('ai_enter_wait', 2.0)         # s standing still after Enter AI
         P('ai_exit_wait', 2.0)          # s standing still after Exit AI, before auto mode
         # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans
@@ -539,14 +540,17 @@ class CrossingManager(Node):
         if why is not None:
             self.get_logger().warn(f'H-Step -> {seg.gait}: {why} during the settle: driving '
                                    'on in H-Step')
+            self.hstep_ok = False
             return Segment('rug_h_step', seg.distance, seg.speed, seg.auto)
         self.send_code(self.config.gaits[seg.gait], seg.gait)
         self.current_gait = seg.gait
         why = hold_watch(p['gait_switch_wait'])
         if why is not None:
             self.get_logger().warn(f'H-Step -> {seg.gait}: {why} after the switch: driving on')
+            self.hstep_ok = False
         else:
             self.get_logger().info(f'H-Step -> {seg.gait}: switched with all four feet up')
+            self.hstep_ok = True
         return seg
 
     def on_junction_look(self, m):
@@ -565,8 +569,8 @@ class CrossingManager(Node):
         got = self.junction_looks.pop(o.id, None)
         if got is None or time.monotonic() - got[0] > 60.0:
             return
-        if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(8.0):
-            self.get_logger().info(f'junction look on {o.type} {o.id}: leaning 8+ deg, skipped')
+        if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(5.0):
+            self.get_logger().info(f'junction look on {o.type} {o.id}: leaning 5+ deg, skipped')
             return
         r0 = self.robot(self.p['global_frame'])
         if r0 is None:
@@ -578,6 +582,9 @@ class CrossingManager(Node):
         try:
             for yaw in got[1]:
                 self.set_state('CROSS:JUNCTION_LOOK', gh)
+                if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(5.0):
+                    self.get_logger().warn('junction look: leaning 5+ deg before a turn: stopped')
+                    break
                 self.turn_to(yaw, gh)
                 if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(10.0):
                     self.get_logger().warn('junction look: leaning 10+ deg: stopped')
@@ -757,6 +764,15 @@ class CrossingManager(Node):
         if want is not None and o.type != want:
             o = copy.deepcopy(o)
             o.type = want
+        if o.type != 'stairs' and want is None and (
+                o.id in self.__dict__.get('stairs_retyped', ()) or self.tall_stairs_track(o)):
+            # the stairs by STAIRS_CHECK / DEPTH_STAIRS, or 0.70 m+ tall with a 0.10-0.25 m first
+            # step on a 0.6-1.0 m face (the mission's tall_stairs): the stairs for the whole
+            # crossing, square-up included (real dog 26 Nov stairs2: triangles 1 refused blind
+            # at square-up, "0.70 m+ tall ... the stairs" only 16 s after the hand-over)
+            self.__dict__.setdefault('stairs_retyped', set()).add(o.id)
+            o = copy.deepcopy(o)
+            o.type = 'stairs'
         o = self.curtain_on_cell_line(self.box_face_to_dog(self.square_to_grid(o)))
         nd = getattr(self, 'side_nudge', {}).get(getattr(o, 'id', None))
         if nd is not None and getattr(o, 'entry_pose', None) is not None:
@@ -766,6 +782,30 @@ class CrossingManager(Node):
             o.entry_pose.position.x += nd[0]
             o.entry_pose.position.y += nd[1]
         return o
+
+    @staticmethod
+    def tall_stairs_track(o):
+        """mission_runner.tall_stairs: a tile-like or untyped track 0.70 m+ tall (LITE3_TALL_STAIRS_H)
+        to RAIL_MAX, first step 0.10-0.25 m, face 0.6-1.0 m."""
+        import os
+        from .obstacle_types import RAIL_MAX
+        ty_ = str(getattr(o, 'type', ''))
+        if not (ty_ in ('course_step', 'unknown', 'stairs?') or ty_.startswith('terrain')):
+            return False
+        h = float(getattr(o, 'max_height', 0.0) or 0.0)
+        st = float(getattr(o, 'entry_step_height', 0.0) or 0.0)
+        w = float(getattr(o, 'face_width', 0.0) or 0.0)
+        th = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))
+        return th <= h <= RAIL_MAX and 0.08 <= st <= 0.25 and 0.6 <= w <= 1.0
+
+    def tall_track(self, o):
+        """The stairs, stairs-shaped, or a tile-like track 0.40 m+ tall: lined up from 0.9 m and
+        STAIRS_CHECK'd before a blind refusal."""
+        h = float(getattr(o, 'max_height', 0.0) or 0.0)
+        ty_ = str(getattr(o, 'type', ''))
+        # (0.55 m+, the stairs band: 0.40 backed off a 0.46 m terrain tile on the real dog)
+        return ty_ == 'stairs' or self.stairs_shaped_step(o) or (h >= 0.55 and (
+            ty_.startswith('terrain') or ty_ in ('course_step', 'unknown', 'stairs?')))
 
     def box_face_to_dog(self, o):
         """Under LITE3_BOX_TILES, with the course grid known: a terrain track in the cell next to
@@ -1678,7 +1718,21 @@ class CrossingManager(Node):
                 o = self.track_by_id(obstacle_id)
                 if o is None or not o.confirmed:
                     raise Retryable('square-up: obstacle not in view from the pre-stage pose')
-                if o.type == 'stairs' and o.observations < 10:
+                if o.type != 'stairs' and o.type != 'curtain' and self.tall_track(o) and \
+                        o.id not in self.__dict__.get('stairs_verdicts', {}):
+                    # not in view from here and tall: ask DEPTH_STAIRS / STAIRS_CHECK before any
+                    # blind refusal (real dog 26 Nov stairs2/3: the stairs as triangles 1, lost
+                    # by the LiDAR 0.5 m out, "no blind approach to a tile", never checked)
+                    self.send_vel()
+                    self._stairs_probe = True
+                    try:
+                        self.stairs_check(o, gh)
+                    finally:
+                        self._stairs_probe = False
+                    o = self.track_by_id(obstacle_id) or o
+                    self.set_state('SQUARE_UP', gh)
+                if o.type == 'stairs' and o.observations < 10 and \
+                        o.id not in self.__dict__.get('stairs_retyped', ()):
                     # stairs typed on a handful of clouds and not in view now: not crossed blind
                     # in H-Step. E real_716r5: the pipe tile typed '26:stairs' on x5 {stairs 2,
                     # unknown 3}, squared up on its last-seen pose, fell at its 18 cm edge
@@ -1879,10 +1933,26 @@ class CrossingManager(Node):
         roll_stop = math.radians(APPROACH_ROLL_STOP) if state == 'APPROACH' and \
             APPROACH_ROLL_STOP > 0 and not reverse else None
         pushed = False
+        pitch0 = self.tilt[1]
+        pitch_guard = state == 'APPROACH' and not reverse and \
+            getattr(self, 'stairs_approach_guard', False)
         while True:
             self.check_cancel(gh)
             r = self.robot(p['odom_frame'])
             now = time.monotonic()
+            if pitch_guard and abs(self.tilt[1] - pitch0) > math.radians(STAIRS_APPROACH_PITCH):
+                # the stairs approach climbing before AI (real dog stairs6, caven: "it didnt
+                # switch to ai mode, and it started to climb"): stop, back off 0.15 m to level
+                # ground, and go on to the AI entry from there. Never up them in H-Step
+                self.send_vel()
+                self.get_logger().warn(
+                    f'APPROACH: pitch {math.degrees(self.tilt[1] - pitch0):+.0f} deg at the '
+                    f'stairs before AI: stopping, backing 0.15 m, then AI from there')
+                self.stairs_approach_guard = False
+                self.drive_straight(0.15, p['backout_speed'], gh, 'BACK_OFF',
+                                    0.15 / p['backout_speed'] * 3 + 5, False, reverse=True)
+                self.hold(0.5, gh)
+                return
             if r is None:
                 self.send_vel()
                 if now - t0 > timeout:
@@ -2441,7 +2511,87 @@ class CrossingManager(Node):
 
     def vlm_stairs(self, o):
         """STAIRS_CHECK said yes for this track (stairs_check.py)."""
-        return o is not None and self.__dict__.get('stairs_verdicts', {}).get(o.id) is True
+        return o is not None and self.__dict__.get('stairs_verdicts', {}).get(o.id) is True and \
+            self.__dict__.get('stairs_fills', {}).get(o.id) is not False
+
+    def depth_stairs(self, gh):
+        """DEPTH_STAIRS (depth_stairs.py, caven 26 Nov: next to STAIRS_CHECK, not instead):
+        one depth snapshot of up to 5 clouds squared up at the line-up spot, each read in the
+        dog's heading frame from the camera. The majority verdict and its medians, or None
+        (off, or no cloud came). LITE3_DEPTH_STAIRS=false turns it off."""
+        import os
+        if os.environ.get('LITE3_DEPTH_STAIRS', 'true').lower() in ('0', 'false', 'off', 'no'):
+            return None
+        from rclpy.qos import qos_profile_sensor_data
+        from sensor_msgs.msg import PointCloud2
+        from std_msgs.msg import Float32
+        from .depth_stairs import frame_verdict, majority, log_line
+        topic = os.environ.get('LITE3_DEPTH_STAIRS_TOPIC', '/lite3_nav/relay/camera')
+        got = []
+        sub = self.create_subscription(
+            PointCloud2, topic, lambda m: got.append(m) if len(got) < 5 else None,
+            qos_profile_sensor_data, callback_group=self.cb)
+        try:
+            pub = self.__dict__.get('_snap_pub')
+            if pub is None:
+                pub = self._snap_pub = self.create_publisher(Float32, '/lite3_nav/depth_snapshot',
+                                                             10)
+            for k in range(2):
+                # (the relay may end a pull after 1-2 frames: a second trigger for more)
+                pub.publish(Float32(data=1.5))
+                end = time.monotonic() + 1.8
+                while len(got) < 5 and time.monotonic() < end:
+                    self.send_vel()
+                    time.sleep(0.1)
+                if len(got) >= 3:
+                    break
+        finally:
+            self.destroy_subscription(sub)
+        frames = []
+        for msg in got:
+            try:
+                tf = self.tf_buffer.lookup_transform(self.p['robot_frame'], msg.header.frame_id,
+                                                     Time())
+            except Exception:
+                continue
+            q, t_ = tf.transform.rotation, tf.transform.translation
+            x_, y_, z_, w_ = q.x, q.y, q.z, q.w
+            R = np.array([[1 - 2 * (y_ * y_ + z_ * z_), 2 * (x_ * y_ - z_ * w_), 2 * (x_ * z_ + y_ * w_)],
+                          [2 * (x_ * y_ + z_ * w_), 1 - 2 * (x_ * x_ + z_ * z_), 2 * (y_ * z_ - x_ * w_)],
+                          [2 * (x_ * z_ - y_ * w_), 2 * (y_ * z_ + x_ * w_), 1 - 2 * (x_ * x_ + y_ * y_)]])
+            offs = {f.name: f.offset for f in msg.fields}
+            if not all(c in offs for c in 'xyz') or not msg.point_step:
+                continue
+            raw = np.frombuffer(bytes(msg.data), np.uint8).reshape(-1, msg.point_step)
+            xyz = np.stack([raw[:, offs[c]:offs[c] + 4].copy().view(np.float32)[:, 0]
+                            for c in 'xyz'], 1)
+            xyz = xyz[np.isfinite(xyz).all(1)]
+            b = xyz @ R.T     # base_link axes, measured from the camera
+            frames.append(frame_verdict(b[:, 0], b[:, 1] + t_.y, b[:, 2]))
+        if not frames:
+            self.get_logger().info(f'DEPTH_STAIRS: no depth cloud on {topic}: STAIRS_CHECK alone')
+            return None
+        res = majority(frames)
+        self.get_logger().info(log_line(res))
+        return res
+
+    def depth_recentre(self, res, gh):
+        """|centre| over 0.06 m from DEPTH_STAIRS: one slow sideways move by it (at most
+        0.15 m) on the floor at the line-up, level only."""
+        c = res[3].get('centre') if res else None
+        if c is None or abs(c) <= 0.06 or \
+                max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(6.0):
+            return
+        d = min(abs(c), 0.15)
+        self.get_logger().info(f'DEPTH_STAIRS: the stairs centre {c:+.2f} m off the heading: '
+                               f'{d:.2f} m {"left" if c > 0 else "right"} once')
+        sp = 0.08
+        end = time.monotonic() + d / sp
+        while time.monotonic() < end:
+            self.send_vel(0.0, math.copysign(sp, c), 0.0)
+            time.sleep(1.0 / self.p['cmd_rate'])
+        self.send_vel()
+        time.sleep(0.5)
 
     def stairs_check(self, o, gh):
         """STAIRS_CHECK (stairs_check.py) once per track, squared up at the line-up spot, on the
@@ -2461,14 +2611,34 @@ class CrossingManager(Node):
                                           ty_.startswith('terrain'))):
             return o
         verdicts = self.__dict__.setdefault('stairs_verdicts', {})
+        dres = None
         if o.id not in verdicts:
             from .curtain import CurtainView
             from .stairs_check import STAIRS_CHECK
             self.set_state('STAIRS_CHECK', gh)
             self.send_vel()
             try:
+                dres = self.depth_stairs(gh)
+                self.__dict__.setdefault('depth_verdicts', {})[o.id] = dres[0] if dres else None
+                if dres and dres[0] == 'stairs':
+                    st_ = dres[3].get('step') if len(dres) > 3 else None
+                    g_ = self.robot(self.p['global_frame'])
+                    if st_ is not None and g_ is not None:
+                        # where the first riser is on the map, from the depth camera (x is
+                        # base_link axes from the camera, 0.25 m ahead of base_link): the track
+                        # can be stale by 0.4 m (real dog stairs6: "already in line 1.04 m",
+                        # riser 0.65 m off, refused as "a wall 0.60 m ahead")
+                        d_ = float(st_) + float(os.environ.get('LITE3_DEPTH_CAM_X', '0.25'))
+                        self.__dict__.setdefault('depth_riser', {})[o.id] = (
+                            g_[0] + d_ * math.cos(g_[2]), g_[1] + d_ * math.sin(g_[2]))
+                    self.depth_recentre(dres, gh)
+            except (Aborted, Retryable):
+                raise
+            except Exception as e:      # a bug in the depth check: STAIRS_CHECK alone
+                self.get_logger().error(f'DEPTH_STAIRS failed: {e!r}; STAIRS_CHECK alone')
+            try:
                 v, fills, frac = STAIRS_CHECK(CurtainView(self, o))
-                if v is True and fills is False:
+                if v is True and fills is False and not getattr(self, '_stairs_probe', False):
                     self.get_logger().info(f'STAIRS_CHECK: {ty_} {o.id}: the stairs, but not '
                                            'filling the frame: squaring up once more')
                     o = self.square_up(o.id, gh)
@@ -2477,15 +2647,59 @@ class CrossingManager(Node):
                     v2, fills, frac = STAIRS_CHECK(CurtainView(self, o))
                     v = v if v2 is None else v2
                 verdicts[o.id] = v
+                self.__dict__.setdefault('stairs_fills', {})[o.id] = fills
             except (Aborted, Retryable):
                 raise
             except Exception as e:      # a bug in the check: as before
                 self.get_logger().error(f'STAIRS_CHECK failed: {e!r}; crossing as before')
                 verdicts[o.id] = None
         v = verdicts[o.id]
+        if cand and self.__dict__.get('depth_verdicts', {}).get(o.id) == 'box' and v is not True:
+            # a first face over 0.35 m (furniture, the kitchen unit at 1.1 m) and no clear VLM
+            # yes: not climbing it
+            raise Aborted(f'DEPTH_STAIRS: {ty_} {o.id} (h {h:.2f}) has a tall first face and '
+                          f'STAIRS_CHECK gave no clear yes: not climbing it: {NOT_PASSABLE}')
         if v is False and cand:
             raise Aborted(f'STAIRS_CHECK: {ty_} {o.id} (h {h:.2f}) is not the stairs (VLM "no" '
                           f'twice): not climbing it: {NOT_PASSABLE}')
+        dv = self.__dict__.get('depth_verdicts', {}).get(o.id)
+        fills_ = self.__dict__.get('stairs_fills', {}).get(o.id)
+        g_ = self.robot(self.p['global_frame'])
+        rz = self.__dict__.get('depth_riser', {}).get(o.id)
+        riser_ok = True
+        if rz is not None and g_ is not None and getattr(o, 'entry_pose', None) is not None:
+            # the depth riser must be this track's face, not stairs behind it (full run 26 Nov:
+            # terrain_cell 42 h 0.43, riser 0.75 m on, the real stairs beyond the tile)
+            ex_, ey_, _ = pose_xyyaw(o.entry_pose)
+            c_, s_ = math.cos(g_[2]), math.sin(g_[2])
+            riser_ok = abs((c_ * (rz[0] - g_[0]) + s_ * (rz[1] - g_[1])) -
+                           (c_ * (ex_ - g_[0]) + s_ * (ey_ - g_[1]))) < 0.35
+        # (only 0.55 m+ tracks or stairs-shaped ones, and never on a VLM yes that does not fill
+        # the frame: full run 26 Nov, "is stairs yes, fills frame no (0.25)" twice on
+        # terrain_cell 42 h 0.43 with the stairs beyond it, retyped and crossed in AI)
+        tall_ = h >= 0.55 or cand
+        if o.type != 'stairs' and tall_ and fills_ is not False and (
+                v is True or (dv == 'stairs' and v is not False and riser_ok)):
+            # the VLM said stairs, or the depth camera saw stairs and the VLM no clear no: the
+            # stairs from here on, whatever the track's own type or height (caven 26 Nov
+            # stairs_one: "is stairs yes" and "stairs-like 4/4" on a terrain_cell at h 0.66,
+            # crossed in H-Step behind a wall cap and never entered AI)
+            o = copy.copy(o)
+            o.type = 'stairs'
+            self.__dict__.setdefault('stairs_retyped', set()).add(o.id)
+            self.__dict__.setdefault('stairs_check_from', {})[o.id] = ty_
+            self.get_logger().warn(f'STAIRS_CHECK: {ty_} {o.id} retyped stairs (VLM {v}, '
+                                   f'depth {dv}): the AI stairs')
+        if o.type == 'stairs' and rz is not None and g_ is not None and v is not False and \
+                riser_ok:
+            # line up on the depth camera's riser, not the (stale) track entry
+            o = copy.deepcopy(o)
+            o.entry_pose.position.x, o.entry_pose.position.y = rz
+            along = math.cos(g_[2]) * (rz[0] - g_[0]) + math.sin(g_[2]) * (rz[1] - g_[1])
+            self.standoff = max(0.0, along)
+            self.__dict__.setdefault('depth_posed', set()).add(o.id)
+            self.get_logger().info(f'DEPTH_STAIRS: {o.type} {o.id}: first riser {along:.2f} m '
+                                   'ahead by the depth camera: lining up on it')
         self.get_logger().info(f'STAIRS_CHECK: {ty_} {o.id} h {h:.2f}: '
                                + ('the stairs: crossing with the stairs plan' if v else
                                   'not the stairs: crossing as before' if v is False else
@@ -2788,6 +3002,27 @@ class CrossingManager(Node):
                 self.get_logger().info(f'already in line {along:.2f} m in front of it: no Nav2')
                 self.standoff = max(along, 0.2 if push else p['cross_standoff'])
                 ok = True
+                back = 0.90 - along
+                if not push and back > 0.05 and self.tall_track(o) and self.map is not None:
+                    # tall (the stairs, 0.40 m+): the LiDAR loses a 0.7 m step unit from 0.5 m
+                    # (real dog 26 Nov stairs2/3): back straight off to 0.9 m when the map has
+                    # the room behind
+                    r_ = self.robot(p['global_frame'])
+                    half = self.config.robot_length / 2
+                    room = free_distance(Grid.from_msg(self.map), r_[0], r_[1], r_[2] + math.pi,
+                                         skip=0.1, max_range=half + back + 0.3,
+                                         half_width=0.15) if r_ is not None else 0.0
+                    back = min(back, room - half - 0.10)
+                    if back > 0.05:
+                        self.get_logger().info(f'{o.type} {o.id} tall (h {o.max_height:.2f}): '
+                                               f'backing {back:.2f} m to line up 0.9 m out')
+                        try:
+                            self.drive_straight(back, p['backout_speed'], gh, 'BACK_OFF',
+                                                back / p['backout_speed'] * 3 + 5, True,
+                                                reverse=True)
+                        except Retryable as e:
+                            self.get_logger().warn(f'back-off for the line-up: {e}')
+                        self.standoff = max(self.standoff, along + self.last_along)
             elif first + 0.6 < along <= p['direct_max'] + first and abs(lat) < 0.25 \
                     and self.map is not None:
                 # further back but on its axis, with a low terrain cell (gravel) between: the
@@ -2996,15 +3231,28 @@ class CrossingManager(Node):
                 half = self.config.robot_length / 2
                 free = free_distance(Grid.from_msg(self.map), *g, skip=0.2,
                                      max_range=half + approach + 0.3, half_width=0.15)
-                if free < half + approach + 0.05 and not self.curtain_at(g, free):
+                checked_ = o.type == 'stairs' and (
+                    o.id in self.__dict__.get('depth_posed', ()) or self.vlm_stairs(o) or
+                    o.id in self.__dict__.get('stairs_retyped', ()))
+                if checked_ and free < half + approach + 0.05:
+                    # the "wall" is the stairs' riser (real dog stairs6, 0.60 m ahead with
+                    # STAIRS_CHECK yes and DEPTH_STAIRS 4/4): walk in to it, not refused
+                    approach = max(0.0, min(approach, free - half - 0.05))
+                    self.get_logger().info(f'stairs {o.id} checked: the wall {free - half:.2f} m '
+                                           f'ahead is their riser: approach {approach:.2f} m')
+                elif free < half + approach + 0.05 and not self.curtain_at(g, free):
                     raise Retryable(f'{o.type} {o.id} not in view and a wall '
                                     f'{free - half:.2f} m ahead: not walking in blind')
         if approach > 0.01:
             v = min(p['approach_speed'], STEPUP_SPEED) if self.stepup else p['approach_speed']
             # (+30 s for a box: the climb can start in the approach. 3x5_real E tr15 t1 timed
             # out "after 0.00 of 0.06 m" twice at the start box and never left the start cell)
+            # (the stairs with the AI gait on: a pitch stop in the approach, never a climb in
+            # H-Step before STAIRS:AI_ENTER)
+            self.stairs_approach_guard = o.type == 'stairs' and bool(p.get('stairs_ai', False))
             self.drive_straight(approach, v, gh, 'APPROACH',
                                 approach / v * 3 + 5 + (30.0 if self.stepup else 0.0), False)
+            self.stairs_approach_guard = False
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         plan = self.cap_at_wall(o, plan)
@@ -3191,8 +3439,15 @@ class CrossingManager(Node):
         for i, seg in enumerate(plan):
             if seg.gait != self.current_gait:
                 if split_ and i == 1 and self.current_gait == 'rug_h_step':
+                    self.hstep_ok = False
                     seg = self.hstep_switch(seg, gh)
-                    self.junction_look_around(o, gh)
+                    if self.hstep_ok:
+                        self.junction_look_around(o, gh)
+                    elif self.junction_looks.pop(o.id, None) is not None:
+                        # real dog full8 391.5 s: the switch refused ("slid back 5+ cm"), the
+                        # look turned 91 deg in H-Step sliding off the front edge, fell back off
+                        self.get_logger().warn(f'junction look on {o.type} {o.id}: skipped, the '
+                                               'H-Step -> General switch did not go through')
                 else:
                     self.switch_gait(seg.gait, gh)
             timeout = seg.distance / max(seg.speed, 0.02) * p['cross_timeout_factor'] \
@@ -3452,6 +3707,14 @@ class CrossingManager(Node):
                 # planned as the stairs, relabelled triangles on the way over (the top step
                 # averaged under 11.5 cm): still the stairs (4x6c round 127 seed 510, no exit)
                 done_as = 'stairs'
+            from_ = self.__dict__.get('stairs_check_from', {}).get(o.id)
+            top_ = getattr(self, 'ai_top', None)
+            if done_as == 'stairs' and from_ is not None and top_ is not None and top_ < 0.25:
+                # retyped by the camera checks but the AI walk rose under 0.25 m (the real stairs
+                # +0.34): a tile, not the stairs done (full run 26 Nov: terrain_cell 42, +0.17)
+                self.get_logger().warn(f'{from_} {o.id}: crossed in AI but rose only '
+                                       f'{top_:+.2f} m: not the stairs, crossed as {from_}')
+                done_as = from_
             # (marked when it went the stairs way by its shape: the mission then runs its stairs
             # credit test, rise + ended across, on it. H tr1052 t2: triangles 16 crossed as the
             # stairs +0.13 m, no credit, the stairs hunted to the end)

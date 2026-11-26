@@ -47,7 +47,7 @@ crossing_manager:
     # AI gait on the stairs only (course staff 2026-11-17), on by default on the real dog (caven
     # 2026-11-20). The launch arg stairs_ai (default true) overrides this.
     stairs_ai: true
-    stairs_ai_speed: 0.12     # m/s; AI is fast, stairs.py caps it at 0.20
+    stairs_ai_speed: 0.40     # m/s start; stairs.py steps up to 1.0 with no progress (real dog stairs1 26 Nov: 0.12 under-executed in AI)
     # failure recovery
     nav_retries: 2            # Nav2 tries per attempt, backing the pre-stage pose off 0.3 m each
     nav_timeout: 60.0             # per Nav2 try to the pre-stage pose (3 tries)

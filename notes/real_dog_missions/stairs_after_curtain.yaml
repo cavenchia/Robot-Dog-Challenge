@@ -1,0 +1,13 @@
+# Arena A, after the curtain (caven 27 Nov). Dog in the middle of r3M (the cell just past the curtain),
+# facing LEFT along row 3 (towards r3L). Cells in the start frame (x forward, y left; right = -y):
+#   r3M (0,0) start, r3L (1,0); turning right (up the maze): r4M (0,-1) market room, r4L (1,-1)
+#   stairs, r5L (1,-2) final cell above the stairs. Bounds: the 2 x 3 box holding them.
+# Press teleop u (curtain done) right after g. Runs to the timeout (the market room and the cell beside the final are never entered): stop it with k after the stairs.
+on_fail: operator
+wait_for_start: true
+time_limit: 360
+steps:
+  - auto_mode: true
+  - gait: rug_general
+  - explore: {bounds: [-0.51, 1.53, -2.55, 0.51], timeout: 300, depth_first: true, cell: 1.02,
+              scan_walls: false, stop_when_all_visited: false}

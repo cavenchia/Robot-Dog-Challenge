@@ -77,6 +77,23 @@ def setup(context):
             actions += [SetEnvironmentVariable('SCENE_REPORT_URL', url),
                         LogInfo(msg=f'arena {arena}: scene reports go to {url}')]
         actions += [LogInfo(msg=f'arena {arena}: each reply\'s course is checked against {arena}')]
+    if not os.environ.get('LITE3_TERRAIN_NOISE_X'):
+        # the real dog: one terrain vote in 8+ unknown is no type (caven's arena B run 26 Nov:
+        # the start cell's own front edge, {unknown 17, terrain_cell 1}, crossed as a tile;
+        # full2/full5 the same). The sims keep 30 (sim A/B 4/6 vs 2/6)
+        actions += [SetEnvironmentVariable('LITE3_TERRAIN_NOISE_X', '8'),
+                    LogInfo(msg='real dog: LITE3_TERRAIN_NOISE_X 8')]
+    if not os.environ.get('LITE3_TALL_STAIRS_H'):
+        # the real dog: the stairs read h 0.65-0.66, step 0.11-0.15, w 0.89-0.92 in 4 runs on 26
+        # Nov (stairs4: unknown 1 h 0.65 left as a wall). 0.55 m+ with a stairs step and face is
+        # the stairs; STAIRS_CHECK / DEPTH_STAIRS confirm at the line-up. The sims keep 0.70
+        actions += [SetEnvironmentVariable('LITE3_TALL_STAIRS_H', '0.55'),
+                    LogInfo(msg='real dog: LITE3_TALL_STAIRS_H 0.55')]
+    if not os.environ.get('LITE3_TURN_BACKOFF'):
+        # the slow back-off off a tile before a ~180 deg turn: real dog only (caven 26 Nov 16:20Z
+        # card "Off in sims only": the legless sim dog's hind end drops off the edge, 0 of 8)
+        actions += [SetEnvironmentVariable('LITE3_TURN_BACKOFF', 'true'),
+                    LogInfo(msg='real dog: LITE3_TURN_BACKOFF true')]
     pre, actions = actions, []      # pre: environment, set before the IMU gate and everything
 
     lab = lc('lab_launch').strip()

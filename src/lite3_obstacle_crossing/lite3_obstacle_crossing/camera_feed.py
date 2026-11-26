@@ -32,7 +32,11 @@ class CameraFeed:
             if self.sub is not None:
                 return
             self.sub = self.node.create_subscription(
-                CompressedImage if self.topic.endswith('compressed') else Image, self.topic,
+                # (/scene/frame is scene_agnes's CompressedImage copy: as an Image subscription
+                # it never got a frame, real dog 26 Nov fullB1/stairs1 "no camera image" at every
+                # CURTAIN_CHECK / STAIRS_CHECK)
+                CompressedImage if self.topic.endswith(('compressed', '/scene/frame')) else Image,
+                self.topic,
                 lambda m: setattr(self, 'latest', (time.monotonic(), m)),
                 QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
                 callback_group=self.cb)

@@ -318,9 +318,14 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
     metal, tread/drain-cover plate, cross patterns, rails). Yes: stairs plan + stairs credit test;
     two "no"s drop only a detector-typed 'stairs'; a clear shape fit is never asked, so a "no"
     never stops it (LITE3_STAIRS_CHECK). (caven 26 Nov "yes sure", relayed with his message)
+    SUPERSEDED 26 Nov ~11:48Z (caven, see the dated entries below): every stairs candidate is
+    checked, a clear "no" twice is not climbed.
 10. M05 from the QR hint: with no QR-less survivor poster seen, M05 is sent with the room the QR
     message names ("My friend is in the market." -> market); a seen poster always replaces it
     (scene_agnes, SCENE_QR_HINT_M05, default on). (caven card 26 Nov "Yes, use the QR's room")
+    REVERSED 26 Nov 2026 ~12:40Z (caven, via live testing, c426981): the QR text never decides
+    the M03 or M05 room or position; it is only for M04. M05 is sent only once a QR-less poster
+    is seen, with the room from its views. Do not reintroduce the hint.
 
 ## E. Removed assumptions: do not reintroduce
 
@@ -386,3 +391,60 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 12:03Z (card "Yes, once, straight ahead"): leaning 10-15 deg on a tile with the next
   cell straight ahead (within 20 deg; the final cell or unvisited, no wall on the map between): one
   slow walk into it (box gait, until off, tilt-rise stop), once a spot (lean_walk_ahead).
+- 26 Nov 2026 12:46Z (card "Yes, one shuffle"): level (under 8 deg) on a tile top with the turn's
+  body sweep blocked both ways: one slow 0.05-0.25 m move on or back to where the turn clears, once a
+  spot, then the turn (LITE3_TURN_SHUFFLE).
+- 26 Nov 2026 13:00Z (card "Yes, stepped turns"): leaning 10-15 deg on a tile (not the stairs), the
+  next cell 30+ deg to the side: turns in 30 deg steps with the settle pause, stopping if the tilt
+  rises 5 deg or reaches 15 or a step stalls, once a spot; then the straight walk in (lean_turn).
+- 26 Nov 2026 13:20Z (caven, live run full8: "after every 90deg it recentres itself, or constantly keep
+  centre"): turning on a tile (stepped turns, junction look, lean turn), after each step, level under
+  10 deg and 0.08+ m off the middle of the tracked tile under it: one slow 0.08 m/s move towards that
+  middle, at most 0.10 m (was 0.15 m to the cell middle until B tr1326 tipped to 19 deg), once a spot a
+  minute, only as far as the map is clear; a tilt rise of 3 deg stops it and backs it out the way it
+  came. Not on the stairs, not on an untracked tile (LITE3_TURN_RECENTRE).
+  26 Nov 13:55Z: DEFAULT OFF for now (sim R144: 4 of 6 re-centres tipped the dog 19-25 deg, E tr1336,
+  B tr1326). caven card 14:14Z "Keep it off": OFF, do not re-propose.
+- 26 Nov 2026 13:20Z (caven via live testing): DEPTH_STAIRS next to STAIRS_CHECK, never instead: one
+  depth snapshot at the stairs line-up. Stairs-like (first step <= 0.25 m high, 2+ rising treads) agrees;
+  a first face over 0.35 m is furniture and is not climbed unless STAIRS_CHECK gives a clear yes;
+  unclear leaves STAIRS_CHECK alone. Stairs-like with the centre 0.06+ m off: one slow sideways move by
+  it (at most 0.15 m) before the climb (LITE3_DEPTH_STAIRS).
+- 26 Nov 2026 14:16Z (caven: "can u use the lidar to tell that its a dead end? and then to not walk into
+  that room?" and "a clump of dots in a cell indicates it might be a room"): never walk into a room. Any
+  one signal keeps the dog out of a cell: (1) dead-end geometry on the SLAM map, 3 of 4 sides seen as wall
+  (log "dead end (r, c): not entering (lidar)", LITE3_MAP_DEAD_ENDS; 14:58Z: outline cells only, never
+  beside a confirmed track, whose faces read as walls); (2) a LiDAR room clump (rooms.py),
+  sticky once flagged; (3) a VLM room answer, a late one included; (4) a dead-end photo still unanswered
+  (no walk in without a "no room"; after 3 unanswered looks it stays unvisited). Not the start cell, the
+  stairs' or the curtain's cells, or a cell holding a 0.60 m+ track. Photographed from the opening; room
+  cells count as covered for "all cells visited". Room/dead-end photo wait 12 s (was 8).
+  14:18Z (caven "what if stuff is wrongly identified as room?"): every room signal blocks dead ends
+  only: never a cell seen open on 2+ sides (an open outline side counts), the start, stairs or curtain
+  cells, so a false room can never cut a route. 14:19Z caven: no QR or signs in a non-room dead end:
+  no wall scans of dead-end walls (rooms are photographed from the opening).
+- 26 Nov 2026 14:37Z (card "Yes, once, straight ahead"): the 12:03Z lean walk extends to 15-25 deg: leaning
+  10-25 deg on a tile with the next cell (unvisited or final) straight ahead within 20 deg: one slow walk
+  in, once a spot, tilt-rise stop, never onto a stairs / 0.60 m+ track footprint (lean_walk_ahead, also
+  tried first in tile_recover at 15-25 deg).
+- 26 Nov 2026 15:02Z (caven: "regardless of whether the other side is free, can the dog cross? once in ai
+  mode ... the dog will make it across as long as the approach was square"): once squared up at the stairs,
+  commit to the AI climb. No far-side check; the "not the stairs" exit only after 1.2 m of REAL odometry
+  with no pitch-up; AI first step range 0.08-0.28 m; with no odometry progress the AI speed steps up to
+  the 0.20 m/s cap. The operator override and the TA one-cell caps (by odometry) still stop it.
+- 26 Nov 2026 15:08Z (card "Yes, one slow back-off"): on a tile top with ~180 deg (150+) to turn and the
+  map clear behind (0.15 m+): one slow straight back-off off the tile's edge, once a spot, the tilt-rise
+  stop, before any forward walk-off or stepped turn (EDGE_BACKOFF stays off for other cases). AI stairs
+  speed 0.20 m/s from the start (stairs1: 0.12 under-executed).
+- 26 Nov 2026 15:12Z (caven: "you can do faster than 0.2 also ... like 1m/s is fine too"): AI stairs start
+  at 0.40 m/s, +0.10 every 3 s with no odometry progress, hard cap 1.0 m/s (replaces the 0.20 above).
+- 26 Nov 2026 ~15:25Z (caven at the stairs, fitted to the real stairs measured in 4 runs: h 0.65-0.66, step
+  0.11-0.15, w 0.89-0.92): on the real dog a tile-like/unknown track 0.55-0.88 m tall with a 0.08-0.25 m
+  first step and a 0.6-1.0 m face is the stairs (LITE3_TALL_STAIRS_H 0.55 set by robot.launch.py; sims keep
+  0.70), crossed as the stairs, never a wall between cells. STAIRS_CHECK yes or DEPTH_STAIRS stairs-like
+  (no clear VLM no) retypes any track stairs and takes the AI path. A tall track not in view at the line-up
+  gets the camera checks before any blind refusal; tall tracks line up 0.9 m out (straight back-off).
+- 26 Nov 2026 15:57Z (caven card "Turn up to 12°"): stepped turns on a tile are allowed up to 12° tilt or
+  roll (was 8°); above that the dog backs or walks off first. LITE3_TURN_TILT_MAX.
+- 26 Nov 2026 16:20Z (caven card "Off in sims only"): the slow back-off off a tile before a ~180° turn runs on
+  the real dog only (robot.launch.py sets LITE3_TURN_BACKOFF=true; code default false for sims).

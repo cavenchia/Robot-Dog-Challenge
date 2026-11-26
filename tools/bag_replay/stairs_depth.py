@@ -127,16 +127,57 @@ def main():
         else:
             x0 = bins[up[0]]
             print(f'  first step: {x0:.2f} m ahead, {prof[up[0]]:.2f} m high')
-            sel = near & (x > x0) & (x < x0 + 0.5) & (z > 0.06)
+            # tread band only (sim check 26 Nov: with walls included the width was the 1.01 m
+            # corridor, not the 0.80 m stairs): points at the first step's height, not wall height
+            h0 = prof[up[0]]
+            # plateaus in the profile (sim check: counting height-histogram levels did not
+            # separate box 16 / wall 15 / stairs 7): runs of 2+ bins within 3 cm of each other,
+            # only up to first step + 0.5 m and stopping at the first one over 0.35 m (sim v2:
+            # at +-10 deg the strip ran past the stairs' top into the end wall)
+            plats, run = [], []
+            end = np.searchsorted(bins, x0 + 0.5)
+            for h in prof[up[0]:end]:
+                if np.isnan(h):
+                    continue
+                if run and abs(h - np.mean(run)) > 0.03:
+                    if len(run) >= 2:
+                        plats.append(round(float(np.mean(run)), 2))
+                    run = []
+                run.append(h)
+            if len(run) >= 2:
+                plats.append(round(float(np.mean(run)), 2))
+            for i, p in enumerate(plats):
+                if p > 0.35:
+                    plats = plats[:i + 1]
+                    break
+            # width/centre on the SECOND tread's height band when there is one (sim v2: the
+            # first tread's band also caught the 10 cm course base, so the width was the
+            # 1.01 m corridor, not the 0.80 m stairs)
+            band = (plats[1] if len(plats) > 1 and plats[1] <= 0.35 else h0)
+            sel = near & (x > x0) & (x < x0 + 0.6) & (np.abs(z - band) < 0.04) & (np.abs(y) < 0.7)
             if sel.sum() > 20:
                 yl, yr = np.percentile(y[sel], 97), np.percentile(y[sel], 3)
-                print(f'  raised part: left {yl:+.2f} m, right {yr:+.2f} m -> width {yl - yr:.2f} m, '
-                      f'centre {(yl + yr) / 2:+.2f} m off the heading line')
-            sel = strip & (z > 0.05) & (x > x0 - 0.05)
-            if sel.sum() > 20:
-                hist, e = np.histogram(z[sel], bins=np.arange(0.05, 1.0, 0.03))
-                lv = [round((e[k] + e[k + 1]) / 2, 2) for k in range(len(hist)) if hist[k] > 0.1 * hist.max()]
-                print(f'  height levels: {lv}  ({"several: steps" if len(lv) >= 3 else "one or two: flat top/face"})')
+                print(f'  tread at {band:.2f} m: left {yl:+.2f} m, right {yr:+.2f} m -> width '
+                      f'{yl - yr:.2f} m, centre {(yl + yr) / 2:+.2f} m off the heading line')
+            # yaw to the stairs from the first step's front edge: per 5 cm of y, the nearest x
+            # where the floor rises; a line through those (sim v2: the centre offset
+            # under-read +-10 deg as -+0.06 m)
+            face = near & (z > 0.06) & (z < h0 + 0.04) & (x > x0 - 0.1) & (x < x0 + 0.3) & (np.abs(y) < 0.5)
+            ys, xs = [], []
+            for yb in np.arange(-0.5, 0.5, 0.05):
+                m2 = face & (y >= yb) & (y < yb + 0.05)
+                if m2.sum() >= 3:
+                    ys.append(yb + 0.025)
+                    xs.append(np.percentile(x[m2], 5))
+            if len(ys) >= 5:
+                k = np.polyfit(ys, xs, 1)[0]
+                print(f'  first step edge: {math.degrees(math.atan(-k)):+.1f} deg off square '
+                      f'({len(ys)} slices)')
+            rising = all(b > a for a, b in zip(plats, plats[1:]))
+            steps_ok = h0 <= 0.25 and len(plats) >= 2 and rising
+            print(f'  plateaus ahead: {plats} -> '
+                  + ('stairs-like (low first step, rising treads)' if steps_ok else
+                     'box/wall-like (tall first face)' if h0 > 0.35 else 'unclear'))
         shown += 1
         if shown >= a.max_frames:
             break
