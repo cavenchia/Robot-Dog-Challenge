@@ -6543,7 +6543,9 @@ class MissionRunner(Node):
         """Nav2's global plan from here to (x, y) as [(x, y)], None if there is none. A straight
         line without a planner."""
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        self.plan_why = None
         if robot is None:
+            self.plan_why = 'no robot pose'
             return None
         if self.planner is None or not self.planner.wait_for_server(timeout_sec=1.0):
             return [(robot[0], robot[1]), (x, y)]
@@ -6560,14 +6562,35 @@ class MissionRunner(Node):
             g.start = make_pose_stamped(self.frame, g.goal.header.stamp, *start, robot[2])
         handle = self.wait_future(self.planner.send_goal_async(g), 5.0)
         if handle is None or not handle.accepted:
+            self.plan_why = 'planner did not take the goal' if handle else 'planner no reply in 5 s'
             return None
         r = self.wait_future(handle.get_result_async(), 5.0)
         if r is None or r.status != GoalStatus.STATUS_SUCCEEDED:
+            self.plan_why = ('no result in 5 s' if r is None else f'planner status {r.status}') + \
+                f', goal cost {MissionRunner.cost_txt(self, x, y)}' + \
+                (f', start moved to ({start[0]:.2f},{start[1]:.2f})' if start is not None else
+                 f', start cost {MissionRunner.cost_txt(self, robot[0], robot[1])}')
             return None
         poses = [(p.pose.position.x, p.pose.position.y) for p in r.result.path.poses]
+        if not poses:
+            self.plan_why = 'empty path'
+
         if poses and start is not None:
             poses.insert(0, (robot[0], robot[1]))
         return poses or None
+
+    def cost_txt(self, x, y):
+        """The global costmap's cost at (x, y) for a log: a number, 'unknown' or 'off the map'."""
+        m = getattr(self, 'costmap', None)
+        if m is None or m.info.resolution <= 0:
+            return 'no costmap'
+        res, w, h = m.info.resolution, m.info.width, m.info.height
+        cx = int((x - m.info.origin.position.x) / res)
+        cy = int((y - m.info.origin.position.y) / res)
+        if not (0 <= cx < w and 0 <= cy < h):
+            return 'off the map'
+        v = m.data[cy * w + cx]
+        return 'unknown' if v < 0 else ('lethal' if v >= 99 else str(v))
 
     def free_start(self, x, y, reach=0.5):
         """None if (x, y) is not lethal on the global costmap (or there is none); else the
@@ -13381,6 +13404,11 @@ class MissionRunner(Node):
                 poses = self.plan_path(x, y)
                 if poses is None:
                     why['no plan'] += 1
+                    # (full7 real dog: "15 no plan" with nothing to say why)
+                    self.log(f'exit: open area ({x:.1f},{y:.1f}): no plan '
+                             f'({getattr(self, "plan_why", None) or "?"}; '
+                             f'{"inside" if self.bounds.inside(x, y, 0.0) else "outside"} the '
+                             'bounds)')
                     continue
                 ok = grid is not None and crosses_through_gap(poses, self.bounds, grid)
                 # leave from where the plan crosses the outline, not from the open area at its
