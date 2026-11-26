@@ -6496,18 +6496,18 @@ class MissionRunner(Node):
                 walk_d = min(walk_d, free_n - 0.48)
             w_start = now
             self.pitch_stopped = None
-            # (nose up 20 deg+: steeper than any box tile's edge, the untracked stairs. L tr1578,
+            # (nose up 25 deg+, not 20: the blocks read 20-22 on the first climb (H1607): steeper than any box tile's edge, the untracked stairs. L tr1578,
             # H tr1579: "into cell (4, 1) square on (maybe a box tile)" up the stairs body to
             # tilt 27-28, frozen)
             went = self.walk_straight(walk_d, gait,
                                       speed=STEPUP_SPEED, stall_s=12.0, ignore=ignore,
                                       push=STALL_PUSH if BOX_TILES and STALL_PUSH > 0 else None,
-                                      pitch_stop=(walk_d + 0.1, 20.0))
+                                      pitch_stop=(walk_d + 0.1, 25.0))
             self.walk_stairs_credit(w_start, why)
             if self.pitch_stopped is not None:
                 self.pitch_stopped = None
                 self.__dict__.setdefault('square_nogo', set()).add((nb, n))
-                self.log(f'explore: {why}: nose up 20+ deg walking into {n}: steeper than a box '
+                self.log(f'explore: {why}: nose up 25+ deg walking into {n}: steeper than a box '
                          'tile (maybe the stairs): back off, not this way again')
                 self.pitch_step_back(w_start, why=f'square-on walk into {n}')
                 return True
