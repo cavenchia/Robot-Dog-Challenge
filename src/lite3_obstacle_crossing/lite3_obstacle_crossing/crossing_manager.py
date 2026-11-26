@@ -1569,6 +1569,14 @@ class CrossingManager(Node):
                         abs(wrap_angle(g0[2] - b[2])) < math.radians(15.0):
                     raise Retryable(f'square-up from ({g0[0]:.2f},{g0[1]:.2f}) was blocked '
                                     'there before: not again')
+        cam_ = getattr(self, 'camera', None)
+        if cam_ is not None:
+            # the camera subscribed now, not at the check: real dog 26 Nov full6, CURTAIN_CHECK
+            # "no camera image" at 388.8 s (a fresh subscription's first frame can take 2 s+)
+            o_ = self.track_by_id(obstacle_id) if obstacle_id else None
+            if o_ is None or str(o_.type).startswith('curtain') or \
+                    float(getattr(o_, 'max_height', 0.0) or 0.0) >= 0.40:
+                cam_.want()
         try:
             return self._square_up_loop(obstacle_id, gh, p, period, start, tol_yaw)
         except Retryable as e:

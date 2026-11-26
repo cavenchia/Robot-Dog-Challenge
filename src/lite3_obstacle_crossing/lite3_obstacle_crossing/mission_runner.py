@@ -7582,8 +7582,11 @@ class MissionRunner(Node):
         skip = []
         cand = set(self.lidar_room_cells())
         dead = self.scene_dead_ends(cur)
-        for r in sorted(cand | dead):
-            if r in done or abs(r[0] - cur[0]) + abs(r[1] - cur[1]) != 1 or \
+        diag = MissionRunner.scene_diag_rooms(self, cur)
+        for r in sorted(cand | dead | set(diag)):
+            if r in diag and r not in done:
+                pass                # seen from here, diagonally across its terrain tile
+            elif r in done or abs(r[0] - cur[0]) + abs(r[1] - cur[1]) != 1 or \
                     not self.cell_open_to(cur, r):
                 skip.append(f'{r} ' + ('done' if r in done else 'not next to ' + str(cur)
                                        if abs(r[0] - cur[0]) + abs(r[1] - cur[1]) != 1
@@ -7595,9 +7598,14 @@ class MissionRunner(Node):
             done.add(r)
             (cx, cy), _ = cell_centre(cells, cur)
             (rx, ry), _ = cell_centre(cells, r)
+            if r in diag:
+                # facing the opening's middle, between the room and its terrain tile
+                (tx_, ty_), _ = cell_centre(cells, diag[r])
+                rx, ry = 0.5 * (rx + tx_), 0.5 * (ry + ty_)
             head = math.atan2(ry - cy, rx - cx)
             self.log(f'room: {"LiDAR room" if r in cand else "dead end"} in cell {r}, open to '
-                     f'{cur}: photos from the middle of {cur}')
+                     + (f'terrain tile {diag[r]}: photos diagonally' if r in diag else
+                        f'{cur}: photos') + f' from the middle of {cur}')
             self.set_state('EXPLORE:ROOM')
             if math.hypot(cx - robot[0], cy - robot[1]) > 0.25:
                 self.goto(cx, cy, math.degrees(head), timeout=20.0)
@@ -7630,10 +7638,16 @@ class MissionRunner(Node):
                         ('', 'none', 'null', 'corridor', 'empty'):
                     # caven 2026-11-21 13:05: skip the side photos if the straight one
                     # already covers the room. 26 Nov (9 min budget): any named room in the
-                    # straight answer covers it; the +-30 deg photos only when that answer is
-                    # missing, an error, or no room
+                    # straight answer covers it; the +-30 deg photos only when that answer names
+                    # no room (none at all when it is missing or an error, below)
                     self.log(f'room {r}: the straight photo named the room '
                              f'({ans.get("scene_type")}): no side photos')
+                    break
+                if off == 0.0 and getattr(self, 'scene_look_pub', None) is not None and \
+                        (not ans or ans.get('error')):
+                    # real dog 26 Nov full6: all 9 room photos "no answer in 8 s", ~100 s lost.
+                    # The VLM is not answering: no side photos either
+                    self.log(f'room {r}: no answer to the straight photo: no side photos')
                     break
                 for k, o in list((getattr(self, 'items', None) or {}).items()):
                     if k not in self.scanned and self.item_in_view(k):
@@ -7645,6 +7659,36 @@ class MissionRunner(Node):
             self.room_skip_logged = tuple(skip)
             self.log(f'room photos: none from {cur}: {", ".join(skip)}')
         return False
+
+    def scene_diag_rooms(self, cur):
+        """{room cell: its terrain tile}: dead-end cells diagonal to cur whose one opening is
+        into a terrain tile next to cur, where the dog can't stop and turn (real dog 26 Nov
+        full6: the kitchen (0,1), open only to the triangles (1,1), never photographed; the
+        dog crossed (1,2) -> (1,1) -> (1,0)). Same limits as scene_dead_ends."""
+        if getattr(self, 'scene_look_pub', None) is None or cur is None or self.raised():
+            return {}
+        cells, out = self.cells, {}
+        keep = [cells.of(*pose_xyyaw(o.entry_pose)[:2])
+                for o in (self.obstacles.obstacles if self.obstacles else [])
+                if o.type in ('stairs', 'curtain', 'curtain?')]
+        start = cells.of(*cells.bounds.start[:2])
+        if self.terrain_in_cell(cells, cur) is not None:
+            return {}
+        for di in (-1, 1):
+            for dj in (-1, 1):
+                r = (cur[0] + di, cur[1] + dj)
+                if not (0 <= r[0] < cells.ni and 0 <= r[1] < cells.nj) or \
+                        r in cells.first or r == start or r in keep:
+                    continue
+                for t in ((cur[0] + di, cur[1]), (cur[0], cur[1] + dj)):
+                    if self.terrain_in_cell(cells, t) is None or \
+                            not self.cell_open_to(cur, t) or not self.cell_open_to(t, r):
+                        continue
+                    if any(self.cell_open_to(r, m) for m in cells.neighbours(r) if m != t):
+                        continue
+                    out[r] = t
+                    break
+        return out
 
     def scene_dead_ends(self, cur):
         """With the scene node on (real dog): cells next to cur, open to it, never stood in, walled
@@ -8046,8 +8090,12 @@ class MissionRunner(Node):
             going = lc is not None and getattr(self, 'cw_target', None) == lc and \
                 time.monotonic() - getattr(self, 'cw_target_t', 0.0) < 40.0
             pf = self.__dict__.setdefault('plan_force_t', {})
+            # (or 2+ cells away: real dog 26 Nov full6, from the start cell one Nav2 leg to
+            # curtain 2's pre-stage (3.08,-1.14), no progress, 3 tries, 45 s lost. Cell by
+            # cell to the line-up cell first)
             need = lc is not None and cur0 is not None and lc != cur0 and \
-                (self.plan_path(lx, ly) is None or state['cross_fail'].get(o.id, 0) > 0)
+                (self.plan_path(lx, ly) is None or state['cross_fail'].get(o.id, 0) > 0 or
+                 abs(lc[0] - cur0[0]) + abs(lc[1] - cur0[1]) > 1)
             # "no route" for this line-up cell in the last 30 s: not forced again yet. The
             # planner recorded it and nothing read it: local trial 1 on 5b33de6 forced (3, 1)
             # and got "no route" 56 times in 33 s, every 0.35 s
