@@ -2950,6 +2950,15 @@ class CrossingManager(Node):
         if o2 is not o:
             o = o2
             first = self.fitted_standoff(o)
+        pf_ = self.__dict__.setdefault('prestage_fail_n', {})
+        if pf_.get(o.id, 0) == 2:
+            # two goals in a row "could not reach the pre-stage pose": one try from 0.3 m
+            # further back along the approach line (the retries only come closer), then as
+            # before. L1490/L1472/B1492: curtain 4's spot (1.42-1.59,3.57), 0.43 m from a
+            # wall, failed 7-14 times
+            first += 0.3
+            self.get_logger().info(f'{o.type} {o.id}: pre-stage failed twice: one try from '
+                                   f'{first:.2f} m back')
         self.standoff = first
         ok = False
         # already in line in front of it (the next cell of a run, just stepped off the last
@@ -3186,6 +3195,7 @@ class CrossingManager(Node):
                 f'nearest wall {room_ if room_ is None else f"{room_:.2f} m"}'
                 + ('' if room_ is None else
                    ' (ahead/left/behind/right ' + '/'.join(f'{r:.2f}' for r in rooms_) + ')'))
+            pf_[o.id] = pf_.get(o.id, 0) + 1
             raise Retryable('Nav2 could not reach the pre-stage pose')
         self.to_flat(gh)        # left in a rough gait on a cell earlier; now on the floor?
 
