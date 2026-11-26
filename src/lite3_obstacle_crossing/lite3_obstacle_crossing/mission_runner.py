@@ -2168,7 +2168,12 @@ class MissionRunner(Node):
             return False
         self.turn_spots = st_ + [(now_t, robot[0], robot[1])]
         lean0 = self.leaning_steep(10.0)
-        while abs(err) > math.radians(min_deg):
+        # (what each step really turned comes off err, not what it asked: F tr1309 t1 on the
+        # triangles top, four stepped turns of 55-96 deg "done" and still 55-96 deg off each
+        # time. At most 3 steps over the plan)
+        n_max = int(abs(err) / max(step, 1e-3)) + 4
+        while abs(err) > math.radians(min_deg) and n_max > 0:
+            n_max -= 1
             if BOX_TILES and not lean0 and self.leaning_steep(10.0):
                 # a step tilted the dog 10+ deg from under 10: a foot onto something the map
                 # doesn't show (the stairs behind). No more steps. B real_700r17: forced 30 deg
@@ -2186,7 +2191,7 @@ class MissionRunner(Node):
                                     if time.monotonic() - h[0] < 600.0] + \
                     [(time.monotonic(), robot[0], robot[1], sgn_)]
                 return False
-            err -= part
+            err -= math.copysign(abs(done), part) if done is not None else part
             MissionRunner.turn_recentre(self, ' (stepped turn)')
         return True
 
@@ -9858,6 +9863,20 @@ class MissionRunner(Node):
                 self.log(f'plan: in outline cell {cur}: facing its outer wall 1.5 s for the '
                          'exit gap')
                 self.face(robot[0] + ox, robot[1] + oy, min_deg=10.0, dwell=1.5, look=True)
+                now_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                e_l = math.atan2(oy, ox) - now_[2] if now_ is not None else 0.0
+                if now_ is None or abs(math.atan2(math.sin(e_l), math.cos(e_l))) < \
+                        math.radians(30.0) or (self.raised() or self.up_on_box()):
+                    continue
+                # the look turn refused (both ways sweep a wall): once, a Nav2 goal to the
+                # cell's middle facing that wall (Nav2 turns with the costmap in view). H tr1317
+                # t2: in the final cell (4, 2) with both must-dos done at 166 s, "not turning -80
+                # deg for a look", no gap seen, explored on to 300 s
+                self.log(f'plan: in outline cell {cur}: the look turn was refused: to the cell '
+                         'middle facing its outer wall (Nav2)')
+                self.goto(cx, cy, math.degrees(math.atan2(oy, ox)), timeout=15.0)
+                self.stop()
+                self.sleep(1.5)
             return True
         top = max((cells.ahead((i, j)) for i in range(cells.ni) for j in range(cells.nj)),
                   default=0)
