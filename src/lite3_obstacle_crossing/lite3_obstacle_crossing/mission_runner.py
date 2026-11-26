@@ -1995,10 +1995,13 @@ class MissionRunner(Node):
                     self.log(f'not turning {math.degrees(err):.0f} deg for a look: both ways '
                              'sweep a wall here')
                     return
-                elif not force:
+                elif not force and not MissionRunner.sweep_refused_long(self, robot):
                     # a turn the body can't make without a hit, either way: not at all. D tr162
                     # t2: 10 spin hits at (0.51,4.39) in trial 2's exit corner, turning to the
                     # SLAM route's 0.24 m legs. The caller sees it didn't turn
+                    # (refused at one spot for 45 s+: the forced 30 deg steps below, which stop
+                    # at a stall, once a stall there. F tr1396/1419: level on the blocks past
+                    # the curtain, every move refused to the end)
                     self.log(f'not turning {math.degrees(err):.0f} deg: both ways sweep a wall '
                              'here')
                     return
@@ -2021,6 +2024,19 @@ class MissionRunner(Node):
                     return
         self.turn(err)
         self.sleep(dwell)
+
+    def sweep_refused_long(self, robot):
+        """A both-ways-sweep turn refused within 0.3 m of here for 45 s+ (the first refusal
+        noted now): True once that has gone on long enough for the forced 30 deg steps."""
+        if robot is None:
+            return False
+        now = time.monotonic()
+        sp = self.__dict__.setdefault('sweep_refusals', [])
+        for h in sp:
+            if math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3:
+                return now - h[0] >= 45.0
+        sp.append((now, robot[0], robot[1]))
+        return False
 
     def lean_turn(self, robot, err):
         """caven 26 Nov 13:00Z card "Yes, stepped turns": leaning 10-15 deg on a tile (not the
