@@ -2710,6 +2710,37 @@ class MissionRunner(Node):
         return now is not None and math.hypot(past[0] - now[0], past[1] - now[1]) < 0.3 + \
             (dist - walk)
 
+    def stairs_cross_back(self, robot):
+        """caven 26 Nov card "Yes, one crossing back": the stairs done, the exit row swept with
+        no way to the final cell from this side: cross the stairs back ONCE, as the stairs (the
+        crossing manager's stairs plan, from the far-side track the detector made of them), the
+        stairs credit kept. B tr1184 / E tr1165 t2 crossed them away from the final cell. True
+        if it crossed."""
+        if getattr(self, 'stairs_recrossed', False) or robot is None or self.obstacles is None \
+                or not self.done_type('stairs') or (self.time_left() or 0.0) < 60.0 or \
+                os.environ.get('LITE3_STAIRS_RECROSS', 'true').lower() in ('0', 'false', 'no'):
+            return False
+        self.stairs_recrossed = True
+        cands = [o for o in self.obstacles.obstacles
+                 if getattr(o, 'confirmed', False) and self.on_crossed_stairs(o) and
+                 (o.type in ('stairs', 'unknown', 'course_step') or self.stairs_shaped(o)) and
+                 self.track_in_course(o)]
+        if not cands:
+            self.log('exit: no way to the final cell from this side, and no far-side track of the '
+                     'crossed stairs to cross back over')
+            return False
+        o = min(cands, key=lambda t: math.hypot(pose_xyyaw(t.entry_pose)[0] - robot[0],
+                                                pose_xyyaw(t.entry_pose)[1] - robot[1]))
+        self.log(f'exit: no way to the final cell from this side: crossing the stairs back once '
+                 f'({o.type} {o.id}, caven 26 Nov), {self.time_left():.0f} s left')
+        self.stairs_recross_now = True
+        try:
+            ok = self.cross_track(o)
+        finally:
+            self.stairs_recross_now = False
+        self.log(f'exit: stairs crossed back: {"yes" if ok else "no"}')
+        return bool(ok)
+
     def on_crossed_stairs(self, o):
         """A track (not crossed itself) within 0.6 m of the entry of the track the stairs
         credit went to: those stairs again under a new id."""
@@ -2851,7 +2882,7 @@ class MissionRunner(Node):
             # route through the course
             self.log(f'route: {o.type} {o.id} is outside the course: not crossing it')
             return False
-        if self.on_crossed_stairs(o):
+        if self.on_crossed_stairs(o) and not getattr(self, 'stairs_recross_now', False):
             # a new track on the stairs already crossed: A tr203 t2 crossed the real stairs as
             # course_step 16, they came back as '21:unknown?' 0.3 m off, and it went back
             # over them in rug_general (569d967: never back over the stairs once crossed)
@@ -14384,6 +14415,9 @@ class MissionRunner(Node):
                         d2_ = self.exit_wall_dir(now_) if now_ is not None else None
                         if d2_ is not None and not self.outside_stop_ok(now_):
                             d2_ = None
+                        if self.stairs_cross_back(now_):
+                            # back over the stairs once (caven 26 Nov card): the row again
+                            self.far_row_sweep()    # raises LastStop in the final cell
                         if d2_ is not None:
                             self.log(f'exit: the row sweep got nowhere, both must-dos done, in a '
                                      f'cell on the exit wall: stopping here')
