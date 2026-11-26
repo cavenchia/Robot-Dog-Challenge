@@ -2188,6 +2188,16 @@ class CrossingManager(Node):
             cap = t_out - max(self.config.robot_length / 2 + 0.15, 0.60)
             total = sum(seg.distance for seg in plan)
             if cap < total and cap > p['cross_standoff'] + 0.35:
+                # never a stop straddling the edge (caven): the cut must take base_link half a
+                # body + 0.10 m past the entry edge. D tr890 t1: 0.76 m from the triangles' edge,
+                # cut to 0.87 m, stopped 0.11 m past it, tilt 38, fell
+                ex_, ey_, _ = pose_xyyaw(o.entry_pose)
+                to_edge = math.cos(robot[2]) * (ex_ - robot[0]) + \
+                    math.sin(robot[2]) * (ey_ - robot[1])
+                if cap < to_edge + self.config.robot_length / 2 + 0.10:
+                    raise Aborted(f'{o.type} {o.id}: the course outline {t_out:.2f} m ahead '
+                                  f'cuts the crossing to {cap:.2f} m, {cap - to_edge:+.2f} m '
+                                  'past its edge: it would stop straddling the edge')
                 self.get_logger().info(f'the course outline {t_out:.2f} m ahead: crossing '
                                        f'{o.type} {o.id} {cap:.2f} m, not {total:.2f}')
                 plan = cap_plan(plan, cap)
