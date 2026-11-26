@@ -3041,7 +3041,12 @@ class MissionRunner(Node):
         # t2, G tr315 t2 all crossed the real stairs at (1.6,4.7) +0.13-0.15 m with the same
         # 22 cm box edge at (1.1,3.4) remembered; the scorer's "stairs no" in tr225/tr268 was
         # the stairs crossing put on the pipe's line-up spot, not a missed crossing)
-        box_ok = (not BOX_TILES or o.type == 'stairs' or unk_stairs or \
+        # crossed as "a stairs crossing" (the stairs-shaped unknown gateway): stairs for the
+        # credit, whatever the track's type by the end. H tr1205 t2: unknown 19 h 0.62 w 0.81
+        # crossed +0.13 m (scorer: stairs yes), its votes flipped to triangles meanwhile, no
+        # credit, no final stop, then back onto the stairs and stuck
+        gw_stairs = o.id in self.__dict__.get('unknown_stairs_logged', ())
+        box_ok = (not BOX_TILES or o.type == 'stairs' or unk_stairs or gw_stairs or \
             (o.type == 'course_step' and rise is not None and rise < 0.17 and not other and
              self.stairs_shaped_crossing(o, now))) and not other_done
         # o as planned, not the track now: E real_717j's course_step 19 re-fit its entry to
@@ -3069,8 +3074,8 @@ class MissionRunner(Node):
             self.stairs_credit_xy = pose_xyyaw(o.entry_pose)[:2]
             self.stairs_credit_pose = (*pose_xyyaw(o.entry_pose), max(float(o.depth), 0.95))
             self.stairs_credit_id = o.id
-        if box_ok and rise is not None and (across or o.type == 'stairs') and \
-                rise >= (0.12 if unk_stairs else
+        if box_ok and rise is not None and (across or o.type == 'stairs' or gw_stairs) and \
+                rise >= (0.12 if unk_stairs or gw_stairs else
                          0.13 if other or o.type.startswith('terrain') else
                          0.12 if BOX_TILES and o.type == 'course_step' else STAIRS_CLIMB) and \
                 'stairs' not in self.crossed_types:
