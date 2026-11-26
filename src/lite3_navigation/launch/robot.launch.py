@@ -64,6 +64,14 @@ def setup(context):
                            'fastdds_large_buffers.xml')
         actions += [SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE', xml),
                     LogInfo(msg=f'Fast DDS profile {xml} (4 MB socket buffers, 8 MB shm)')]
+    arena = lc('arena').strip().upper()
+    if arena:
+        # caven 26 Nov: the scoring server files reports under the arena of the group's slot (set
+        # on the marshal page, not by us). scene_agnes checks each reply's "course" against this
+        # and warns loudly on a mismatch, so a slot started on the wrong arena shows at once.
+        actions += [SetEnvironmentVariable('SCENE_ARENA', arena),
+                    LogInfo(msg=f'arena {arena}: reports are checked against the server\'s course '
+                                f'(the slot must be started on arena {arena})')]
     pre, actions = actions, []      # pre: environment, set before the IMU gate and everything
 
     lab = lc('lab_launch').strip()
@@ -294,6 +302,10 @@ def generate_launch_description():
         DeclareLaunchArgument('dry_run', default_value='true',
                               description='crossing manager without gait switches'),
         DeclareLaunchArgument('mission', default_value=''),
+        DeclareLaunchArgument('arena', default_value='',
+                              description="A or B: the arena this run is on. The scoring server "
+                                          "takes it from the slot; scene_agnes warns when a reply's "
+                                          "course is not this one"),
         DeclareLaunchArgument('scene', default_value='false',
                               description='live scene spotter + SCENE reads at scan stops'),
         DeclareLaunchArgument('scene_node', default_value='agnes',
