@@ -9549,6 +9549,9 @@ class MissionRunner(Node):
         back, left, right = wall(math.pi), wall(math.pi / 2), wall(-math.pi / 2)
         dx = 0.0 if back is None else max(-0.30, min(0.30, half - back))
         dy = 0.0 if left is None or right is None else max(-0.30, min(0.30, (left - right) / 2))
+        # (under 6 cm is map noise: J tr1074 sim, side walls 0.45/0.53, -0.04 m)
+        dx = 0.0 if abs(dx) < 0.06 else dx
+        dy = 0.0 if abs(dy) < 0.06 else dy
         c, s_ = math.cos(sp[2]), math.sin(sp[2])
         self.start_pose = (sp[0] + c * dx - s_ * dy, sp[1] + s_ * dx + c * dy, sp[2])
         self.log(f'explore: start fit: back wall {"?" if back is None else f"{back:.2f}"} m, '
