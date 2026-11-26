@@ -6153,6 +6153,14 @@ class MissionRunner(Node):
         d = min(0.8, math.hypot(nx - robot[0], ny - robot[1]), free, self.outline_room(robot))
         if d < 0.15:
             return False
+        if not self.done_type('stairs') and (
+                self.stairs_on_leg(robot, robot[2], d) is not None or
+                self.stairs_like_in(n) is not None):
+            # not onto the stairs (the crossing does those): K tr1612 t2, stairs lead (4, 1),
+            # "one slow walk in" x3 up them to tilt 28
+            self.get_logger().info(f'{why}: lean walk ahead: the stairs (or maybe) on the way '
+                                   f'into {n}: no walk in', throttle_duration_sec=10.0)
+            return False
         spots.append((robot[0], robot[1]))
         self.log(f'explore: {why}: leaning 10-25 deg, {n} straight ahead: one slow walk in '
                  f'({d:.2f} m, caven 26 Nov cards 12:03Z / 14:37Z)')
