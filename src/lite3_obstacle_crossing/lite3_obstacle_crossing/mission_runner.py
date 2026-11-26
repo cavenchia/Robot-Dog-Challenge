@@ -143,6 +143,8 @@ STAIRS_MAX_H = float(os.environ.get('LITE3_STAIRS_MAX_H', '0.95'))
 # square-on cell walk: stop at this nose-up pitch (deg; 0 = off). Off: the same blind walk up
 # the untracked stairs is how trial 2 passed in R163-R170 (B tr1598 lost the stairs at 25)
 SQUARE_PITCH_STOP = float(os.environ.get('LITE3_SQUARE_PITCH_STOP', '0'))
+# a needed survivor / QR seen from afar: one scan trip of up to 2 cells (pending caven's card)
+SCAN_PENDING = os.environ.get('LITE3_SCAN_PENDING', 'false').lower() in ('1', 'true', 'on')
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
 # (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is
@@ -884,7 +886,8 @@ class MissionRunner(Node):
         return not any(self.scan_wanted({'type': t}) for t in
                        list(m.get('rooms', [])) + ['survivor', 'qr_code'])
 
-    def scan_convenient(self, robot, max_d=None, types=None, budget=True, room_cap=None):
+    def scan_convenient(self, robot, max_d=None, types=None, budget=True, room_cap=None,
+                        cells_max=1):
         """Scan the nearest item seen and not yet scanned whose scan spot is within
         scan_detour m (caven 2026-11-12: rush out, but stop for those along the way). True if
         it tried one."""
@@ -928,7 +931,8 @@ class MissionRunner(Node):
                 # simple extras: a scan spot in the dog's cell or one next to it only (never
                 # a detour of more than a cell), each item once
                 rc, sc_ = cm.of(robot[0], robot[1]), cm.of(sp[0], sp[1])
-                if rc is None or sc_ is None or abs(rc[0] - sc_[0]) + abs(rc[1] - sc_[1]) > 1 \
+                if rc is None or sc_ is None or \
+                        abs(rc[0] - sc_[0]) + abs(rc[1] - sc_[1]) > cells_max \
                         or self.scan_tries.get(k, 0) >= 1:
                     continue
             if room_cap is not None and getattr(self, 'cells', None) is not None and \
@@ -11295,6 +11299,15 @@ class MissionRunner(Node):
             # "item within 1 m: reserve + 15" or "room within 3 m: reserve + 30" tiers
             if not stairs_now and (left is None or left > reserve + spare_s) and \
                     self.scan_convenient(robot, max_d=1.0 if ready else None, room_cap=40.0):
+                continue
+            if SCAN_PENDING and not stairs_now and not ready and \
+                    (left is None or left > reserve + spare_s + 30.0) and \
+                    not self.raised() and self.track_under(robot) is None and \
+                    self.scan_convenient(robot, max_d=2.4, types=('survivor', 'qr_code'),
+                                         room_cap=40.0, cells_max=2):
+                # a survivor or QR the missions still need, seen from afar: one trip of up to
+                # two cells, with spare time (LITE3_SCAN_PENDING). H tr1619: QR-1 seen 2.9 m off
+                # from the blocks, never scanned
                 continue
             # a new floor cell: face its walls the camera hasn't seen if the turn is cheap
             # (caven 2026-11-14: see more of the QR codes and room scenes on the way)
