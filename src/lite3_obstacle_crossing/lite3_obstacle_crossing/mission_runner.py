@@ -1649,6 +1649,14 @@ class MissionRunner(Node):
             return
         step = math.radians(self.get_parameter('terrain_turn_max_deg').value)
         under = self.track_under(robot)
+        if BOX_TILES and not look and abs(err) > step and \
+                (under is None or under[0].type not in NO_TURN_TYPES) and \
+                not self.leaning_steep(10.0) and (self.raised() or self.up_on_box()):
+            # up on a tile top: no turn there, walk straight off first and turn on the floor
+            # (caven 2026-11-26 card "Yes, walk off first, turn on floor"; 6 trial-1 sims
+            # tipped to roll 21+ turning in 30 deg steps on the triangles top)
+            if self.tile_walk_off(robot, err) is not None:
+                return
         if force and under is not None and under[0].type in NO_TURN_TYPES:
             # never on the stairs, not even when the forced turn (nose against a wall, no other
             # way) asks for one (caven 2026-11-21: no turning on the stairs). Every terrain
@@ -3840,15 +3848,59 @@ class MissionRunner(Node):
                      f'({max(back, 0.0):.2f} m): no recovery move')
         return False
 
-    def _move_till_level(self, robot, dist, sgn, why):
+    def tile_walk_off(self, robot, err):
+        """Up on a tile top with a turn over 30 deg wanted: no turn there (caven 2026-11-26
+        card). One straight walk off: forward (step_off_terrain: along the tile, the map clear
+        past its end), else straight back if the measured-edge guard allows it, then the turn
+        happens on the floor. Neither, or tried at this spot (0.3 m) in the last minute: None,
+        and face() goes on with its stepped turns on the tile (no freeze)."""
+        why = f'on a tile top, {math.degrees(err):.0f} deg to turn'
+        now_t = time.monotonic()
+        spots = [h for h in getattr(self, 'walk_off_spots', []) if now_t - h[2] < 60.0]
+        self.walk_off_spots = spots
+        if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3 for h in spots):
+            self.get_logger().info(f'{why}: walk off tried here already: stepped turns',
+                                   throttle_duration_sec=5.0)
+            return None
+        self.walk_off_spots.append((robot[0], robot[1], now_t))
+        self.log(f'{why}: no turn on the tile, walking straight off first')
+        if self.step_off_terrain(robot):
+            return True
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        if not (self.raised() or self.up_on_box()) or self.map is None:
+            return True
+        g = Grid.from_msg(self.map)
+        half = self.config.robot_length / 2
+        behind = min(free_distance(g, now[0] - off * math.sin(now[2] + math.pi),
+                                   now[1] + off * math.cos(now[2] + math.pi), now[2] + math.pi,
+                                   skip=half, max_range=1.2, half_width=0.05)
+                     for off in (-0.15, -0.05, 0.05, 0.15)) - half - 0.03
+        d = min(0.8, behind, self.stairs_free_behind(now, 0.8))
+        if d >= 0.15:
+            w = self.edge_guard(now, 'back', frozen=d)
+            if w is None and self.move_blocked(now, now[2] + math.pi):
+                w = 'a move back from here went nowhere before'
+            if w is None:
+                self.box_gait_if_raised('walk off back')
+                self.stop()
+                self.sleep(self.get_parameter('terrain_turn_pause').value)
+                return self._move_till_level(now, d, -1.0, why, until='off')
+            self.log(f'{why}: no straight way off ahead, and back: {w}: stepped turns')
+        else:
+            self.log(f'{why}: no straight way off ahead, and {max(d, 0.0):.2f} m behind: '
+                     'stepped turns')
+        return None
+
+    def _move_till_level(self, robot, dist, sgn, why, until='level'):
         """tile_recover's move: straight on (sgn +1) or back (-1) at the step-up speed in the
         box gait, stopping when level (under 8 deg) after 5 cm, after dist m, when stalled 2 s,
         or when the tilt rises 8 deg over the start (a foot onto something)."""
         zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         tilt0 = zt0[1] if zt0 is not None else 0.0
         heading = robot[2] if sgn > 0 else robot[2] + math.pi
-        self.log(f'{why}: stuck on a tile (tilt {math.degrees(tilt0):.0f} deg): one slow '
-                 f'{"walk on" if sgn > 0 else "back-off"} until level, up to {dist:.2f} m')
+        self.log(f'{why}: one slow {"walk on" if sgn > 0 else "back-off"} (tilt '
+                 f'{math.degrees(tilt0):.0f} deg) until {"level" if until == "level" else "off the tile"}, '
+                 f'up to {dist:.2f} m')
         speed = STEPUP_SPEED
         t = Twist()
         t.linear.x = sgn * speed
@@ -3863,8 +3915,12 @@ class MissionRunner(Node):
             if now is not None:
                 moved = math.hypot(now[0] - robot[0], now[1] - robot[1])
             zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-            if zt is not None and zt[1] < math.radians(8.0) and moved > 0.05:
+            if until == 'level' and zt is not None and zt[1] < math.radians(8.0) and \
+                    moved > 0.05:
                 break
+            if until == 'off' and zt is not None and self.floor_z is not None and \
+                    zt[0] - self.floor_z < 0.06 and zt[1] < math.radians(8.0) and moved > 0.10:
+                break           # down on the floor
             if zt is not None and zt[1] > tilt0 + math.radians(8.0):
                 self.log(f'{why}: tilt rose to {math.degrees(zt[1]):.0f} deg: stopping')
                 break
