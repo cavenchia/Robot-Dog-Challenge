@@ -131,6 +131,7 @@ SIDE_WALK_SPEED = 0.10
 # caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
 TURN_BACKOFF = os.environ.get('LITE3_TURN_BACKOFF', 'false').lower() not in ('0', 'false', 'off', 'no')  # ~180 deg on a tile: back off first (real dog only: robot.launch.py sets it; caven card 16:20Z)
 TURN_TILT_MAX = float(os.environ.get('LITE3_TURN_TILT_MAX', '12'))  # deg: no stepped turn on a tile from here
+STAIRS_FAR_FINAL = os.environ.get('LITE3_STAIRS_FAR_FINAL', 'true').lower() in ('1', 'true', 'on')
 OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.0'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
@@ -11010,6 +11011,22 @@ class MissionRunner(Node):
                 self.log(f'explore: walked out through the gap at ({g[0]:.1f},{g[1]:.1f}) with '
                          'the stairs and the curtain done: heading for the exit')
                 return True
+            if STAIRS_FAR_FINAL and self.done_type('stairs') and \
+                    getattr(self, 'cells', None) is not None and \
+                    'stairs_land_cell' not in self.__dict__ and not self.raised() and \
+                    not self.leaning_steep(6.0) and self.track_under(robot) is None:
+                # the first cell the dog stands level in once the stairs are done: the one
+                # straight off their far side
+                self.stairs_land_cell = self.cells.of(robot[0], robot[1])
+                self.log(f'explore: stairs done, landed in cell {self.stairs_land_cell}')
+            land_ = getattr(self, 'stairs_land_cell', None)
+            if MissionRunner.stairs_far_final(self, robot):
+                # caven card 26 Nov ~18:40Z: the outline cell straight off the stairs' far side,
+                # curtain and stairs done, is the final cell. B tr1503 t2, J tr1487, G1465,
+                # E1475: in it, the exit gap never seen, walked off and lost the run
+                self.log(f'explore: in cell {land_} straight off the stairs, on the outline, '
+                         'with the stairs and the curtain done: the final cell, staying')
+                return True
             if not SCAN_BACK_IN and self.final_mode() and self.done_type('stairs') and \
                     self.done_curtain() and self.in_gap_cell(robot):
                 # the sims' final cell is inside the outline: standing in it with both must-dos
@@ -13153,7 +13170,8 @@ class MissionRunner(Node):
         # stop here. H776 t2 searched for a gap from inside it, 2 collisions and 48 s
         r0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         stay = (not SCAN_BACK_IN and self.final_mode() and self.done_type('stairs') and
-                self.done_curtain() and self.in_gap_cell(r0))
+                self.done_curtain() and self.in_gap_cell(r0)) or \
+            MissionRunner.stairs_far_final(self, r0)
         if stay:
             self.log(f'exit: in the final cell at ({r0[0]:.1f},{r0[1]:.1f}) with the stairs and '
                      'the curtain done: stopping here')
@@ -13777,6 +13795,25 @@ class MissionRunner(Node):
                 if cells_.of(tx + 0.6 * math.cos(tyaw), ty + 0.6 * math.sin(tyaw)) == here:
                     return True
         return False
+
+    def stairs_far_final(self, robot):
+        """Standing level in the outline cell the dog first stood in once the stairs were done
+        (straight off their far side), stairs and curtain done, not the crossed curtain's cell:
+        the final cell (caven card 26 Nov ~18:40Z, LITE3_STAIRS_FAR_FINAL)."""
+        land_ = getattr(self, 'stairs_land_cell', None)
+        cells_ = getattr(self, 'cells', None)
+        if not STAIRS_FAR_FINAL or land_ is None or cells_ is None or robot is None or \
+                not self.final_mode() or not self.done_type('stairs') or \
+                not self.done_curtain() or cells_.of(robot[0], robot[1]) != land_ or \
+                not cells_.on_outline(land_) or self.raised() or self.leaning_steep(6.0) or \
+                self.track_under(robot) is not None:
+            return False
+        for t in (self.obstacles.obstacles if self.obstacles else []):
+            if t.type == 'curtain' and getattr(t, 'crossed', False):
+                tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+                if cells_.of(tx + 0.3 * math.cos(tyaw), ty + 0.3 * math.sin(tyaw)) == land_:
+                    return False
+        return True
 
     def in_gap_cell(self, robot):
         """Standing in an outline cell whose outer wall has a seen exit gap (on an allowed
