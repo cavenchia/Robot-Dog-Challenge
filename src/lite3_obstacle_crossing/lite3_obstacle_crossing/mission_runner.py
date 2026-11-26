@@ -3753,8 +3753,7 @@ class MissionRunner(Node):
         frozen on or beside a tile: settle 2 s in the box gait, then one straight move at the
         step-up speed until level (under 8 deg) or 0.45 m: forward if the map is clear and no
         stairs hint or course outline is ahead, else backward if C15's measured-edge guard
-        allows it. No move while rolled 12+ deg (both sim falls came from moving rolled). Two
-        tries per spot (0.3 m); after that the dog waits for the operator (the HANDOVER alarm).
+        allows it, at any roll (caven 2026-11-26). Two tries per spot (0.3 m); after that the dog waits for the operator (the HANDOVER alarm).
         True if it moved."""
         if robot is None or self.map is None or not BOX_TILES:
             return False
@@ -3762,11 +3761,8 @@ class MissionRunner(Node):
                  if math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3]
         if len(tries) >= 2:
             return False
-        side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
-        if side is not None and side > math.radians(12.0):
-            self.log(f'{why}: rolled {math.degrees(side):.0f} deg to the side: no recovery '
-                     'move, waiting for the operator')
-            return False
+        # (at any roll: caven 2026-11-26 card "Yes, at any roll"; 13 of 59 sims froze at roll
+        # 12+ with no move. The tilt-rise stop and the edge guard still apply)
         self.recover_tries = getattr(self, 'recover_tries', []) + [(robot[0], robot[1])]
         self.box_gait_if_raised('tile recover')
         self.stop()
