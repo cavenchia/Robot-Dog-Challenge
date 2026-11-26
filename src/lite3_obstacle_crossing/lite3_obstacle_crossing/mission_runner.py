@@ -15331,6 +15331,13 @@ class MissionRunner(Node):
                 self.log(f'exit: straight out to ({tx:.1f},{ty:.1f}) runs over {over_.type} '
                          f'{over_.id}: not walking it')
                 continue
+            pe_x = self.pitch_edge_on_leg(robot, yaw, d) if BOX_TILES else None
+            if pe_x is not None:
+                # past an edge it pitched up on (maybe the untracked stairs): H tr1609 t2, the
+                # plan step refused it, then "walking 2.00 m straight out" went up the stairs
+                self.log(f'exit: straight out to ({tx:.1f},{ty:.1f}) runs past an edge it '
+                         f'pitched up on at ({pe_x[0]:.2f},{pe_x[1]:.2f}): not walking it')
+                continue
             self.log(f'exit: no Nav2 way out; walking {d:.2f} m straight out towards '
                      f'({tx:.1f},{ty:.1f}) in {gait}')
             self.set_state('EXIT:WALK')

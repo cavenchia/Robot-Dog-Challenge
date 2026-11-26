@@ -2841,6 +2841,20 @@ class CrossingManager(Node):
                                                f'ahead: crossing {cap:.2f} m, not {total:.2f}')
                         total = cap
                         self.curtain_capped = True
+            if tile_far is not None and robot is not None and \
+                    abs(total - tile_far) < self.config.robot_length / 2 + 0.10:
+                # any cut (wall or outline) ending with the body across the tile's far edge: on
+                # the tile instead, tail 0.10 m short of it, if that clears the cloth. F tr1603
+                # t1: "crossing 0.89 m after the approach" stopped astride the blocks' edge,
+                # tilt 26
+                ex2, ey2, _ = pose_xyyaw(o.entry_pose)
+                al2 = math.cos(robot[2]) * (ex2 - robot[0]) + math.sin(robot[2]) * (ey2 - robot[1])
+                on2 = tile_far - self.config.robot_length / 2 - 0.10
+                if on2 >= al2 + self.config.robot_length / 2 + 0.1 and on2 < total:
+                    self.get_logger().info(f'curtain {o.id}: {total:.2f} m would straddle the '
+                                           f'tile\'s far edge ({tile_far:.2f} m): {on2:.2f} m, '
+                                           'on the tile')
+                    total = on2
             total = max(total - ap_, 0.3)
             self.get_logger().info(f'curtain {o.id}: maybe a box tile behind it, crossing '
                                    f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s'
