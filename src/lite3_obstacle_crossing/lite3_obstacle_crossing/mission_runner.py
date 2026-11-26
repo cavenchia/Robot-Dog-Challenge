@@ -7576,7 +7576,21 @@ class MissionRunner(Node):
         # seen open to 2+ neighbours, is the cell it was seen from, not the room. Real dog 26 Nov
         # full2: kitchen on the start cell (0,0) and the one beside it, the explorer fenced out
         st_c = cells.of(*cells.bounds.start[:2])
-        sc_ = {c for c in sc_ if c != st_c and
+        # nor a cell holding the stairs' or the curtain's line-up or footprint: that is a way
+        # through. Real dog 26 Nov full2: 'clinic' at [3.06, 0] (row 3 left, flat, the stairs'
+        # approach cell), the real clinic one cell back; its walls read as a dead end
+        way = set()
+        for o in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
+            if o.type in ('stairs', 'curtain', 'curtain?') or (
+                    o.type == 'unknown' and o.confirmed and self.stairs_shaped_crossing(o)):
+                # (full2's stairs were 'unknown 48', stairs-shaped)
+                ex_, ey_, eyaw_ = pose_xyyaw(o.entry_pose)
+                # (the entry pose is on the face: 0.3 m before it, and the middle past it)
+                for k_ in (-0.3, 0.5 * max(float(o.depth), 0.3)):
+                    c = cells.of(ex_ + k_ * math.cos(eyaw_), ey_ + k_ * math.sin(eyaw_))
+                    if c is not None:
+                        way.add(c)
+        sc_ = {c for c in sc_ if c != st_c and c not in way and
                sum(1 for m in cells.neighbours(c) if self.edge_seen_open(c, m)) < 2}
         if sc_ != getattr(self, 'scene_room_cells_logged', None) and hasattr(self, 'log'):
             self.scene_room_cells_logged = sc_
