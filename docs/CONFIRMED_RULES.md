@@ -264,6 +264,10 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 (caven): explore run dry with the stairs not done: one more go at each given-up
   stairs-like track (typed/ever stairs, or h 0.6+ on a 0.6-1.0 m face), once a track.
 
+- 26 Nov 2026 07:31Z (card "Yes, switch it off"): the earlier 26 Nov rule "no blind square-on walk
+  into a cell Nav2 can't reach (marked blocked from that side only)" is OFF by default
+  (LITE3_BLOCKED_MARK=true turns it on). Trial 2 A/B: 3/6 both ways, all 0-point opening freezes with it on.
+
 ## D. Rooms, scans and reports
 
 1. Rooms open off the main corridor. Floor height is not a room cue. Detect rooms with the
