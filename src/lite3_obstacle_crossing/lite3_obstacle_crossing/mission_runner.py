@@ -903,6 +903,12 @@ class MissionRunner(Node):
             if sp is None:
                 continue
             cm = getattr(self, 'cells', None)
+            if cm is not None and self.done_type('stairs') and self.done_curtain() and \
+                    cm.of(sp[0], sp[1]) != cm.of(robot[0], robot[1]):
+                # caven 26 Nov 18:27Z card: stairs and curtain done, scans from the dog's own
+                # cell only. J tr1487 real_719, G1465, E1475: in the final cell, a scan of
+                # Room-3 from (2.6,3.3) walked it out and it never came back
+                continue
             # (no "not out of the curtain line-up cell" or "not off the planned route" rules:
             # caven 2026-11-21)
             if self.simple_extras() and cm is not None:
