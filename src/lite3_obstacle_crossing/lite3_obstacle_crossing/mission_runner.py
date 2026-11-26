@@ -6494,6 +6494,17 @@ class MissionRunner(Node):
                              f'{free_n:.2f} m along the nose: no square-on walk')
                     return False
                 walk_d = min(walk_d, free_n - 0.48)
+            st_leg = None if self.done_type('stairs') else \
+                self.stairs_on_leg(now, now[2], walk_d + 0.2)
+            if st_leg is not None and not MissionRunner.stairs_too_tall(self, st_leg):
+                # the walk runs over a known stairs track: the stairs crossing does that (AI),
+                # never a box-gait square-on walk. E tr1582 t2: stairs 18 known, "into cell
+                # (4, 1) square on (maybe a box tile)" climbed to tilt 27.5
+                self.log(f'explore: {why}: the walk into {n} runs over {st_leg.type} '
+                         f'{st_leg.id} (the stairs): no square-on walk, the crossing does that')
+                fails = self.__dict__.setdefault('square_stuck', {})
+                fails[n] = max(fails.get(n, 0), 3)
+                return False
             w_start = now
             self.pitch_stopped = None
             # (nose up 25 deg+, not 20: the blocks read 20-22 on the first climb (H1607): steeper than any box tile's edge, the untracked stairs. L tr1578,
@@ -13952,12 +13963,20 @@ class MissionRunner(Node):
                 not self.done_curtain() or cells_.of(robot[0], robot[1]) != land_ or \
                 not cells_.on_outline(land_) or self.raised() or self.leaning_steep(6.0) or \
                 self.track_under(robot) is not None:
+            return getattr(self, 'far_final_held', False) and land_ is not None and \
+                cells_ is not None and robot is not None and \
+                cells_.of(robot[0], robot[1]) == land_
+        # (walled: at most one inner side seen open, the way the stairs came in. J tr1550c
+        # seed 712: "(4, 2) straight off the stairs" was a corridor cell, the final cell a
+        # column over)
+        if sum(1 for m_ in cells_.neighbours(land_) if self.edge_seen_open(land_, m_)) > 1:
             return False
         for t in (self.obstacles.obstacles if self.obstacles else []):
             if t.type == 'curtain' and getattr(t, 'crossed', False):
                 tx, ty, tyaw = pose_xyyaw(t.entry_pose)
                 if cells_.of(tx + 0.3 * math.cos(tyaw), ty + 0.3 * math.sin(tyaw)) == land_:
                     return False
+        self.far_final_held = True      # (held: do_exit stops there too, J tr1550c walked on)
         return True
 
     def in_gap_cell(self, robot):
