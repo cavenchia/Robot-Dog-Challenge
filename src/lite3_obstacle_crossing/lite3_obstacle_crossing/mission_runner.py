@@ -2013,6 +2013,8 @@ class MissionRunner(Node):
                 # level (under 6 deg) and refused here 45 s+: the same forced 30 deg steps as
                 # on the floor, stopping at a stall. G tr1496: level on the box top at
                 # (0.47,1.63), this refusal x13 from 268 to 587 s
+                if self.backout_before_forced_turn(robot):
+                    return
                 self.log(f'in a turn on a terrain cell, refused here 45 s+, level: turning '
                          f'{math.degrees(err):.0f} deg in 30 deg steps' + self.lean_txt())
                 self.stepped_turn(robot, err, math.radians(30.0), min_deg)
@@ -2092,6 +2094,8 @@ class MissionRunner(Node):
                         self.log(f'not turning {math.degrees(err):.0f} deg: both ways sweep a '
                                  'wall and a forced step here stalled already')
                         return
+                    if self.backout_before_forced_turn(robot):
+                        return
                     self.log(f'turning {math.degrees(err):.0f} deg with a wall in both sweeps: '
                              '30 deg steps' + self.lean_txt())
                     self.stepped_turn(robot, err, math.radians(30.0), min_deg)
@@ -2099,6 +2103,16 @@ class MissionRunner(Node):
                     return
         self.turn(err)
         self.sleep(dwell)
+
+    def backout_before_forced_turn(self, robot):
+        """Up on the tile just past the crossed curtain (within 120 s): the curtain back-out
+        (caven 26 Nov 21:15Z card) instead of forced 30 deg steps there. F tr1656/1657 t1: the
+        forced steps tipped the dog to 12-21 deg on the post-curtain blocks. True if it moved."""
+        if getattr(self, 'curtain_xy', None) is None or \
+                time.monotonic() - getattr(self, 'cross_done_t', -1e9) > 120.0 or \
+                not (self.raised() or self.up_on_box() or self.track_under(robot) is not None):
+            return False
+        return bool(self.curtain_backout(robot, 'before a forced turn on the tile past the curtain'))
 
     def sweep_refused_long(self, robot):
         """A both-ways-sweep turn refused within 0.3 m of here for 45 s+ (the first refusal
