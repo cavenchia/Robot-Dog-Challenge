@@ -7522,8 +7522,11 @@ class MissionRunner(Node):
         self.obstacles = m
         seen = self.__dict__.setdefault('track_seen', {})
         now = time.monotonic()
+        cws_ = getattr(self, 'curtain_was_stairs', set())
         for o in m.obstacles:
             seen.setdefault(o.id, now)
+            if o.id in cws_ and o.type != 'stairs':
+                o.type = 'stairs'       # a "curtain" that did not give way (H tr1457)
             if MissionRunner.tall_stairs(o) and o.type != 'stairs':
                 # caven 26 Nov card "Yes" (b7ced1c): 0.75 m+ tall with a first step of 25 cm
                 # or less on a 0.6-1.0 m face is the stairs, whatever the votes. Real dog 26 Nov
@@ -11841,6 +11844,29 @@ class MissionRunner(Node):
                                 if t.id == o.id), None)
                     if now is not None and now.crossed:
                         ok, msg = True, 'crossed (timed out in the look round after it)'
+                if not ok and g.obstacle_type == 'stairs' and \
+                        'stairs' not in getattr(self, 'crossed_types', set()):
+                    # timed out / aborted on the far side: credit it when the climb rose 0.12 m+
+                    # and the dog stands past the stairs' far edge in another cell. D tr1463 t2:
+                    # stairs 22 "timed out after 60 s" with the dog in the final cell (4,2), no
+                    # credit, then hunting a way back over them to the end
+                    cl_ = getattr(self, '_climb', None)
+                    now_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    fr_ = getattr(self, 'cross_from', None)
+                    if cl_ is not None and (cl_.get('high') or cl_.get('top', 0.0) >= 0.12) and \
+                            now_ is not None and fr_ is not None and \
+                            self.cells.of(now_[0], now_[1]) != self.cells.of(fr_[0], fr_[1]):
+                        tx_, ty_, tyaw_ = pose_xyyaw(o.entry_pose)
+                        al_ = math.cos(tyaw_) * (now_[0] - tx_) + math.sin(tyaw_) * (now_[1] - ty_)
+                        if al_ >= float(o.depth) - 0.15:
+                            self.log(f'explore: cross stairs {o.id} ended {msg}, but the dog rose '
+                                     f'{cl_.get("top", 0.0):+.2f} m and stands {al_:.2f} m past '
+                                     'their entry in another cell: the stairs are done')
+                            self.__dict__.setdefault('crossed_types', set()).add('stairs')
+                            self.stairs_credit_xy = (tx_, ty_)
+                            self.stairs_credit_pose = (tx_, ty_, tyaw_, max(float(o.depth), 0.95))
+                            self.stairs_credit_id = o.id
+                            ok = True
                 self.log(f'explore: cross {o.type} {o.id}: {ok} {msg}')
                 if not ok:
                     spent = self.__dict__.setdefault('cross_spent', {})
@@ -12060,6 +12086,19 @@ class MissionRunner(Node):
                     # so are the stairs: on these courses every way out climbs them
                     timed_out = self.time_limit and r is None and \
                         not (o.type in ('curtain', 'stairs') and n < 2)
+                    h_c = float(getattr(o, 'max_height', 0.0) or 0.0)
+                    if o.type == 'curtain' and NOT_PASSABLE in msg and 0.55 <= h_c <= 0.95 and \
+                            0.6 <= float(getattr(o, 'face_width', 0.0) or 0.0) <= 1.0 and \
+                            0.08 <= float(getattr(o, 'entry_step_height', 0.0) or 0.0) <= 0.25:
+                        # not a curtain (CURTAIN_CHECK no, or pushed and did not give way), stairs-tall with a first step on a
+                        # stairs-wide face: the stairs, not given up (H tr1457 t2: curtain 22
+                        # h 0.63 step 0.08 w 0.74 was the real stairs, never typed stairs)
+                        self.__dict__.setdefault('curtain_was_stairs', set()).add(o.id)
+                        self.log(f'explore: curtain {o.id} did not give way, h {h_c:.2f} with a '
+                                 f'{o.entry_step_height:.2f} m step: the stairs, not a curtain')
+                        msg = msg.replace(NOT_PASSABLE, 'not a curtain: the stairs')
+                        state['cross_fail'][o.id] = 0
+                        n = 0
                     if NOT_PASSABLE in msg:
                         # not a cell (a wall foot, a curtain that wasn't one): never "on" it.
                         # 549 sat on its false course_step 2 at the start walking 0.12 m "to
