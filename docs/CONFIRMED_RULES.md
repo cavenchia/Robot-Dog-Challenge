@@ -292,6 +292,9 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 8. Survivor position: photo bearing + LiDAR range. Results go on the TA topics; the location
    report format is a placeholder until the organisers publish theirs. (12, 21 Nov)
 9. Room photos (D3) are on by default (`room_photos`, LITE3_ROOM_PHOTOS). (22 Nov)
+10. M05 from the QR hint: with no QR-less survivor poster seen, M05 is sent with the room the QR
+    message names ("My friend is in the market." -> market); a seen poster always replaces it
+    (scene_agnes, SCENE_QR_HINT_M05, default on). (caven card 26 Nov "Yes, use the QR's room")
 
 ## E. Removed assumptions: do not reintroduce
 
