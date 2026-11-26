@@ -275,7 +275,7 @@ class CrossingManager(Node):
         # The node default stays False so the sims (which can't do AI, and don't load
         # robot_params.yaml) keep crossing stairs in H-Step; the real-dog launch turns it on.
         P('stairs_ai', False)
-        P('stairs_ai_speed', 0.12)      # m/s in AI (AI is fast; stairs.py caps it at 0.20)
+        P('stairs_ai_speed', 0.40)      # m/s in AI (caven 26 Nov: up to 1 m/s is fine; stairs.py caps it at 1.0)
         P('ai_enter_wait', 2.0)         # s standing still after Enter AI
         P('ai_exit_wait', 2.0)          # s standing still after Exit AI, before auto mode
         # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans
@@ -2586,6 +2586,18 @@ class CrossingManager(Node):
         if v is False and cand:
             raise Aborted(f'STAIRS_CHECK: {ty_} {o.id} (h {h:.2f}) is not the stairs (VLM "no" '
                           f'twice): not climbing it: {NOT_PASSABLE}')
+        dv = self.__dict__.get('depth_verdicts', {}).get(o.id)
+        if o.type != 'stairs' and (v is True or (dv == 'stairs' and v is not False)):
+            # the VLM said stairs, or the depth camera saw stairs and the VLM no clear no: the
+            # stairs from here on, whatever the track's own type or height (caven 26 Nov
+            # stairs_one: "is stairs yes" and "stairs-like 4/4" on a terrain_cell at h 0.66,
+            # crossed in H-Step behind a wall cap and never entered AI)
+            import copy
+            o = copy.copy(o)
+            o.type = 'stairs'
+            self.__dict__.setdefault('stairs_retyped', set()).add(o.id)
+            self.get_logger().warn(f'STAIRS_CHECK: {ty_} {o.id} retyped stairs (VLM {v}, '
+                                   f'depth {dv}): the AI stairs')
         self.get_logger().info(f'STAIRS_CHECK: {ty_} {o.id} h {h:.2f}: '
                                + ('the stairs: crossing with the stairs plan' if v else
                                   'not the stairs: crossing as before' if v is False else

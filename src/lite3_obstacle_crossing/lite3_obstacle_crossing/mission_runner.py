@@ -4446,6 +4446,29 @@ class MissionRunner(Node):
             return None             # looked around in 30 deg steps: face() goes on the same way
         self.walk_off_spots.append((robot[0], robot[1], now_t, robot[2]))
         self.log(f'{why}: no turn on the tile, walking straight off first')
+        if abs(err) >= math.radians(150.0) and self.map is not None and \
+                (self.raised() or self.up_on_box()):
+            # ~180 deg: the way it wants is behind. One slow straight back-off down the tile's
+            # own edge, the map clear behind, once a spot, the tilt-rise stop (caven 26 Nov
+            # 15:08Z card; fullB1: five 175-180 deg stepped turns on tile tops at tilt 8-9)
+            g0 = Grid.from_msg(self.map)
+            h0 = self.config.robot_length / 2
+            bk = min(free_distance(g0, robot[0] - off * math.sin(robot[2] + math.pi),
+                                   robot[1] + off * math.cos(robot[2] + math.pi),
+                                   robot[2] + math.pi, skip=h0, max_range=1.2, half_width=0.05)
+                     for off in (-0.15, -0.05, 0.05, 0.15)) - h0 - 0.03
+            bk = min(0.8, bk, self.stairs_free_behind(robot, 0.8))
+            wb = None if bk >= 0.15 else f'only {max(bk, 0.0):.2f} m clear behind'
+            if wb is None and self.move_blocked(robot, robot[2] + math.pi):
+                wb = 'a move back from here went nowhere before'
+            if wb is None:
+                self.log(f'{why}: the way is behind: one slow back-off off the tile '
+                         f'({bk:.2f} m at most, caven 26 Nov card)')
+                self.box_gait_if_raised('walk off back (180)')
+                self.stop()
+                self.sleep(self.get_parameter('terrain_turn_pause').value)
+                return self._move_till_level(robot, bk, -1.0, why, until='off')
+            self.log(f'{why}: the way is behind, but {wb}: walking straight off ahead instead')
         if self.step_off_terrain(robot):
             return True
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot

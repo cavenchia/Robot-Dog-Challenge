@@ -432,3 +432,9 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   commit to the AI climb. No far-side check; the "not the stairs" exit only after 1.2 m of REAL odometry
   with no pitch-up; AI first step range 0.08-0.28 m; with no odometry progress the AI speed steps up to
   the 0.20 m/s cap. The operator override and the TA one-cell caps (by odometry) still stop it.
+- 26 Nov 2026 15:08Z (card "Yes, one slow back-off"): on a tile top with ~180 deg (150+) to turn and the
+  map clear behind (0.15 m+): one slow straight back-off off the tile's edge, once a spot, the tilt-rise
+  stop, before any forward walk-off or stepped turn (EDGE_BACKOFF stays off for other cases). AI stairs
+  speed 0.20 m/s from the start (stairs1: 0.12 under-executed).
+- 26 Nov 2026 15:12Z (caven: "you can do faster than 0.2 also ... like 1m/s is fine too"): AI stairs start
+  at 0.40 m/s, +0.10 every 3 s with no odometry progress, hard cap 1.0 m/s (replaces the 0.20 above).
