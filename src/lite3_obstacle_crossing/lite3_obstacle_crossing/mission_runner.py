@@ -7517,6 +7517,12 @@ class MissionRunner(Node):
             c = cells.of(sx + co * x_ - si * y_, sy + si * x_ + co * y_)
             if c is not None:
                 sc_.add(c)
+        # rooms sit only in dead ends (caven): a scene label on the start cell, or on a cell
+        # seen open to 2+ neighbours, is the cell it was seen from, not the room. Real dog 26 Nov
+        # full2: kitchen on the start cell (0,0) and the one beside it, the explorer fenced out
+        st_c = cells.of(*cells.bounds.start[:2])
+        sc_ = {c for c in sc_ if c != st_c and
+               sum(1 for m in cells.neighbours(c) if self.edge_seen_open(c, m)) < 2}
         if sc_ != getattr(self, 'scene_room_cells_logged', None) and hasattr(self, 'log'):
             self.scene_room_cells_logged = sc_
             self.log(f'scene room cells: {sorted(sc_)} (from {sorted(getattr(self, "scene_room_xy", set()))})')
@@ -9567,14 +9573,23 @@ class MissionRunner(Node):
         if sp is None or self.map is None:
             self.log('explore: start fit: no map yet, grid on the start pose as it is')
             return
-        g = Grid.from_msg(self.map)
         half = cell / 2
 
-        def wall(a):
+        def wall(g, a):
             d = free_distance(g, sp[0], sp[1], sp[2] + a, skip=0.0, max_range=half + 0.45,
                               half_width=0.05)
             return d if d < half + 0.40 else None
-        back, left, right = wall(math.pi), wall(math.pi / 2), wall(-math.pi / 2)
+        # the map may not show the walls yet (real dog 26 Nov full2: "back wall ?" at 11 s):
+        # standing still, a new look every second for up to 10 s for the back wall (the sides
+        # may be open cells)
+        t_end = time.monotonic() + 10.0
+        while True:
+            g = Grid.from_msg(self.map)
+            back, left, right = wall(g, math.pi), wall(g, math.pi / 2), wall(g, -math.pi / 2)
+            if back is not None or time.monotonic() > t_end:
+                break
+            self.stop()
+            self.sleep(1.0)
         dx = 0.0 if back is None else max(-0.30, min(0.30, half - back))
         dy = 0.0 if left is None or right is None else max(-0.30, min(0.30, (left - right) / 2))
         # (under 6 cm is map noise: J tr1074 sim, side walls 0.45/0.53, -0.04 m)
