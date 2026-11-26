@@ -29,6 +29,12 @@ ANCHOR_OBS = 30        # a track seen this often is pinned near where it is (obs
 ANCHOR_R = 0.4         # m: candidates further than this from the pinned spot start a new track
 RAIL_MAX = 0.88        # max_height over this is a curtain post or bar, not a handrail
 
+
+# one or two terrain votes against this many times as many unknown: no type (8526bea; was 30).
+# LITE3_TERRAIN_NOISE_X=30 brings the old rule back (sim A/B, R113 G tr1124)
+TERRAIN_NOISE_X = float(os.environ.get('LITE3_TERRAIN_NOISE_X', '8') or 8)
+
+
 @dataclass
 class Segment:
     """One straight leg of a crossing, driven at constant speed in one gait."""
@@ -511,7 +517,13 @@ class Tracker:
                     # "on or past" / "runs over" a tile, 4 stairs tries lost
                     named = {}
                 if named and max(named.values()) < 3 and \
-                        best.type_votes.get('unknown', 0) >= 30 * max(named.values()):
+                        best.type_votes.get('unknown', 0) >= (
+                            TERRAIN_NOISE_X if all(k.startswith('terrain') for k in named)
+                            else 30) * \
+                        max(named.values()):
+                    # (8x for terrain types, was 30x: real dog 26 Nov full2 replay, triangles 26 {unknown 22,
+                    # triangles 1} in the start cell, blocks 24 {unknown 10, blocks 1} past the
+                    # left wall. Real tiles early on read {terrain 2, unknown 5}: kept)
                     # one or two named votes in hundreds of unknown looks is noise, not a type:
                     # D tr98 t2's real stairs {unknown 1890, triangles 1} were "triangles" and
                     # never tried as the stairs

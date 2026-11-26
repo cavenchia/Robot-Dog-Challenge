@@ -234,11 +234,22 @@ VLM_TIMEOUT_S  = 20.0   # wait for slow answers: giving up does not free the gat
 BACKLOG_N      = 12     # views kept while the VLM is busy / stalled, judged afterwards ...
 BACKLOG_GAP_S  = 2.5    # ... at least this far apart (bag/camera time), so a long stall keeps the whole stretch
 BACKLOG_MAX_S  = 90.0   # ... and dropped when older than this (wall time)
-VLM_MIN_GAP_S  = 2.0    # between VLM queries (the gateway rate-limits: HTTP 429 at ~1 query / 2.5 s)
+VLM_MIN_GAP_S  = 4.0    # integration (real dog 26 Nov full3: 5 HTTP 429 pauses, 4 timeouts at 2.0 s; was 2.0)
+                        # between VLM queries (the gateway rate-limits: HTTP 429 at ~1 query / 2.5 s)
 CLIP_MIN_GAP_S = 1.5    # between local CLIP queries (CPU)
 CLIP_THREADS   = 2
 REVISIT_S      = 30.0   # the same cell from the same heading is judged again only after this ...
 HEADING_BIN    = 45.0   # ... heading bins in degrees
+FLAT_STD       = 8.0    # integration (real dog 26 Nov full2): grey std of the 32x24 thumbnail below this = one flat
+                        # colour (a wall or the floor point-blank): no VLM query (it answers 'nothing there')
+ROOM_GUESS_S   = 20.0   # integration (full2: M05 'waiting' all run): a survivor with no room after this long takes the
+                        # room of the nearest decided cell (within ROOM_GUESS_M), so it is reported at all
+ROOM_GUESS_M   = 1.6
+OWN_CELL_WAIT_S = 60.0  # integration: a hazard/object's room from its own cell's vote; others only after this
+# integration (real dog 26 Nov full2: QR "My friend is in the market.", the QR-less survivor never seen, M05 never
+# sent; booklet: the QR text hints the other survivor's room type): with no QR-less poster seen, M05 is sent with
+# the room the QR names (5 points for scene_type alone); a seen poster always replaces it. SCENE_QR_HINT_M05=0: off
+QR_HINT_M05    = os.environ.get('SCENE_QR_HINT_M05', '1').lower() not in ('0', 'false', 'off', 'no')
 SAME_VIEW_DIFF = 6.0    # mean grey change of a 32x24 thumbnail below this = same view as the last query
 OTHER_VIEW_DIFF = 14.0  # ... above this vs. the last query of the same cell+heading = worth judging again
 VLM_WEIGHT, CLIP_WEIGHT = 1.0, 0.6
@@ -257,6 +268,15 @@ CONFIRM_N   = {'vlm': 1, 'clip': 2}   # sightings before a survivor/hazard/objec
 CONFIRM_SCORE = 0.85                  # ... or one sighting this sure (CLIP poster prob; posters are seen briefly)
 QR_PAIR_M   = 1.2       # a QR this close to a survivor belongs to it
 MIN_RESEND_S = 2.0
+NO_SLOT_RETRY_S = 10.0      # a report rejected with "no active competition slot": resent this often
+
+
+def no_slot(res):
+    """The server turned the report down only because no competition slot is open yet."""
+    if not isinstance(res, dict) or str(res.get('status', '')).lower() == 'accepted':
+        return False
+    txt = ' '.join(str(res.get(k, '')) for k in ('reason', 'message', 'detail', 'error')).lower()
+    return 'no active' in txt and 'slot' in txt
 POS_SETTLE_S = 5.0      # integration: a task already sent changes only after the new answer held this long
 
 ROOM_COLORS = {'kitchen': (1.0, 0.55, 0.0), 'market': (0.2, 0.8, 0.2), 'workshop': (0.55, 0.35, 0.2),
@@ -293,6 +313,19 @@ def tf_matrix(tr):
                   [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                   [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
     return R, np.array([t.x, t.y, t.z])
+
+
+def qr_room_hint(text):
+    """integration: the scene type a QR message names ("My friend is in the market." -> 'market'), or None."""
+    t = ' ' + re.sub(r'[^a-z]+', ' ', str(text).lower()) + ' '
+    alias = {'fitness_centre': ('fitness centre', 'fitness center', 'gym'), 'clothes_shop': ('clothes shop',
+             'clothing shop', 'clothes store'), 'cleaning_room': ('cleaning room',), 'furniture_shop':
+             ('furniture shop', 'furniture store')}
+    for st in SCENE_TYPES:
+        for w in alias.get(st, (st.replace('_', ' '),)):
+            if f' {w} ' in t:
+                return st
+    return None
 
 
 def validate(p, check_group=True):
@@ -694,9 +727,15 @@ class Reporter:
             for tid, key, p, why in todo:
                 res = {'status': 'dry-run'} if DRY_RUN else self.post(p)
                 st = str(res.get('status', 'error'))
+                if no_slot(res):
+                    st = 'pending'
                 with self.lock:
                     if st == 'error':
                         self.sent[tid] = (None, time.time())          # retry after MIN_RESEND_S
+                    elif st == 'pending':
+                        # real dog 26 Nov: "No active competition slot" before the slot opened lost
+                        # M02-M04. Not done: send again in about NO_SLOT_RETRY_S
+                        self.sent[tid] = (None, time.time() - MIN_RESEND_S + NO_SLOT_RETRY_S)
                     else:
                         self.sent[tid] = (key, time.time())           # accepted/rejected: resend only if it changes
                     self.info[tid] = {'status': st, 'payload': p, 'reply': res, 'why': why,
@@ -1436,8 +1475,11 @@ class SceneNew(Node):
         fresh = (now - qt > (revisit / (2 if cues else 1)) or qthumb is None
                  or np.abs(thumb - qthumb).mean() > OTHER_VIEW_DIFF)        # same cell, but a different picture
         reason = None
+        flat = float(thumb.std()) < FLAT_STD   # integration: one flat colour (wall / floor point-blank)
         if sharp < BLUR_MIN and not cues:
             self.n_skipped['blank/blurry'] += 1
+        elif flat and not cues:
+            self.n_skipped['flat colour'] += 1
         elif cd is not None and cd < 0.25 and not cues:
             self.n_skipped['too close'] += 1
         elif not new_view:
@@ -1446,6 +1488,11 @@ class SceneNew(Node):
             self.n_skipped['cell seen'] += 1
         else:
             reason = 'cues' if cues else 'new view'
+        if look is not None and flat and not cues:
+            # integration: the mission asked, but the camera sees one flat colour: say so at once (no VLM time)
+            self.publish_judged({'look': look['id'], 'error': 'flat colour frame (wall or floor point-blank)'})
+            self.look = None
+            look = None
         if look is not None:                # integration: the mission asked for this view (a room photo)
             reason = 'look'
         if reason and self.brain_mode != 'none':
@@ -1775,7 +1822,8 @@ class SceneNew(Node):
                                  'brain': mode, 'scene_type': ans.get('scene_type'),
                                  'scene_confidence': ans.get('scene_confidence'),
                                  'objects': ans.get('objects') or [], 'hazard': ans.get('hazard'),
-                                 'survivor': bool(ans.get('survivor')), 'dt': round(dt, 2)})
+                                 'survivor': bool(ans.get('survivor')),
+                                 'survivor_qr': ans.get('survivor_qr'), 'dt': round(dt, 2)})
             time.sleep(max(0.0, (VLM_MIN_GAP_S if mode == 'vlm' else CLIP_MIN_GAP_S) - dt))
 
     def near_w(self, pose, scan, box, w, h):
@@ -2014,6 +2062,10 @@ class SceneNew(Node):
             r, _ = self.cell_room(cell)
             if r:
                 return r, 'cell vote'
+            if thing.kind in ('hazard', 'object') and time.time() - thing.first < OWN_CELL_WAIT_S:
+                # integration (real dog 26 Nov full3: radioactive at [0,-1.02] sent as 'clinic', the room
+                # in view at [2.04,0]): a sign / object with a cell waits for that cell's own vote first
+                return None, ''
         if thing.rooms:
             return thing.rooms.most_common(1)[0][0], 'seen with'
         r = self.room_around(thing.first, thing.last)
@@ -2024,6 +2076,18 @@ class SceneNew(Node):
         r = self.room_before(thing.first)
         if r:
             return r, 'last room before'
+        # integration (real dog 26 Nov full2: survivor #2 seen at 1:09 and never reported, M05 'waiting' all run):
+        # after ROOM_GUESS_S with no room from any view, the nearest decided room cell, so it is sent at all (a
+        # better answer later replaces it)
+        if thing.kind == 'survivor' and time.time() - thing.first > ROOM_GUESS_S and thing.xy() is not None:
+            best, bd = None, ROOM_GUESS_M
+            for c in list(self.cells):
+                rc, _ = self.cell_room(c)
+                d = math.dist(c, thing.xy())
+                if rc and d < bd:
+                    best, bd = rc, d
+            if best:
+                return best, f'nearest room cell {bd:.1f} m (guess)'
         return None, ''
 
     def room_around(self, t1, t2, pad=ROOM_WINDOW_S / 2):
@@ -2101,6 +2165,13 @@ class SceneNew(Node):
                 text = self.qr_near(t)
                 if text:
                     self.attach_qr(t, text, 'next to it on the map')
+                elif t.label == 'unk':
+                    # integration (real dog 26 Nov full3: the clinic poster with the QR, 'unk' at 01:09, went
+                    # out as M05): a QR read within 30 s of an undecided poster's sightings is its QR
+                    for text_, q_ in list(self.qrs.items()):
+                        if abs(q_['first'] - t.first) < 30.0 or abs(q_['first'] - t.last) < 30.0:
+                            self.attach_qr(t, text_, 'read within 30 s of it')
+                            break
         sv = self.confirmed(self.survivors)
         # M03: the conscious survivor = the one with a QR code
         with_qr = [t for t in sv if t.label == 'qr']
@@ -2125,7 +2196,13 @@ class SceneNew(Node):
             if m03 is None:
                 # the QR is beside the conscious survivor: until the poster itself is recognised, report M03
                 # at the QR (same cell, same room)
-                rp.submit('M03', qroom or self.room_before(q['first']) or '', '', qcell or q.get('guess'),
+                qroom = qroom or self.room_before(q['first']) or self.room_around(q['first'], q['first'])
+                if not qroom and qcell is not None:
+                    # integration (full3: M03 never sent, 'scene_type not known yet'): the nearest decided room
+                    near_ = sorted((math.dist(c, qcell), self.cell_room(c)[0]) for c in list(self.cells)
+                                   if self.cell_room(c)[0])
+                    qroom = near_[0][1] if near_ and near_[0][0] < ROOM_GUESS_M else None
+                rp.submit('M03', qroom or '', '', qcell or q.get('guess'),
                           why=f'at QR "{qr_text[:30]}" (poster not recognised yet)'
                               + ('' if qcell else (', pos guessed' if q.get('guess') else ', no pos')))
         # M05: the survivor WITHOUT a QR code. The QR message says nothing about where it is (rules 2026-11-24).
@@ -2133,8 +2210,16 @@ class SceneNew(Node):
         # be read) is that one survivor seen several times. dog_2026-11-23: measured at 20 s (good odometry, no
         # room in view), seen again by the toy stove at 45 s ('kitchen', odometry broken, position only guessed).
         # -> pos from the best measured sighting, room from the views that showed the poster with its room.
-        unk = [t for t in sv if t.label == 'unk' and time.time() - t.last > QR_SAME_TIME_S + 1.0]
+        # (integration, full3: and 20 s after it was first seen, the QR's chance to be read and paired)
+        unk = [t for t in sv if t.label == 'unk' and time.time() - t.last > QR_SAME_TIME_S + 1.0 and
+               time.time() - t.first > 20.0]
         noqr = [t for t in sv if t.label == 'noqr'] + unk
+        hint_ = None
+        if QR_HINT_M05:
+            for text in sorted(self.qrs, key=lambda k: self.qrs[k]['first']):
+                hint_ = qr_room_hint(text)
+                if hint_:
+                    break
         if noqr:
             t = max(noqr, key=lambda t: (t.measured(), t.label == 'noqr', t.score))   # measured pos first
             seen = Counter()
@@ -2144,8 +2229,20 @@ class SceneNew(Node):
                 r, src = seen.most_common(1)[0][0], 'seen with' + (f' (over {len(noqr)} tracks)' if len(noqr) > 1 else '')
             else:
                 r, src = self.room_of(t)
+            if hint_:
+                r, src = hint_, 'the QR hint'      # integration: the organisers' hint beats a view's room
             rp.submit('M05', r or '', '', t.cell(),
                       why=f'survivor #{t.id} without QR, room by {src}{self.why_pos(t)}')
+        elif hint_:
+            # integration: no QR-less poster seen: the room a QR names ("My friend is in the market."). Its pos
+            # is that room's decided cell, else fixed at the first send (full3: 9 M05 sends as the
+            # placeholder followed the dog)
+            cells_ = [c for c in list(self.cells) if self.cell_room(c)[0] == hint_]
+            pos = cells_[0] if cells_ else getattr(self, 'hint_m05_pos', None)
+            if pos is None:
+                pos = self.hint_m05_pos = tuple(self.last_good_cell or (0.0, 0.0))
+            rp.submit('M05', hint_, '', pos,
+                      why=f'room named by the QR (poster not seen)' + ('' if cells_ else ', pos a placeholder'))
 
     # ---------- outputs ----------
     def draw_debug(self, small, signs, faces):

@@ -259,6 +259,25 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   OFF by default since 26 Nov 06:40Z (LITE3_EDGE_BACKOFF=true): the edge map can't tell the way
   down from a ledge up; K tr1033b backed up the triangles' 21 cm ledge. Needs a step-down check first.
 
+- 26 Nov 2026 (card "Yes, over 22 cm ok if 0.75 m+ tall"): the 22 cm first-step limit on stairs-shaped
+  tracks becomes 25 cm when the track is 0.75 m+ tall (the real stairs read step 0.23, h 0.86).
+- 26 Nov 2026 (caven): explore run dry with the stairs not done: one more go at each given-up
+  stairs-like track (typed/ever stairs, or h 0.6+ on a 0.6-1.0 m face), once a track.
+
+- 26 Nov 2026 07:31Z (card "Yes, switch it off"): the earlier 26 Nov rule "no blind square-on walk
+  into a cell Nav2 can't reach (marked blocked from that side only)" is OFF by default
+  (LITE3_BLOCKED_MARK=true turns it on). Trial 2 A/B: 3/6 both ways, all 0-point opening freezes with it on.
+
+- 26 Nov 2026 (card "Yes, slow sideways walk off"): up on a tile top, the next cell 60-120 deg to
+  the side and no straight walk off: one slow sideways walk (0.10 m/s, box gait, up to 0.6 m, map
+  clear that side, until off), once a spot, before the stepped turns (LITE3_SIDE_WALK_OFF).
+
+- 26 Nov 2026 (caven, scoring rule): the final stop counts only after 3 s standing still in the
+  final cell with all four feet inside and clear of the frame. The mission holds 4 s
+  (LITE3_FINAL_HOLD_S) and, out in the final cell, walks on / backs off so the feet (about
+  +-0.20 m along, +-0.15 m across the body centre) stay 0.12 m+ inside the frame, logging the
+  smallest foot-to-frame clearance. The drone's 0.25 m step out comes only after the hold.
+
 ## D. Rooms, scans and reports
 
 1. Rooms open off the main corridor. Floor height is not a room cue. Detect rooms with the
@@ -279,6 +298,14 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 8. Survivor position: photo bearing + LiDAR range. Results go on the TA topics; the location
    report format is a placeholder until the organisers publish theirs. (12, 21 Nov)
 9. Room photos (D3) are on by default (`room_photos`, LITE3_ROOM_PHOTOS). (22 Nov)
+11. STAIRS_CHECK (stairs_check.py, real dog only): a borderline track (0.40 m+ tall, not
+    stairs-shaped) gets a VLM photo from the line-up spot with a broad OR prompt (steps, shiny
+    metal, tread/drain-cover plate, cross patterns, rails). Yes: stairs plan + stairs credit test;
+    two "no"s drop only a detector-typed 'stairs'; a clear shape fit is never asked, so a "no"
+    never stops it (LITE3_STAIRS_CHECK). (caven 26 Nov "yes sure", relayed with his message)
+10. M05 from the QR hint: with no QR-less survivor poster seen, M05 is sent with the room the QR
+    message names ("My friend is in the market." -> market); a seen poster always replaces it
+    (scene_agnes, SCENE_QR_HINT_M05, default on). (caven card 26 Nov "Yes, use the QR's room")
 
 ## E. Removed assumptions: do not reintroduce
 

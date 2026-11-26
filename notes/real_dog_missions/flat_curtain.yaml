@@ -1,0 +1,13 @@
+# Explore that has to find and go through a curtain (caven 2026-11-26).
+# Area: 2 columns x 4 rows of 1.02 m tiles, all flat. Dog starts in the middle of the LEFT column's
+# first tile, facing along the columns. Put the curtain across one column a tile or two ahead
+# (not straight in front of the dog), so the dog has to find it and line up itself.
+# Bounds [behind, ahead, right, left] in metres from the start tile's middle.
+on_fail: operator
+wait_for_start: true
+time_limit: 420
+steps:
+  - auto_mode: true
+  - gait: rug_general
+  - explore: {bounds: [-0.51, 3.57, -1.53, 0.51], timeout: 360, depth_first: true, cell: 1.02,
+              scan_walls: true, stop_when_all_visited: true}

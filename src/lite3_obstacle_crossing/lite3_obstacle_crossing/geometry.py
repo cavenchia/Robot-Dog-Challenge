@@ -777,6 +777,15 @@ def grid_snap_candidate(cand, grid, robot_xy, max_height=0.55):
     u = min(max(u, xmin + 1e-3), xmax - 1e-3)
     v = min(max(v, ymin + 1e-3), ymax - 1e-3)
     i, j = math.floor((u - xmin) / cell), math.floor((v - ymin) / cell)
+    # ... unless the footprint's centre lies well (0.25 m+) past that cell: then its centre's
+    # cell. Real dog 26 Nov full2: the row 1 middle tile, seen diagonally from the left column,
+    # snapped by its corner into the flat cell beyond (terrain_cell 1, entry (1.53,-1.02) yaw
+    # 0), the same tile as course_step 33 from the other side: three failed line-ups
+    cu_, cv_ = local(*fp.center)
+    lo_u, lo_v = xmin + i * cell, ymin + j * cell
+    past = max(lo_u - cu_, cu_ - (lo_u + cell), lo_v - cv_, cv_ - (lo_v + cell))
+    if past > 0.25 and xmin <= cu_ <= xmax and ymin <= cv_ <= ymax:
+        i, j = math.floor((cu_ - xmin) / cell), math.floor((cv_ - ymin) / cell)
     ru, rv = local(*robot_xy)
     if math.floor((ru - xmin) / cell) == i and math.floor((rv - ymin) / cell) == j:
         return cand

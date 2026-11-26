@@ -93,6 +93,10 @@ APPROACH_ROLL_STOP = float(os.environ.get('LITE3_APPROACH_ROLL_STOP', '0') or 0.
 # LITE3_STAIRS_PUSH=false keeps the stairs out of it. The AI stairs gait has no stall rule
 STAIRS_PUSH = os.environ.get('LITE3_STAIRS_PUSH', 'true').strip().lower() not in ('false', '0', 'no')
 # caven 2026-11-25 card: a tile reading a first step over this is never stairs-shaped
+# a tile-like track not in view from the pre-stage pose: squared up and approached on its last
+# pose (true) or the attempt retried (false, since 26 Nov: those approaches ended on the edge)
+BLIND_TILE_APPROACH = os.environ.get('LITE3_BLIND_TILE_APPROACH', 'false').lower() in \
+    ('true', '1', 'yes')
 STAIRS_SHAPED_MAX_STEP = float(os.environ.get('LITE3_STAIRS_SHAPED_MAX_STEP', '0.22') or 0.22)
 
 
@@ -1625,6 +1629,19 @@ class CrossingManager(Node):
                     # unknown 3}, squared up on its last-seen pose, fell at its 18 cm edge
                     raise Aborted(f'stairs {o.id} seen in only {o.observations} clouds and not in '
                                   'view from the pre-stage pose: not crossing it blind')
+                refused_ = self.__dict__.setdefault('blind_refused', {})
+                if not BLIND_TILE_APPROACH and o.type not in ('curtain', 'stairs') and \
+                        (str(o.type).startswith('terrain') or o.type in ('course_step', 'unknown')) and \
+                        not self.stairs_shaped_step(o) and refused_.get(o.id, 0) < 2:
+                    # (twice at most per track, then the blind approach as before: R112 E tr1102,
+                    # B tr1105, the stairs' line-up spot on triangles 13/29, refused every
+                    # time, so neither the tile nor the stairs was ever crossed)
+                    refused_[o.id] = refused_.get(o.id, 0) + 1
+                    # a tile not in view from the pre-stage pose: no blind APPROACH on its old
+                    # pose. L tr1062/tr1023, E961, G957/G958 t1: that APPROACH ended with the
+                    # front legs on the real edge (tilt 18-22), every crossing refused after
+                    raise Retryable(f'{o.type} {o.id} not in view from the pre-stage pose: no '
+                                    'blind approach to a tile')
                 # Confirmed earlier but not seen from here (grid course seed 3: a 1.1 m
                 # triangles cell 0.6 m in front of the camera gave no detection at all). Line
                 # up on where it was seen; SLAM is paused, so the map pose holds still.
@@ -1763,6 +1780,15 @@ class CrossingManager(Node):
                         prog_best, prog_t = err_, time.monotonic()
                     elif time.monotonic() - prog_t > 6.0:
                         self.send_vel()
+                        if o.type == 'curtain' and abs(ex) < 0.15 and abs(ey) < 0.22 and \
+                                abs(eyaw) < math.radians(10.0):
+                            # the curtain's doorway is 0.94 m for a 0.37 m dog: 0.2 m off its line
+                            # is still inside it (as the square-up timeout above). H tr1131 t2:
+                            # stuck at y -0.17, then "blocked there before: not again" x2 in 4 s
+                            self.get_logger().warn(
+                                f'square-up blocked {ey:+.2f} m to the side of curtain {o.id}: '
+                                'inside its doorway, crossing from here')
+                            return o
                         raise Retryable(f'square-up blocked: no progress for 6 s (x {ex:+.2f} '
                                         f'y {ey:+.2f} m)')
                 else:
@@ -2339,7 +2365,9 @@ class CrossingManager(Node):
         h_min = 0.50 if step_ >= 0.18 else 0.55
         if not (h_min <= h <= RAIL_MAX and 0.6 <= w <= 1.0):
             return False
-        if step_ > STAIRS_SHAPED_MAX_STEP:
+        if step_ > (0.25 if h >= 0.75 else STAIRS_SHAPED_MAX_STEP):
+            # (up to 25 cm when 0.75 m+ tall: caven 2026-11-26 card "Yes, over 22 cm ok if
+            # 0.75 m+ tall"; the real stairs read step 0.23 h 0.86 on the dog, no tile is that tall)
             # a first step over 22 cm is no stairs (caven 2026-11-25 card "Yes, not over 22
             # cm"; B tr608 t2: troughs/pipe at step 0.24 h 0.60 crossed in H-Step, fell at a
             # 16 cm edge). Real stairs read 0.14-0.19
@@ -2354,7 +2382,46 @@ class CrossingManager(Node):
 
     def plan_type(self, o):
         """The type whose plan and gait a crossing of o uses."""
-        return 'stairs' if self.stairs_shaped_step(o) else o.type
+        return 'stairs' if self.stairs_shaped_step(o) or self.vlm_stairs(o) else o.type
+
+    def vlm_stairs(self, o):
+        """STAIRS_CHECK said yes for this track (stairs_check.py)."""
+        return o is not None and self.__dict__.get('stairs_verdicts', {}).get(o.id) is True
+
+    def stairs_check(self, o, gh):
+        """STAIRS_CHECK (stairs_check.py) once per track, squared up at the line-up spot: only a
+        borderline track (0.40 m+ tall, not stairs-shaped), on the real dog (curtain_check
+        'vlm'). caven 26 Nov "yes sure" to a VLM stairs photo check."""
+        import os
+        if self.p.get('curtain_check') != 'vlm' or \
+                os.environ.get('LITE3_STAIRS_CHECK', 'true').lower() in ('0', 'false', 'off', 'no'):
+            return
+        ty_ = str(o.type)
+        h = float(getattr(o, 'max_height', 0.0) or 0.0)
+        if h < 0.40 or self.stairs_shaped_step(o) or not (
+                ty_ in ('stairs', 'stairs?', 'unknown', 'course_step') or ty_.startswith('terrain')):
+            return
+        verdicts = self.__dict__.setdefault('stairs_verdicts', {})
+        if o.id not in verdicts:
+            from .curtain import CurtainView
+            from .stairs_check import STAIRS_CHECK
+            self.set_state('STAIRS_CHECK', gh)
+            self.send_vel()
+            try:
+                verdicts[o.id] = STAIRS_CHECK(CurtainView(self, o))
+            except Aborted:
+                raise
+            except Exception as e:      # a bug in the check: as before
+                self.get_logger().error(f'STAIRS_CHECK failed: {e!r}; crossing as before')
+                verdicts[o.id] = None
+        v = verdicts[o.id]
+        if v is False and ty_ == 'stairs':
+            raise Aborted(f'STAIRS_CHECK: {ty_} {o.id} (h {h:.2f}, not stairs-shaped) is not the '
+                          f'stairs: {NOT_PASSABLE}')
+        self.get_logger().info(f'STAIRS_CHECK: {ty_} {o.id} h {h:.2f}: '
+                               + ('the stairs: crossing with the stairs plan' if v else
+                                  'not the stairs: crossing as before' if v is False else
+                                  'no answer: crossing as before'))
 
     def multi_cell(self, o, plan):
         """A track deeper than multi_cell_depth is cells back to back that the detector saw as
@@ -2828,6 +2895,8 @@ class CrossingManager(Node):
         o = self.square_up(o.id, gh)
         if o.type == 'curtain' and getattr(self, 'planned_type', '') == 'curtain':
             self.curtain_check(o, gh)
+        elif o.type != 'curtain':
+            self.stairs_check(o, gh)
         # The plan uses the depth seen from close up, which is the most accurate.
         self.planned_type = o.type      # what it was crossed as, for the result
         plan = self.config.plan(self.plan_type(o), o.depth, o.entry_step_height,
@@ -2874,7 +2943,8 @@ class CrossingManager(Node):
         # teammate can replace; its default runs this same plan (docs/STAIRS_FUNCTION.md)
         start = self.robot(p['global_frame'])
         total = sum(seg.distance for seg in plan)
-        if o.type == 'stairs' or (p.get('stairs_ai', False) and self.stairs_shaped_step(o)):
+        if o.type == 'stairs' or (p.get('stairs_ai', False) and (
+                self.stairs_shaped_step(o) or self.vlm_stairs(o))):
             # (stairs-shaped under another label: the AI stairs too, caven 2026-11-25 card
             # "Yes, AI when stairs-shaped"; with stairs_ai off it runs the same H-Step plan)
             from .stairs import STAIRS, StairsRun
@@ -3311,7 +3381,12 @@ class CrossingManager(Node):
                 # planned as the stairs, relabelled triangles on the way over (the top step
                 # averaged under 11.5 cm): still the stairs (4x6c round 127 seed 510, no exit)
                 done_as = 'stairs'
-            result.message = f'crossed obstacle {o.id} ({done_as})'
+            # (marked when it went the stairs way by its shape: the mission then runs its stairs
+            # credit test, rise + ended across, on it. H tr1052 t2: triangles 16 crossed as the
+            # stairs +0.13 m, no credit, the stairs hunted to the end)
+            sh_ = ' stairs-shaped' if done_as != 'stairs' and (
+                self.stairs_shaped_step(o) or self.vlm_stairs(o)) else ''
+            result.message = f'crossed obstacle {o.id}{sh_} ({done_as})'
             gh.succeed()
         except Aborted as e:
             self.send_vel()
