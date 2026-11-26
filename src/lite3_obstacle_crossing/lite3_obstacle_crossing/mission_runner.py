@@ -8247,6 +8247,16 @@ class MissionRunner(Node):
                             f'in cell {sorted(nsq)[0]} (no square-on way in): not a Nav2 target',
                             throttle_duration_sec=10.0)
                         continue
+                    rm_ = fc & (set(self.room_cells()) |
+                                getattr(self, 'explore_room_cells', set()))
+                    if rm_ and cells.of(robot[0], robot[1]) not in rm_:
+                        # never into a room (caven 21 Nov), by a frontier leg either: E tr1581
+                        # t1, "frontier into cell (0, 0)" walked into the kitchen
+                        self.get_logger().info(
+                            f'explore: frontier at ({f.centroid[0]:.1f},{f.centroid[1]:.1f}) '
+                            f'in room cell {sorted(rm_)[0]}: not a target',
+                            throttle_duration_sec=10.0)
+                        continue
                     risky = next((c for c in fc if self.stairs_like_in(c) is not None), None)
                     if risky is not None:
                         # maybe the stairs, untyped: Nav2 doesn't block a 15 cm stair and drove
