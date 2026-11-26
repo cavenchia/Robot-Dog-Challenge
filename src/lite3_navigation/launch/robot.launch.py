@@ -93,6 +93,10 @@ def setup(context):
         # the real stairs' first step reads 0.08 m+ (sims 0.12 against phantom retypes)
         actions += [SetEnvironmentVariable('LITE3_TALL_STAIRS_STEP_MIN', '0.08'),
                     LogInfo(msg='real dog: LITE3_TALL_STAIRS_STEP_MIN 0.08')]
+    if not os.environ.get('LITE3_STAIRS_MAX_H'):
+        # the real stairs' handrails may read tall: only a 1.20 m+ stairs track is a wall
+        actions += [SetEnvironmentVariable('LITE3_STAIRS_MAX_H', '1.20'),
+                    LogInfo(msg='real dog: LITE3_STAIRS_MAX_H 1.20')]
     if not os.environ.get('LITE3_TURN_BACKOFF'):
         # the slow back-off off a tile before a ~180 deg turn: real dog only (caven 26 Nov 16:20Z
         # card "Off in sims only": the legless sim dog's hind end drops off the edge, 0 of 8)
