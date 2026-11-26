@@ -763,6 +763,15 @@ class CrossingManager(Node):
         if want is not None and o.type != want:
             o = copy.deepcopy(o)
             o.type = want
+        if o.type != 'stairs' and want is None and (
+                o.id in self.__dict__.get('stairs_retyped', ()) or self.tall_stairs_track(o)):
+            # the stairs by STAIRS_CHECK / DEPTH_STAIRS, or 0.70 m+ tall with a 0.10-0.25 m first
+            # step on a 0.6-1.0 m face (the mission's tall_stairs): the stairs for the whole
+            # crossing, square-up included (real dog 26 Nov stairs2: triangles 1 refused blind
+            # at square-up, "0.70 m+ tall ... the stairs" only 16 s after the hand-over)
+            self.__dict__.setdefault('stairs_retyped', set()).add(o.id)
+            o = copy.deepcopy(o)
+            o.type = 'stairs'
         o = self.curtain_on_cell_line(self.box_face_to_dog(self.square_to_grid(o)))
         nd = getattr(self, 'side_nudge', {}).get(getattr(o, 'id', None))
         if nd is not None and getattr(o, 'entry_pose', None) is not None:
@@ -772,6 +781,29 @@ class CrossingManager(Node):
             o.entry_pose.position.x += nd[0]
             o.entry_pose.position.y += nd[1]
         return o
+
+    @staticmethod
+    def tall_stairs_track(o):
+        """mission_runner.tall_stairs: a tile-like or untyped track 0.70 m+ tall (LITE3_TALL_STAIRS_H)
+        to RAIL_MAX, first step 0.10-0.25 m, face 0.6-1.0 m."""
+        import os
+        from .obstacle_types import RAIL_MAX
+        ty_ = str(getattr(o, 'type', ''))
+        if not (ty_ in ('course_step', 'unknown', 'stairs?') or ty_.startswith('terrain')):
+            return False
+        h = float(getattr(o, 'max_height', 0.0) or 0.0)
+        st = float(getattr(o, 'entry_step_height', 0.0) or 0.0)
+        w = float(getattr(o, 'face_width', 0.0) or 0.0)
+        th = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))
+        return th <= h <= RAIL_MAX and 0.10 <= st <= 0.25 and 0.6 <= w <= 1.0
+
+    def tall_track(self, o):
+        """The stairs, stairs-shaped, or a tile-like track 0.40 m+ tall: lined up from 0.9 m and
+        STAIRS_CHECK'd before a blind refusal."""
+        h = float(getattr(o, 'max_height', 0.0) or 0.0)
+        ty_ = str(getattr(o, 'type', ''))
+        return ty_ == 'stairs' or self.stairs_shaped_step(o) or (h >= 0.40 and (
+            ty_.startswith('terrain') or ty_ in ('course_step', 'unknown', 'stairs?')))
 
     def box_face_to_dog(self, o):
         """Under LITE3_BOX_TILES, with the course grid known: a terrain track in the cell next to
@@ -1684,7 +1716,21 @@ class CrossingManager(Node):
                 o = self.track_by_id(obstacle_id)
                 if o is None or not o.confirmed:
                     raise Retryable('square-up: obstacle not in view from the pre-stage pose')
-                if o.type == 'stairs' and o.observations < 10:
+                if o.type != 'stairs' and o.type != 'curtain' and self.tall_track(o) and \
+                        o.id not in self.__dict__.get('stairs_verdicts', {}):
+                    # not in view from here and tall: ask DEPTH_STAIRS / STAIRS_CHECK before any
+                    # blind refusal (real dog 26 Nov stairs2/3: the stairs as triangles 1, lost
+                    # by the LiDAR 0.5 m out, "no blind approach to a tile", never checked)
+                    self.send_vel()
+                    self._stairs_probe = True
+                    try:
+                        self.stairs_check(o, gh)
+                    finally:
+                        self._stairs_probe = False
+                    o = self.track_by_id(obstacle_id) or o
+                    self.set_state('SQUARE_UP', gh)
+                if o.type == 'stairs' and o.observations < 10 and \
+                        o.id not in self.__dict__.get('stairs_retyped', ()):
                     # stairs typed on a handful of clouds and not in view now: not crossed blind
                     # in H-Step. E real_716r5: the pipe tile typed '26:stairs' on x5 {stairs 2,
                     # unknown 3}, squared up on its last-seen pose, fell at its 18 cm edge
@@ -2563,7 +2609,7 @@ class CrossingManager(Node):
                 self.get_logger().error(f'DEPTH_STAIRS failed: {e!r}; STAIRS_CHECK alone')
             try:
                 v, fills, frac = STAIRS_CHECK(CurtainView(self, o))
-                if v is True and fills is False:
+                if v is True and fills is False and not getattr(self, '_stairs_probe', False):
                     self.get_logger().info(f'STAIRS_CHECK: {ty_} {o.id}: the stairs, but not '
                                            'filling the frame: squaring up once more')
                     o = self.square_up(o.id, gh)
@@ -2900,6 +2946,27 @@ class CrossingManager(Node):
                 self.get_logger().info(f'already in line {along:.2f} m in front of it: no Nav2')
                 self.standoff = max(along, 0.2 if push else p['cross_standoff'])
                 ok = True
+                back = 0.90 - along
+                if not push and back > 0.05 and self.tall_track(o) and self.map is not None:
+                    # tall (the stairs, 0.40 m+): the LiDAR loses a 0.7 m step unit from 0.5 m
+                    # (real dog 26 Nov stairs2/3): back straight off to 0.9 m when the map has
+                    # the room behind
+                    r_ = self.robot(p['global_frame'])
+                    half = self.config.robot_length / 2
+                    room = free_distance(Grid.from_msg(self.map), r_[0], r_[1], r_[2] + math.pi,
+                                         skip=0.1, max_range=half + back + 0.3,
+                                         half_width=0.15) if r_ is not None else 0.0
+                    back = min(back, room - half - 0.10)
+                    if back > 0.05:
+                        self.get_logger().info(f'{o.type} {o.id} tall (h {o.max_height:.2f}): '
+                                               f'backing {back:.2f} m to line up 0.9 m out')
+                        try:
+                            self.drive_straight(back, p['backout_speed'], gh, 'BACK_OFF',
+                                                back / p['backout_speed'] * 3 + 5, True,
+                                                reverse=True)
+                        except Retryable as e:
+                            self.get_logger().warn(f'back-off for the line-up: {e}')
+                        self.standoff = max(self.standoff, along + self.last_along)
             elif first + 0.6 < along <= p['direct_max'] + first and abs(lat) < 0.25 \
                     and self.map is not None:
                 # further back but on its axis, with a low terrain cell (gravel) between: the
