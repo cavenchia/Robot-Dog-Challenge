@@ -128,6 +128,8 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 # LITE3_SIDE_WALK_OFF=true turns it on
 SIDE_WALK_OFF = os.environ.get('LITE3_SIDE_WALK_OFF', 'false').lower() not in ('false', '0', 'no')
 SIDE_WALK_SPEED = 0.10
+# caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
+JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
 # (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is
 START_FIT = os.environ.get('LITE3_START_FIT', 'true').lower() not in ('false', '0', 'no')
@@ -3894,6 +3896,66 @@ class MissionRunner(Node):
             return False
         return True
 
+    def junction_look(self, robot, left, reserve):
+        """caven 26 Nov 11:10Z: "if the terrain tile is in a junction, it should look around
+        instead. to fill the map and spot any unseen stuff. it should not prioritise going
+        straight off." Up and level (under 8 deg) on a terrain tile with 3+ open sides, once a
+        cell: stepped turns (30 deg max, the usual settle and tilt guards) to face each open
+        side not stood in yet, ~4 s each for the LiDAR and a VLM frame (a room photo when the
+        scene node runs). Not on a pass-through tile (2 open sides), not leaning, not with
+        under 60 s over the reserve. LITE3_JUNCTION_LOOK=false turns it off. True if it
+        looked."""
+        if not JUNCTION_LOOK or not BOX_TILES or robot is None or \
+                getattr(self, 'cells', None) is None or getattr(self, '_leveling', False):
+            return False
+        cells = self.cells
+        cur = cells.of(robot[0], robot[1])
+        done = self.__dict__.setdefault('junction_looked', set())
+        if cur is None or cur in done or not (self.raised() or self.up_on_box()) or \
+                self.terrain_in_cell(cells, cur) is None or self.leaning_steep(8.0) or \
+                (left is not None and left <= reserve + 60.0):
+            return False
+        open_ = [n for n in cells.neighbours(cur) if self.cell_open_to(cur, n)]
+        if len(open_) < 3:
+            return False
+        done.add(cur)
+        sides = [n for n in open_ if n not in cells.first] or open_
+        (cx, cy), _ = cell_centre(cells, cur)
+
+        def ang(n):
+            (nx, ny), _ = cell_centre(cells, n)
+            e = math.atan2(ny - cy, nx - cx) - robot[2]
+            return math.atan2(math.sin(e), math.cos(e))
+        # the 3 nearest the heading, then in one sweep (right to left or back) from the nearer end
+        sides = sorted(sorted(sides, key=lambda n: abs(ang(n)))[:3], key=ang)
+        if abs(ang(sides[-1])) < abs(ang(sides[0])):
+            sides.reverse()
+        self.log(f'junction tile {cur}: look-around {len(sides)} steps (open {open_}, '
+                 f'facing {sides})')
+        self.set_state('EXPLORE:JUNCTION_LOOK')
+        step = math.radians(self.get_parameter('terrain_turn_max_deg').value)
+        self._leveling = True       # (no tile_recover / walk-off from inside the look)
+        try:
+            for n in sides:
+                r_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+                (nx, ny), _ = cell_centre(cells, n)
+                e = math.atan2(ny - r_[1], nx - r_[0]) - r_[2]
+                e = math.atan2(math.sin(e), math.cos(e))
+                if abs(e) > math.radians(10.0):
+                    self.stepped_turn(r_, e, step, 5.0)
+                self.stop()
+                if self.leaning_steep(10.0):
+                    self.log(f'junction tile {cur}: leaning 10+ deg: look-around stopped')
+                    break
+                if getattr(self, 'scene_look_pub', None) is not None:
+                    self.sleep(0.5)
+                    self.scene_look(f'junction {cur} towards {n}', wait=4.0)
+                else:
+                    self.sleep(3.5)
+        finally:
+            self._leveling = False
+        return True
+
     def tile_recover(self, robot, why):
         """The one stuck-on-a-tile rule (caven 2026-11-25 card "All five cuts"; it replaces the
         frozen walk on, the 10 deg frozen turns, the box-centre move, the roll side step, the
@@ -3989,6 +4051,8 @@ class MissionRunner(Node):
             self.get_logger().info(f'{why}: walk off tried here already: stepped turns',
                                    throttle_duration_sec=5.0)
             return None
+        if MissionRunner.junction_look(self, robot, self.time_left(), 0.0):
+            return None             # looked around in 30 deg steps: face() goes on the same way
         self.walk_off_spots.append((robot[0], robot[1], now_t))
         self.log(f'{why}: no turn on the tile, walking straight off first')
         if self.step_off_terrain(robot):
@@ -10177,6 +10241,8 @@ class MissionRunner(Node):
                                  f'{reserve:.0f} s + 20 s')
                 elif self.room_photos(robot):
                     continue
+            if MissionRunner.junction_look(self, robot, left, reserve):
+                continue
             self.retry_retyped(state)
             self.retry_unreached(state, robot, left)
             self.unpin_if_stuck(robot)

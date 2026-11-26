@@ -276,6 +276,11 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 11:06Z (card "Yes, walk on"): nose down 15+ deg on a tile (front legs off the
   far edge): up to 0.35 m slowly forward in a narrow map-clear strip until level, instead of a
   back-off up onto the tile (full6 296-310 s).
+- 26 Nov 2026 ~11:10Z (caven, live testing): "if the terrain tile is in a junction, it should look
+  around instead. to fill the map and spot any unseen stuff. it should not prioritise going
+  straight off." Level on a terrain tile with 3+ open sides, once a cell: stepped turns (30 deg
+  max) to face up to 3 open sides not stood in, ~4 s each (VLM frame); pass-through tiles,
+  leaning 8+ deg or under 60 s over the reserve keep walk-straight-off (LITE3_JUNCTION_LOOK).
 
 - 26 Nov 2026 (caven, scoring rule): the final stop counts only after 3 s standing still in the
   final cell with all four feet inside and clear of the frame. The mission holds 4 s
