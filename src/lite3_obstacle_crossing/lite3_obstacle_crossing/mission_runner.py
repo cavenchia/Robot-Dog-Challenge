@@ -7691,6 +7691,12 @@ class MissionRunner(Node):
             seen.setdefault(o.id, now)
             if o.id in cws_ and o.type != 'stairs':
                 o.type = 'stairs'       # a "curtain" that did not give way (H tr1457)
+            if o.id == getattr(self, 'stairs_credit_id', None):
+                # walked over as the stairs (the climb credit): the stairs, crossed. D tr1645 t2
+                # crossed terrain_cell 16 again 9 s after its credit, in rug_general (scorer:
+                # stairs not in the stairs gait)
+                o.type = 'stairs'
+                o.crossed = True
             if MissionRunner.tall_stairs(o) and o.type != 'stairs':
                 # caven 26 Nov card "Yes" (b7ced1c): 0.75 m+ tall with a first step of 25 cm
                 # or less on a 0.6-1.0 m face is the stairs, whatever the votes. Real dog 26 Nov
