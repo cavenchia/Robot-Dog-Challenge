@@ -7179,6 +7179,22 @@ class MissionRunner(Node):
                                      f'{dead_}: not crossing it (caven 2026-11-25)')
                         continue
                 out.append((d - gw_bonus - must + later, 'gateway', (o, sx, sy)))
+            elif o.type == 'unknown' and cross_ok and not self.done_type('stairs') and \
+                    getattr(o, 'confirmed', False) and self.stairs_shaped_crossing(o) and \
+                    (o.id in state['inspected'] or o.id in getattr(self, 'hint_ids', ()) or
+                     o.id in getattr(self, 'ever_stairs', ())):
+                # looked at, still untyped, but stairs-shaped (rail-high on a stairs-wide face):
+                # cross it, the crossing manager takes it the stairs way (caven 25 Nov card). Real
+                # dog 26 Nov full1/full2: the real stairs, unknown h 0.86 w 0.95, looked at twice
+                # and never crossed
+                sx, sy = x - standoff * math.cos(yaw), y - standoff * math.sin(yaw)
+                d = math.hypot(sx - robot[0], sy - robot[1])
+                lg_ = self.__dict__.setdefault('unknown_stairs_logged', set())
+                if o.id not in lg_:
+                    lg_.add(o.id)
+                    self.log(f'explore: unknown {o.id} is stairs-shaped (h {o.max_height:.2f}, '
+                             f'w {o.face_width:.2f}): a stairs crossing')
+                out.append((d - gw_bonus, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and o.id in state['inspected'] and cross_ok and \
                     o.depth >= 0.4 and self.config.plan('unknown', o.depth,
                                                         o.entry_step_height, 0.45):
@@ -12037,8 +12053,22 @@ class MissionRunner(Node):
                      f'({d:.2f} m, outline {din:.2f} m ahead)')
             return None
         self.log(f'exit: {d:.2f} m out through the gap into the final cell outside the maze')
-        self.walk_straight(d, gait)
-        return lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        # (not stopped by a track out past the outline, or on the wall line: J tr1098 t2, "walk
+        # stopped at 0.35 m: course_step 19 0.89 m ahead", claimed the stop 12 cm short)
+        far_ids = {t.id for t in (self.obstacles.obstacles if self.obstacles else [])
+                   if not b.inside(*pose_xyyaw(t.entry_pose)[:2], -0.15)}
+        self.walk_straight(d, gait, ignore=far_ids)
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if now is None:
+            return None
+        u2, v2 = b.local(now[0], now[1])
+        past = (u2 - b.xmax if lu > 0 else b.xmin - u2) if abs(lu) >= abs(lv) else \
+            (v2 - b.ymax if lv > 0 else b.ymin - v2)
+        if past < 0.30:
+            self.log(f'exit: only {past:.2f} m past the outline after the walk out: not in the '
+                     'final cell outside')
+            return None
+        return now
 
     def final_mode(self):
         return bool(self.get_parameter('exit_final_cell').value)
