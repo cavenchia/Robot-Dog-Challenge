@@ -11922,6 +11922,11 @@ class MissionRunner(Node):
                                  'stopping here')
                         return False
                     robot = out_ or robot
+                    if out_ is None:
+                        # (time nearly up: the stop where it is, said as it is, J tr1075 t2)
+                        outside = False
+                        self.log('exit: time nearly up: stopping inside the gap cell, not out in '
+                                 'the final cell')
                 self.log(f'exit: stopped in the final cell at ({robot[0]:.1f},{robot[1]:.1f}), '
                          f'{"outside the maze, " if outside else ""}facing the drone target')
                 # and still for 2 s before the run ends (H tr522 t2: the stop was scored while
