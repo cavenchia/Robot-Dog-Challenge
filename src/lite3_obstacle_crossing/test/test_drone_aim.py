@@ -215,3 +215,19 @@ def test_find_ball_image_none_without_ball():
     img = ball_scene(160)
     img[60:120, 140:180] = 245
     assert da.find_ball_image(img) is None
+@pytest.mark.parametrize('ball', [(240, 220, 40), (200, 40, 230), (40, 200, 60), (40, 60, 230)])
+def test_find_glow_any_colour_in_warm_hall(ball):
+    """Real hall 27 Nov: warm light (hue ~18, sat ~95), lit ball ~20 px across at 320x240 with
+    two dark seams, a red sign and a purple '2' that are not round."""
+    cv2 = pytest.importorskip('cv2')
+    img = np.zeros((240, 320, 3), np.uint8)
+    img[:] = (150, 185, 215)                                     # warm white-ish hall
+    img[150:, :] = (120, 150, 170)                               # floor
+    img[60:150, 30:38] = (40, 40, 200)                           # tall thin red lettering
+    img[100:130, 120:140] = (150, 60, 120)                       # purple sign
+    cv2.circle(img, (200, 110), 10, ball, -1)
+    cv2.line(img, (200, 100), (200, 120), (90, 110, 120), 1)     # seam
+    hit = da.find_glow(img)
+    assert hit is not None and abs(hit[0] - 200) < 2 and abs(hit[1] - 110) < 2
+    img[95:126, 185:216] = (150, 185, 215)                       # no ball
+    assert da.find_glow(img) is None

@@ -29,6 +29,13 @@ ANCHOR_OBS = 30        # a track seen this often is pinned near where it is (obs
 ANCHOR_R = 0.4         # m: candidates further than this from the pinned spot start a new track
 RAIL_MAX = 0.88        # max_height over this is a curtain post or bar, not a handrail
 
+
+# one or two terrain votes against this many times as many unknown: no type. 30 (the sim A/B
+# on R115, trial 2: 30 passed 4/6, 8 passed 2/6, stairs untracked). LITE3_TERRAIN_NOISE_X=8
+# drops the real dog's full2 one-vote start-cell phantoms (8526bea)
+TERRAIN_NOISE_X = float(os.environ.get('LITE3_TERRAIN_NOISE_X', '30') or 30)
+
+
 @dataclass
 class Segment:
     """One straight leg of a crossing, driven at constant speed in one gait."""
@@ -429,7 +436,13 @@ class Tracker:
                 # votes as a confident false stairs at (2.8,0.5) in 3 runs (r366-r370 I)
                 tall = best.inner_height >= 0.27 and named.get('stairs', 0) >= 5 and \
                     named.get('stairs', 0) >= others
-                if best.entry_step_height < STAIRS_MIN_STEP and not tall and \
+                # (nor rail-high, 0.60-0.85, with 10+ stairs votes over all the other named
+                # ones: A tr192 t1's real stairs {unknown 598, stairs 72, triangles 15, cell 14}
+                # h 0.67, averaged step 0.06, became terrain_triangles; a phantom beside them
+                # took the stairs type)
+                rail_keep = 0.60 <= best.max_height <= 0.85 and \
+                    named.get('stairs', 0) >= 10 and named.get('stairs', 0) >= others
+                if best.entry_step_height < STAIRS_MIN_STEP and not tall and not rail_keep and \
                         not (named.get('stairs', 0) >= 8 and named.get('stairs', 0) >= 3 * others):
                     # (not a strong stairs majority: 542 r245 B's real stairs {stairs 12, cell 1,
                     # triangles 1} flipped to terrain_cell when the averaged step dipped)
@@ -469,7 +482,10 @@ class Tracker:
                     # one stairs vote in 17 looks typed the troughs stairs; the dog spent its
                     # last 100 s on them (4x6c round 122 seed 518)
                     named.pop('stairs', None)
-                if best.max_height < 0.23 or (best.max_height < 0.35 and
+                # (0.30, not 0.23, whatever the share: B real_716r9 track 2 h 0.23 {stairs 72,
+                # unknown 71} held as stairs, the real stairs never tracked; the lowest real
+                # stairs read 0.39, today's 0.60-0.85)
+                if best.max_height < 0.30 or (best.max_height < 0.35 and
                         named.get('stairs', 0) < 0.5 * sum(best.type_votes.values())):
                     # (0.35 / a half: E real_716e's triangles tile {stairs 74, unknown 116},
                     # h 0.30, held a cell as stairs-like; the lowest real stairs read 0.39)
@@ -495,26 +511,70 @@ class Tracker:
                     # w 0.99, by the west wall, held as stairs 33 for 420 s, 6 wall hits. (540's
                     # real stairs {unknown 10, stairs 7} h 0.4 read 0.7 wide: kept)
                     named.pop('stairs', None)
+                if named and max(named.values()) < 3 and best.face_width > 1.2:
+                    # two named votes on a face wider than a cell (tiles read up to ~1.05): no
+                    # type. D tr194 t2: triangles 16 {triangles 2, unknown 5} w 1.50 h 0.63 in
+                    # front of the trial-2 stairs held the line-up and pre-stage line as
+                    # "on or past" / "runs over" a tile, 4 stairs tries lost
+                    named = {}
                 if named and max(named.values()) < 3 and \
-                        best.type_votes.get('unknown', 0) >= 30 * max(named.values()):
+                        best.type_votes.get('unknown', 0) >= (
+                            TERRAIN_NOISE_X if all(k.startswith('terrain') for k in named)
+                            else 30) * \
+                        max(named.values()):
+                    # (8x for terrain types, was 30x: real dog 26 Nov full2 replay, triangles 26 {unknown 22,
+                    # triangles 1} in the start cell, blocks 24 {unknown 10, blocks 1} past the
+                    # left wall. Real tiles early on read {terrain 2, unknown 5}: kept)
                     # one or two named votes in hundreds of unknown looks is noise, not a type:
                     # D tr98 t2's real stairs {unknown 1890, triangles 1} were "triangles" and
                     # never tried as the stairs
                     named = {}
                 best.type = max(named.items(), key=lambda kv: kv[1])[0] if named else 'unknown'
-                if rail_ and 'stairs' in named and \
-                        best.type in ('terrain_cell', 'course_step', 'terrain_blocks'):
+                if best.type == 'stairs' and best.max_height < 0.55 and \
+                        named.get('stairs', 0) < 10 and any(
+                            t2 is not best and 0.60 <= t2.max_height <= 0.85 and
+                            t2.type_votes.get('stairs', 0) >= 10 and
+                            t2.type_votes.get('stairs', 0) > named.get('stairs', 0) and
+                            math.hypot(t2.x - best.x, t2.y - best.y) < 1.0
+                            for t2 in self.tracks):
+                    # low and thin beside a rail-high track with 10+ stairs votes: that one is
+                    # the stairs. E tr199 t1 tried track 14 (h 0.42, {unknown 8, stairs 5}) twice,
+                    # 0.6 m from the real stairs track 2 (h 0.80, stairs 17), never tried
+                    named.pop('stairs', None)
+                    best.type = max(named.items(), key=lambda kv: kv[1])[0] if named \
+                        else 'unknown'
+                if best.type == 'stairs' and best.max_height > 0.90 and \
+                        best.face_width > 0.96:
+                    # taller than any real stairs top (0.66-0.82 with the rails) and box-wide:
+                    # a wall or curtain bar behind a ledge. J real_704r11: '20:stairs' h 0.99
+                    # w 0.99 step 0.11 d 0.20 {stairs 25}, ~70 s lost, the real stairs 21
+                    # (h 0.75) elsewhere
+                    named.pop('stairs', None)
+                    best.type = max(named.items(), key=lambda kv: kv[1])[0] if named \
+                        else 'unknown'
+                if rail_ and 'stairs' in named and (
+                        best.type in ('terrain_cell', 'course_step', 'terrain_blocks') or
+                        (best.type == 'terrain_triangles' and best.max_height >= 0.68)):
                     # rail-high (0.60-0.85) with 10+ stairs votes kept: the stairs, over a
                     # cell/step/blocks plurality (real tiles never read 0.60+). D tr187 t1: the
                     # real stairs {unknown 369, terrain_cell 54, stairs 39}, h 0.64, ended as
-                    # terrain_cell, tried twice as a box, 0 points
+                    # terrain_cell, tried twice as a box, 0 points. Triangles too at 0.68+
+                    # (their sides read up to 0.60): E tr199 t1's real stairs {unknown 238,
+                    # triangles 40, stairs 17} h 0.80 were never tried
                     best.type = 'stairs'
-                if best.type == 'terrain_triangles' and \
+                if best.type == 'terrain_triangles' and best.max_height >= 0.55 and \
                         named.get('stairs', 0) >= 0.8 * named['terrain_triangles']:
+                    # (rail-high only, 0.55+: the terrain-profile trial-2 run typed the tile
+                    # past curtain 1 stairs 24 at h 0.49 {triangles 7, stairs 7}, crossed it in
+                    # H-Step and fell at its 18 cm edge)
                     # near a tie the stairs win: the stairs are a must-do and the triangles are not,
                     # and the real stairs went untried as triangles {triangles 27, stairs 22} and
                     # {stairs 23, triangles 22} (4x6c round 117 seed 510, fresh check seed 536)
                     best.type = 'stairs'
+                if best.type == 'stairs' and best.max_height < 0.55 and \
+                        named.get('terrain_triangles', 0) >= named.get('stairs', 0):
+                    # a tie won by the stairs on dict order, under rail height: the tile
+                    best.type = 'terrain_triangles'
                 if best.type == 'terrain_triangles' and best.max_height >= 0.68 and any(
                         t2 is not best and t2.type == 'stairs' and
                         math.hypot(t2.x - best.x, t2.y - best.y) < 0.6 for t2 in self.tracks):
@@ -531,6 +591,12 @@ class Tracker:
                     # the stairs sits a cell, ~1 m, off): a piece of the stairs. A tr188 t1
                     # crossed the stairs as triangles 48 in rug_general, 0.2 m from stairs
                     # track 3 {stairs 80}, which was never tried
+                    best.type = 'unknown'
+                if str(best.type).startswith('terrain') and best.face_width > 1.10 and \
+                        best.max_height >= 0.70:
+                    # wider than a tile (they read up to ~1.05) and wall-high: a wall or a wall
+                    # corner, not a tile. F/I CLIMB t1: triangles 17/20 w 1.18 h 0.83 on trial
+                    # 1's (2,1) pocket wall, crossed into the wall 3-6 times, 7-11 collisions
                     best.type = 'unknown'
                 if best.type in ('terrain_cell', 'course_step') and \
                         named.get('stairs', 0) >= 6 and best.inner_height >= 0.27 and \

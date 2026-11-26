@@ -13,6 +13,8 @@ nav:=nav2 runs the real stack from lite3_navigation instead: slam_toolbox mappin
 detector_clouds:=/camera/depth/points,/livox/points (default) feeds the detector both clouds.
 depth_snapshot:=/camera/depth/points (env LITE3_DEPTH_SNAPSHOT) with detector_clouds:=/livox/points:
 the depth cloud only during the mission's cell stops (the real dog's depth snapshot mode).
+color_camera:=false (env LITE3_COLOR_CAMERA=false) leaves out the colour camera
+(/camera/color/image_raw/compressed + camera_info, JPEG-encoded only while someone subscribes).
 mission:=false starts everything except the mission runner (drive it yourself / send actions).
 """
 
@@ -36,13 +38,14 @@ def setup(context):
     share = get_package_share_directory('lite3_gazebo_sim')
     oc_share = get_package_share_directory('lite3_obstacle_crossing')
     lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
+    color_camera = lc('color_camera').lower() == 'true'
     scenario_path = lc('scenario') or os.path.join(share, 'config', 'scenario_course_gz.yaml')
     with open(scenario_path) as f:
         sc = yaml.safe_load(f)
     tmp = tempfile.mkdtemp(prefix='lite3_gz_')
     world_file = os.path.join(tmp, 'world.sdf')
     with open(world_file, 'w') as f:
-        f.write(build_world_sdf(sc))
+        f.write(build_world_sdf(sc, color_camera=color_camera))
     mission_file = os.path.join(tmp, 'mission.yaml')
     with open(mission_file, 'w') as f:
         yaml.safe_dump(sc['mission'], f)
@@ -81,6 +84,15 @@ def setup(context):
              parameters=[{'world': world, 'arena': json.dumps(sc.get('arena') or {}),
                           'start': [float(v) for v in sc['start']], **sim_params}]),
     ]
+    if color_camera:
+        # colour camera -> /camera/color/image_raw/compressed + camera_info (color_compress);
+        # its own bridge, so the raw image is only bridged while color_compress subscribes
+        actions += [
+            Node(package='ros_gz_bridge', executable='parameter_bridge', name='gz_color_bridge',
+                 output='log',
+                 arguments=['/lite3/color/image@sensor_msgs/msg/Image[ignition.msgs.Image']),
+            Node(package='lite3_gazebo_sim', executable='color_compress', output='screen'),
+        ]
     if nav == 'nav2':
         actions.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(
@@ -124,13 +136,27 @@ def setup(context):
     if lc('rviz').lower() == 'true':
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='log',
                             arguments=['-d', os.path.join(share, 'rviz', 'lite3_sim.rviz')]))
+    # LITE3_SCENE=agnes: Agnes's scene node on the colour camera, with the mock VLM + task report
+    # servers on this host (scene.launch.py); the mission asks it to judge room photos
+    scene_mission = {}
+    if os.environ.get('LITE3_SCENE', '').lower() == 'agnes' and color_camera:
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(
+                get_package_share_directory('lite3_obstacle_crossing'), 'launch',
+                'scene.launch.py')),
+            launch_arguments={'spotter': 'true', 'scene_node': 'agnes', 'mock_ai': 'true',
+                              'mock_args': os.environ.get('LITE3_MOCK_ARGS', ''),
+                              'scene_log_dir': os.environ.get('LITE3_SCENE_LOG_DIR', '')
+                              }.items()))
+        scene_mission = {'scene_reader': 'agnes', 'scene_image_topic': '/scene/frame'}
     if lc('mission').lower() == 'true':
         # give Gazebo a few seconds to load and start rendering before the dog starts looking
         # real Nav2 needs ~10 s more to configure and activate its lifecycle nodes
         delay = float(lc('mission_delay')) + (12.0 if nav == 'nav2' else 0.0)
         actions.append(TimerAction(period=delay, actions=[
             Node(package='lite3_obstacle_crossing', executable='mission_runner', output='screen',
-                 parameters=[{'config_file': obstacles, 'mission_file': mission_file}],
+                 parameters=[{'config_file': obstacles, 'mission_file': mission_file,
+                              **scene_mission}],
                  # with the drone aim the run goes on after the mission (practice ends it)
                  on_exit=None if drone else Shutdown())]))
     return actions
@@ -159,5 +185,8 @@ def generate_launch_description():
         DeclareLaunchArgument('detector_cloud', default_value='',
                               description='one cloud only (old option); overrides detector_clouds'),
         DeclareLaunchArgument('nav_log_level', default_value='warn'),
+        DeclareLaunchArgument('color_camera', default_value=os.environ.get(
+            'LITE3_COLOR_CAMERA', 'true'),
+                              description='640x480 colour camera on /camera/color/... (JPEG)'),
         OpaqueFunction(function=setup),
     ])

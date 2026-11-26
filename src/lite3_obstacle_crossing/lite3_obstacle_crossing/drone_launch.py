@@ -88,7 +88,7 @@ class DroneLaunch(Node):
         P('aruco_dict', 'DICT_4X4_50')
         P('aruco_ids', [-1])                # [-1] = any id
         # red, both ends of the hue circle (OpenCV H 0-179)
-        P('colour_hsv', '0,120,80,10,255,255;170,120,80,179,255,255')
+        P('colour_hsv', 'glow')             # 'glow' = lit ball in any colour, or HSV ranges
         P('colour_above_middle', True)      # the ball must be in the top half of the image
         P('colour_min_area', 60)            # px: the ball is ~20 px across at 320x240
         P('open_dist', 1.5)                 # m: a beam past this is open
@@ -103,6 +103,14 @@ class DroneLaunch(Node):
         P('turn_speed', 0.35)               # rad/s at most
         P('turn_min_speed', 0.12)           # rad/s: slower and the dog does not turn at all
         P('turn_timeout', 15.0)
+        # after the mission's stop: one short slow straight step towards the open side, so the
+        # final cell's side walls are not in the drone's way (caven 2026-11-26). Only when the
+        # open side is within step_max_off_deg of the heading; stops at once if /scan shows
+        # anything within step_clear m ahead. 0 turns it off
+        P('step_forward', 0.25)             # m
+        P('step_speed', 0.10)               # m/s
+        P('step_clear', 0.60)               # m from the LiDAR, cone +-25 deg ahead
+        P('step_max_off_deg', 30.0)
         P('auto_after_mission', True)
         P('after_mission_delay', 3.0)
         P('confirm', False)                 # true: wait for "fire" (teleop f) before launching
@@ -126,6 +134,7 @@ class DroneLaunch(Node):
             'aruco_ids', 'colour_hsv', 'colour_min_area', 'open_dist', 'open_min_width_deg',
             'search_step_deg', 'search_span_deg', 'look_dwell', 'aim_tol_deg', 'aim_settle',
             'turn_speed', 'turn_min_speed', 'turn_timeout', 'auto_after_mission',
+            'step_forward', 'step_speed', 'step_clear', 'step_max_off_deg',
             'after_mission_delay', 'confirm', 'confirm_timeout', 'trigger', 'trigger_topic',
             'trigger_payload', 'trigger_repeat', 'trigger_url', 'trigger_timeout',
             'trigger_token', 'trigger_token_file', 'cloud_topic', 'level_frame', 'floor_z',
@@ -260,6 +269,56 @@ class DroneLaunch(Node):
         self.stop()
         return err
 
+    def ahead_clear(self):
+        """Nearest /scan return within +-25 deg of straight ahead (m), or None (no scan)."""
+        s = self.scan
+        if s is None or time.monotonic() - s[0] > 1.0:
+            return None
+        m = s[1]
+        best = float('inf')
+        for k, r in enumerate(m.ranges):
+            a = drone_aim.wrap(m.angle_min + k * m.angle_increment)
+            if abs(a) <= math.radians(25.0) and math.isfinite(r) and r > m.range_min:
+                best = min(best, r)
+        return best
+
+    def step_out(self, opened, t0):
+        """One short slow straight step towards the open side (caven 2026-11-26)."""
+        d = float(self.p['step_forward'])
+        if d <= 0.0 or opened is None or \
+                abs(opened) > math.radians(self.p['step_max_off_deg']):
+            return
+        y = self.yaw()
+        if y is None:
+            return
+        self.turn_to(y + opened, t0)
+        p0 = lookup_xyyaw(self.tf_buffer, self.p['odom_frame'], self.p['base_frame'])
+        if p0 is None:
+            return
+        self.set_state('STEPPING')
+        end = time.monotonic() + d / max(self.p['step_speed'], 0.05) + 3.0
+        gone = 0.0
+        while time.monotonic() < end:
+            self.check(t0)
+            free = self.ahead_clear()
+            if free is None or free < self.p['step_clear']:
+                self.log(f'drone: step out stopped at {gone:.2f} m (clear '
+                         f'{"no scan" if free is None else f"{free:.2f} m"})')
+                break
+            p = lookup_xyyaw(self.tf_buffer, self.p['odom_frame'], self.p['base_frame'])
+            if p is None:
+                break
+            gone = math.hypot(p[0] - p0[0], p[1] - p0[1])
+            if gone >= d:
+                break
+            t = Twist()
+            t.linear.x = float(self.p['step_speed'])
+            self.cmd_pub.publish(t)
+            time.sleep(0.05)
+        self.stop()
+        self.log(f'drone: stepped {gone:.2f} m towards the open side')
+        self.still(1.0, t0)
+
     # ---------------------------------------------------------------- seeing
     def open_side(self):
         """Bearing (rad, + left) of the final cell's missing wall from the latest scan."""
@@ -314,7 +373,8 @@ class DroneLaunch(Node):
             self.image_sub = True       # ask_colour runs from now
             self.ask_colour()
             self.image_sub = self.create_subscription(
-                CompressedImage if topic.endswith('compressed') else Image, topic,
+                CompressedImage if topic.endswith(('compressed', '/scene/frame')) else Image,
+                topic,
                 lambda m: setattr(self, 'image', (time.monotonic(), m)),
                 QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
                 callback_group=self.cb)
@@ -392,8 +452,12 @@ class DroneLaunch(Node):
                 ids = tuple(i for i in self.p['aruco_ids'] if i >= 0)
                 hit = drone_aim.find_aruco(img, self.p['aruco_dict'], ids)
             else:
-                hit = drone_aim.find_colour(img, drone_aim.parse_hsv_ranges(self.p['colour_hsv']),
-                                            self.p['colour_min_area'])
+                if self.p['colour_hsv'].strip().lower() in ('', 'glow', 'any'):
+                    hit = drone_aim.find_glow(img)
+                else:
+                    hit = drone_aim.find_colour(
+                        img, drone_aim.parse_hsv_ranges(self.p['colour_hsv']),
+                        self.p['colour_min_area'])
         except Exception as e:          # noqa: BLE001 - a bad frame or no cv2: aim by LiDAR
             self.get_logger().error(f'drone: target finder failed: {e!r}')
             return None
@@ -423,6 +487,10 @@ class DroneLaunch(Node):
             if y0 is None:
                 raise RuntimeError(f'no TF {self.p["odom_frame"]} -> {self.p["base_frame"]}')
             opened = self.open_side()
+            if from_mission:
+                self.step_out(opened, t0)
+                y0 = self.yaw_or(y0)
+                opened = self.open_side() if opened is not None else None
             first = ([0.0] if from_mission else []) + ([opened] if opened is not None else [])
             target = None                   # odom yaw of the target
             looks = drone_aim.search_yaws(first, self.p['search_step_deg'],

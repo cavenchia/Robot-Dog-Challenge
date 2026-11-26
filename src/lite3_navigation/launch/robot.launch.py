@@ -47,12 +47,66 @@ from lite3_navigation.lab_filter import Rules, lab_include, parse_args, resolve_
 def setup(context):
     lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
     actions = []
-    if lc('dds_profile').lower() == 'true':
+    if lc('dds_eth0').lower() not in ('', 'false', 'off', '0'):
+        # real dog 26 Nov: announce/listen on one address only, so the lab bridge (System
+        # Computer, domain 67 -> 14) stops sending every topic twice, once per address (camera-
+        # copy ramp: IMU 165 -> 25 Hz before, 200 Hz up to 1 Gbit/s after). Includes the large
+        # buffers, so it replaces dds_profile.
+        from lite3_navigation.dds_eth0 import write_profile
+        spec = 'auto' if lc('dds_eth0').lower() in ('true', 'on', '1', 'auto') else lc('dds_eth0')
+        xml, iface, addr = write_profile(spec)
+        actions += [SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE', xml),
+                    LogInfo(msg=f'Fast DDS on {iface} {addr} only (+ loopback, shm), 4 MB buffers: '
+                                f'{xml}')]
+    elif lc('dds_profile').lower() == 'true':
         # before anything starts, so the lab nodes (FAST-LIO) get the big buffers too
         xml = os.path.join(get_package_share_directory('lite3_navigation'), 'config',
                            'fastdds_large_buffers.xml')
         actions += [SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE', xml),
                     LogInfo(msg=f'Fast DDS profile {xml} (4 MB socket buffers, 8 MB shm)')]
+    arena = lc('arena').strip().upper()
+    if arena:
+        # caven 26 Nov: the scoring server files reports under the arena of the group's slot (set
+        # on the marshal page, not by us). scene_agnes checks each reply's "course" against this
+        # and warns loudly on a mismatch, so a slot started on the wrong arena shows at once.
+        actions += [SetEnvironmentVariable('SCENE_ARENA', arena)]
+        # the scoring server has one report route per practice course (/task_report_A,
+        # /task_report_B; plain /task_report files under the group's marshal-page course)
+        if arena in ('A', 'B') and not os.environ.get('SCENE_REPORT_URL'):
+            url = f'http://192.168.10.141:8001/task_report_{arena}'
+            actions += [SetEnvironmentVariable('SCENE_REPORT_URL', url),
+                        LogInfo(msg=f'arena {arena}: scene reports go to {url}')]
+        actions += [LogInfo(msg=f'arena {arena}: each reply\'s course is checked against {arena}')]
+    if not os.environ.get('LITE3_TERRAIN_NOISE_X'):
+        # the real dog: one terrain vote in 8+ unknown is no type (caven's arena B run 26 Nov:
+        # the start cell's own front edge, {unknown 17, terrain_cell 1}, crossed as a tile;
+        # full2/full5 the same). The sims keep 30 (sim A/B 4/6 vs 2/6)
+        actions += [SetEnvironmentVariable('LITE3_TERRAIN_NOISE_X', '8'),
+                    LogInfo(msg='real dog: LITE3_TERRAIN_NOISE_X 8')]
+    if not os.environ.get('LITE3_TALL_STAIRS_H'):
+        # the real dog: the stairs read h 0.65-0.66, step 0.11-0.15, w 0.89-0.92 in 4 runs on 26
+        # Nov (stairs4: unknown 1 h 0.65 left as a wall). 0.55 m+ with a stairs step and face is
+        # the stairs; STAIRS_CHECK / DEPTH_STAIRS confirm at the line-up. The sims keep 0.70
+        actions += [SetEnvironmentVariable('LITE3_TALL_STAIRS_H', '0.55'),
+                    LogInfo(msg='real dog: LITE3_TALL_STAIRS_H 0.55')]
+    if not os.environ.get('LITE3_TALL_STAIRS_STEP_MIN'):
+        # the real stairs' first step reads 0.08 m+ (sims 0.12 against phantom retypes)
+        actions += [SetEnvironmentVariable('LITE3_TALL_STAIRS_STEP_MIN', '0.08'),
+                    LogInfo(msg='real dog: LITE3_TALL_STAIRS_STEP_MIN 0.08')]
+    if not os.environ.get('LITE3_STAIRS_MAX_H'):
+        # the real stairs' handrails may read tall: only a 1.20 m+ stairs track is a wall
+        actions += [SetEnvironmentVariable('LITE3_STAIRS_MAX_H', '1.20'),
+                    LogInfo(msg='real dog: LITE3_STAIRS_MAX_H 1.20')]
+    if not os.environ.get('LITE3_MUSTDO_FIRST'):
+        # no sim-made refusal vetoes the curtain or the stairs on the real dog (tile-first,
+        # 0-room pre-stage, the 5-min stalled-walk cap), and 4 tries before giving up on one
+        actions += [SetEnvironmentVariable('LITE3_MUSTDO_FIRST', 'true'),
+                    LogInfo(msg='real dog: LITE3_MUSTDO_FIRST true')]
+    if not os.environ.get('LITE3_TURN_BACKOFF'):
+        # the slow back-off off a tile before a ~180 deg turn: real dog only (caven 26 Nov 16:20Z
+        # card "Off in sims only": the legless sim dog's hind end drops off the edge, 0 of 8)
+        actions += [SetEnvironmentVariable('LITE3_TURN_BACKOFF', 'true'),
+                    LogInfo(msg='real dog: LITE3_TURN_BACKOFF true')]
     pre, actions = actions, []      # pre: environment, set before the IMU gate and everything
 
     lab = lc('lab_launch').strip()
@@ -132,6 +186,7 @@ def setup(context):
             PythonLaunchDescriptionSource(os.path.join(cross_share, 'launch', 'scene.launch.py')),
             launch_arguments={'spotter': str(scene).lower(), 'mock_ai': str(mock).lower(),
                               'image_topic': lc('scene_image_topic'),
+                              'scene_node': lc('scene_node'),
                               'room_model': lc('room_model')}.items()))
     if lc('crossing').lower() == 'true':
         cross_share = get_package_share_directory('lite3_obstacle_crossing')
@@ -144,7 +199,11 @@ def setup(context):
             args['cloud_topics'] = ','.join(clouds)
             if not cam and lc('depth_snapshot').lower() == 'true':
                 args['snapshot_topic'] = '/lite3_nav/relay/camera'
-        if scene:
+        if scene and lc('scene_node') == 'agnes':
+            # Agnes's node reports M01-M05 and owns the camera: the mission reads its
+            # /scene/frame copy and does not POST (one reporter, one camera copy on the link)
+            args.update(scene_reader='agnes', scene_image_topic='/scene/frame')
+        elif scene:
             args.update(scene_reader='dog', scene_image_topic=lc('scene_image_topic'))
         if mock:        # the mission talks to the mock servers on this host
             args.update(vlm_url='http://127.0.0.1:8000/query',
@@ -152,6 +211,8 @@ def setup(context):
         for k in ('vlm_url', 'report_url'):
             if lc(k):
                 args[k] = lc(k)
+        if scene and lc('scene_node') == 'agnes':
+            args.pop('report_url', None)    # scene_agnes is the one reporter (mission default '')
         ours.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(cross_share, 'launch', 'obstacle_crossing.launch.py')),
@@ -162,8 +223,15 @@ def setup(context):
         # and fastlio_imu:=body then failed with "local variable 'Node' referenced before assignment")
         drone = {'cmd_vel_topic': lc('cmd_vel_out'), 'target_finder': lc('drone_finder'),
                  'trigger': lc('drone_trigger'), 'confirm': lc('drone_confirm').lower() == 'true'}
-        if lc('drone_image_topic'):
-            drone['image_topic'] = lc('drone_image_topic')
+        img = lc('drone_image_topic')
+        if img == 'auto':
+            # the colour camera copy already on the VC (scene_agnes's /scene/frame): no extra
+            # stream over the NUC link; without it the camera itself, subscribed only while
+            # aiming. The ball is found in any colour; the LiDAR finder backs it up.
+            img = '/scene/frame' if scene and lc('scene_node') == 'agnes' else \
+                '/camera/color/image_raw/compressed'
+        if img and img != 'none':
+            drone['image_topic'] = img
         if lc('drone_colour'):
             drone['colour_hsv'] = lc('drone_colour')
         if lc('drone_url'):
@@ -259,6 +327,14 @@ def generate_launch_description():
                                           '(/imu/data, re-timed) instead of the lab one on /livox/imu'),
         DeclareLaunchArgument('imu_latency', default_value='0.005',
                               description='s subtracted from the body IMU arrival time'),
+        DeclareLaunchArgument('dds_eth0', default_value='192.168.10.0/24',
+                              description='Fast DDS only on the one local address in this subnet '
+                                          '(+ loopback), 4 MB buffers. Real dog 26 Nov: with both '
+                                          'addresses the lab bridge sent every topic twice and the '
+                                          'IMU fell to 25 Hz under load; with 192.168.10.0/24 it '
+                                          'held 200 Hz past 1 Gbit/s. 192.168.1.0/24 lets the wired '
+                                          'laptop see topics (some drops at 133 Mbit/s); true = '
+                                          '192.168.1.0/24; false = off (dds_profile decides)'),
         DeclareLaunchArgument('dds_profile', default_value='false',
                               description='true: Fast DDS with 4 MB socket buffers and 8 MB shared '
                                           'memory for everything this launch starts '
@@ -268,8 +344,15 @@ def generate_launch_description():
         DeclareLaunchArgument('dry_run', default_value='true',
                               description='crossing manager without gait switches'),
         DeclareLaunchArgument('mission', default_value=''),
+        DeclareLaunchArgument('arena', default_value='',
+                              description="A or B: the arena this run is on. The scoring server "
+                                          "takes it from the slot; scene_agnes warns when a reply's "
+                                          "course is not this one"),
         DeclareLaunchArgument('scene', default_value='false',
                               description='live scene spotter + SCENE reads at scan stops'),
+        DeclareLaunchArgument('scene_node', default_value='agnes',
+                              description="scene:=true node: 'agnes' (Agnes's scene_new5, "
+                                          "reports itself) or 'spotter' (old scene_spotter)"),
         DeclareLaunchArgument('mock_ai', default_value='false',
                               description='mock VLM (:8000) + task report (:8001) on this host'),
         DeclareLaunchArgument('scene_image_topic',
@@ -295,10 +378,13 @@ def generate_launch_description():
         DeclareLaunchArgument('drone_confirm', default_value='false',
                               description='true: wait for teleop f before launching (f fires '
                                           'by hand at any time either way)'),
-        DeclareLaunchArgument('drone_image_topic', default_value='',
-                              description="the dog's front camera ('' = LiDAR only)"),
+        DeclareLaunchArgument('drone_image_topic', default_value='auto',
+                              description="camera for the ball: auto (/scene/frame with "
+                                          "scene:=true, else the Orbbec colour), a topic, or "
+                                          "none (LiDAR only)"),
         DeclareLaunchArgument('drone_colour', default_value='',
-                              description="ball colour as OpenCV HSV ranges 'h,s,v,h,s,v;...'"),
+                              description="'' or glow = lit ball in any colour; or OpenCV HSV "
+                                          "ranges 'h,s,v,h,s,v;...'"),
         DeclareLaunchArgument('drone_token_file', default_value='~/drone_token',
                               description='file with the RPi listener token (not in git)'),
         DeclareLaunchArgument('log_level', default_value='info'),

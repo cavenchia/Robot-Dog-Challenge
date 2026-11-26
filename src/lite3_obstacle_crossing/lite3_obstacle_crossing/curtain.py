@@ -56,10 +56,11 @@ class CurtainView:
             return None
         return math.cos(yaw) * (x - r[0]) + math.sin(yaw) * (y - r[1])
 
-    def image(self, max_age=1.0):
-        """The latest camera image (sensor_msgs/Image), or None if none is newer than max_age."""
+    def image(self, max_age=1.5):
+        """The latest camera image (sensor_msgs/Image), or None if none is newer than max_age.
+        Waits up to 4 s (was 2: real dog 26 Nov full6 "no camera image")."""
         cam = getattr(self.cm, 'camera', None)
-        got = cam.get(max_age=max_age, wait=2.0) if cam is not None else \
+        got = cam.get(max_age=max_age, wait=4.0) if cam is not None else \
             getattr(self.cm, 'curtain_image', None)
         if got is None or time.monotonic() - got[0] > max_age:
             return None
@@ -73,8 +74,41 @@ class CurtainView:
             self.log.warn('CURTAIN_CHECK: no camera image')
             return None
         p = self.cm.p
-        return vlm.ask(p['vlm_url'], p['vlm_group'], prompt, image_msg=img,
-                       timeout=timeout or p['vlm_timeout'], log=self.log)
+        cap = float(timeout or p['vlm_timeout'])
+        hold = self._scene_hold()
+        t0 = time.monotonic()
+        try:
+            if hold is not None:    # the scene node (scene_agnes) pauses its own queries meanwhile
+                hold(cap + 2.0)
+            # 26 Nov full4: checks came back None in 2 s while scene queries had the gateway.
+            # The scene holds from now; vlm.ask waits out a 429 busy; any other failure is asked
+            # once more on a fresh image while the cap allows.
+            ans = vlm.ask(p['vlm_url'], p['vlm_group'], prompt, image_msg=img, timeout=cap,
+                          log=self.log)
+            left = cap - (time.monotonic() - t0)
+            if ans is None and left > 3.0:
+                self.log.warn(f'CHECK: no VLM answer: asking once more ({left:.1f} s left)')
+                time.sleep(1.0)
+                ans = vlm.ask(p['vlm_url'], p['vlm_group'], prompt,
+                              image_msg=self.image() or img, timeout=left - 1.0, log=self.log)
+            if ans is None:
+                self.log.warn(f'CHECK: no VLM answer in {time.monotonic() - t0:.1f} s '
+                              f'(cap {cap:.0f} s; the error is logged above)')
+            return ans
+        finally:
+            if hold is not None:
+                hold(0.0)
+
+    def _scene_hold(self):
+        """Publisher of /scene/vlm_hold (s): the gateway takes one query per group at a time."""
+        try:
+            from std_msgs.msg import Float32
+            pub = getattr(self.cm, '_scene_hold_pub', None)
+            if pub is None:
+                pub = self.cm._scene_hold_pub = self.cm.create_publisher(Float32, '/scene/vlm_hold', 10)
+            return lambda s: pub.publish(Float32(data=s))
+        except Exception:
+            return None
 
     def truth(self, r=1.3):
         """Sim only: is there a curtain in the scenario within r m of this track? None if the

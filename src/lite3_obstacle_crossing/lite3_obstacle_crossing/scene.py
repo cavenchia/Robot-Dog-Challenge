@@ -255,6 +255,15 @@ def dog_scene(view):
     return None
 
 
+def agnes_scene(view):
+    """scene_agnes (Agnes's scene node) judges and reports everything itself: ask it to judge this
+    view first (/scene/look) and walk on. No VLM query here: the gateway takes one per group."""
+    look = getattr(view.runner, 'scene_look', None)
+    if look is not None:
+        look(f'scan {view.name()}', wait=0.0)
+    return None
+
+
 def SCENE(view):
     """Read the item in front of the dog. Called once per item, with the dog standing square
     on it, after scan_hold s still. Return within about a second:
@@ -273,7 +282,9 @@ def SCENE(view):
         mode = 'none'
     if mode == 'dog':
         return dog_scene(view)
+    if mode == 'agnes':
+        return agnes_scene(view)
     return default_scene(view)
 
 
-__all__ = ['SCENE', 'SceneView', 'default_scene', 'dog_scene', 'summarize', 'PROMPT']
+__all__ = ['SCENE', 'SceneView', 'default_scene', 'dog_scene', 'agnes_scene', 'summarize', 'PROMPT']

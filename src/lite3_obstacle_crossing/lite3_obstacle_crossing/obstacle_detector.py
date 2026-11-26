@@ -54,6 +54,10 @@ from .tall_sheet import find_tall_sheets
 from .step_edges import EdgeMap
 from .geometry import Candidate, Rect
 
+# opt-in (LITE3_WALL_FOOT_REJECT=true): the outer wall's foot is not a tile. Off by default:
+# real tiles in outline cells seen side-on may put a raw entry near the wall (untested on the dog)
+WALL_FOOT_REJECT = os.environ.get('LITE3_WALL_FOOT_REJECT', 'false').lower() in ('1', 'true', 'on', 'yes')
+
 
 
 def drop_under_robot(pts, robot, box):
@@ -137,12 +141,13 @@ class ObstacleDetector(Node):
                      'curtain_min_panel_height', 'curtain_view_top_margin',
                      'curtain_end_gap', 'floor_near_max', 'floor_near_halfwidth',
                      'floor_near_band', 'floor_near_fraction', 'split_cell',
-                     'split_min_length'):
+                     'split_min_length', 'low_join'):
             self.declare_parameter(name, float(getattr(d, name)))
         self.declare_parameter('min_cluster_cells', d.min_cluster_cells)
         self.declare_parameter('min_bin_points', d.min_bin_points)
         self.declare_parameter('floor_near_min_points', d.floor_near_min_points)
         self.declare_parameter('drop_seen_through', bool(d.drop_seen_through))
+        self.declare_parameter('prefer_face_on', bool(d.prefer_face_on))
         self.stand_height = None        # base above the floor, learnt on flat floor
 
         gp = self.get_parameter
@@ -153,7 +158,8 @@ class ObstacleDetector(Node):
         self.get_logger().info(
             f'detector: split_cell {self.params.split_cell:.2f} '
             f'(LITE3_SPLIT_CLUSTERS={os.environ.get("LITE3_SPLIT_CLUSTERS", "")!r}), '
-            f'drop_seen_through {self.params.drop_seen_through}')
+            f'drop_seen_through {self.params.drop_seen_through}, '
+            f'prefer_face_on {self.params.prefer_face_on}')
         cfg_path = gp('config_file').value
         if not cfg_path:
             raise RuntimeError('config_file parameter (obstacles.yaml) is required')
@@ -215,6 +221,18 @@ class ObstacleDetector(Node):
             self.create_timer(0.2, self.end_snapshot)
         self.create_subscription(ObstacleHint, '/obstacle_hints', self.on_hint, 10)
         self.create_subscription(UInt32, '/obstacle_crossed', self.on_crossed, 10)
+        # opt-in (LITE3_GRID_SNAP=true): low raised clusters re-fitted to their course grid
+        # cell (geometry.grid_snap_candidate). The grid from /mission/grid, or the grid_json
+        # parameter for bag replays without the mission
+        self.declare_parameter('grid_json', '')
+        self.grid_snap = os.environ.get('LITE3_GRID_SNAP', '').lower() in ('1', 'true', 'on', 'yes')
+        self.course_grid = None
+        if gp('grid_json').value:
+            self.on_grid(String(data=gp('grid_json').value))
+        from .override import latched_qos
+        self.create_subscription(String, '/mission/grid', self.on_grid, latched_qos())
+        if self.grid_snap:
+            self.get_logger().info('detector: grid snap on (LITE3_GRID_SNAP)')
         # don't update tracks while the dog is on or right at an obstacle (tilted, too close)
         self.paused = False
         self.create_subscription(String, '/crossing_manager/state', self.on_manager_state, 10)
@@ -549,6 +567,17 @@ class ObstacleDetector(Node):
                 types = [self.config.classify(cd, self.hint_for(cd.entry_xy, None),
                                               float(np.hypot(*(cd.entry_xy - sensor_xy))))
                          if h else None for cd, h in zip(cands, hang)]
+            if WALL_FOOT_REJECT and self.course_grid is not None and cands:
+                # a low candidate whose entry sits within 0.30 m of the course outline is the
+                # outer wall's foot, not a tile: a tile's entry is on a cell edge's middle, 0.5
+                # m+ from any outer wall. Sim trial 2: the east wall foot (x 3.06) tracked as a
+                # 0.22 m triangles tile in 6 runs, blocking the stairs pre-stage poses in (4, 0)
+                keep_ = [not self.outline_foot(cd) for cd in cands]
+                cands = [cd for cd, k in zip(cands, keep_) if k]
+                types = [t for t, k in zip(types, keep_) if k]
+            if self.grid_snap and self.course_grid is not None and primary:
+                cands = [geometry.grid_snap_candidate(cd, self.course_grid, robot_xy)
+                         for cd in cands]
             if snap:
                 self.snap_used += 1
                 self.snap_typed += [f'{t} ({cd.entry_xy[0]:.1f},{cd.entry_xy[1]:.1f})'
@@ -561,6 +590,27 @@ class ObstacleDetector(Node):
                     f'{topic} {t}: entry ({cnd.entry_xy[0]:.2f},{cnd.entry_xy[1]:.2f}) '
                     f'yaw {math.degrees(cnd.yaw):.0f} step {cnd.entry_step_height:.3f} '
                     f'width {cnd.face_width:.2f} depth {cnd.depth:.2f} maxh {cnd.max_height:.2f}')
+
+    def outline_foot(self, cd):
+        """Low (under 0.25 m, standing) candidate with its entry within 0.30 m of the course
+        outline (inside or out)."""
+        if cd.clearance > 0.0 or cd.max_height >= 0.25:
+            return False
+        (gx, gy, gyaw), (xmin, xmax, ymin, ymax), _ = self.course_grid
+        c, s = math.cos(gyaw), math.sin(gyaw)
+        dx, dy = float(cd.entry_xy[0]) - gx, float(cd.entry_xy[1]) - gy
+        u, v = c * dx + s * dy, -s * dx + c * dy
+        if not (xmin - 0.3 <= u <= xmax + 0.3 and ymin - 0.3 <= v <= ymax + 0.3):
+            return False
+        return min(abs(u - xmin), abs(u - xmax), abs(v - ymin), abs(v - ymax)) < 0.30
+
+    def on_grid(self, msg):
+        try:
+            g = json.loads(msg.data)
+            self.course_grid = (tuple(float(v) for v in g['start']),
+                                tuple(float(v) for v in g['bounds']), float(g['cell']))
+        except (ValueError, KeyError, TypeError):
+            pass
 
     def add_tall_sheets(self, pts, robot_xy, now):
         """Curtain candidates from thin sheets standing above the walls (tall_sheet.py)."""

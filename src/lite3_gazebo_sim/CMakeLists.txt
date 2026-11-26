@@ -29,7 +29,7 @@ endif()
 
 ament_python_install_package(${PROJECT_NAME})
 install(PROGRAMS
-  scripts/gz_lite3 scripts/cloud_relay scripts/objective_camera scripts/live_nav2 scripts/make_world scripts/random_layout scripts/random_arena scripts/grid_course scripts/challenge_course scripts/practice
+  scripts/gz_lite3 scripts/cloud_relay scripts/color_compress scripts/objective_camera scripts/live_nav2 scripts/make_world scripts/random_layout scripts/random_arena scripts/grid_course scripts/challenge_course scripts/practice
   DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config rviz DESTINATION share/${PROJECT_NAME})
 

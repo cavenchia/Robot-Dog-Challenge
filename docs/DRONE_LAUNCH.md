@@ -69,6 +69,10 @@ CANCELLED or FAILED:<why>.
    counts. After **l** it starts at once.
 2. Reads `/scan`: the open side with the longest clear view is the missing wall, a hint for where
    the ball is (within 70°).
+2b. After the mission's stop only: one short slow step (0.25 m at 0.10 m/s) straight towards
+   the open side, so the final cell's side walls are not in the drone's way. Skipped when the
+   open side is more than 30° off the heading; stops at once if /scan shows anything within
+   0.6 m ahead. `step_forward:=0.0` turns it off.
 3. Looks for the ball: the camera (blob of the ball's colour in the top half of the picture) and
    the LiDAR (a 0.5-2.4 m lump 1.6-3.9 m above the floor, nothing under it, nothing above it,
    4-30 m away, nearest 15 m). The LiDAR sees all round, so with LiDAR only it looks at most 3

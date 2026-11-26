@@ -1,5 +1,53 @@
 # Scene recognition on the dog
 
+## Now (24 Nov 2026): Agnes's scene node runs with the mission
+
+`robot.launch.py scene:=true` starts **`scene_agnes`** = Agnes's `scene_new5.py` (branch
+`agnes/scene-new`, 2674ce1) as a ROS node, with only small integration changes, each marked
+`integration:` in `scene_agnes.py`. `scene_node:=spotter` brings back the old scene_spotter set-up
+below.
+
+What it does: OpenCV-only (no PyTorch on the dog) live loop at 2 Hz on the colour JPEGs: QR codes,
+yellow warning triangles, poster faces; ranges and wall-panel cells from `/scan` (made on the VC,
+no depth image); sharp new views go to the course VLM one at a time; votes rooms per cell and
+merges survivors / hazards / objects by position; **it POSTs M01-M05 to the scoring server
+itself** (only the latest per task counts).
+
+How it fits the mission (one of each over the NUC link and the gateway):
+
+| shared thing | rule |
+|---|---|
+| colour camera (~10-25 Mbit/s per copy) | `scene_agnes` is the ONLY subscriber. The mission's photos and the curtain check read `/scene/frame`, which it republishes on the VC (<= 5 Hz, only while someone listens): no second copy on the link |
+| VLM gateway (one query per group at a time, else 429) | the curtain check publishes `/scene/vlm_hold` (s) before its question and 0 after; `scene_agnes` starts no query meanwhile. The mission's own scene VLM query (`scene_reader:=dog`) is off |
+| task reports | `scene_agnes` only; the mission's `report_url` stays '' (it still logs /mission/location_report) |
+
+Mission side (`scene_reader:=agnes`): at a LiDAR room the dog squares up in the corridor cell,
+publishes `/scene/look`, and stands still until `/scene/judged` brings that photo's answer (cap
+8 s), straight in first; the +-30 deg side photos are skipped if the straight one already found
+a room type plus a survivor, hazard or object (caven 21 Nov 13:05). Once `/scene/status` shows all
+five tasks reported, no more room stops (further rooms score nothing).
+
+Sim: `LITE3_SCENE=agnes` with the Gazebo sim's colour camera (`color_camera`, on by default)
+starts `scene_agnes` + the mock VLM / task report servers (the mock answers Agnes's prompt keys).
+The sim's pictures carry no real props, so it tests plumbing, timing and CPU, not recognition.
+
+Group id: `group14_a141` (launch arg `group_id`); without a valid id it is a dry run.
+
+QR codes on the VC (dog test 25 Nov): apt's OpenCV 4.5.4 there is built without QUIRC ("Library
+QUIRC is not linked"), so OpenCV finds QR codes but never decodes them. scene_agnes then decodes
+with pyzbar: the frame as is, then 2x upscaled (codes down to ~60 px), then a 3x zoom on what
+OpenCV located. One-time install on the VC:
+
+    sudo apt install -y libzbar0
+    pip3 install --user pyzbar
+    python3 -c "from pyzbar import pyzbar; print('pyzbar ok')"
+
+Without it the node logs one WARN (`pyzbar/libzbar0 missing`) at start and M04 can't be reported.
+
+---
+
+## Before 24 Nov: the split spotter (kept as `scene_node:=spotter`)
+
 caven asked (2026-11-16): can Agnes's scene recognition run alongside our mission code, in
 parallel, or what is the compromise? And get it started on the robot with a pretend AI server.
 
