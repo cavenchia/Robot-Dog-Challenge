@@ -4467,6 +4467,18 @@ class MissionRunner(Node):
         True if it moved."""
         if robot is None or self.map is None or not BOX_TILES:
             return False
+        if (self.raised() or self.leaning_steep(6.0)) and \
+                time.monotonic() - getattr(self, 'cross_done_t', -1e9) <= 120.0 and \
+                getattr(self, 'curtain_xy', None) is not None:
+            # just past the crossed curtain, up on its tile: back out the way it came first
+            # (caven 26 Nov 21:15Z card). F tr1638 t1: the slow walk on went first, the tilt
+            # rose 15 -> 24 and nothing could start after
+            # (before the two-tries count, its own once a spot: F tr1639 t1 hit "tried twice"
+            # 5 s after the crossing)
+            self.box_gait_if_raised('tile recover')
+            cb_ = self.curtain_backout(robot, why)
+            if cb_ is not None:
+                return cb_
         tries = [h for h in getattr(self, 'recover_tries', [])
                  if math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3]
         if len(tries) >= 2:
@@ -4474,18 +4486,6 @@ class MissionRunner(Node):
                                    'waiting for the operator (HANDOVER)',
                                    throttle_duration_sec=10.0)
             return False
-        if (self.raised() or self.leaning_steep(6.0)) and \
-                time.monotonic() - getattr(self, 'cross_done_t', -1e9) <= 120.0 and \
-                getattr(self, 'curtain_xy', None) is not None:
-            # just past the crossed curtain, up on its tile: back out the way it came first
-            # (caven 26 Nov 21:15Z card). F tr1638 t1: the slow walk on went first, the tilt
-            # rose 15 -> 24 and nothing could start after
-            self.recover_tries = getattr(self, 'recover_tries', []) + [(robot[0], robot[1])]
-            self.box_gait_if_raised('tile recover')
-            cb_ = self.curtain_backout(robot, why)
-            if cb_ is not None:
-                return cb_
-            self.recover_tries.pop()
         if self.leaning_steep(15.0) and not self.leaning_steep(25.0) and \
                 getattr(self, 'cells', None) is not None:
             # leaning 15-25 deg: the one slow walk straight ahead into the next cell first
@@ -6216,9 +6216,16 @@ class MissionRunner(Node):
         d = min(0.8, math.hypot(nx - robot[0], ny - robot[1]), free, self.outline_room(robot))
         if d < 0.15:
             return False
+        sl_ = self.stairs_like_in(n) if not self.done_type('stairs') else None
+        tu_ = self.track_under(robot)
+        if sl_ is not None and (
+                (tu_ is not None and tu_[0].id == sl_.id) or
+                (sl_.type != 'stairs' and float(getattr(sl_, 'max_height', 0.0) or 0.0) < 0.55)):
+            # (not the tile the dog leans on, nor a low 'maybe': K tr1654 t1, half on trial 1's
+            # triangles at tilt 18-21, its only way off refused as 'maybe the stairs', frozen)
+            sl_ = None
         if not self.done_type('stairs') and (
-                self.stairs_on_leg(robot, robot[2], d) is not None or
-                self.stairs_like_in(n) is not None):
+                self.stairs_on_leg(robot, robot[2], d) is not None or sl_ is not None):
             # not onto the stairs (the crossing does those): K tr1612 t2, stairs lead (4, 1),
             # "one slow walk in" x3 up them to tilt 28
             self.get_logger().info(f'{why}: lean walk ahead: the stairs (or maybe) on the way '
