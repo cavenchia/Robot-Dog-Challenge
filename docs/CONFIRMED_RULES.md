@@ -403,6 +403,8 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   middle, at most 0.10 m (was 0.15 m to the cell middle until B tr1326 tipped to 19 deg), once a spot a
   minute, only as far as the map is clear; a tilt rise of 3 deg stops it and backs it out the way it
   came. Not on the stairs, not on an untracked tile (LITE3_TURN_RECENTRE).
+  26 Nov 13:55Z: DEFAULT OFF for now (sim R144: 4 of 6 re-centres tipped the dog 19-25 deg, E tr1336,
+  B tr1326); card to caven.
 - 26 Nov 2026 13:20Z (caven via live testing): DEPTH_STAIRS next to STAIRS_CHECK, never instead: one
   depth snapshot at the stairs line-up. Stairs-like (first step <= 0.25 m high, 2+ rising treads) agrees;
   a first face over 0.35 m is furniture and is not climbed unless STAIRS_CHECK gives a clear yes;

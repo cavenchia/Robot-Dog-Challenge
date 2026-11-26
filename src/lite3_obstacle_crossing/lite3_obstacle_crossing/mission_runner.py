@@ -2041,7 +2041,7 @@ class MissionRunner(Node):
         10 deg, base 0.08+ m from the cell centre: one slow straight move towards it (forward/
         sideways mix, 0.08 m/s), at most 0.15 m, only as far as the SLAM map is clear, stopping
         if the tilt rises 3 deg. Not on the stairs. LITE3_TURN_RECENTRE=false turns it off."""
-        if os.environ.get('LITE3_TURN_RECENTRE', 'true').lower() in ('0', 'false', 'no') or \
+        if os.environ.get('LITE3_TURN_RECENTRE', 'false').lower() in ('0', 'false', 'no') or \
                 getattr(self, 'cells', None) is None or self.map is None:
             return
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
