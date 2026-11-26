@@ -2443,6 +2443,85 @@ class CrossingManager(Node):
         """STAIRS_CHECK said yes for this track (stairs_check.py)."""
         return o is not None and self.__dict__.get('stairs_verdicts', {}).get(o.id) is True
 
+    def depth_stairs(self, gh):
+        """DEPTH_STAIRS (depth_stairs.py, caven 26 Nov: next to STAIRS_CHECK, not instead):
+        one depth snapshot of up to 5 clouds squared up at the line-up spot, each read in the
+        dog's heading frame from the camera. The majority verdict and its medians, or None
+        (off, or no cloud came). LITE3_DEPTH_STAIRS=false turns it off."""
+        import os
+        if os.environ.get('LITE3_DEPTH_STAIRS', 'true').lower() in ('0', 'false', 'off', 'no'):
+            return None
+        from rclpy.qos import qos_profile_sensor_data
+        from sensor_msgs.msg import PointCloud2
+        from std_msgs.msg import Float32
+        from .depth_stairs import frame_verdict, majority, log_line
+        topic = os.environ.get('LITE3_DEPTH_STAIRS_TOPIC', '/lite3_nav/relay/camera')
+        got = []
+        sub = self.create_subscription(
+            PointCloud2, topic, lambda m: got.append(m) if len(got) < 5 else None,
+            qos_profile_sensor_data, callback_group=self.cb)
+        try:
+            pub = self.__dict__.get('_snap_pub')
+            if pub is None:
+                pub = self._snap_pub = self.create_publisher(Float32, '/lite3_nav/depth_snapshot',
+                                                             10)
+            for k in range(2):
+                # (the relay may end a pull after 1-2 frames: a second trigger for more)
+                pub.publish(Float32(data=1.5))
+                end = time.monotonic() + 1.8
+                while len(got) < 5 and time.monotonic() < end:
+                    self.send_vel()
+                    time.sleep(0.1)
+                if len(got) >= 3:
+                    break
+        finally:
+            self.destroy_subscription(sub)
+        frames = []
+        for msg in got:
+            try:
+                tf = self.tf_buffer.lookup_transform(self.p['robot_frame'], msg.header.frame_id,
+                                                     Time())
+            except Exception:
+                continue
+            q, t_ = tf.transform.rotation, tf.transform.translation
+            x_, y_, z_, w_ = q.x, q.y, q.z, q.w
+            R = np.array([[1 - 2 * (y_ * y_ + z_ * z_), 2 * (x_ * y_ - z_ * w_), 2 * (x_ * z_ + y_ * w_)],
+                          [2 * (x_ * y_ + z_ * w_), 1 - 2 * (x_ * x_ + z_ * z_), 2 * (y_ * z_ - x_ * w_)],
+                          [2 * (x_ * z_ - y_ * w_), 2 * (y_ * z_ + x_ * w_), 1 - 2 * (x_ * x_ + y_ * y_)]])
+            offs = {f.name: f.offset for f in msg.fields}
+            if not all(c in offs for c in 'xyz') or not msg.point_step:
+                continue
+            raw = np.frombuffer(bytes(msg.data), np.uint8).reshape(-1, msg.point_step)
+            xyz = np.stack([raw[:, offs[c]:offs[c] + 4].copy().view(np.float32)[:, 0]
+                            for c in 'xyz'], 1)
+            xyz = xyz[np.isfinite(xyz).all(1)]
+            b = xyz @ R.T     # base_link axes, measured from the camera
+            frames.append(frame_verdict(b[:, 0], b[:, 1] + t_.y, b[:, 2]))
+        if not frames:
+            self.get_logger().info(f'DEPTH_STAIRS: no depth cloud on {topic}: STAIRS_CHECK alone')
+            return None
+        res = majority(frames)
+        self.get_logger().info(log_line(res))
+        return res
+
+    def depth_recentre(self, res, gh):
+        """|centre| over 0.06 m from DEPTH_STAIRS: one slow sideways move by it (at most
+        0.15 m) on the floor at the line-up, level only."""
+        c = res[3].get('centre') if res else None
+        if c is None or abs(c) <= 0.06 or \
+                max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(6.0):
+            return
+        d = min(abs(c), 0.15)
+        self.get_logger().info(f'DEPTH_STAIRS: the stairs centre {c:+.2f} m off the heading: '
+                               f'{d:.2f} m {"left" if c > 0 else "right"} once')
+        sp = 0.08
+        end = time.monotonic() + d / sp
+        while time.monotonic() < end:
+            self.send_vel(0.0, math.copysign(sp, c), 0.0)
+            time.sleep(1.0 / self.p['cmd_rate'])
+        self.send_vel()
+        time.sleep(0.5)
+
     def stairs_check(self, o, gh):
         """STAIRS_CHECK (stairs_check.py) once per track, squared up at the line-up spot, on the
         real dog (curtain_check 'vlm'). caven 26 Nov 11:48Z: every stairs candidate (typed
@@ -2461,11 +2540,21 @@ class CrossingManager(Node):
                                           ty_.startswith('terrain'))):
             return o
         verdicts = self.__dict__.setdefault('stairs_verdicts', {})
+        dres = None
         if o.id not in verdicts:
             from .curtain import CurtainView
             from .stairs_check import STAIRS_CHECK
             self.set_state('STAIRS_CHECK', gh)
             self.send_vel()
+            try:
+                dres = self.depth_stairs(gh)
+                self.__dict__.setdefault('depth_verdicts', {})[o.id] = dres[0] if dres else None
+                if dres and dres[0] == 'stairs':
+                    self.depth_recentre(dres, gh)
+            except (Aborted, Retryable):
+                raise
+            except Exception as e:      # a bug in the depth check: STAIRS_CHECK alone
+                self.get_logger().error(f'DEPTH_STAIRS failed: {e!r}; STAIRS_CHECK alone')
             try:
                 v, fills, frac = STAIRS_CHECK(CurtainView(self, o))
                 if v is True and fills is False:
@@ -2483,6 +2572,11 @@ class CrossingManager(Node):
                 self.get_logger().error(f'STAIRS_CHECK failed: {e!r}; crossing as before')
                 verdicts[o.id] = None
         v = verdicts[o.id]
+        if cand and self.__dict__.get('depth_verdicts', {}).get(o.id) == 'box' and v is not True:
+            # a first face over 0.35 m (furniture, the kitchen unit at 1.1 m) and no clear VLM
+            # yes: not climbing it
+            raise Aborted(f'DEPTH_STAIRS: {ty_} {o.id} (h {h:.2f}) has a tall first face and '
+                          f'STAIRS_CHECK gave no clear yes: not climbing it: {NOT_PASSABLE}')
         if v is False and cand:
             raise Aborted(f'STAIRS_CHECK: {ty_} {o.id} (h {h:.2f}) is not the stairs (VLM "no" '
                           f'twice): not climbing it: {NOT_PASSABLE}')

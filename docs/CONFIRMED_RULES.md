@@ -397,3 +397,13 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 13:00Z (card "Yes, stepped turns"): leaning 10-15 deg on a tile (not the stairs), the
   next cell 30+ deg to the side: turns in 30 deg steps with the settle pause, stopping if the tilt
   rises 5 deg or reaches 15 or a step stalls, once a spot; then the straight walk in (lean_turn).
+- 26 Nov 2026 13:20Z (caven, live run full8: "after every 90deg it recentres itself, or constantly keep
+  centre"): turning on a tile (stepped turns, junction look, lean turn), after each step, level under
+  10 deg and 0.08+ m off the cell middle: one slow 0.08 m/s move towards the middle, at most 0.15 m and
+  only as far as the map is clear, stopping if the tilt rises 3 deg. Not on the stairs
+  (LITE3_TURN_RECENTRE).
+- 26 Nov 2026 13:20Z (caven via live testing): DEPTH_STAIRS next to STAIRS_CHECK, never instead: one
+  depth snapshot at the stairs line-up. Stairs-like (first step <= 0.25 m high, 2+ rising treads) agrees;
+  a first face over 0.35 m is furniture and is not climbed unless STAIRS_CHECK gives a clear yes;
+  unclear leaves STAIRS_CHECK alone. Stairs-like with the centre 0.06+ m off: one slow sideways move by
+  it (at most 0.15 m) before the climb (LITE3_DEPTH_STAIRS).
