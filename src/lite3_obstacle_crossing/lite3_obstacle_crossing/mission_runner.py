@@ -12493,9 +12493,12 @@ class MissionRunner(Node):
                 t = -da / (db - da)
                 px, py = a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])
                 lat = abs(-(px - x) * uy + (py - y) * ux)
-                if lat < max(0.5, c.face_width / 2 + 0.2):
-                    self.log(f'walked through curtain {c.id}\'s line on that crossing: '
-                             'the curtain is done')
+                # (0.6 m at most off its middle: J tr1529 credited a tile crossing a column
+                # over, beside the curtain, then skipped the real one)
+                if lat < min(0.6, max(0.4, c.face_width / 2 + 0.1)):
+                    self.log(f'walked through curtain {c.id}\'s line on that crossing '
+                             f'({a[0]:.2f},{a[1]:.2f})->({b[0]:.2f},{b[1]:.2f}), {lat:.2f} m off '
+                             'its middle: the curtain is done')
                     if getattr(self, 'curtain_xy', None) is None:
                         # where it was, for the planner's "behind the curtain" rows
                         self.curtain_xy = (x, y)
