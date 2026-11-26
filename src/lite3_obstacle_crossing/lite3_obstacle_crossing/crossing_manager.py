@@ -2665,7 +2665,6 @@ class CrossingManager(Node):
             # stairs from here on, whatever the track's own type or height (caven 26 Nov
             # stairs_one: "is stairs yes" and "stairs-like 4/4" on a terrain_cell at h 0.66,
             # crossed in H-Step behind a wall cap and never entered AI)
-            import copy
             o = copy.copy(o)
             o.type = 'stairs'
             self.__dict__.setdefault('stairs_retyped', set()).add(o.id)
