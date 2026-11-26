@@ -12479,6 +12479,12 @@ class MissionRunner(Node):
             self.cross_from = None
         if a is None or b is None or self.obstacles is None:
             return False
+        if firm and math.hypot(b[0] - a[0], b[1] - a[1]) > 1.6:
+            # a plain walk's two cell-change poses 1.6 m+ apart (a crossing between them, its
+            # moves not tracked): the straight line between them is no path. J tr1529: entry
+            # into (0,1) at x~1.0, then a 2.4 m crossing north at x~1.5, credited the curtain
+            # at x 0.50 (crossing point ~0.62 m off its middle)
+            return False
         for c in self.obstacles.obstacles:
             if c.type != 'curtain' or c.crossed:
                 continue
