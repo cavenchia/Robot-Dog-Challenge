@@ -2496,6 +2496,10 @@ class CrossingManager(Node):
         h_min = 0.50 if step_ >= 0.18 else 0.55
         if not (h_min <= h <= RAIL_MAX and 0.6 <= w <= 1.0):
             return False
+        if float(getattr(o, 'depth', 0.0) or 0.0) < 0.10:
+            # a thin wall, not stairs (real stairs read d 0.13+): G tr1575, d 0.09 h 0.77
+            # "crossing it as the stairs" x6, 6 collisions
+            return False
         if step_ > (0.25 if h >= 0.75 else STAIRS_SHAPED_MAX_STEP):
             # (up to 25 cm when 0.75 m+ tall: caven 2026-11-26 card "Yes, over 22 cm ok if
             # 0.75 m+ tall"; the real stairs read step 0.23 h 0.86 on the dog, no tile is that tall)

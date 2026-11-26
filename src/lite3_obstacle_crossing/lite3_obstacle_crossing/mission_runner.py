@@ -7714,7 +7714,11 @@ class MissionRunner(Node):
                 # cell made a room)
                 if (getattr(t_, 'confirmed', False) or str(t_.type).startswith('stairs')) and \
                         t_.type not in ('curtain', 'curtain?') and (
-                        str(t_.type).startswith('stairs') or MissionRunner.tall_stairs(t_) or
+                        # (a stairs track 0.55 m+ tall, or crossed / camera-checked: E tr1570,
+                        # 'stairs?' 8 h 0.35 x2 in the electrical room dropped the room)
+                        (str(t_.type).startswith('stairs') and
+                         (h_t >= 0.55 or MissionRunner.stairs_sized(self, t_))) or
+                        MissionRunner.tall_stairs(t_) or
                         # (untyped ones 0.70 m+ only: E tr1447, the triangles at the medical
                         # room's edge read h 0.61 w 0.95, "(2,2) not a room")
                         (h_t >= 0.70 and self.stairs_shaped_crossing(t_)) or
