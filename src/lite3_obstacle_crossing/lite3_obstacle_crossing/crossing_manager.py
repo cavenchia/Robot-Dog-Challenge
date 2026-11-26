@@ -2168,7 +2168,10 @@ class CrossingManager(Node):
         robot = self.robot(p['global_frame'])
         if robot is None:
             return plan
-        if BOX_TILES and self.grid is not None and o.type != 'stairs':
+        # (nor a stairs-shaped track under another label: it goes through STAIRS and the AI
+        # gait too, never cut short or refused at the outline, caven 2026-11-25 card)
+        if BOX_TILES and self.grid is not None and o.type != 'stairs' and \
+                not self.stairs_shaped_step(o):
             # never past the course outline, wall on the map or not (as the curtain's
             # carry-through): G tr554 t1 planned 2.21 m west over trial 1's triangles from x
             # 1.58, 0.6 m past the outer wall (missing from the map there), and stalled into it
