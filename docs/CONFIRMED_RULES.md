@@ -444,3 +444,5 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   0.70), crossed as the stairs, never a wall between cells. STAIRS_CHECK yes or DEPTH_STAIRS stairs-like
   (no clear VLM no) retypes any track stairs and takes the AI path. A tall track not in view at the line-up
   gets the camera checks before any blind refusal; tall tracks line up 0.9 m out (straight back-off).
+- 26 Nov 2026 15:57Z (caven card "Turn up to 12°"): stepped turns on a tile are allowed up to 12° tilt or
+  roll (was 8°); above that the dog backs or walks off first. LITE3_TURN_TILT_MAX.
