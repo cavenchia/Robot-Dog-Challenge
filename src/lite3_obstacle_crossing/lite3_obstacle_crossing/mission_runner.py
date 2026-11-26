@@ -522,6 +522,7 @@ class MissionRunner(Node):
                 _qos.QoSProfile(depth=1, durability=_qos.DurabilityPolicy.TRANSIENT_LOCAL,
                                 reliability=_qos.ReliabilityPolicy.RELIABLE), callback_group=cb)
         self.create_timer(0.5, self.record_view, callback_group=cb)
+        self.create_timer(0.25, self.climb_watch, callback_group=cb)
         self.start_pose = None
         self.exits = []            # frontier goals outside the arena bounds (the way out)
         self.bounds = None
@@ -540,6 +541,70 @@ class MissionRunner(Node):
         t = f'{time.monotonic() - t0:.1f} s ' if t0 else ''
         how = '' if straight is None else (', straight' if straight else ', turn')
         self.log(f'DECISION {t}{frm} -> {to}: {why}{how}')
+
+    def climb_watch(self):
+        """caven 26 Nov 11:28Z card "Yes, rise + next cell": any walk (plan step, square-on
+        walk, crossing) that rises 0.12 m+ over the start floor and comes down again in another
+        cell gives the stairs credit once a stairs or stairs-shaped track lies on its path,
+        even one tracked later. E tr1233 / tr1196 / tr1165, B tr1230 t2: over the stairs on a
+        plan step, the scorer's stairs yes, no credit, back for them and stuck."""
+        try:
+            MissionRunner._climb_watch(self)
+        except Exception as e:      # noqa: BLE001 - a watcher: never take the node down
+            self.get_logger().warn(f'climb watch: {e!r}', throttle_duration_sec=30.0)
+
+    def _climb_watch(self):
+        if 'stairs' in getattr(self, 'crossed_types', set()) or \
+                getattr(self, 'floor_z', None) is None or getattr(self, 'cells', None) is None:
+            return
+        zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if zt is None or robot is None:
+            return
+        rise = zt[0] - self.floor_z
+        c = self.cells.of(robot[0], robot[1])
+        segs = self.__dict__.setdefault('climb_segs', [])
+        cl = getattr(self, '_climb', None)
+        if rise < 0.05:
+            if cl is not None and cl['high'] and c is not None and c != cl['cell']:
+                segs.append((cl['xy'], (robot[0], robot[1]), cl['top']))
+                self.log(f'climb: rose {cl["top"]:+.2f} m from {cl["cell"]} and came down in '
+                         f'{c}: a stairs crossing if a stairs track lies on that path')
+            self._climb = {'cell': c, 'xy': (robot[0], robot[1]), 'high': False, 'top': 0.0}
+        elif cl is not None:
+            cl['top'] = max(cl['top'], rise)
+            if rise >= 0.12:
+                cl['high'] = True
+        if not segs:
+            return
+        for o in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
+            if not getattr(o, 'confirmed', False) or not (
+                    o.type == 'stairs' or (o.type not in ('curtain', 'curtain?') and
+                                           self.stairs_shaped_crossing(o))):
+                continue
+            tx, ty, tyaw = pose_xyyaw(o.entry_pose)
+            ct, st = math.cos(tyaw), math.sin(tyaw)
+            depth = max(float(o.depth), 0.9)
+            w = max(float(o.face_width), 0.6) / 2 + 0.1
+            for a, b, top in segs:
+                hit = False
+                for k in range(11):
+                    px = a[0] + (b[0] - a[0]) * k / 10.0
+                    py = a[1] + (b[1] - a[1]) * k / 10.0
+                    al = ct * (px - tx) + st * (py - ty)
+                    ac = -st * (px - tx) + ct * (py - ty)
+                    if -0.1 <= al <= depth + 0.1 and abs(ac) <= w:
+                        hit = True
+                        break
+                if hit:
+                    self.log(f'climb: the walk ({a[0]:.1f},{a[1]:.1f})->({b[0]:.1f},{b[1]:.1f}) '
+                             f'rose {top:+.2f} m over {o.type} {o.id}: the stairs are done '
+                             '(caven 26 Nov card)')
+                    self.__dict__.setdefault('crossed_types', set()).add('stairs')
+                    self.stairs_credit_xy = (tx, ty)
+                    self.stairs_credit_pose = (tx, ty, tyaw, max(float(o.depth), 0.95))
+                    self.stairs_credit_id = o.id
+                    return
 
     def record_view(self):
         p = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
