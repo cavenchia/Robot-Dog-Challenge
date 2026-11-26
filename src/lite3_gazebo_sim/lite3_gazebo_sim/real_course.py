@@ -90,6 +90,12 @@ def build(spec, seed, rng):
         w(0, H, ex0, H)
     if ex0 + cell < W:
         w(ex0 + cell, H, W, H)
+    if spec.get('final_outside'):
+        # the real final cell (caven 26 Nov): one more walled cell outside the maze, past the
+        # exit gap (mission_auto.yaml final_outside: true)
+        w(ex0, H, ex0, H + cell)
+        w(ex0 + cell, H, ex0 + cell, H + cell)
+        w(ex0, H + cell, ex0 + cell, H + cell)
     a = 3.0
     w(-a, -a, W + a, -a, True)
     w(-a, H + a, W + a, H + a, True)
@@ -161,14 +167,15 @@ def build(spec, seed, rng):
             {'gait': 'rug_h_step'},
             {'explore': {'bounds': bounds, 'timeout': TIME_LIMIT, 'scan_walls': True,
                          'depth_first': True}},
-            {'exit': {'timeout': 120}}]},
+            {'exit': {'timeout': 120, **({'final_outside': True} if spec.get('final_outside') else {})}}]},
         'crossing_params': {'walk_gait': 'rug_h_step'},
         'arena_info': {'cols': cols, 'rows': rows, 'cell': cell,
                        'exit': [round(ex0 + cell / 2, 2), round(H + 1.5, 2)],
                        'route': [list(r) for r in short],
                        'long_route': [list(r) for r in long_] if long_ else [],
                        'time_limit': TIME_LIMIT, 'terrain_mode': 'challenge',
-                       'course': 'real_3x5'},
+                       'course': 'real_3x5',
+                       **({'final_outside': True} if spec.get('final_outside') else {})},
         'expect': {'arena': True},
         'layout_seed': seed,
     }
@@ -244,8 +251,8 @@ TRIALS = {
 }
 
 
-def trial_course(n):
-    spec = TRIALS[n]
+def trial_course(n, final_outside=False):
+    spec = dict(TRIALS[n], final_outside=final_outside)
     return build(spec, 900 + n, random.Random(900 + n))
 
 

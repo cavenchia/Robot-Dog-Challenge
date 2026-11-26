@@ -62,6 +62,9 @@ def final_cell(sc):
     c = info['cell']
     top = info['rows'] * c
     x0 = math.floor(ex[0] / c) * c
+    if info.get('final_outside'):
+        # the real course: the final cell is the walled cell outside, past the exit gap
+        return (x0, x0 + c, top, top + c)
     return (x0, x0 + c, top - c, top)
 
 

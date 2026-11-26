@@ -297,6 +297,9 @@ def main(argv=None):
                          'behind the curtain')
     ap.add_argument('--trial', type=int, default=None,
                     help='with --real: test maze 1 or 2, drawn from the photos')
+    ap.add_argument('--final-outside', action='store_true',
+                    help='with --trial: the final cell is a walled cell outside the exit gap '
+                         '(the real course, caven 26 Nov); run with LITE3_FINAL_OUTSIDE=true')
     a = ap.parse_args(argv)
     seed = a.seed if a.seed is not None else random.randrange(100000)
     n = a.obstacles if a.obstacles is not None else round(a.cols * a.rows * 2 / 3)
@@ -304,7 +307,7 @@ def main(argv=None):
         from .real_course import real_course, trial_course
         if a.trial:
             seed = 900 + a.trial
-            sc = trial_course(a.trial)
+            sc = trial_course(a.trial, final_outside=a.final_outside)
         else:
             sc = real_course(seed)
     elif a.shortcut:
