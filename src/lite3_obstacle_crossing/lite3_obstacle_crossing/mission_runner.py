@@ -3718,8 +3718,13 @@ class MissionRunner(Node):
             if time.monotonic() - best_t > (stall_s or (2.5 if best < 0.05 else 3.5)):
                 zt_p = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame) \
                     if push else None
-                if push and best >= 0.05 and zt_p is not None and \
+                st_c_ = self.cells.of(*self.cells.bounds.start[:2]) \
+                    if getattr(self, 'cells', None) is not None else None
+                in_start_ = st_c_ is not None and self.cells.of(cur[0], cur[1]) == st_c_
+                if push and best >= 0.05 and zt_p is not None and not in_start_ and \
                         math.radians(5.0) <= zt_p[1] < math.radians(18.0):
+                    # (never from the start cell: no tile starts there. Real dog 26 Nov 17:40,
+                    # pitched up against the start/kitchen wall, pushed at 0.30 m/s)
                     # stalled climbing onto a box (pitched up, not at a wall): one push at
                     # `push` m/s for up to 20 s, as the crossings do (caven 2026-11-23, "push
                     # faster for up to 20 s"; the real dog crossed the pipe with ~15 s of full
@@ -7713,6 +7718,28 @@ class MissionRunner(Node):
             return True
         return False
 
+    def start_edge_unseen(self, a, b, mx, my, ux, uy):
+        """An edge of the start cell that the SLAM map has never seen counts as walled. Real dog
+        26 Nov 17:40: the scan drops hits within 0.45 m (range_min), the start cell's walls stood
+        0.3-0.5 m off the base and never reached the map, and the explorer took the walled
+        start/kitchen edge for open, pushing into it. Half or more of the strip across the edge
+        (its middle 0.8 m, 0.15 m either side) unknown = unseen."""
+        cells = self.cells
+        st = cells.of(*cells.bounds.start[:2])
+        if st not in (a, b) or getattr(self, 'map', None) is None:
+            return False
+        g = Grid.from_msg(self.map)
+        H, W = g.data.shape
+        unk = n = 0
+        for k in range(-8, 9):
+            t = 0.05 * k
+            for dd in (-0.15, 0.0, 0.15):
+                i, j = g.cell(mx - uy * t + ux * dd, my + ux * t + uy * dd)
+                n += 1
+                if not (0 <= i < H and 0 <= j < W) or g.data[i, j] < 0:
+                    unk += 1
+        return unk >= 0.5 * n
+
     def cell_open_to(self, a, b):
         """No wall on the SLAM map between the middles of cells a and b (unseen counts as
         open; the curtain's cloth counts as a wall)."""
@@ -7733,6 +7760,8 @@ class MissionRunner(Node):
             return False
         ux, uy = (bx - ax) / d, (by - ay) / d
         mx, my = (ax + bx) / 2, (ay + by) / 2
+        if MissionRunner.start_edge_unseen(self, a, b, mx, my, ux, uy):
+            return False
         if self.in_sight(mx - 0.45 * ux, my - 0.45 * uy, mx + 0.3 * ux, my + 0.3 * uy,
                          near=0.0):
             return True
