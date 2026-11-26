@@ -8787,8 +8787,17 @@ class MissionRunner(Node):
         if al < 1e-6:
             return None
         off = abs((robot[0] - fx) * ay - (robot[1] - fy) * ax) / al
-        if off > 0.25 and self.get_parameter('cell_centres').value and \
-                math.hypot(robot[0] - fx, robot[1] - fy) > 0.2:
+        # off the middle: 0.12 m off the cell line, a step 0.15 m+ off one cell long, or a 45 deg+
+        # turn to face it (real dog 26 Nov: plan steps of 1.40/0.88/0.77 m, 0.15-0.38 m off the
+        # middle, hind legs on the walls, "both ways sweep a wall"). Level floor only
+        turn_ = abs(math.atan2(math.sin(math.atan2(ay, ax) - robot[2]),
+                               math.cos(math.atan2(ay, ax) - robot[2])))
+        off_mid = off > 0.12 or abs(math.hypot(tx - robot[0], ty - robot[1]) - al) > 0.15 or \
+            (turn_ > math.radians(45) and math.hypot(robot[0] - fx, robot[1] - fy) > 0.10)
+        if self.get_parameter('cell_centres').value and \
+                ((off > 0.25 and math.hypot(robot[0] - fx, robot[1] - fy) > 0.2) or
+                 (off_mid and not self.raised() and self.track_under(robot) is None and
+                  math.hypot(robot[0] - fx, robot[1] - fy) > 0.10)):
             # cell_centres: back to this cell's middle first, facing the step, then straight on
             self.log(f'walk: cell centres: to the middle of {cur} first')
             self.goto(fx, fy, math.degrees(math.atan2(ay, ax)), timeout=15.0)
