@@ -124,7 +124,9 @@ START_FIT = os.environ.get('LITE3_START_FIT', 'true').lower() not in ('false', '
 # no Nav2 way into a cell and no tracked tile there: marked blocked from this side, no blind
 # square-on walk (caven 2026-11-26 card, 6a46262). LITE3_BLOCKED_MARK=false: the square-on walk
 # as before (A/B: trial 2 passes fell from ~62% to 2 of 8 with it, (1,0)'s untyped blocks)
-BLOCKED_MARK = os.environ.get('LITE3_BLOCKED_MARK', 'true').lower() not in ('false', '0', 'no')
+# OFF by default since caven's 26 Nov 07:31Z card "Yes, switch it off" (A/B 3/6 each, every
+# opening freeze with it on). LITE3_BLOCKED_MARK=true turns it on
+BLOCKED_MARK = os.environ.get('LITE3_BLOCKED_MARK', 'false').lower() in ('true', '1', 'yes')
 # up on a tile, the walk off ahead refused: tile_walk_off's straight back-off may go over the
 # measured step edge behind (the tile's own edge), caven 2026-11-26 card. LITE3_EDGE_BACKOFF=false
 # refuses it again. OFF by default since 26 Nov 06:40Z: the step-edge map can't tell the way down
