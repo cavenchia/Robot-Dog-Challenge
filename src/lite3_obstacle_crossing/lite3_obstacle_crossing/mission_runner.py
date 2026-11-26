@@ -144,7 +144,7 @@ STAIRS_MAX_H = float(os.environ.get('LITE3_STAIRS_MAX_H', '0.95'))
 # the untracked stairs is how trial 2 passed in R163-R170 (B tr1598 lost the stairs at 25)
 SQUARE_PITCH_STOP = float(os.environ.get('LITE3_SQUARE_PITCH_STOP', '0'))
 # a needed survivor / QR seen from afar: one scan trip of up to 2 cells (pending caven's card)
-SCAN_PENDING = os.environ.get('LITE3_SCAN_PENDING', 'false').lower() in ('1', 'true', 'on')
+SCAN_PENDING = os.environ.get('LITE3_SCAN_PENDING', 'true').lower() in ('1', 'true', 'on')
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
 # (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is
@@ -161,6 +161,9 @@ BLOCKED_MARK = os.environ.get('LITE3_BLOCKED_MARK', 'false').lower() in ('true',
 # from a ledge up (K tr1033b t1 backed UP triangles' 21 cm ledge, tilt 24 to the end; 1 clean of 7).
 # LITE3_EDGE_BACKOFF=true turns it on
 EDGE_BACKOFF = os.environ.get('LITE3_EDGE_BACKOFF', 'false').lower() in ('true', '1', 'yes')
+# caven 26 Nov 21:15Z card "Back out through the cloth": stuck on a tile just past the crossed
+# curtain with no room either way, one slow back-off the way it came, through the cloth
+CURTAIN_BACKOUT = os.environ.get('LITE3_CURTAIN_BACKOUT', 'true').lower() in ('true', '1', 'yes')
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .step_edges import edge_check, edge_check_back, edge_check_move, swept_points
 from .ros_utils import lookup_roll_side, lookup_nose_pitch
@@ -4242,7 +4245,10 @@ class MissionRunner(Node):
                 # past a deferred stop: the tilt rising 3+ deg instead of falling is onto the
                 # next tile, not off this one. Stop
                 zt_d = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-                if zt_d is not None and zt_d[1] >= defer_tilt + math.radians(3.0):
+                # (or past 20 deg from under it: B tr1597 / F tr1621 tipped half off an edge at
+                # 22-24 deg on this walk)
+                if zt_d is not None and (zt_d[1] >= defer_tilt + math.radians(3.0) or
+                                         zt_d[1] >= math.radians(20.0) > defer_tilt):
                     o = (f'tilt rising ({math.degrees(defer_tilt):.0f} -> '
                          f'{math.degrees(zt_d[1]):.0f} deg) past the deferred stop')
                     rising = True
@@ -4541,9 +4547,36 @@ class MissionRunner(Node):
                 return self._move_till_level(robot, back, -1.0, why, until='off')
             self.log(f'{why}: no way on ahead and {w}: no recovery move')
         else:
+            cb_ = self.curtain_backout(robot, why)
+            if cb_ is not None:
+                return cb_
             self.log(f'{why}: no room ahead ({max(fwd, 0.0):.2f} m) or behind '
                      f'({max(back, 0.0):.2f} m): no recovery move')
         return False
+
+    def curtain_backout(self, robot, why):
+        """caven 26 Nov 21:15Z card "Back out through the cloth": on a tile just past the
+        crossed curtain (within 120 s of a crossing, 1.6 m of the cloth, facing away from it
+        along its axis) with no room ahead or behind on the map (the cloth reads as a wall):
+        one slow back-off the way it came, through the cloth, until off the tile, at most
+        0.35 m past the cloth. Once a spot (tile_recover's tries). None if it does not
+        apply. F tr1603/tr1604, L tr1634, D tr1616: frozen on trial 1's blocks past curtain 5."""
+        if not CURTAIN_BACKOUT or getattr(self, 'curtain_xy', None) is None or \
+                getattr(self, 'curtain_yaw', None) is None:
+            return None
+        if time.monotonic() - getattr(self, 'cross_done_t', -1e9) > 120.0:
+            return None
+        cx, cy = self.curtain_xy
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        al_ = c * (cx - robot[0]) + s_ * (cy - robot[1])     # the cloth along the nose (< 0: behind)
+        lt_ = -s_ * (cx - robot[0]) + c * (cy - robot[1])
+        if not -1.6 <= al_ <= -0.1 or abs(lt_) > 0.5 or \
+                abs(math.cos(robot[2] - self.curtain_yaw)) < 0.8:
+            return None
+        d_ = min(-al_ + 0.35, 1.2)
+        self.log(f'{why}: no room either way, the crossed curtain {-al_:.2f} m behind: one slow '
+                 f'back-off through it, {d_:.2f} m at most (caven 26 Nov card)')
+        return self._move_till_level(robot, d_, -1.0, why, until='off')
 
     def tile_walk_off(self, robot, err):
         """Up on a tile top with a turn over 30 deg wanted: no turn there (caven 2026-11-26
@@ -7670,7 +7703,10 @@ class MissionRunner(Node):
         # terrain_cell 16 past the curtain read 0.06)
         # (0.70, was 0.75: real dog full8, the stairs as terrain_triangles 44 h 0.74; they read
         # 0.74-0.87 across runs. STAIRS_CHECK still confirms at the line-up)
-        return TALL_STAIRS_H <= h <= RAIL_MAX and TALL_STAIRS_STEP_MIN <= st <= 0.25 and 0.6 <= w <= 1.0
+        # (d 0.10+: G tr1623 t2 took the (3,0)/(3,1) wall face, d 0.06-0.07 h 0.63-0.79, as
+        # the stairs, ~200 s and 5 collisions)
+        return TALL_STAIRS_H <= h <= RAIL_MAX and TALL_STAIRS_STEP_MIN <= st <= 0.25 and \
+            0.6 <= w <= 1.0 and float(getattr(o, 'depth', 0.0) or 0.0) >= 0.10
 
     def stairs_hints(self, state):
         """Stairs glimpsed once and lost: unconfirmed tracks typed stairs, or unknown with a
@@ -11168,9 +11204,11 @@ class MissionRunner(Node):
                     getattr(self, 'cells', None) is not None and \
                     getattr(self, 'stairs_land_cell', None) is None and \
                     self.cells.of(robot[0], robot[1]) is not None and not self.raised() and \
-                    not self.leaning_steep(6.0) and self.track_under(robot) is None:
+                    not self.leaning_steep(6.0) and self.track_under(robot) is None and \
+                    self.cells.of(robot[0], robot[1]) not in self.stairs_track_cells():
                 # the first cell the dog stands level in once the stairs are done: the one
-                # straight off their far side
+                # straight off their far side (not a cell the stairs stand in: B tr1627 t2
+                # "landed" at (1.4,4.7), still on the stairs, then held there tilted 18 deg)
                 self.stairs_land_cell = self.cells.of(robot[0], robot[1])
                 self.log(f'explore: stairs done, landed in cell {self.stairs_land_cell}')
             land_ = getattr(self, 'stairs_land_cell', None)
@@ -13429,7 +13467,8 @@ class MissionRunner(Node):
                 # out through the gap chosen (in a corner cell the nearest side is a wall)
                 ox, oy = ch[2:] if ch else (fc[2:] if fc else
                                             getattr(self, 'gap_cell_out', None) if stay else
-                                            self.bounds.outward(robot[0], robot[1]))
+                                            None) or self.bounds.outward(robot[0], robot[1])
+                # (the far-side final cell stays with no gap seen: B tr1627 t2 crashed 4x here)
                 self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
                 # 0.3 m on towards the gap first, where the floor is clear: past the cell's
                 # inner 0.3 m everything out to and through the opening counts, and 550 r428 H a
@@ -13989,6 +14028,23 @@ class MissionRunner(Node):
                 if cells_.of(tx + 0.6 * math.cos(tyaw), ty + 0.6 * math.sin(tyaw)) == here:
                     return True
         return False
+
+    def stairs_track_cells(self):
+        """The cells under any stairs-typed track (its entry, middle and far end)."""
+        out = set()
+        cells = getattr(self, 'cells', None)
+        if cells is None or self.obstacles is None:
+            return out
+        for t in self.obstacles.obstacles:
+            if t.type != 'stairs' or getattr(t, 'entry_pose', None) is None:
+                continue
+            x, y, yaw = pose_xyyaw(t.entry_pose)
+            d = min(max(float(t.depth), 0.5), 1.2)
+            for f in (0.05, 0.5, 0.95):
+                c = cells.of(x + f * d * math.cos(yaw), y + f * d * math.sin(yaw))
+                if c is not None:
+                    out.add(c)
+        return out
 
     def stairs_far_final(self, robot):
         """Standing level in the outline cell the dog first stood in once the stairs were done

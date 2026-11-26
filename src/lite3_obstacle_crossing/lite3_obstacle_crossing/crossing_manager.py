@@ -805,7 +805,9 @@ class CrossingManager(Node):
         w = float(getattr(o, 'face_width', 0.0) or 0.0)
         th = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))
         sm = float(os.environ.get('LITE3_TALL_STAIRS_STEP_MIN', '0.12'))
-        return th <= h <= RAIL_MAX and sm <= st <= 0.25 and 0.6 <= w <= 1.0
+        # (d 0.10+: a wall face, G tr1623 d 0.06-0.07, is no stairs)
+        return th <= h <= RAIL_MAX and sm <= st <= 0.25 and 0.6 <= w <= 1.0 and \
+            float(getattr(o, 'depth', 0.0) or 0.0) >= 0.10
 
     def tall_track(self, o):
         """The stairs, stairs-shaped, or a tile-like track 0.40 m+ tall: lined up from 0.9 m and
@@ -2518,6 +2520,10 @@ class CrossingManager(Node):
         if float(getattr(o, 'depth', 0.0) or 0.0) < 0.10:
             # a thin wall, not stairs (real stairs read d 0.13+): G tr1575, d 0.09 h 0.77
             # "crossing it as the stairs" x6, 6 collisions
+            return False
+        if 0.0 < step_ < float(os.environ.get('LITE3_TALL_STAIRS_STEP_MIN', '0.12')):
+            # a measured first step under the stairs' floor (0.12 sims, 0.08 real dog): no
+            # stairs. K tr1632 t1: course_step 21 step 0.06 h 0.95 crossed as stairs-shaped
             return False
         if step_ > (0.25 if h >= 0.75 else STAIRS_SHAPED_MAX_STEP):
             # (up to 25 cm when 0.75 m+ tall: caven 2026-11-26 card "Yes, over 22 cm ok if
