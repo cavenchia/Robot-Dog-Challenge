@@ -5758,6 +5758,14 @@ class MissionRunner(Node):
             # never let Nav2 pick the way into a cell nobody has typed: it may be a ~20 cm box,
             # and a Nav2 path onto its edge at a slant rolled the dog 34 deg (3x5_real B tr6 t2)
             for _, x, y, n in sorted(options)[:4]:
+                if n in getattr(self, 'cw_wall_hit', set()) and \
+                        self.terrain_in_cell(cells, n) is None:
+                    # marked blocked (no Nav2 way in, no tracked tile): no blind square-on walk
+                    # in here either (caven 26 Nov card). G tr1008 t2 walked into blocked (4,1)
+                    # this way, onto the real stairs at tilt 28; G tr1009 t1 into (0,2)
+                    self.log(f'explore: nothing left on the map: {n} is blocked from this '
+                             'side, no blind walk in')
+                    continue
                 if self.enter_cell_square(n, robot, 'nothing left on the map: walking to an '
                                           'unvisited cell'):
                     return True
