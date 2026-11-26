@@ -114,7 +114,7 @@ def default_stairs(run):
 
 # ===================== AI gait STAIRS (Iyaad's, knobs to tune on the dog) =====================
 AI_MAX_SPEED = 1.00         # m/s hard cap (caven 26 Nov 15:12Z: "faster than 0.2 ... 1m/s is fine too")
-AI_EXIT_M = float(os.environ.get('LITE3_AI_EXIT_M', '0.5'))  # walk on this far once level past the stairs, then leave AI
+AI_EXIT_M = float(os.environ.get('LITE3_AI_EXIT_M', '0.45'))  # walk on this far once level past the stairs, then leave AI
 AI_FIND_CLIMB_M = 1.2       # no nose-up pitch within this far (REAL odometry): not stairs, leave AI
 # caven 26 Nov 15:02Z: once squared up, commit; the AI gait gets the dog across. Real dog
 # stairs_one: "no pitch change after 1.08 m" was commanded distance, the dog stood at the

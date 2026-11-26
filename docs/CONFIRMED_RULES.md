@@ -448,3 +448,5 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   roll (was 8°); above that the dog backs or walks off first. LITE3_TURN_TILT_MAX.
 - 26 Nov 2026 16:20Z (caven card "Off in sims only"): the slow back-off off a tile before a ~180° turn runs on
   the real dog only (robot.launch.py sets LITE3_TURN_BACKOFF=true; code default false for sims).
+
+- 26 Nov 2026 18:21Z (caven card): AI walk-off past the stairs is 0.45 m (LITE3_AI_EXIT_M default, was 0.5; fullA_1804 stopped ~5 cm too far).
