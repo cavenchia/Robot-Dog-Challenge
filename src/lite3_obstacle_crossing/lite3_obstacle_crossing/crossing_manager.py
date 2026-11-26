@@ -539,14 +539,17 @@ class CrossingManager(Node):
         if why is not None:
             self.get_logger().warn(f'H-Step -> {seg.gait}: {why} during the settle: driving '
                                    'on in H-Step')
+            self.hstep_ok = False
             return Segment('rug_h_step', seg.distance, seg.speed, seg.auto)
         self.send_code(self.config.gaits[seg.gait], seg.gait)
         self.current_gait = seg.gait
         why = hold_watch(p['gait_switch_wait'])
         if why is not None:
             self.get_logger().warn(f'H-Step -> {seg.gait}: {why} after the switch: driving on')
+            self.hstep_ok = False
         else:
             self.get_logger().info(f'H-Step -> {seg.gait}: switched with all four feet up')
+            self.hstep_ok = True
         return seg
 
     def on_junction_look(self, m):
@@ -565,8 +568,8 @@ class CrossingManager(Node):
         got = self.junction_looks.pop(o.id, None)
         if got is None or time.monotonic() - got[0] > 60.0:
             return
-        if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(8.0):
-            self.get_logger().info(f'junction look on {o.type} {o.id}: leaning 8+ deg, skipped')
+        if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(5.0):
+            self.get_logger().info(f'junction look on {o.type} {o.id}: leaning 5+ deg, skipped')
             return
         r0 = self.robot(self.p['global_frame'])
         if r0 is None:
@@ -578,6 +581,9 @@ class CrossingManager(Node):
         try:
             for yaw in got[1]:
                 self.set_state('CROSS:JUNCTION_LOOK', gh)
+                if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(5.0):
+                    self.get_logger().warn('junction look: leaning 5+ deg before a turn: stopped')
+                    break
                 self.turn_to(yaw, gh)
                 if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(10.0):
                     self.get_logger().warn('junction look: leaning 10+ deg: stopped')
@@ -3285,8 +3291,15 @@ class CrossingManager(Node):
         for i, seg in enumerate(plan):
             if seg.gait != self.current_gait:
                 if split_ and i == 1 and self.current_gait == 'rug_h_step':
+                    self.hstep_ok = False
                     seg = self.hstep_switch(seg, gh)
-                    self.junction_look_around(o, gh)
+                    if self.hstep_ok:
+                        self.junction_look_around(o, gh)
+                    elif self.junction_looks.pop(o.id, None) is not None:
+                        # real dog full8 391.5 s: the switch refused ("slid back 5+ cm"), the
+                        # look turned 91 deg in H-Step sliding off the front edge, fell back off
+                        self.get_logger().warn(f'junction look on {o.type} {o.id}: skipped, the '
+                                               'H-Step -> General switch did not go through')
                 else:
                     self.switch_gait(seg.gait, gh)
             timeout = seg.distance / max(seg.speed, 0.02) * p['cross_timeout_factor'] \
