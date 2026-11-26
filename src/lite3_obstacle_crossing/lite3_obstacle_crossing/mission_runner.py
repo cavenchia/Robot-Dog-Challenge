@@ -10282,6 +10282,11 @@ class MissionRunner(Node):
         sp = self.start_pose
         if cur is None or sp is None:
             return False
+        if self.raised() or self.up_on_box() or self.track_under(robot) is not None:
+            # level floor only (not marked looked: again once off the tile). D tr1536b t1: just
+            # past the curtain on the blocks at tilt 3, this look's turn took it to 16.8 and
+            # froze it to the end
+            return False
         (cx, cy), _ = cell_centre(cells, cur)
         if not self.far_wall_only():
             # the exit may be in any outer wall (caven 2026-11-21): in an outline cell, face
