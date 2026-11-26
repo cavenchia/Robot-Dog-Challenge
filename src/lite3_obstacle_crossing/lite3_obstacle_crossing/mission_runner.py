@@ -9522,6 +9522,12 @@ class MissionRunner(Node):
             self.cells = CellMap(bounds, spec.get('cell'))
             self.log(f'explore: {self.cells.ni} x {self.cells.nj} cells of '
                      f'{self.cells.cell:.2f} m, depth-first')
+            # the grid is the start pose: its error is the whole grid's offset/rotation against
+            # the real walls (LITE3_GRID_SNAP snaps obstacle tracks to it, not it to the walls)
+            self.log(f'explore: grid from the start pose ({bounds.start[0]:.3f},'
+                     f'{bounds.start[1]:.3f}) yaw {math.degrees(bounds.start[2]):.2f} deg, '
+                     f'bounds {bounds.xmin:.2f}..{bounds.xmax:.2f} x {bounds.ymin:.2f}..'
+                     f'{bounds.ymax:.2f}')
             self.grid_pub.publish(String(data=json.dumps({
                 'start': [float(v) for v in bounds.start],
                 'bounds': [bounds.xmin, bounds.xmax, bounds.ymin, bounds.ymax],
@@ -9856,6 +9862,12 @@ class MissionRunner(Node):
                 self.sleep(2.0)
                 continue
             if not targets and self.walk_through(bounds, robot, state):
+                retries = 0
+                continue
+            if not targets and (left is None or left > 90.0) and \
+                    self.retry_given_up_stairs(state):
+                # nothing left to explore and the stairs not done: back to the main task
+                # (caven 26 Nov, real dog: stairs given up at 6 min, then wandering)
                 retries = 0
                 continue
             if not targets and left is not None and not self.exits and \
@@ -11221,6 +11233,33 @@ class MissionRunner(Node):
             self.gave_up = getattr(self, 'gave_up', set()) - {o.id}
             getattr(self, 'not_cells', set()).discard(o.id)
 
+    def retry_given_up_stairs(self, state):
+        """Explore has run dry with the stairs not done: one more go at each given-up track that
+        could be the stairs (typed or ever typed stairs, or 0.6 m+ tall on a 0.6-1.0 m face),
+        from any side. Once a track. True if one was freed."""
+        if self.done_type('stairs') or self.obstacles is None:
+            return False
+        tried = self.__dict__.setdefault('dry_retried', set())
+        ever = getattr(self, 'ever_stairs', set())
+        freed = False
+        for o in self.obstacles.obstacles:
+            if o.crossed or o.id in tried or o.id in getattr(self, 'not_cells', set()):
+                continue
+            if o.id not in state['blocked'] and o.id not in getattr(self, 'gave_up', set()):
+                continue
+            h, w = float(o.max_height or 0.0), float(o.face_width or 0.0)
+            if not (o.type == 'stairs' or o.id in ever or (h >= 0.6 and 0.6 <= w <= 1.0)):
+                continue
+            tried.add(o.id)
+            self.log(f'explore: nothing left and the stairs not done: one more go at '
+                     f'{o.type} {o.id} (h {h:.2f}, w {w:.2f})')
+            state['blocked'].discard(o.id)
+            state['cross_fail'].pop(o.id, None)
+            state.get('routed_to_lineup', set()).discard(o.id)
+            self.gave_up = getattr(self, 'gave_up', set()) - {o.id}
+            freed = True
+        return freed
+
     def retry_unreached(self, state, robot, left):
         """gave_up holds from the side it failed from only (caven 2026-11-21, like blocked
         cells): an obstacle given up on gets one more go from each other cell the dog comes to
@@ -12018,6 +12057,21 @@ class MissionRunner(Node):
             if isinstance(v, dict) and bool(v.get('final_outside', False)):
                 return True
         return False
+
+    def outside_stop_ok(self, robot):
+        """With the final cell outside the maze, an exit-wall stop only in the gap cell (the walk
+        out starts there) unless the clock is nearly out. J tr1049 t2: "the row sweep got
+        nowhere ... stopping here" 2 m from the gap with 300 s left, then "no room to walk into
+        the final cell outside"."""
+        if not self.final_outside_on() or robot is None:
+            return True
+        lt = self.time_left()
+        if lt is not None and lt <= 20.0:
+            return True
+        ok = self.in_gap_cell(robot)
+        if not ok:
+            self.log('exit: final cell outside the maze, not in the gap cell: not stopping here')
+        return ok
 
     def last_stop_check(self):
         """In the last 6 s (4 s left a 545 r377 D stop at 300 s uncounted), stairs and curtain done, standing in a cell on the exit (far)
@@ -13877,6 +13931,8 @@ class MissionRunner(Node):
                                  f'{", not open in front" if skips >= 3 else ""}), exploring '
                                  'again')
                         d = None
+                    if d is not None and not self.outside_stop_ok(robot):
+                        d = None
                     if d is not None:
                         # already in a cell on the exit wall: stop here. 542 r339 B stood in the
                         # final cell with 56 s left, explored again away from it and ended there
@@ -13897,6 +13953,8 @@ class MissionRunner(Node):
                         # the stairs or with no route, "exploring again", ended 2 cells away
                         now_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
                         d2_ = self.exit_wall_dir(now_) if now_ is not None else None
+                        if d2_ is not None and not self.outside_stop_ok(now_):
+                            d2_ = None
                         if d2_ is not None:
                             self.log(f'exit: the row sweep got nowhere, both must-dos done, in a '
                                      f'cell on the exit wall: stopping here')
