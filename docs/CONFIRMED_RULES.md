@@ -278,6 +278,11 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   +-0.20 m along, +-0.15 m across the body centre) stay 0.12 m+ inside the frame, logging the
   smallest foot-to-frame clearance. The drone's 0.25 m step out comes only after the hold.
 
+- 26 Nov 2026 (caven card "Yes, one crossing back"): once crossed, no route back over the stairs,
+  EXCEPT one crossing back when the exit row was swept with no way to the final cell from that
+  side (60 s+ left): as the stairs, from the far-side track, credit kept (stairs_cross_back,
+  LITE3_STAIRS_RECROSS).
+
 ## D. Rooms, scans and reports
 
 1. Rooms open off the main corridor. Floor height is not a room cue. Detect rooms with the
