@@ -5794,6 +5794,16 @@ class MissionRunner(Node):
             return
         self.unpin_t = now
         self.unpin_xy = (anchor[0], anchor[1])
+        ups_ = self.__dict__.setdefault('unpin_spots', [])
+        n_here = sum(1 for u in ups_ if math.hypot(u[0] - anchor[0], u[1] - anchor[1]) < 0.5)
+        if n_here >= 2:
+            # twice here already: a third back-off and side-step drives into the same wall
+            # (J real_709 R159: 13 collisions at (2.72,1.57), one every ~30 s)
+            self.get_logger().info(f'explore: pinned at ({anchor[0]:.1f},{anchor[1]:.1f}) '
+                                   'again: back-off and side-step tried twice here already',
+                                   throttle_duration_sec=30.0)
+            return
+        ups_.append((anchor[0], anchor[1]))
         self.log(f'explore: within 0.3 m of ({anchor[0]:.1f},{anchor[1]:.1f}) for '
                  f'{now - anchor[2]:.0f} s: backing off and side-stepping to get loose')
         self.back_off(0.4)
