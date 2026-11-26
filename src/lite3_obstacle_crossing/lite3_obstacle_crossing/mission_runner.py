@@ -15718,6 +15718,8 @@ class MissionRunner(Node):
                 # and the dog stood still (or walked on to its last Nav2 goal) until time-up.
                 # It happened in sims r22, r217, r334, r354, r427. Run the step again from
                 # where the dog is, a few times, then treat it as a failed step
+                if not rclpy.ok():
+                    return False    # shut down at time-up (K tr1682: RCLError context is invalid)
                 crashes += 1
                 self.stop()
                 self.get_logger().error(f'{label} crashed ({crashes}): {e!r}\n'
