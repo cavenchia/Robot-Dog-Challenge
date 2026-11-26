@@ -2799,6 +2799,11 @@ class MissionRunner(Node):
                 or not self.done_type('stairs') or (self.time_left() or 0.0) < 60.0 or \
                 os.environ.get('LITE3_STAIRS_RECROSS', 'true').lower() in ('0', 'false', 'no'):
             return False
+        if self.raised() or self.up_on_box() or self.leaning_steep(10.0):
+            # not from up on a tile: F tr1259 t1 on the blocks in (3,2) beside the final cell,
+            # "crossing the stairs back once", then "on a box tile, no Nav2 leg". Off it first
+            # (the once is kept for later)
+            return False
         self.stairs_recrossed = True
         cands = [o for o in self.obstacles.obstacles
                  if getattr(o, 'confirmed', False) and self.on_crossed_stairs(o) and
