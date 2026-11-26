@@ -1,0 +1,12 @@
+# One autonomous stairs climb (caven 26 Nov): dog in the middle of the tile in front of the stairs,
+# facing them, ~1 m from the first step. Bounds: this tile, the stairs tile and the tile past the
+# stairs (on today's maze the final cell above the stairs). Done once the dog has stood in all three.
+# Exercises the full stairs path: line-up, DEPTH_STAIRS, STAIRS_CHECK (VLM), AI stairs gait, climb credit.
+on_fail: operator
+wait_for_start: true
+time_limit: 240
+steps:
+  - auto_mode: true
+  - gait: rug_general
+  - explore: {bounds: [-0.51, 2.55, -0.51, 0.51], timeout: 200, depth_first: true, cell: 1.02,
+              scan_walls: false, stop_when_all_visited: true}
