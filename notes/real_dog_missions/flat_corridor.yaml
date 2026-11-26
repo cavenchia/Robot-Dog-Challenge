@@ -1,0 +1,15 @@
+# Flat-ground exploration with rooms, to test scene reports (caven 2026-11-26), trial maze 2.
+# Start: 2nd row, 1st column (sim cell (0,1)), facing the far wall.
+# v2: the dog stays OUT of the rooms and looks into them from the next cell. Bounds cover only
+# the 2 x 2 corridor cells: start cell, the cell ahead, and the two cells to their right
+# (the triangles tile is the one right of the start). Rooms: Room 1 and the workshop are the
+# row behind, Room 2 and Room 3 are the row two cells ahead; all four are outside these bounds.
+# Bounds [behind, ahead, right, left] in metres from the start cell's middle, 1.02 m cells.
+on_fail: operator
+wait_for_start: true
+time_limit: 600
+steps:
+  - auto_mode: true
+  - gait: rug_general
+  - explore: {bounds: [-0.51, 1.53, -1.53, 0.51], timeout: 540, depth_first: true, cell: 1.02,
+              scan_walls: true, stop_when_all_visited: true}

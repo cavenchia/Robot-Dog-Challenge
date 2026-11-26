@@ -1,0 +1,41 @@
+# full_9min.yaml: full_left.yaml (left-column start, real 3x5 bounds) with a 9-minute dog limit (12 min run minus drone launches)
+# The competition run: explore the arena on our own, crossing every obstacle found, then leave
+# through the exit. See docs/AUTO_RUN.md for how to start it on the dog.
+#
+# wait_for_start: everything comes up (SLAM, Nav2, detector) and the mission waits in
+#   WAITING_START until the operator presses g in teleop_override. Nothing moves before that.
+# bounds: the arena outline in the START frame, in metres: [behind, ahead, right, left], with
+#   behind and right negative (x ahead of the dog where it starts, y to its left). MEASURE THEM ON
+#   THE DAY with a tape. The exit is open space found OUTSIDE these bounds, so the default
+#   (+-15 m) never finds one. Too small cuts off part of the arena.
+# on_fail: operator = when a step still fails after its retries, the dog stands and waits for
+#   r (retry) / n (skip) / k (abort) from the teleop.
+# time_limit: the run's 12 minutes (caven 2026-11-23), counted from the operator's g. Turns on everything that runs
+#   on the clock, as in the sim training: the exit reserve and endgame (stairs first only with
+#   more than 45 s left), scans only with time to spare, the 40 s cap per room.
+# The explorer is the grid planner with the curtain first and simple extras (mission_runner
+#   defaults explore_mode plan, curtain_policy first, extras simple since 2026-11-21;
+#   LITE3_EXPLORE_MODE / LITE3_CURTAIN_POLICY / LITE3_EXTRAS override). The exit may be in any
+#   outer wall; LITE3_EXIT_FAR_WALL=true keeps it to the far wall if the day's course has it there.
+# depth_first (explore): the must-dos first (curtain, then stairs), cell-by-cell depth-first
+#   exploration with backtracking to the last junction (caven 2026-11-14).
+# cell: the course's cell size in metres: 1.02 m between cell centres (booklet v5, 1.00 m walls
+#   + 0.02 m posts). Without it the cell is taken as twice the "behind" bound, which only works
+#   when the dog starts mid-cell. Put the dog at the centre of the marked start cell, facing the
+#   marked direction: that pose is the origin of the reported positions (booklet v5 arena frame).
+# scan_walls: face walls the camera never saw before ending (QR codes and scenes hang on them).
+on_fail: operator
+wait_for_start: true
+time_limit: 540
+steps:
+  - auto_mode: true
+  - gait: rug_h_step          # H-Step between obstacles, as in the sim (caven 2026-11-14)
+  # 3 cells wide, 5 long (caven 2026-11-22, both test mazes; exit in the far wall in both).
+  # Ahead 5 cells from the middle of the start cell; the sides cover a start in any of the 3
+  # columns: set right/left to the real side walls on the day (e.g. start in the right column:
+  # right -0.51, left 2.55)
+  - explore: {bounds: [-0.51, 4.59, -2.55, 0.51], timeout: 540, depth_first: true, cell: 1.02,
+              scan_walls: true}
+  # final_outside: the final cell is one more cell OUTSIDE the 3x5 maze, past the exit gap
+  #   (caven 2026-11-25): after the stop inside the gap, walk on to that cell's middle
+  - exit: {timeout: 120, final_outside: true}
