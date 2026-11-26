@@ -124,8 +124,9 @@ SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'false').lower() in ('true',
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
 # up on a tile with the next cell 90 deg to the side and no straight way off: a slow sideways
-# walk off (caven 2026-11-26 card). LITE3_SIDE_WALK_OFF=false turns it off
-SIDE_WALK_OFF = os.environ.get('LITE3_SIDE_WALK_OFF', 'true').lower() not in ('false', '0', 'no')
+# walk off (caven 2026-11-26 card). Default OFF since caven's 26 Nov 10:57Z card (A/B: no gain);
+# LITE3_SIDE_WALK_OFF=true turns it on
+SIDE_WALK_OFF = os.environ.get('LITE3_SIDE_WALK_OFF', 'false').lower() not in ('false', '0', 'no')
 SIDE_WALK_SPEED = 0.10
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
 # (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is

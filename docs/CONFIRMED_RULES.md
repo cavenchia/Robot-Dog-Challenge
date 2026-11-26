@@ -271,6 +271,8 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 (card "Yes, slow sideways walk off"): up on a tile top, the next cell 60-120 deg to
   the side and no straight walk off: one slow sideways walk (0.10 m/s, box gait, up to 0.6 m, map
   clear that side, until off), once a spot, before the stepped turns (LITE3_SIDE_WALK_OFF).
+  REVERSED 26 Nov 2026 10:57Z (card "Yes, switch it off", after the sim A/B): default OFF;
+  LITE3_SIDE_WALK_OFF=true turns it back on.
 
 - 26 Nov 2026 (caven, scoring rule): the final stop counts only after 3 s standing still in the
   final cell with all four feet inside and clear of the frame. The mission holds 4 s
