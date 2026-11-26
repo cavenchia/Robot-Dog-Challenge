@@ -2444,18 +2444,22 @@ class CrossingManager(Node):
         return o is not None and self.__dict__.get('stairs_verdicts', {}).get(o.id) is True
 
     def stairs_check(self, o, gh):
-        """STAIRS_CHECK (stairs_check.py) once per track, squared up at the line-up spot: only a
-        borderline track (0.40 m+ tall, not stairs-shaped), on the real dog (curtain_check
-        'vlm'). caven 26 Nov "yes sure" to a VLM stairs photo check."""
+        """STAIRS_CHECK (stairs_check.py) once per track, squared up at the line-up spot, on the
+        real dog (curtain_check 'vlm'). caven 26 Nov 11:48Z: every stairs candidate (typed
+        stairs, or stairs-shaped by size) is checked: a clear "no" is not climbed; stairs not
+        filling most of the frame get one more square-up and the question again; no answer
+        climbs on shape. A borderline track (0.40 m+, not stairs-shaped) takes the stairs plan
+        on a yes, else crosses as before. Returns the track (re-squared or not)."""
         import os
         if self.p.get('curtain_check') != 'vlm' or \
                 os.environ.get('LITE3_STAIRS_CHECK', 'true').lower() in ('0', 'false', 'off', 'no'):
-            return
+            return o
         ty_ = str(o.type)
         h = float(getattr(o, 'max_height', 0.0) or 0.0)
-        if h < 0.40 or self.stairs_shaped_step(o) or not (
-                ty_ in ('stairs', 'stairs?', 'unknown', 'course_step') or ty_.startswith('terrain')):
-            return
+        cand = ty_ == 'stairs' or self.stairs_shaped_step(o)
+        if not cand and (h < 0.40 or not (ty_ in ('stairs?', 'unknown', 'course_step') or
+                                          ty_.startswith('terrain'))):
+            return o
         verdicts = self.__dict__.setdefault('stairs_verdicts', {})
         if o.id not in verdicts:
             from .curtain import CurtainView
@@ -2463,20 +2467,31 @@ class CrossingManager(Node):
             self.set_state('STAIRS_CHECK', gh)
             self.send_vel()
             try:
-                verdicts[o.id] = STAIRS_CHECK(CurtainView(self, o))
-            except Aborted:
+                v, fills, frac = STAIRS_CHECK(CurtainView(self, o))
+                if v is True and fills is False:
+                    self.get_logger().info(f'STAIRS_CHECK: {ty_} {o.id}: the stairs, but not '
+                                           'filling the frame: squaring up once more')
+                    o = self.square_up(o.id, gh)
+                    self.set_state('STAIRS_CHECK', gh)
+                    self.send_vel()
+                    v2, fills, frac = STAIRS_CHECK(CurtainView(self, o))
+                    v = v if v2 is None else v2
+                verdicts[o.id] = v
+            except (Aborted, Retryable):
                 raise
             except Exception as e:      # a bug in the check: as before
                 self.get_logger().error(f'STAIRS_CHECK failed: {e!r}; crossing as before')
                 verdicts[o.id] = None
         v = verdicts[o.id]
-        if v is False and ty_ == 'stairs':
-            raise Aborted(f'STAIRS_CHECK: {ty_} {o.id} (h {h:.2f}, not stairs-shaped) is not the '
-                          f'stairs: {NOT_PASSABLE}')
+        if v is False and cand:
+            raise Aborted(f'STAIRS_CHECK: {ty_} {o.id} (h {h:.2f}) is not the stairs (VLM "no" '
+                          f'twice): not climbing it: {NOT_PASSABLE}')
         self.get_logger().info(f'STAIRS_CHECK: {ty_} {o.id} h {h:.2f}: '
                                + ('the stairs: crossing with the stairs plan' if v else
                                   'not the stairs: crossing as before' if v is False else
-                                  'no answer: crossing as before'))
+                                  'no answer: ' + ('climbing on its shape' if cand else
+                                                   'crossing as before')))
+        return o
 
     def multi_cell(self, o, plan):
         """A track deeper than multi_cell_depth is cells back to back that the detector saw as
@@ -2951,7 +2966,7 @@ class CrossingManager(Node):
         if o.type == 'curtain' and getattr(self, 'planned_type', '') == 'curtain':
             self.curtain_check(o, gh)
         elif o.type != 'curtain':
-            self.stairs_check(o, gh)
+            o = self.stairs_check(o, gh) or o
         # The plan uses the depth seen from close up, which is the most accurate.
         self.planned_type = o.type      # what it was crossed as, for the result
         plan = self.config.plan(self.plan_type(o), o.depth, o.entry_step_height,
