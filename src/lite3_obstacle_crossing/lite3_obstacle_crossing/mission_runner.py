@@ -8372,8 +8372,10 @@ class MissionRunner(Node):
         # (confirmed and no taller than the rails: E tr1530 stairs 20 was an unconfirmed
         # one-sighting 'stairs?' h 1.01 w 1.05 inside the medical room)
         # (0.95, not RAIL_MAX 0.88: the real stairs read 0.86-0.87)
+        # (and 0.15 m+ deep: J real_715 'stairs 3', an unknown retyped by height, d 0.05, the
+        # wall edge 0.58 m from the real curtain, which it hid)
         return bool(getattr(s, 'confirmed', False)) and 0.60 <= h_ <= 0.95 and \
-            0.5 <= w_ <= 1.2
+            0.5 <= w_ <= 1.2 and float(getattr(s, 'depth', 0.0) or 0.0) >= 0.15
 
     def mark_stairs_curtains(self, obs):
         """Curtain tracks on the stairs: entry within 0.6 m of a stairs-sized track's entry, on
