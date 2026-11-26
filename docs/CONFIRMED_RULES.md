@@ -268,6 +268,10 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   into a cell Nav2 can't reach (marked blocked from that side only)" is OFF by default
   (LITE3_BLOCKED_MARK=true turns it on). Trial 2 A/B: 3/6 both ways, all 0-point opening freezes with it on.
 
+- 26 Nov 2026 (card "Yes, slow sideways walk off"): up on a tile top, the next cell 60-120 deg to
+  the side and no straight walk off: one slow sideways walk (0.10 m/s, box gait, up to 0.6 m, map
+  clear that side, until off), once a spot, before the stepped turns (LITE3_SIDE_WALK_OFF).
+
 ## D. Rooms, scans and reports
 
 1. Rooms open off the main corridor. Floor height is not a room cue. Detect rooms with the

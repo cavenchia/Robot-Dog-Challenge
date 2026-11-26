@@ -118,6 +118,10 @@ SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'false').lower() in ('true',
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
+# up on a tile with the next cell 90 deg to the side and no straight way off: a slow sideways
+# walk off (caven 2026-11-26 card). LITE3_SIDE_WALK_OFF=false turns it off
+SIDE_WALK_OFF = os.environ.get('LITE3_SIDE_WALK_OFF', 'true').lower() not in ('false', '0', 'no')
+SIDE_WALK_SPEED = 0.10
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
 # (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is
 START_FIT = os.environ.get('LITE3_START_FIT', 'true').lower() not in ('false', '0', 'no')
@@ -3923,6 +3927,25 @@ class MissionRunner(Node):
             return True
         g = Grid.from_msg(self.map)
         half = self.config.robot_length / 2
+        if SIDE_WALK_OFF and math.radians(60) <= abs(err) <= math.radians(120) and \
+                not self.leaning_steep(12.0):
+            # caven 2026-11-26 card "Yes, slow sideways walk off": the next cell 90 deg to the
+            # side, no straight way off: one slow sideways walk that way, the map clear, in the
+            # box gait, until off (trial 1: on the blocks under the curtain, the wall ahead,
+            # the final cell beside, 9 sims stuck)
+            sg_ = 1.0 if err > 0 else -1.0
+            yaw_s = now[2] + sg_ * math.pi / 2
+            free_s = min(free_distance(g, now[0] + off * math.cos(now[2]),
+                                       now[1] + off * math.sin(now[2]), yaw_s, skip=0.15,
+                                       max_range=1.2, half_width=0.05)
+                         for off in (-half + 0.05, 0.0, half - 0.05))
+            d_s = min(0.6, free_s - 0.20 - 0.10)
+            if d_s >= 0.30:
+                self.box_gait_if_raised('sideways walk off')
+                self.stop()
+                self.sleep(self.get_parameter('terrain_turn_pause').value)
+                return self._move_till_level(now, d_s, sg_, why, until='off', side=True)
+            self.log(f'{why}: sideways off: only {max(free_s, 0.0):.2f} m clear that side')
         behind = min(free_distance(g, now[0] - off * math.sin(now[2] + math.pi),
                                    now[1] + off * math.cos(now[2] + math.pi), now[2] + math.pi,
                                    skip=half, max_range=1.2, half_width=0.05)
@@ -3953,19 +3976,24 @@ class MissionRunner(Node):
                      'stepped turns')
         return None
 
-    def _move_till_level(self, robot, dist, sgn, why, until='level'):
+    def _move_till_level(self, robot, dist, sgn, why, until='level', side=False):
         """tile_recover's move: straight on (sgn +1) or back (-1) at the step-up speed in the
         box gait, stopping when level (under 8 deg) after 5 cm, after dist m, when stalled 2 s,
         or when the tilt rises 8 deg over the start (a foot onto something)."""
         zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         tilt0 = zt0[1] if zt0 is not None else 0.0
         heading = robot[2] if sgn > 0 else robot[2] + math.pi
-        self.log(f'{why}: one slow {"walk on" if sgn > 0 else "back-off"} (tilt '
+        if side:
+            heading = robot[2] + sgn * math.pi / 2
+        self.log(f'{why}: one slow {"sideways walk " + ("left" if sgn > 0 else "right") if side else "walk on" if sgn > 0 else "back-off"} (tilt '
                  f'{math.degrees(tilt0):.0f} deg) until {"level" if until == "level" else "off the tile"}, '
                  f'up to {dist:.2f} m')
-        speed = STEPUP_SPEED
+        speed = SIDE_WALK_SPEED if side else STEPUP_SPEED
         t = Twist()
-        t.linear.x = sgn * speed
+        if side:
+            t.linear.y = sgn * speed
+        else:
+            t.linear.x = sgn * speed
         t_end = time.monotonic() + dist / speed
         t0 = time.monotonic()
         moved = 0.0
