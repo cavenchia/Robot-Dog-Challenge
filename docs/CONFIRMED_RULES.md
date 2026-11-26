@@ -318,9 +318,14 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
     metal, tread/drain-cover plate, cross patterns, rails). Yes: stairs plan + stairs credit test;
     two "no"s drop only a detector-typed 'stairs'; a clear shape fit is never asked, so a "no"
     never stops it (LITE3_STAIRS_CHECK). (caven 26 Nov "yes sure", relayed with his message)
+    SUPERSEDED 26 Nov ~11:48Z (caven, see the dated entries below): every stairs candidate is
+    checked, a clear "no" twice is not climbed.
 10. M05 from the QR hint: with no QR-less survivor poster seen, M05 is sent with the room the QR
     message names ("My friend is in the market." -> market); a seen poster always replaces it
     (scene_agnes, SCENE_QR_HINT_M05, default on). (caven card 26 Nov "Yes, use the QR's room")
+    REVERSED 26 Nov 2026 ~12:40Z (caven, via live testing, c426981): the QR text never decides
+    the M03 or M05 room or position; it is only for M04. M05 is sent only once a QR-less poster
+    is seen, with the room from its views. Do not reintroduce the hint.
 
 ## E. Removed assumptions: do not reintroduce
 
