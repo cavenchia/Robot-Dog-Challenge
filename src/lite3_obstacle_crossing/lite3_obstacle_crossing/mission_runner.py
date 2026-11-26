@@ -4330,6 +4330,17 @@ class MissionRunner(Node):
                                    'waiting for the operator (HANDOVER)',
                                    throttle_duration_sec=10.0)
             return False
+        if self.leaning_steep(15.0) and not self.leaning_steep(25.0) and \
+                getattr(self, 'cells', None) is not None:
+            # leaning 15-25 deg: the one slow walk straight ahead into the next cell first
+            # (caven 26 Nov 14:37Z card; 8 trial-1 sims froze on the blocks at 15-24 deg a cell
+            # short of the final cell)
+            n_ = self.cells.of(robot[0] + self.cells.cell * math.cos(robot[2]),
+                               robot[1] + self.cells.cell * math.sin(robot[2]))
+            if n_ is not None and n_ != self.cells.of(robot[0], robot[1]) and \
+                    n_ not in self.room_cells() and \
+                    MissionRunner.lean_walk_ahead(self, n_, robot, why):
+                return True
         # (at any roll: caven 2026-11-26 card "Yes, at any roll"; 13 of 59 sims froze at roll
         # 12+ with no move. The tilt-rise stop and the edge guard still apply)
         self.recover_tries = getattr(self, 'recover_tries', []) + [(robot[0], robot[1])]
@@ -5943,8 +5954,8 @@ class MissionRunner(Node):
         if d < 0.15:
             return False
         spots.append((robot[0], robot[1]))
-        self.log(f'explore: {why}: leaning 10-15 deg, {n} straight ahead: one slow walk in '
-                 f'({d:.2f} m, caven 26 Nov card)')
+        self.log(f'explore: {why}: leaning 10-25 deg, {n} straight ahead: one slow walk in '
+                 f'({d:.2f} m, caven 26 Nov cards 12:03Z / 14:37Z)')
         self.box_gait_if_raised('lean walk ahead')
         self._move_till_level(robot, d, 1.0, why, until='off')
         return True
@@ -5958,7 +5969,7 @@ class MissionRunner(Node):
             # there to the end)
             self.log(f'explore: {why}: {n} is a room cell: not walking into it')
             return False
-        if self.leaning_steep(10.0) and not self.leaning_steep(15.0) and robot is not None and \
+        if self.leaning_steep(10.0) and not self.leaning_steep(25.0) and robot is not None and \
                 MissionRunner.lean_walk_ahead(self, n, robot, why):
             return True
         if self.leaning_steep(10.0):
