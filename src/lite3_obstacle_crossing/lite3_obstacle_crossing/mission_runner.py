@@ -148,8 +148,8 @@ SQUARE_PITCH_STOP = float(os.environ.get('LITE3_SQUARE_PITCH_STOP', '0'))
 # outright; the must-dos get 4 failed tries, not 2 (live testing 26 Nov)
 MUSTDO_FIRST = os.environ.get('LITE3_MUSTDO_FIRST', 'false').lower() in ('1', 'true', 'on')
 # a climb nose up 25 deg+ that rises 0.12 m+ and comes down level in another cell is the stairs,
-# tracked or not (pending caven's card 26 Nov ~22:55Z; LITE3_CLIMB_CREDIT_ANY)
-CLIMB_CREDIT_ANY = os.environ.get('LITE3_CLIMB_CREDIT_ANY', 'false').lower() in ('1', 'true', 'on')
+# tracked or not (caven 26 Nov 23:09Z card "Yes, count the climb"; LITE3_CLIMB_CREDIT_ANY)
+CLIMB_CREDIT_ANY = os.environ.get('LITE3_CLIMB_CREDIT_ANY', 'true').lower() in ('1', 'true', 'on')
 SCAN_PENDING = os.environ.get('LITE3_SCAN_PENDING', 'true').lower() in ('1', 'true', 'on')
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
