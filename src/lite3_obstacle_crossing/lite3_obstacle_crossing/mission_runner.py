@@ -2437,6 +2437,9 @@ class MissionRunner(Node):
                 # (written off as a wall, 2+ crossings with no rise: E tr383 t1 sat "on
                 # triangles 10", a start-wedge phantom, its tile rules holding the dog there)
                 continue
+            if t.type in ('curtain', 'curtain?'):
+                continue        # a cloth is never the tile underfoot (D tr1559b: "on curtain
+                # 4: walking on to turn mid-cell" / backing off, looped ~113 times)
             if t.type != 'stairs' and max(float(t.face_width), float(t.depth)) > 1.3 and \
                     not MissionRunner.raised(self):
                 # more than a cell wide or deep, the dog level on the floor: not a tile under
