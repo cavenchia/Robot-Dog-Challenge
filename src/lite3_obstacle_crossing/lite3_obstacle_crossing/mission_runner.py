@@ -5408,6 +5408,11 @@ class MissionRunner(Node):
             self.log(f'explore: {why}: cell {n} is a box the dog had to walk back off twice: '
                      'not onto it again')
             return False
+        here_ = cells.of(robot[0], robot[1]) if robot is not None else None
+        if here_ is not None and self.edge_walled(here_, n):
+            self.log(f'explore: {why}: a wall on the map between {here_} and {n}: no square-on '
+                     'walk through it')
+            return False
         if n in self.room_cells():
             # never into a room (caven 2026-11-21): F tr575 t1 walked off the triangles into
             # trial 1's workshop room and froze nose down at its back wall
@@ -7735,6 +7740,33 @@ class MissionRunner(Node):
                 return True
         return False
 
+    def edge_walled(self, a, b):
+        """A wall along the edge between neighbour cells a and b on the SLAM map, searched
+        0.15 m either side of the grid's edge line (the grid can sit 0.1-0.15 m off the real
+        walls when the start fit doesn't run). Real dog 26 Nov: square-on walks from (0,2) into
+        the kitchen (0,1) through the wall, twice, the kitchen unit behind it tracked as
+        terrain_cell 5/6."""
+        cells = getattr(self, 'cells', None)
+        if cells is None or a is None or b is None or \
+                abs(a[0] - b[0]) + abs(a[1] - b[1]) != 1:
+            return False
+        (ax, ay), _ = cell_centre(cells, a)
+        (bx, by), _ = cell_centre(cells, b)
+        d = math.hypot(bx - ax, by - ay)
+        if d < 1e-6:
+            return False
+        ux, uy = (bx - ax) / d, (by - ay) / d
+        mx, my = (ax + bx) / 2, (ay + by) / 2
+        # a tile's own face on that edge marks the map too: a track entered across this edge
+        # (entry within 0.35 m of its middle, crossing along it) means a tile, not a wall
+        for o in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
+            ex, ey, eyw = pose_xyyaw(o.entry_pose)
+            if math.hypot(ex - mx, ey - my) < 0.35 and \
+                    abs(math.cos(eyw) * ux + math.sin(eyw) * uy) > 0.7:
+                return False
+        return any(self.wall_line_on_edge(mx + k * ux, my + k * uy, ux, uy)
+                   for k in (0.0, -0.1, 0.1, -0.15, 0.15))
+
     def wall_line_on_edge(self, mx, my, ux, uy):
         """A wall along the cell edge through (mx, my) (normal (ux, uy)) on the SLAM map: 60%+
         of the points along its middle 0.8 m occupied within 0.08 m of the edge line."""
@@ -8141,6 +8173,13 @@ class MissionRunner(Node):
                             return False
                         return cells.of(ex, ey) == tgt or \
                             self.target_cell('gateway', t[2]) == tgt
+                    fr0_ = getattr(self, 'cw_from', None) or cur
+                    if self.edge_walled(fr0_, tgt):
+                        # a tall track behind a wall makes no box crossing through it (real dog
+                        # 26 Nov: the kitchen unit behind the start-kitchen wall)
+                        self.log(f'walk: a wall on the map between {fr0_} and {tgt}: no crossing '
+                                 'through it')
+                        into = (lambda t: False)  # noqa: E731
                     g = [t for t in targets if t[1] == 'gateway' and
                          t[2][0].type not in ('curtain', 'stairs') and
                          t[2][0].id not in getattr(self, 'curtain_suspects', set()) and
@@ -8160,7 +8199,7 @@ class MissionRunner(Node):
 
                             def along_way(t):
                                 ex, ey, eyw = pose_xyyaw(t[2][0].entry_pose)
-                                if math.cos(eyw - way) < 0.7:
+                                if self.edge_walled(fr_, tgt) or math.cos(eyw - way) < 0.7:
                                     return False
                                 return cells.of(ex, ey) in (fr_, tgt) and (
                                     self.bounds is None or self.bounds.inside(
@@ -9643,6 +9682,60 @@ class MissionRunner(Node):
                 pass
         return [(score, b, a)]
 
+    def late_start_fit(self, robot):
+        """The start fit found no back wall: the scan drops hits within 0.45 m of the dog
+        (range_min, its own legs), and the start cell's back wall stands 0.3-0.5 m behind the
+        base (real dog 26 Nov, 'back wall ?' even after 10 s). Once the dog is 0.6 m+ from the
+        start, level, the walls round the start spot are on the map: fit again from the start
+        pose and move the grid (cell indices kept). Once."""
+        if not getattr(self, 'start_fit_late', False) or robot is None:
+            return
+        raw = getattr(self, 'start_pose_raw', None)
+        if raw is None or self.map is None or self.bounds is None or \
+                math.hypot(robot[0] - raw[0], robot[1] - raw[1]) < 0.6 or self.raised():
+            return
+        self.start_fit_late = False
+        cell = self.cells.cell
+        half = cell / 2
+        g = Grid.from_msg(self.map)
+
+        def wall(a):
+            d = free_distance(g, raw[0], raw[1], raw[2] + a, skip=0.0, max_range=half + 0.45,
+                              half_width=0.05)
+            return d if d < half + 0.40 else None
+        back, left, right = wall(math.pi), wall(math.pi / 2), wall(-math.pi / 2)
+        if back is None:
+            self.log('explore: late start fit: back wall still not on the map: grid kept')
+            return
+        dx = max(-0.30, min(0.30, half - back))
+        if left is not None and right is not None:
+            dy = (left - right) / 2
+        elif left is not None:
+            dy = left - half
+        elif right is not None:
+            dy = half - right
+        else:
+            dy = 0.0
+        dy = max(-0.30, min(0.30, dy))
+        dx = 0.0 if abs(dx) < 0.06 else dx
+        dy = 0.0 if abs(dy) < 0.06 else dy
+        self.log(f'explore: late start fit from {math.hypot(robot[0] - raw[0], robot[1] - raw[1]):.1f} '
+                 f'm out: back wall {back:.2f} m, left {"?" if left is None else f"{left:.2f}"}, '
+                 f'right {"?" if right is None else f"{right:.2f}"}: grid moved {dx:+.2f} m '
+                 f'forward, {dy:+.2f} m left of the start pose')
+        if dx == 0.0 and dy == 0.0:
+            return
+        c, s_ = math.cos(raw[2]), math.sin(raw[2])
+        self.start_pose = (raw[0] + c * dx - s_ * dy, raw[1] + s_ * dx + c * dy, raw[2])
+        b = self.bounds
+        nb = Bounds(self.start_pose, b.xmin, b.xmax, b.ymin, b.ymax)
+        self.bounds = nb
+        self.cells.bounds = nb
+        self.grid_pub.publish(String(data=json.dumps({
+            'start': [float(v) for v in nb.start],
+            'bounds': [nb.xmin, nb.xmax, nb.ymin, nb.ymax],
+            'cell': float(self.cells.cell)})))
+
     def fit_start_to_walls(self, cell):
         """The grid is the start pose, so a dog put down off the start cell's middle shifts every
         cell (real dog 26 Nov full1: base_link 0.21 m behind the middle, walls at x -0.29/2.75/
@@ -9671,6 +9764,8 @@ class MissionRunner(Node):
                 break
             self.stop()
             self.sleep(1.0)
+        # no back wall: again once the dog is out of the start spot (late_start_fit)
+        self.start_fit_late = back is None
         dx = 0.0 if back is None else max(-0.30, min(0.30, half - back))
         dy = 0.0 if left is None or right is None else max(-0.30, min(0.30, (left - right) / 2))
         # (under 6 cm is map noise: J tr1074 sim, side walls 0.45/0.53, -0.04 m)
@@ -9828,6 +9923,8 @@ class MissionRunner(Node):
             stop_s = self.get_parameter('cell_stop_s').value
             c_here = self.cells.of(robot[0], robot[1]) if stop_s > 0.0 else None
             stood = self.__dict__.setdefault('cell_stood', set())
+            self.late_start_fit(robot)
+            bounds = self.bounds or bounds
             if c_here is not None and c_here not in stood:
                 # (marked stood only once it stands: right after the curtain the dog's body is
                 # still on the curtain's footprint, and the far-side cell was marked and never
