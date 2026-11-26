@@ -1074,7 +1074,11 @@ class CrossingManager(Node):
                 weak_ = t.type == 'unknown' or 0.0 < share_ < 0.5
                 wide_ = max(float(t.face_width), float(t.depth)) > 1.3
                 failed_ = self.__dict__.get('prestage_fail_n', {}).get(o.id, 0) >= 1
-                if weak_ and (wide_ or failed_):
+                # (or two cells wide and under 70% one type: G tr1658 t1, triangles 15 w 2.23,
+                # 14 of 25 votes, refused stairs 2's direct approach 8 times)
+                very_wide_ = max(float(t.face_width), float(t.depth)) > 1.6 and \
+                    (share_ == 0.0 or share_ < 0.7)
+                if (weak_ and (wide_ or failed_)) or very_wide_:
                     # a weakly typed track wider than a tile, or any weak one once a pre-stage
                     # failed: a phantom, not a ledge on the line. P tr2101: triangles w 2.0-2.2
                     # (mostly 'unknown' votes) in (1,0) and a w 1.1 one in (2,1) vetoed every

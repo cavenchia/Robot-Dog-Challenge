@@ -6183,13 +6183,6 @@ class MissionRunner(Node):
         once a spot (0.3 m). 8 trial-1 sims (K tr1178/1193/1225/1246, G tr1213, F tr1228, L
         tr1216/1237) jammed on the blocks past the curtain at 12-14 deg, a cell short of the
         final cell. True if it walked."""
-        if time.monotonic() - getattr(self, 'cross_done_t', -1e9) <= 120.0 and \
-                getattr(self, 'curtain_xy', None) is not None:
-            # just past the crossed curtain: the back-out through it first (caven 26 Nov
-            # 21:15Z card; F tr1638 t1 walked on 15 -> 24 deg, then nothing could start)
-            cb_ = self.curtain_backout(robot, why)
-            if cb_ is not None:
-                return bool(cb_)
         if not BOX_TILES or self.map is None or not (self.raised() or self.up_on_box() or
                                                      self.track_under(robot) is not None):
             return False
@@ -6758,7 +6751,14 @@ class MissionRunner(Node):
                 # a tile there, or refused for a square-on walk: never a Nav2 goal into it. H
                 # tr227 t1: Nav2 to (1, 1), the troughs cell, rolled 21 and froze to the end
                 continue
-            if self.plan_path(x, y):
+            pp_ = self.plan_path(x, y)
+            if pp_ and self.bounds is not None and \
+                    any(not self.bounds.inside(px_, py_, -0.3) for px_, py_ in pp_):
+                # never round the outside: H tr1650 t2, from the final cell to (1, 1) by Nav2,
+                # out through its open top and round the arena
+                self.log(f'explore: unvisited cell {n}: the Nav2 plan leaves the course: not that')
+                continue
+            if pp_:
                 self.log(f'explore: nothing left on the map: walking to '
                          f'unvisited cell {n} at ({x:.1f},{y:.1f})')
                 self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
