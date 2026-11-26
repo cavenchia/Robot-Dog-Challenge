@@ -129,6 +129,7 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 SIDE_WALK_OFF = os.environ.get('LITE3_SIDE_WALK_OFF', 'false').lower() not in ('false', '0', 'no')
 SIDE_WALK_SPEED = 0.10
 # caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
+OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.40'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
@@ -4573,7 +4574,11 @@ class MissionRunner(Node):
             if until == 'off' and zt is not None and self.floor_z is not None and \
                     zt[0] - self.floor_z < 0.06 and zt[1] < math.radians(8.0) and moved > 0.10:
                 break           # down on the floor
-            if zt is not None and zt[1] > tilt0 + math.radians(8.0):
+            if zt is not None and zt[1] > tilt0 + math.radians(8.0) and (
+                    until != 'off' or moved >= OFF_TILT_MIN_M or zt[1] > math.radians(30.0)):
+                # (a walk off the tile's edge: the tilt rises as the hind feet drop, so not
+                # before OFF_TILT_MIN_M, 30 deg at most. R153 sims: the 180 deg back-off stopped
+                # at 0.16-0.25 m on a 12-22 deg rise, half over the edge, 0 of 4 got off)
                 self.log(f'{why}: tilt rose to {math.degrees(zt[1]):.0f} deg: stopping')
                 break
             if time.monotonic() - t0 > 2.0 and moved < 0.03:
