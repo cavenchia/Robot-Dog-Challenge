@@ -584,10 +584,15 @@ class MissionRunner(Node):
         if not segs:
             return
         for o in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
+            h_o = float(getattr(o, 'max_height', 0.0) or 0.0)
+            # (or any tile-like track 0.70 m+ tall up to 1.6 m wide: H tr1441 t2, the real
+            # stairs as terrain_triangles 25 h 0.70 w 1.39 step 0.09, climbed +0.13, no credit)
+            tall_ = o.type not in ('curtain', 'curtain?') and 0.70 <= h_o <= 0.95 and \
+                float(getattr(o, 'face_width', 0.0) or 0.0) <= 1.6
             if not getattr(o, 'confirmed', False) or not (
-                    o.type == 'stairs' or (o.type not in ('curtain', 'curtain?') and
-                                           self.stairs_shaped_crossing(o) and
-                                           float(getattr(o, 'max_height', 0.0) or 0.0) >= 0.60)):
+                    o.type == 'stairs' or tall_ or (o.type not in ('curtain', 'curtain?') and
+                                                    self.stairs_shaped_crossing(o) and
+                                                    h_o >= 0.60)):
                 continue
             tx, ty, tyaw = pose_xyyaw(o.entry_pose)
             ct, st = math.cos(tyaw), math.sin(tyaw)
