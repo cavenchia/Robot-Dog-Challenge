@@ -12276,10 +12276,18 @@ class MissionRunner(Node):
             return True
         if not self.exits or not self.exit_gap_seen():
             return False
+        if self.raised():
+            # (up on a tile: the outer wall reads open from up there, as above. G tr1077 t1 on
+            # trial 1's untracked blocks under the curtain, (3, 0), "in the final cell", a row short)
+            return False
+        sy_ = self.bounds.start[2]
         for e in self.exits:
             ox, oy = self.bounds.outward(e[0], e[1])
             if not self.exit_side_ok(ox, oy, e[0], e[1]):
                 continue
+            if math.cos(sy_) * ox + math.sin(sy_) * oy <= 0.7 and \
+                    self.behind_crossed_curtain(e[0], e[1], ox, oy):
+                continue            # E1: a side wall of the cell just past a crossed curtain
             # the frontier goal sits outside: in to the outline, then 0.3 m on into its cell
             for k in range(0, 16):
                 qx, qy = e[0] - 0.1 * k * ox, e[1] - 0.1 * k * oy
