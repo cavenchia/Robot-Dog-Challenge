@@ -1646,6 +1646,15 @@ class MissionRunner(Node):
             # unknown 10" turned into the wall 12 times, -120)
             self.get_logger().info(f'leaning 12+ deg: not turning {math.degrees(err):.0f} deg '
                                    'to face it', throttle_duration_sec=5.0)
+            # the one stuck-on-a-tile move instead (two tries a spot, then the HANDOVER): H
+            # tr1014 t2 sat at tilt 24 from 46 s to 720 s on this line x28, tile_recover never
+            # called
+            if not getattr(self, '_leveling', False):
+                self._leveling = True
+                try:
+                    self.tile_recover(robot, 'leaning 12+ deg, no turn')
+                finally:
+                    self._leveling = False
             return
         step = math.radians(self.get_parameter('terrain_turn_max_deg').value)
         under = self.track_under(robot)
