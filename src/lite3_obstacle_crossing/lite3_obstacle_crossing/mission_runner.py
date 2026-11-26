@@ -11789,8 +11789,17 @@ class MissionRunner(Node):
                     # the real course (caven 25 Nov): the final cell is one more cell OUTSIDE
                     # the 3x5 maze, past the exit gap. From the stop just inside the gap, on
                     # through it to that cell's middle, half a cell past the outline
-                    robot = self.final_cell_outside(robot, ox, oy) or robot
+                    out_ = self.final_cell_outside(robot, ox, oy)
                     self.stop()
+                    lt_ = self.time_left()
+                    if out_ is None and (lt_ is None or lt_ > 20.0):
+                        # not out in the final cell: no stop claimed, the exit tries again.
+                        # J tr1041 t2: "not facing out through the gap (258 deg off)", then
+                        # "stopped in the final cell ... outside the maze" inside (4,0), 400 s left
+                        self.log('exit: not out in the final cell outside the maze: not '
+                                 'stopping here')
+                        return False
+                    robot = out_ or robot
                 self.log(f'exit: stopped in the final cell at ({robot[0]:.1f},{robot[1]:.1f}), '
                          f'{"outside the maze, " if outside else ""}facing the drone target')
                 # and still for 2 s before the run ends (H tr522 t2: the stop was scored while
@@ -11825,6 +11834,11 @@ class MissionRunner(Node):
         self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
         here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
         he = math.atan2(oy, ox) - here[2]
+        if abs(math.atan2(math.sin(he), math.cos(he))) > math.radians(25):
+            # once more (J tr1041 t2: 258 deg off after the first face)
+            self.face(here[0] + ox, here[1] + oy, min_deg=8.0, dwell=0.5, force=True)
+            here = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or here
+            he = math.atan2(oy, ox) - here[2]
         if abs(math.atan2(math.sin(he), math.cos(he))) > math.radians(25):
             self.log(f'exit: not facing out through the gap ({math.degrees(he):.0f} deg off): '
                      'no walk into the final cell outside')
