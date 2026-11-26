@@ -5485,8 +5485,23 @@ class MissionRunner(Node):
                 ignore.add(under_[0].id)
             over_ = self.tile_on_leg(now, now[2], math.hypot(x - now[0], y - now[1])) \
                 if BOX_TILES else None
-            if over_ is not None and over_.id not in ignore and \
+            own_ = over_ is not None and over_.crossed and over_.type != 'stairs' and \
+                over_.id not in getattr(self, 'ever_stairs', set()) and \
+                over_.id != getattr(self, 'stairs_credit_id', None) and \
+                (self.raised() or self.on_box_tile())
+            if own_:
+                # and the dog on (or within 0.3 m of) its footprint: its own tile, not another
+                tx_, ty_, tyaw_ = pose_xyyaw(over_.entry_pose)
+                a_ = math.cos(tyaw_) * (now[0] - tx_) + math.sin(tyaw_) * (now[1] - ty_)
+                b_ = -math.sin(tyaw_) * (now[0] - tx_) + math.cos(tyaw_) * (now[1] - ty_)
+                w2_ = max(float(over_.face_width), float(over_.entry_width)) / 2
+                own_ = -0.3 < a_ < max(float(over_.depth), 0.3) + 0.3 and abs(b_) < w2_ + 0.3
+            if over_ is not None and over_.id not in ignore and not own_ and \
                     float(getattr(over_, 'max_height', 0.0)) >= 0.30:
+                # (not a crossed tile while up on a box: the one it stands on, walking off it
+                # (track_under misses it when the pose sits off the footprint). F tr935 / G
+                # tr902 t1 on trial 1's triangles in (1, 2): "runs over terrain_triangles 5
+                # (tracked from another cell)" was its own tile, stuck to the end)
                 # the walk runs over a tile tracked from another cell (its entry not in n or
                 # nb, so not one this walk steps onto): E tr346 t2, the trial-2 stairs tracked
                 # as triangles 18 from (2.1,5.0) and ruled out as a cell, then "into cell (4, 1)
