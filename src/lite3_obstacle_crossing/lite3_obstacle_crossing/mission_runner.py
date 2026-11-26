@@ -1894,6 +1894,17 @@ class MissionRunner(Node):
             self.log(f'stepped turn {"left" if sgn_ > 0 else "right"}: stalled 3 times here '
                      'already, not again')
             return False
+        # any stepped turns at this spot (0.3 m) in the last 2 min: 5 is enough, then none (the
+        # HANDOVER alarm). L tr1063 t1: level on the blocks top behind the curtain, stepped turns
+        # into the wall again and again, 9 collisions, -90 points
+        now_t = time.monotonic()
+        st_ = [h for h in getattr(self, 'turn_spots', []) if now_t - h[0] < 120.0]
+        if sum(1 for h in st_ if math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3) >= 5:
+            self.get_logger().info('stepped turn: 5 here in the last 2 min already: not again',
+                                   throttle_duration_sec=10.0)
+            self.turn_spots = st_
+            return False
+        self.turn_spots = st_ + [(now_t, robot[0], robot[1])]
         lean0 = self.leaning_steep(10.0)
         while abs(err) > math.radians(min_deg):
             if BOX_TILES and not lean0 and self.leaning_steep(10.0):
