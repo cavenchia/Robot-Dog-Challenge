@@ -259,6 +259,11 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   OFF by default since 26 Nov 06:40Z (LITE3_EDGE_BACKOFF=true): the edge map can't tell the way
   down from a ledge up; K tr1033b backed up the triangles' 21 cm ledge. Needs a step-down check first.
 
+- 26 Nov 2026 (card "Yes, over 22 cm ok if 0.75 m+ tall"): the 22 cm first-step limit on stairs-shaped
+  tracks becomes 25 cm when the track is 0.75 m+ tall (the real stairs read step 0.23, h 0.86).
+- 26 Nov 2026 (caven): explore run dry with the stairs not done: one more go at each given-up
+  stairs-like track (typed/ever stairs, or h 0.6+ on a 0.6-1.0 m face), once a track.
+
 ## D. Rooms, scans and reports
 
 1. Rooms open off the main corridor. Floor height is not a room cue. Detect rooms with the
