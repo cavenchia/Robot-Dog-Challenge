@@ -2437,6 +2437,12 @@ class MissionRunner(Node):
                 # (written off as a wall, 2+ crossings with no rise: E tr383 t1 sat "on
                 # triangles 10", a start-wedge phantom, its tile rules holding the dog there)
                 continue
+            if t.type != 'stairs' and max(float(t.face_width), float(t.depth)) > 1.3 and \
+                    not MissionRunner.raised(self):
+                # more than a cell wide or deep, the dog level on the floor: not a tile under
+                # it (H tr1563: phantom triangles 17 w 1.59 in flat (4, 0), tile turns into the
+                # walls, 4 collisions)
+                continue
             if t.type == 'unknown':
                 # wall feet and cell side boards beside a platform cell (challenge course
                 # 2026-11-10: a 1.7 m "unknown" along the wall froze every turn in a corner).
