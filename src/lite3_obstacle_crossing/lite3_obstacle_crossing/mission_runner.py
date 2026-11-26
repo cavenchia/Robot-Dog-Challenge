@@ -4423,13 +4423,19 @@ class MissionRunner(Node):
         now_t = time.monotonic()
         spots = [h for h in getattr(self, 'walk_off_spots', []) if now_t - h[2] < 60.0]
         self.walk_off_spots = spots
-        if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3 for h in spots):
+        if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3 and
+               (len(h) < 4 or abs(math.atan2(math.sin(h[3] - robot[2]),
+                                             math.cos(h[3] - robot[2]))) < math.radians(25.0))
+               for h in spots):
+            # (per heading: after a turn step the way straight off is a new one. E tr1359 /
+            # L tr1363r t1: one refused try in the first second, then "tried here already"
+            # for 60+ s while the stepped turns changed the heading)
             self.get_logger().info(f'{why}: walk off tried here already: stepped turns',
                                    throttle_duration_sec=5.0)
             return None
         if MissionRunner.junction_look(self, robot, self.time_left(), 0.0):
             return None             # looked around in 30 deg steps: face() goes on the same way
-        self.walk_off_spots.append((robot[0], robot[1], now_t))
+        self.walk_off_spots.append((robot[0], robot[1], now_t, robot[2]))
         self.log(f'{why}: no turn on the tile, walking straight off first')
         if self.step_off_terrain(robot):
             return True
