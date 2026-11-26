@@ -118,6 +118,9 @@ SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'false').lower() in ('true',
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
+# at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
+# (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is
+START_FIT = os.environ.get('LITE3_START_FIT', 'true').lower() not in ('false', '0', 'no')
 # no Nav2 way into a cell and no tracked tile there: marked blocked from this side, no blind
 # square-on walk (caven 2026-11-26 card, 6a46262). LITE3_BLOCKED_MARK=false: the square-on walk
 # as before (A/B: trial 2 passes fell from ~62% to 2 of 8 with it, (1,0)'s untyped blocks)
@@ -7468,7 +7471,7 @@ class MissionRunner(Node):
             # and the walked filter dropped all of them). scene_agnes's cells are arena
             # coordinates (start cell centre, +x = start forward), not map: back to the map
             # frame first (real dog room1_2030: SLAM's map origin is not the start)
-            sx, sy, syaw = cells.bounds.start
+            sx, sy, syaw = getattr(self, 'start_pose_raw', None) or cells.bounds.start
             co, si = math.cos(syaw), math.sin(syaw)
             c = cells.of(sx + co * x_ - si * y_, sy + si * x_ + co * y_)
             if c is not None:
@@ -9512,6 +9515,34 @@ class MissionRunner(Node):
                 pass
         return [(score, b, a)]
 
+    def fit_start_to_walls(self, cell):
+        """The grid is the start pose, so a dog put down off the start cell's middle shifts every
+        cell (real dog 26 Nov full1: base_link 0.21 m behind the middle, walls at x -0.29/2.75/
+        4.73 for -0.51/2.55/4.59). From the SLAM map at the start: the back wall straight behind,
+        and both side walls when both are seen, moved to half a cell off. At most 0.30 m.
+        Yaw unchanged. The raw pose stays as start_pose_raw (scene_agnes's arena frame)."""
+        sp = self.start_pose
+        self.start_pose_raw = sp
+        if sp is None or self.map is None:
+            self.log('explore: start fit: no map yet, grid on the start pose as it is')
+            return
+        g = Grid.from_msg(self.map)
+        half = cell / 2
+
+        def wall(a):
+            d = free_distance(g, sp[0], sp[1], sp[2] + a, skip=0.0, max_range=half + 0.45,
+                              half_width=0.05)
+            return d if d < half + 0.40 else None
+        back, left, right = wall(math.pi), wall(math.pi / 2), wall(-math.pi / 2)
+        dx = 0.0 if back is None else max(-0.30, min(0.30, half - back))
+        dy = 0.0 if left is None or right is None else max(-0.30, min(0.30, (left - right) / 2))
+        c, s_ = math.cos(sp[2]), math.sin(sp[2])
+        self.start_pose = (sp[0] + c * dx - s_ * dy, sp[1] + s_ * dx + c * dy, sp[2])
+        self.log(f'explore: start fit: back wall {"?" if back is None else f"{back:.2f}"} m, '
+                 f'left {"?" if left is None else f"{left:.2f}"}, right '
+                 f'{"?" if right is None else f"{right:.2f}"}: grid moved {dx:+.2f} m forward, '
+                 f'{dy:+.2f} m left (LITE3_START_FIT=false turns it off)')
+
     def do_explore(self, spec):
         spec = spec if isinstance(spec, dict) else {}
         if self.start_pose is None:
@@ -9523,6 +9554,9 @@ class MissionRunner(Node):
                 self.get_logger().error(f'explore: no {self.frame} -> {self.robot_frame} after 15 s')
                 return False
         self.raised()                   # the floor height, from the start on flat floor
+        if START_FIT and not getattr(self, 'start_fitted', False):
+            self.start_fitted = True
+            self.fit_start_to_walls(float(spec.get('cell', 1.02) or 1.02))
         b = spec.get('bounds', [-15.0, 15.0, -15.0, 15.0])
         if spec.get('missions'):
             # booklet v5: {rooms: [room types named by M01/M02], survivors: 2, qr: 1}
