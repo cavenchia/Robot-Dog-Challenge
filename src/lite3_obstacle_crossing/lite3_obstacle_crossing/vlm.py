@@ -167,10 +167,16 @@ def ask(url, group, prompt, image_msg=None, jpeg=None, timeout=8.0, log=None):
     if jpeg is None and image_msg is not None:
         jpeg = image_to_jpeg(image_msg)
     if jpeg is None:
+        if log is not None:
+            log.warn('VLM: no answer: the image could not be made into a JPEG')
         return None
     t0 = time.monotonic()
     if not _one_at_a_time.acquire(timeout=timeout):
+        if log is not None:
+            log.warn(f'VLM: no answer: another query of this process held the gateway for '
+                     f'{timeout:.1f} s')
         return None
+    busy = 0
     try:
         f = _found.get(_base(url)) or (url, FIELD_GROUP, FIELD_PROMPT, FIELD_IMAGE)
         while True:
@@ -181,9 +187,18 @@ def ask(url, group, prompt, image_msg=None, jpeg=None, timeout=8.0, log=None):
             except urllib.error.HTTPError as e:
                 # 429 group_busy: another query of the group (SCENE, a teammate's laptop) is
                 # running; the lock above only covers this process. Retry while time is left.
-                if e.code == 429 and time.monotonic() - t0 + 0.5 <= timeout:
-                    time.sleep(0.5)
-                    continue
+                # Wait as the gateway says (Retry-After), else 0.5 s, then 1 s: it also limits the
+                # query rate (~1 per 2.5 s, 26 Nov), so fast retries only collect more 429s.
+                if e.code == 429:
+                    busy += 1
+                    try:
+                        wait = float(e.headers.get('retry-after')) if e.headers else 0.0
+                    except (TypeError, ValueError):
+                        wait = 0.0
+                    wait = max(wait, 0.5 if busy == 1 else 1.0)
+                    if time.monotonic() - t0 + wait <= timeout:
+                        time.sleep(wait)
+                        continue
                 # wrong path or field names (404/405/422): ask the server's /openapi.json once
                 if e.code not in (404, 405, 422) or _base(url) in _found:
                     raise
@@ -198,10 +213,25 @@ def ask(url, group, prompt, image_msg=None, jpeg=None, timeout=8.0, log=None):
         return rep.get('result')
     except Exception as e:             # unreachable, 4xx/5xx, timeout, bad JSON
         if log is not None:
-            log.warn(f'VLM query failed after {time.monotonic() - t0:.1f} s: {e!r}')
+            log.warn(f'VLM query failed after {time.monotonic() - t0:.1f} s'
+                     f'{f" ({busy} x 429 busy first)" if busy else ""}: {describe(e)}')
         return None
     finally:
         _one_at_a_time.release()
+
+
+def describe(e):
+    """An error for the log: the HTTP status, Retry-After and the start of the reply body."""
+    if isinstance(e, urllib.error.HTTPError):
+        try:
+            body = e.read()[:160].decode('utf-8', 'replace').replace('\n', ' ')
+        except Exception:
+            body = ''
+        ra = e.headers.get('retry-after') if e.headers else None
+        return f'HTTP {e.code}{f" retry-after {ra}" if ra else ""} {body!r}'
+    if isinstance(e, urllib.error.URLError):
+        return f'unreachable: {e.reason!r}'
+    return repr(e)
 
 
 def yes_no(text):

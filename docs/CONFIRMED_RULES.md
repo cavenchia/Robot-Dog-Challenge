@@ -271,12 +271,27 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 (card "Yes, slow sideways walk off"): up on a tile top, the next cell 60-120 deg to
   the side and no straight walk off: one slow sideways walk (0.10 m/s, box gait, up to 0.6 m, map
   clear that side, until off), once a spot, before the stepped turns (LITE3_SIDE_WALK_OFF).
+  REVERSED 26 Nov 2026 10:57Z (card "Yes, switch it off", after the sim A/B): default OFF;
+  LITE3_SIDE_WALK_OFF=true turns it back on.
+- 26 Nov 2026 11:06Z (card "Yes, walk on"): nose down 15+ deg on a tile (front legs off the
+  far edge): up to 0.35 m slowly forward in a narrow map-clear strip until level, instead of a
+  back-off up onto the tile (full6 296-310 s).
+- 26 Nov 2026 ~11:10Z (caven, live testing): "if the terrain tile is in a junction, it should look
+  around instead. to fill the map and spot any unseen stuff. it should not prioritise going
+  straight off." Level on a terrain tile with 3+ open sides, once a cell: stepped turns (30 deg
+  max) to face up to 3 open sides not stood in, ~4 s each (VLM frame); pass-through tiles,
+  leaning 8+ deg or under 60 s over the reserve keep walk-straight-off (LITE3_JUNCTION_LOOK).
 
 - 26 Nov 2026 (caven, scoring rule): the final stop counts only after 3 s standing still in the
   final cell with all four feet inside and clear of the frame. The mission holds 4 s
   (LITE3_FINAL_HOLD_S) and, out in the final cell, walks on / backs off so the feet (about
   +-0.20 m along, +-0.15 m across the body centre) stay 0.12 m+ inside the frame, logging the
   smallest foot-to-frame clearance. The drone's 0.25 m step out comes only after the hold.
+
+- 26 Nov 2026 (caven card "Yes, one crossing back"): once crossed, no route back over the stairs,
+  EXCEPT one crossing back when the exit row was swept with no way to the final cell from that
+  side (60 s+ left): as the stairs, from the far-side track, credit kept (stairs_cross_back,
+  LITE3_STAIRS_RECROSS).
 
 ## D. Rooms, scans and reports
 
@@ -359,3 +374,15 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   gait, more code, so held until a sim round shows the case on the real-like courses).
 
 - Exit replaced by a drone launch step: being built in its own thread.
+- 26 Nov 2026 11:28Z (card "Yes, rise + next cell"): any walk (plan step, square-on walk,
+  crossing) that rises 0.12 m+ over the start floor and comes down in another cell gives the stairs
+  credit once a confirmed stairs or stairs-shaped track lies on its path, even one tracked later
+  (climb_watch).
+- 26 Nov 2026 ~11:48Z (caven, live testing): "so anything that is tall is the stairs, but take a
+  photo to confirm that its stairs, and take a photo to confirm majority of the image is stairs
+  (metallic shiny) to know that the dog is in front of the stairs". STAIRS_CHECK on every stairs
+  candidate at the line-up: a clear "no" (twice) is not climbed; "yes" not filling the frame gets
+  one more square-up and the question again, then climbs; no answer climbs on shape.
+- 26 Nov 2026 12:03Z (card "Yes, once, straight ahead"): leaning 10-15 deg on a tile with the next
+  cell straight ahead (within 20 deg; the final cell or unvisited, no wall on the map between): one
+  slow walk into it (box gait, until off, tilt-rise stop), once a spot (lean_walk_ahead).

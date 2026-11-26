@@ -308,6 +308,9 @@ class CrossingManager(Node):
                                  callback_group=self.cb)
         self.create_subscription(Imu, self.p['imu_topic'], self.on_imu, 50,
                                  callback_group=self.cb)
+        self.junction_looks = {}        # track id -> (time, [map yaws]) from the mission
+        self.create_subscription(String, '/mission/junction_look', self.on_junction_look, 10,
+                                 callback_group=self.cb)
         self.map = None
         self.grid = None                # the mission's course grid (/mission/grid)
         self.create_subscription(
@@ -545,6 +548,50 @@ class CrossingManager(Node):
         else:
             self.get_logger().info(f'H-Step -> {seg.gait}: switched with all four feet up')
         return seg
+
+    def on_junction_look(self, m):
+        try:
+            import json
+            d = json.loads(m.data)
+            self.junction_looks[int(d['id'])] = (time.monotonic(), [float(y) for y in d['yaws']])
+        except Exception:
+            pass
+
+    def junction_look_around(self, o, gh):
+        """caven 26 Nov: on a junction tile, look around instead of going straight off. Fully
+        on the tile, switched to General: turn (turn_to: terrain_turn_max_deg steps, its tilt
+        guard) to each heading the mission sent, stand 3.5 s (a /scene/look for the photo),
+        then back to the crossing heading and on. Once per track, within 60 s of the note."""
+        got = self.junction_looks.pop(o.id, None)
+        if got is None or time.monotonic() - got[0] > 60.0:
+            return
+        if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(8.0):
+            self.get_logger().info(f'junction look on {o.type} {o.id}: leaning 8+ deg, skipped')
+            return
+        r0 = self.robot(self.p['global_frame'])
+        if r0 is None:
+            return
+        self.get_logger().info(f'junction look on {o.type} {o.id}: {len(got[1])} headings')
+        pub = getattr(self, '_scene_look_pub', None)
+        if pub is None:
+            pub = self._scene_look_pub = self.create_publisher(String, '/scene/look', 10)
+        try:
+            for yaw in got[1]:
+                self.set_state('CROSS:JUNCTION_LOOK', gh)
+                self.turn_to(yaw, gh)
+                if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(10.0):
+                    self.get_logger().warn('junction look: leaning 10+ deg: stopped')
+                    break
+                import json
+                pub.publish(String(data=json.dumps({'id': f'junction {o.id} {yaw:.2f}'})))
+                self.hold(3.5, gh)
+        except (Retryable, Aborted) as e:
+            self.get_logger().warn(f'junction look: {e}: on with the crossing')
+        finally:
+            try:
+                self.turn_to(r0[2], gh)
+            except (Retryable, Aborted) as e:
+                self.get_logger().warn(f'junction look: back to the crossing heading: {e}')
 
     def check_cancel(self, gh):
         if self.shutting_down or not rclpy.ok():
@@ -1569,6 +1616,14 @@ class CrossingManager(Node):
                         abs(wrap_angle(g0[2] - b[2])) < math.radians(15.0):
                     raise Retryable(f'square-up from ({g0[0]:.2f},{g0[1]:.2f}) was blocked '
                                     'there before: not again')
+        cam_ = getattr(self, 'camera', None)
+        if cam_ is not None:
+            # the camera subscribed now, not at the check: real dog 26 Nov full6, CURTAIN_CHECK
+            # "no camera image" at 388.8 s (a fresh subscription's first frame can take 2 s+)
+            o_ = self.track_by_id(obstacle_id) if obstacle_id else None
+            if o_ is None or str(o_.type).startswith('curtain') or \
+                    float(getattr(o_, 'max_height', 0.0) or 0.0) >= 0.40:
+                cam_.want()
         try:
             return self._square_up_loop(obstacle_id, gh, p, period, start, tol_yaw)
         except Retryable as e:
@@ -2389,18 +2444,22 @@ class CrossingManager(Node):
         return o is not None and self.__dict__.get('stairs_verdicts', {}).get(o.id) is True
 
     def stairs_check(self, o, gh):
-        """STAIRS_CHECK (stairs_check.py) once per track, squared up at the line-up spot: only a
-        borderline track (0.40 m+ tall, not stairs-shaped), on the real dog (curtain_check
-        'vlm'). caven 26 Nov "yes sure" to a VLM stairs photo check."""
+        """STAIRS_CHECK (stairs_check.py) once per track, squared up at the line-up spot, on the
+        real dog (curtain_check 'vlm'). caven 26 Nov 11:48Z: every stairs candidate (typed
+        stairs, or stairs-shaped by size) is checked: a clear "no" is not climbed; stairs not
+        filling most of the frame get one more square-up and the question again; no answer
+        climbs on shape. A borderline track (0.40 m+, not stairs-shaped) takes the stairs plan
+        on a yes, else crosses as before. Returns the track (re-squared or not)."""
         import os
         if self.p.get('curtain_check') != 'vlm' or \
                 os.environ.get('LITE3_STAIRS_CHECK', 'true').lower() in ('0', 'false', 'off', 'no'):
-            return
+            return o
         ty_ = str(o.type)
         h = float(getattr(o, 'max_height', 0.0) or 0.0)
-        if h < 0.40 or self.stairs_shaped_step(o) or not (
-                ty_ in ('stairs', 'stairs?', 'unknown', 'course_step') or ty_.startswith('terrain')):
-            return
+        cand = ty_ == 'stairs' or self.stairs_shaped_step(o)
+        if not cand and (h < 0.40 or not (ty_ in ('stairs?', 'unknown', 'course_step') or
+                                          ty_.startswith('terrain'))):
+            return o
         verdicts = self.__dict__.setdefault('stairs_verdicts', {})
         if o.id not in verdicts:
             from .curtain import CurtainView
@@ -2408,20 +2467,31 @@ class CrossingManager(Node):
             self.set_state('STAIRS_CHECK', gh)
             self.send_vel()
             try:
-                verdicts[o.id] = STAIRS_CHECK(CurtainView(self, o))
-            except Aborted:
+                v, fills, frac = STAIRS_CHECK(CurtainView(self, o))
+                if v is True and fills is False:
+                    self.get_logger().info(f'STAIRS_CHECK: {ty_} {o.id}: the stairs, but not '
+                                           'filling the frame: squaring up once more')
+                    o = self.square_up(o.id, gh)
+                    self.set_state('STAIRS_CHECK', gh)
+                    self.send_vel()
+                    v2, fills, frac = STAIRS_CHECK(CurtainView(self, o))
+                    v = v if v2 is None else v2
+                verdicts[o.id] = v
+            except (Aborted, Retryable):
                 raise
             except Exception as e:      # a bug in the check: as before
                 self.get_logger().error(f'STAIRS_CHECK failed: {e!r}; crossing as before')
                 verdicts[o.id] = None
         v = verdicts[o.id]
-        if v is False and ty_ == 'stairs':
-            raise Aborted(f'STAIRS_CHECK: {ty_} {o.id} (h {h:.2f}, not stairs-shaped) is not the '
-                          f'stairs: {NOT_PASSABLE}')
+        if v is False and cand:
+            raise Aborted(f'STAIRS_CHECK: {ty_} {o.id} (h {h:.2f}) is not the stairs (VLM "no" '
+                          f'twice): not climbing it: {NOT_PASSABLE}')
         self.get_logger().info(f'STAIRS_CHECK: {ty_} {o.id} h {h:.2f}: '
                                + ('the stairs: crossing with the stairs plan' if v else
                                   'not the stairs: crossing as before' if v is False else
-                                  'no answer: crossing as before'))
+                                  'no answer: ' + ('climbing on its shape' if cand else
+                                                   'crossing as before')))
+        return o
 
     def multi_cell(self, o, plan):
         """A track deeper than multi_cell_depth is cells back to back that the detector saw as
@@ -2896,7 +2966,7 @@ class CrossingManager(Node):
         if o.type == 'curtain' and getattr(self, 'planned_type', '') == 'curtain':
             self.curtain_check(o, gh)
         elif o.type != 'curtain':
-            self.stairs_check(o, gh)
+            o = self.stairs_check(o, gh) or o
         # The plan uses the depth seen from close up, which is the most accurate.
         self.planned_type = o.type      # what it was crossed as, for the result
         plan = self.config.plan(self.plan_type(o), o.depth, o.entry_step_height,
@@ -3122,6 +3192,7 @@ class CrossingManager(Node):
             if seg.gait != self.current_gait:
                 if split_ and i == 1 and self.current_gait == 'rug_h_step':
                     seg = self.hstep_switch(seg, gh)
+                    self.junction_look_around(o, gh)
                 else:
                     self.switch_gait(seg.gait, gh)
             timeout = seg.distance / max(seg.speed, 0.02) * p['cross_timeout_factor'] \

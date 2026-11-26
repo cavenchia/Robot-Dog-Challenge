@@ -234,6 +234,7 @@ VLM_TIMEOUT_S  = 20.0   # wait for slow answers: giving up does not free the gat
 BACKLOG_N      = 12     # views kept while the VLM is busy / stalled, judged afterwards ...
 BACKLOG_GAP_S  = 2.5    # ... at least this far apart (bag/camera time), so a long stall keeps the whole stretch
 BACKLOG_MAX_S  = 90.0   # ... and dropped when older than this (wall time)
+LOOK_GAP_S     = 2.6    # integration: the gap before a room photo the mission waits for (gateway ~1 per 2.5 s)
 VLM_MIN_GAP_S  = 4.0    # integration (real dog 26 Nov full3: 5 HTTP 429 pauses, 4 timeouts at 2.0 s; was 2.0)
                         # between VLM queries (the gateway rate-limits: HTTP 429 at ~1 query / 2.5 s)
 CLIP_MIN_GAP_S = 1.5    # between local CLIP queries (CPU)
@@ -250,6 +251,18 @@ OWN_CELL_WAIT_S = 60.0  # integration: a hazard/object's room from its own cell'
 # sent; booklet: the QR text hints the other survivor's room type): with no QR-less poster seen, M05 is sent with
 # the room the QR names (5 points for scene_type alone); a seen poster always replaces it. SCENE_QR_HINT_M05=0: off
 QR_HINT_M05    = os.environ.get('SCENE_QR_HINT_M05', '1').lower() not in ('0', 'false', 'off', 'no')
+# caven 26 Nov: the arena this run is on (robot.launch.py arena:=A|B). The server files reports
+# under the arena of the group's slot; a reply naming another course means the slot is wrong.
+EXPECT_ARENA   = os.environ.get('SCENE_ARENA', '').strip().upper()
+
+
+def arena_mismatch(res, expect=None):
+    """The course the server filed a report under, when it is not the expected arena; else ''."""
+    expect = EXPECT_ARENA if expect is None else expect
+    course = str((res or {}).get('course') or '').strip().upper()
+    if not expect or not course:
+        return ''
+    return course if course != expect and not course.endswith('_' + expect) else ''
 SAME_VIEW_DIFF = 6.0    # mean grey change of a 32x24 thumbnail below this = same view as the last query
 OTHER_VIEW_DIFF = 14.0  # ... above this vs. the last query of the same cell+heading = worth judging again
 VLM_WEIGHT, CLIP_WEIGHT = 1.0, 0.6
@@ -751,6 +764,10 @@ class Reporter:
                 why_txt = res.get('reason') or ''
                 self.node.event('REPORT', f'{tid} {p["task_type"]}: {what} -> {st.upper()}'
                                 + (f'  [{ev}]' if ev else '') + (f' ({why_txt})' if why_txt else ''))
+                wrong = arena_mismatch(res)
+                if wrong:
+                    self.node.event('WARN', f'!!! REPORTS ARE GOING TO ARENA {wrong}, EXPECTED {EXPECT_ARENA}: '
+                                            f'restart the slot on arena {EXPECT_ARENA} !!!')
 
     @staticmethod
     def post(p):
@@ -879,7 +896,8 @@ class SceneNew(Node):
         mode = 'DRY RUN (nothing sent to the scoring server)' if DRY_RUN else f'REPORTING to {REPORT_URL} as {GROUP_ID}'
         self.event('INFO', f'scene_new5 up: {mode}; brain={BRAIN_MODE}; m01={M01_LABEL or "any"}, '
                            f'm03 room={M03_ROOM or "any"}; frame={ARENA_FRAME}; ranges from {SCAN_TOPIC} (no depth image)'
-                           + (' [bag/sim time]' if BAG else ''))
+                           + (' [bag/sim time]' if BAG else '')
+                           + (f'; arena {EXPECT_ARENA} expected' if EXPECT_ARENA else ''))
 
     # ---------- inputs ----------
     def on_image(self, raw):
@@ -903,9 +921,22 @@ class SceneNew(Node):
         except ValueError:
             d = {'id': m.data}
         self.look = {'id': d.get('id'), 't': time.time()}
+        self.event('INFO', f'room photo asked: "{self.look["id"]}"')
         if self.brain_mode == 'none':       # nobody to ask: say so at once, the mission does not wait
             self.publish_judged({'look': self.look['id'], 'brain': 'none'})
             self.look = None
+
+    def gap_sleep(self, left, dt):
+        """The pause between VLM queries, cut short to LOOK_GAP_S after the last query began
+        while the mission waits for a room photo (real dog 26 Nov full6: 9 room photos, none
+        answered within the mission's 8 s)."""
+        end = time.monotonic() + max(0.0, left)
+        start = time.monotonic() - dt
+        while time.monotonic() < end:
+            if (self.look is not None or (self.brain_slot or {}).get('look') is not None) and \
+                    time.monotonic() - start >= LOOK_GAP_S:
+                return
+            time.sleep(0.1)
 
     def publish_judged(self, d):
         try:
@@ -1499,7 +1530,10 @@ class SceneNew(Node):
             full = cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
             with self.brain_cv:
                 prio = (3 if look is not None else 2 if cues else 1, props)
-                if self.brain_slot is None or prio >= self.brain_slot['prio'] or now - self.brain_slot['t'] > 1.0:
+                held_look = self.brain_slot is not None and self.brain_slot.get('look') is not None \
+                    and look is None        # integration: a room photo slot is never bumped by a passing view
+                if not held_look and (self.brain_slot is None or prio >= self.brain_slot['prio'] or
+                                      now - self.brain_slot['t'] > 1.0):
                     old = self.brain_slot
                     if old is not None:                 # an unjudged view is replaced: keep it for later (upd_room:
                         self.keep_backlog(old)          # the kitchen survivor was in view 2-3 s during a VLM stall)
@@ -1754,7 +1788,13 @@ class SceneNew(Node):
             with self.brain_cv:
                 if self.brain_slot is None and self.sign_slot is None and not self.backlog:
                     self.brain_cv.wait(1.0)
-                sjob, self.sign_slot = self.sign_slot, None
+                # integration: a room photo the mission waits for goes before a sign crop
+                look_wait = self.look is not None or (self.brain_slot is not None and
+                                                      self.brain_slot.get('look') is not None)
+                if look_wait:
+                    sjob = None
+                else:
+                    sjob, self.sign_slot = self.sign_slot, None
                 job = None
                 if sjob is None:
                     # alternate new views and the backlog (new views alone would starve it while the dog moves)
@@ -1824,7 +1864,10 @@ class SceneNew(Node):
                                  'objects': ans.get('objects') or [], 'hazard': ans.get('hazard'),
                                  'survivor': bool(ans.get('survivor')),
                                  'survivor_qr': ans.get('survivor_qr'), 'dt': round(dt, 2)})
-            time.sleep(max(0.0, (VLM_MIN_GAP_S if mode == 'vlm' else CLIP_MIN_GAP_S) - dt))
+            if job.get('look') is not None:
+                self.event('INFO', f'room photo "{job["look"]}" judged in {dt:.1f} s: '
+                                   f'{ans.get("scene_type")}')
+            self.gap_sleep((VLM_MIN_GAP_S if mode == 'vlm' else CLIP_MIN_GAP_S) - dt, dt)
 
     def near_w(self, pose, scan, box, w, h):
         """Weight of a view's room vote for a thing in it: the view's scene_type is the room around the camera,
