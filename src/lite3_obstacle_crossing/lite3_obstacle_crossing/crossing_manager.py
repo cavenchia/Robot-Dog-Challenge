@@ -1064,6 +1064,17 @@ class CrossingManager(Node):
                     continue    # a thin, low unknown: a wall's foot or board, not a tile
             elif not t.confirmed or t.type not in LEDGE_TYPES:
                 continue
+            if t.type != 'stairs' and not t.crossed:
+                share_ = float(getattr(t, 'type_share', 0.0) or 0.0)
+                weak_ = t.type == 'unknown' or 0.0 < share_ < 0.5
+                wide_ = max(float(t.face_width), float(t.depth)) > 1.3
+                failed_ = self.__dict__.get('prestage_fail_n', {}).get(o.id, 0) >= 1
+                if weak_ and (wide_ or failed_):
+                    # a weakly typed track wider than a tile, or any weak one once a pre-stage
+                    # failed: a phantom, not a ledge on the line. P tr2101: triangles w 2.0-2.2
+                    # (mostly 'unknown' votes) in (1,0) and a w 1.1 one in (2,1) vetoed every
+                    # stairs line-up
+                    continue
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
             ct, st = math.cos(tyaw), math.sin(tyaw)
             ty_ = self.config.type_by_name(t.type)

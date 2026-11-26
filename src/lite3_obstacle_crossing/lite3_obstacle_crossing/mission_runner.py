@@ -13486,7 +13486,10 @@ class MissionRunner(Node):
                             e_m = math.atan2(my_ - here_[1], mx_ - here_[0]) - here_[2]
                             e_m = math.atan2(math.sin(e_m), math.cos(e_m))
                             d_on = d_m * math.cos(e_m) if abs(e_m) < math.radians(75.0) else 0.0
-                            dw = min(d_on, free_ - self.config.robot_length / 2 - 0.08)
+                            # (and the outline: a phantom tile's cells on the wall count as
+                            # floor above. H tr1630: 0.24 m into the final cell's west wall)
+                            dw = min(d_on, free_ - self.config.robot_length / 2 - 0.08,
+                                     self.outline_room(here_))
                             if dw < 0.1:
                                 self.log(f'exit: no Nav2 way to the middle, and no straight walk '
                                          f'towards it ({math.degrees(e_m):.0f} deg off, '
