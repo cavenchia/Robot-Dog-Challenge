@@ -584,10 +584,15 @@ class MissionRunner(Node):
         if not segs:
             return
         for o in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
+            h_o = float(getattr(o, 'max_height', 0.0) or 0.0)
+            # (or any tile-like track 0.70 m+ tall up to 1.6 m wide: H tr1441 t2, the real
+            # stairs as terrain_triangles 25 h 0.70 w 1.39 step 0.09, climbed +0.13, no credit)
+            tall_ = o.type not in ('curtain', 'curtain?') and 0.70 <= h_o <= 0.95 and \
+                float(getattr(o, 'face_width', 0.0) or 0.0) <= 1.6
             if not getattr(o, 'confirmed', False) or not (
-                    o.type == 'stairs' or (o.type not in ('curtain', 'curtain?') and
-                                           self.stairs_shaped_crossing(o) and
-                                           float(getattr(o, 'max_height', 0.0) or 0.0) >= 0.60)):
+                    o.type == 'stairs' or tall_ or (o.type not in ('curtain', 'curtain?') and
+                                                    self.stairs_shaped_crossing(o) and
+                                                    h_o >= 0.60)):
                 continue
             tx, ty, tyaw = pose_xyyaw(o.entry_pose)
             ct, st = math.cos(tyaw), math.sin(tyaw)
@@ -4399,6 +4404,12 @@ class MissionRunner(Node):
                     n_ not in self.room_cells() and \
                     MissionRunner.lean_walk_ahead(self, n_, robot, why):
                 return True
+            here_ = self.cells.of(robot[0], robot[1])
+            if here_ is not None and here_ not in self.room_cells() and \
+                    MissionRunner.lean_walk_ahead(self, here_, robot, why, own=True):
+                # (or deeper into the cell it is just inside, its middle straight ahead: K tr1449
+                # t1, 0.11 m into the final cell on the blocks edge at 21 deg to the end)
+                return True
         # (at any roll: caven 2026-11-26 card "Yes, at any roll"; 13 of 59 sims froze at roll
         # 12+ with no move. The tilt-rise stop and the edge guard still apply)
         self.recover_tries = getattr(self, 'recover_tries', []) + [(robot[0], robot[1])]
@@ -4561,6 +4572,10 @@ class MissionRunner(Node):
                 self.log(f'{why}: no straight way off ahead, back over the tile\'s own edge '
                          f'({w}): one slow back-off (caven 26 Nov card)')
                 w = None
+            if w is None and not TURN_BACKOFF:
+                # (sims: no slow back-off off a tile, caven 26 Nov 16:20Z card "Off in sims
+                # only"; K tr1425 at 96 deg went tilt 2 -> 22 in 1 s, stuck to the end)
+                w = 'no back-off off a tile in sims (LITE3_TURN_BACKOFF off)'
             if w is None:
                 self.box_gait_if_raised('walk off back')
                 self.stop()
@@ -5785,6 +5800,16 @@ class MissionRunner(Node):
             return
         self.unpin_t = now
         self.unpin_xy = (anchor[0], anchor[1])
+        ups_ = self.__dict__.setdefault('unpin_spots', [])
+        n_here = sum(1 for u in ups_ if math.hypot(u[0] - anchor[0], u[1] - anchor[1]) < 0.5)
+        if n_here >= 2:
+            # twice here already: a third back-off and side-step drives into the same wall
+            # (J real_709 R159: 13 collisions at (2.72,1.57), one every ~30 s)
+            self.get_logger().info(f'explore: pinned at ({anchor[0]:.1f},{anchor[1]:.1f}) '
+                                   'again: back-off and side-step tried twice here already',
+                                   throttle_duration_sec=30.0)
+            return
+        ups_.append((anchor[0], anchor[1]))
         self.log(f'explore: within 0.3 m of ({anchor[0]:.1f},{anchor[1]:.1f}) for '
                  f'{now - anchor[2]:.0f} s: backing off and side-stepping to get loose')
         self.back_off(0.4)
@@ -6021,7 +6046,7 @@ class MissionRunner(Node):
                 return o
         return None
 
-    def lean_walk_ahead(self, n, robot, why):
+    def lean_walk_ahead(self, n, robot, why, own=False):
         """caven 26 Nov 12:03Z card "Yes, once, straight ahead": leaning 10-15 deg on a tile
         with cell n straight ahead (within 20 deg) and n the final cell or not visited yet: one
         slow walk straight into it (step-up speed, box gait, until off, the tilt-rise stop),
@@ -6032,7 +6057,7 @@ class MissionRunner(Node):
                                                      self.track_under(robot) is not None):
             return False
         cells = self.cells
-        if n in cells.first and not self.outer_wall_open_at(n):
+        if n in cells.first and not self.outer_wall_open_at(n) and not own:
             return False
         (nx, ny), _ = cell_centre(cells, n)
         e = math.atan2(ny - robot[1], nx - robot[0]) - robot[2]
@@ -6046,7 +6071,7 @@ class MissionRunner(Node):
         if any(math.hypot(a - robot[0], b - robot[1]) < 0.3 for a, b in spots):
             return False
         here_ = cells.of(robot[0], robot[1])
-        if here_ is not None and self.edge_walled(here_, n):
+        if here_ is not None and here_ != n and self.edge_walled(here_, n):
             return False
         g = Grid.from_msg(self.map)
         free = free_distance(g, robot[0], robot[1], robot[2], skip=0.2, max_range=1.2,
@@ -7622,10 +7647,15 @@ class MissionRunner(Node):
                 if (getattr(t_, 'confirmed', False) or str(t_.type).startswith('stairs')) and \
                         t_.type not in ('curtain', 'curtain?') and (
                         str(t_.type).startswith('stairs') or MissionRunner.tall_stairs(t_) or
-                        self.stairs_shaped_crossing(t_) or
-                        # (or any track 0.60-0.95 m tall and 0.5 m+ deep: J real_711 R144, the
+                        # (untyped ones 0.70 m+ only: E tr1447, the triangles at the medical
+                        # room's edge read h 0.61 w 0.95, "(2,2) not a room")
+                        (h_t >= 0.70 and self.stairs_shaped_crossing(t_)) or
+                        # (or any track 0.70-0.95 m tall and 0.5 m+ deep: J real_711 R144, the
                         # stairs seen as triangles 7 / 20, their cells (3,2)/(4,2) made rooms)
-                        (0.60 <= h_t <= 0.95 and float(getattr(t_, 'depth', 0.0) or 0.0) >= 0.5)):
+                        (0.70 <= h_t <= 0.95 and float(getattr(t_, 'depth', 0.0) or 0.0) >= 0.5
+                         and float(getattr(t_, 'face_width', 0.0) or 0.0) <= 1.2)):
+                    # (a stairs-wide face only: K tr1425, terrain_triangles 21 w 2.18 h 0.67 in
+                    # the kitchen (0,0), "not a room")
                     tx_, ty_, tyaw_ = pose_xyyaw(t_.entry_pose)
                     for d_ in (0.0, 0.5):
                         sc_ = self.cells.of(tx_ + d_ * math.cos(tyaw_), ty_ + d_ * math.sin(tyaw_))
