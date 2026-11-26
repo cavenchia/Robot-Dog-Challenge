@@ -11526,6 +11526,10 @@ class MissionRunner(Node):
                     # at (1.0,4.5), the step across hit the wall, truth 0.25 m into the cell
                     # (0.3 needed)
                     (mx_, my_), _ = cell_centre(self.cells, self.cells.of(robot[0], robot[1]))
+                    # 0.2 m past the middle towards the opening: pose error margin on the
+                    # scorer's 0.3 m line (E tr894 t2 stopped 0.30 m in by the truth, 0.28 m
+                    # of drift, "0.3 m inside False")
+                    mx_, my_ = mx_ + 0.2 * ox, my_ + 0.2 * oy
                     if math.hypot(mx_ - robot[0], my_ - robot[1]) > 0.15:
                         self.log(f'exit: to the final cell\'s middle ({mx_:.1f},{my_:.1f}) for '
                                  'the stop')
