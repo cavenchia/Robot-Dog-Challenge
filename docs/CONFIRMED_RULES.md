@@ -255,7 +255,9 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 (card "Yes, slow back-off over the edge"): up on a tile, a turn over 30 deg wanted, the
   walk off ahead refused: the straight back-off may go over the measured step edge behind (the
   tile's own edge, the way down), once a spot, slowly in the box gait, until off. Exception to C15's
-  back-off edge check, only in this case (LITE3_EDGE_BACKOFF=false turns it off).
+  back-off edge check, only in this case. Also in tile_recover (card "Yes, same back-off there").
+  OFF by default since 26 Nov 06:40Z (LITE3_EDGE_BACKOFF=true): the edge map can't tell the way
+  down from a ledge up; K tr1033b backed up the triangles' 21 cm ledge. Needs a step-down check first.
 
 ## D. Rooms, scans and reports
 
