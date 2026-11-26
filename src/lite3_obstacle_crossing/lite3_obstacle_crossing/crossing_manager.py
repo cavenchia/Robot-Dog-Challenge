@@ -1780,6 +1780,15 @@ class CrossingManager(Node):
                         prog_best, prog_t = err_, time.monotonic()
                     elif time.monotonic() - prog_t > 6.0:
                         self.send_vel()
+                        if o.type == 'curtain' and abs(ex) < 0.15 and abs(ey) < 0.22 and \
+                                abs(eyaw) < math.radians(10.0):
+                            # the curtain's doorway is 0.94 m for a 0.37 m dog: 0.2 m off its line
+                            # is still inside it (as the square-up timeout above). H tr1131 t2:
+                            # stuck at y -0.17, then "blocked there before: not again" x2 in 4 s
+                            self.get_logger().warn(
+                                f'square-up blocked {ey:+.2f} m to the side of curtain {o.id}: '
+                                'inside its doorway, crossing from here')
+                            return o
                         raise Retryable(f'square-up blocked: no progress for 6 s (x {ex:+.2f} '
                                         f'y {ey:+.2f} m)')
                 else:
