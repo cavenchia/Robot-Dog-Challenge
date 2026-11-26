@@ -140,6 +140,9 @@ TALL_STAIRS_STEP_MIN = float(os.environ.get('LITE3_TALL_STAIRS_STEP_MIN', '0.12'
 # a stairs track taller than this is a wall line (sims 0.95; the real dog 1.20 from robot.launch.py,
 # its handrails may read tall)
 STAIRS_MAX_H = float(os.environ.get('LITE3_STAIRS_MAX_H', '0.95'))
+# square-on cell walk: stop at this nose-up pitch (deg; 0 = off). Off: the same blind walk up
+# the untracked stairs is how trial 2 passed in R163-R170 (B tr1598 lost the stairs at 25)
+SQUARE_PITCH_STOP = float(os.environ.get('LITE3_SQUARE_PITCH_STOP', '0'))
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
 # (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is
@@ -6513,7 +6516,8 @@ class MissionRunner(Node):
             went = self.walk_straight(walk_d, gait,
                                       speed=STEPUP_SPEED, stall_s=12.0, ignore=ignore,
                                       push=STALL_PUSH if BOX_TILES and STALL_PUSH > 0 else None,
-                                      pitch_stop=(walk_d + 0.1, 25.0))
+                                      pitch_stop=(walk_d + 0.1, SQUARE_PITCH_STOP)
+                                      if SQUARE_PITCH_STOP > 0 else None)
             self.walk_stairs_credit(w_start, why)
             if self.pitch_stopped is not None:
                 self.pitch_stopped = None
