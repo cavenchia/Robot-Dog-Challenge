@@ -3862,6 +3862,17 @@ class MissionRunner(Node):
                 w = 'a move back from here went nowhere before'
             if w is None:
                 return self._move_till_level(robot, back, -1.0, why)
+            spots_ = self.__dict__.setdefault('edge_backoff_spots', [])
+            if EDGE_BACKOFF and w.startswith('a step edge') and \
+                    (self.raised() or self.up_on_box()) and \
+                    not any(math.hypot(a - robot[0], b - robot[1]) < 0.3 for a, b in spots_):
+                # caven 2026-11-26 card "Yes, same back-off there": no way on ahead, the measured
+                # edge behind is the tile's own: one slow back-off over it, once a spot, until
+                # off. B tr1025b t1: behind curtain 4, "no recovery move" to the end
+                spots_.append((robot[0], robot[1]))
+                self.log(f'{why}: no way on ahead, back over the tile\'s own edge ({w}): one '
+                         'slow back-off (caven 26 Nov card)')
+                return self._move_till_level(robot, back, -1.0, why, until='off')
             self.log(f'{why}: no way on ahead and {w}: no recovery move')
         else:
             self.log(f'{why}: no room ahead ({max(fwd, 0.0):.2f} m) or behind '
