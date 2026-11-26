@@ -127,16 +127,32 @@ def main():
         else:
             x0 = bins[up[0]]
             print(f'  first step: {x0:.2f} m ahead, {prof[up[0]]:.2f} m high')
-            sel = near & (x > x0) & (x < x0 + 0.5) & (z > 0.06)
+            # tread band only (sim check 26 Nov: with walls included the width was the 1.01 m
+            # corridor, not the 0.80 m stairs): points at the first step's height, not wall height
+            h0 = prof[up[0]]
+            sel = near & (x > x0) & (x < x0 + 0.35) & (z > 0.06) & (z < h0 + 0.08) & (np.abs(y) < 0.7)
             if sel.sum() > 20:
                 yl, yr = np.percentile(y[sel], 97), np.percentile(y[sel], 3)
-                print(f'  raised part: left {yl:+.2f} m, right {yr:+.2f} m -> width {yl - yr:.2f} m, '
+                print(f'  first tread: left {yl:+.2f} m, right {yr:+.2f} m -> width {yl - yr:.2f} m, '
                       f'centre {(yl + yr) / 2:+.2f} m off the heading line')
-            sel = strip & (z > 0.05) & (x > x0 - 0.05)
-            if sel.sum() > 20:
-                hist, e = np.histogram(z[sel], bins=np.arange(0.05, 1.0, 0.03))
-                lv = [round((e[k] + e[k + 1]) / 2, 2) for k in range(len(hist)) if hist[k] > 0.1 * hist.max()]
-                print(f'  height levels: {lv}  ({"several: steps" if len(lv) >= 3 else "one or two: flat top/face"})')
+            # plateaus in the profile (sim check: counting height-histogram levels did not
+            # separate box 16 / wall 15 / stairs 7): runs of 2+ bins within 3 cm of each other
+            plats, run = [], []
+            for h in prof[up[0]:]:
+                if np.isnan(h):
+                    continue
+                if run and abs(h - np.mean(run)) > 0.03:
+                    if len(run) >= 2:
+                        plats.append(round(float(np.mean(run)), 2))
+                    run = []
+                run.append(h)
+            if len(run) >= 2:
+                plats.append(round(float(np.mean(run)), 2))
+            rising = all(b > a for a, b in zip(plats, plats[1:]))
+            steps_ok = h0 <= 0.25 and len(plats) >= 2 and rising
+            print(f'  plateaus ahead: {plats} -> '
+                  + ('stairs-like (low first step, rising treads)' if steps_ok else
+                     'box/wall-like (tall first face)' if h0 > 0.35 else 'unclear'))
         shown += 1
         if shown >= a.max_frames:
             break
