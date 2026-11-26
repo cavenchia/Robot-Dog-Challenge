@@ -786,20 +786,38 @@ class MissionRunner(Node):
             self.log(f'scene: room cells at {sorted(rooms)}')
         self.scene_room_xy = rooms
 
+    def scene_late_answers(self):
+        """Answers that came after their wait ran out (a slow queue, not a lost wire). One to a
+        dead-end or room photo still decides that cell: a room named -> a room cell, never
+        walked in; no room -> clear. Real dog 26 Nov full8: (2, 2) "cleaning_room" 11.3 s and
+        (0, 0) "kitchen" 11.9 s after asking, both walked into later."""
+        asked = self.__dict__.setdefault('scene_looks_asked', {})
+        for d in list(getattr(self, 'scene_judged', None) or []):
+            k = d.get('look')
+            if k not in asked or asked[k] is None:
+                continue
+            self.log(f'scene: late answer to "{k}", {d["rx"] - asked[k]:.1f} s after asking: '
+                     f'{d.get("scene_type")}' + (f' ({d["error"]})' if d.get('error') else ''))
+            asked[k] = None
+            m_ = re.match(r'(?:dead end|room) \((\d+), (\d+)\)', str(k))
+            if not m_ or d.get('error') or d.get('brain') == 'none':
+                continue
+            c_ = (int(m_.group(1)), int(m_.group(2)))
+            st_ = str(d.get('scene_type') or 'none').strip().lower()
+            if st_ not in ('', 'none', 'null', 'corridor', 'empty'):
+                self.__dict__.setdefault('look_room_cells', set()).add(c_)
+                self.log(f'scene: {c_} is a room ({st_}, a late answer): never walked into')
+            elif str(k).startswith('dead end'):
+                self.__dict__.setdefault('dead_end_clear', set()).add(c_)
+
     def scene_look(self, why, wait=8.0):
         """Ask scene_agnes to judge the view in front of the dog now; with wait > 0, stand
         still until its answer (or wait s). The answer dict, or None."""
         pub = getattr(self, 'scene_look_pub', None)
         if pub is None:
             return None
-        # answers that came after their wait ran out (a slow queue, not a lost wire)
         asked = self.__dict__.setdefault('scene_looks_asked', {})
-        for d in list(self.scene_judged):
-            k = d.get('look')
-            if k in asked and asked[k] is not None:
-                self.log(f'scene: late answer to "{k}", {d["rx"] - asked[k]:.1f} s after asking: '
-                         f'{d.get("scene_type")}' + (f' ({d["error"]})' if d.get('error') else ''))
-                asked[k] = None
+        MissionRunner.scene_late_answers(self)
         lid = f'{why} {time.monotonic():.1f}'
         asked[lid] = time.monotonic()
         pub.publish(String(data=json.dumps({'id': lid})))
@@ -1830,6 +1848,18 @@ class MissionRunner(Node):
             if room < self.config.robot_length / 2 + 0.03 and \
                     self.tile_recover(robot, 'on a tile by a wall'):
                 return
+            if room < self.config.robot_length / 2 + 0.03 and not self.leaning_steep(8.0):
+                # level by a wall: the one shuffle first, then the turn (E tr1345 t1, tilt 1.2
+                # on the blocks past the curtain: "wall 0.28 m off: not turning here", handover
+                # a cell short of the final cell; caven 26 Nov 12:46Z card)
+                r_ = MissionRunner.turn_room_shuffle(self, robot, err)
+                if r_ is not None:
+                    e_ = math.atan2(y - r_[1], x - r_[0]) - r_[2]
+                    e_ = self.sweep_ok(r_, math.atan2(math.sin(e_), math.cos(e_)))
+                    if e_ is not None:
+                        self.stepped_turn(r_, e_, step, min_deg)
+                        self.sleep(dwell)
+                        return
             if room < self.config.robot_length / 2 + 0.03:
                 self.get_logger().info(f'on a terrain cell with a wall {room:.2f} m off: not '
                                        'turning here', throttle_duration_sec=10.0)
@@ -4446,6 +4476,12 @@ class MissionRunner(Node):
         """tile_recover's move: straight on (sgn +1) or back (-1) at the step-up speed in the
         box gait, stopping when level (under 8 deg) after 5 cm, after dist m, when stalled 2 s,
         or when the tilt rises 8 deg over the start (a foot onto something)."""
+        if sgn > 0 and not side:
+            # never a walk on onto the stairs (or a 0.60 m+ track) ahead, from any side
+            sh_ = self.stairs_hint_ahead(robot, dist + 0.3)
+            if sh_ is not None:
+                self.log(f'{why}: {sh_}: no walk on')
+                return False
         zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         tilt0 = zt0[1] if zt0 is not None else 0.0
         heading = robot[2] if sgn > 0 else robot[2] + math.pi
@@ -4850,6 +4886,17 @@ class MissionRunner(Node):
             if t.crossed or not (t.type == 'stairs' or t.id in hints or tall):
                 continue
             tx, ty, tyaw_ = pose_xyyaw(t.entry_pose)
+            if tall or t.type == 'stairs':
+                # the walk's end on its footprint, whatever the side: a walk onto the stairs'
+                # end from the side went up to tilt 25-28 and froze (H tr1341/1342, B tr1302,
+                # E tr1289, K tr1312)
+                ex_, ey_ = robot[0] + reach * c, robot[1] + reach * s_
+                ct_, st_ = math.cos(tyaw_), math.sin(tyaw_)
+                al_ = ct_ * (ex_ - tx) + st_ * (ey_ - ty)
+                ac_ = -st_ * (ex_ - tx) + ct_ * (ey_ - ty)
+                if -0.1 <= al_ <= max(float(t.depth), 0.5) + 0.1 and \
+                        abs(ac_) <= max(w_, 0.6) / 2 + 0.1:
+                    return f'maybe the stairs ({t.type} {t.id}) under the way on'
             if t.type != 'stairs' and \
                     abs(math.atan2(math.sin(tyaw_ - robot[2]), math.cos(tyaw_ - robot[2]))) > \
                     math.radians(50.0):
@@ -5704,10 +5751,11 @@ class MissionRunner(Node):
                     ex, ey, eyaw = pose_xyyaw(t.entry_pose)
                     sxy = (ex - 0.85 * math.cos(eyaw), ey - 0.85 * math.sin(eyaw))
                     break
+        rooms_n = self.room_cells()
         for n in cells.neighbours(c):
             (x, y), _ = cell_centre(cells, n)
-            if near_any((x, y), curt, 0.6 * cells.cell):
-                continue
+            if near_any((x, y), curt, 0.6 * cells.cell) or n in rooms_n:
+                continue        # (never a room: real dog full8 walked into room (2, 2) here)
             if self.crossed_tile_cell(n):
                 continue
             if not self.cell_open_to(c, n):
@@ -5760,7 +5808,7 @@ class MissionRunner(Node):
             grid = Grid.from_msg(self.map)
             best = None
             for n in (pocket or cells.neighbours(c)):
-                if self.crossed_tile_cell(n):
+                if self.crossed_tile_cell(n) or n in rooms_n:
                     continue
                 if n in getattr(self, 'straight_failed', set()):
                     # a straight walk at it stalled before: 543 r280 J walked 1.47 m at cell
@@ -6297,10 +6345,11 @@ class MissionRunner(Node):
             return True
         looks = self.__dict__.setdefault('dead_end_looks', {})
         looks[n] = looks.get(n, 0) + 1
-        if looks[n] > 2:
-            self.log(f'explore: {why}: dead end {n}: two looks with no answer: walking in')
-            return True
-        ans = self.scene_look(f'dead end {n} before walking in', wait=8.0)
+        if looks[n] > 3:
+            # (never in without a "no room": caven, never walk into rooms. Real dog full8)
+            self.log(f'explore: {why}: dead end {n}: three looks with no answer: left unvisited')
+            return False
+        ans = self.scene_look(f'dead end {n} before walking in', wait=12.0)
         if ans is None or ans.get('brain') == 'none' or ans.get('error'):
             self.log(f'explore: {why}: dead end {n}: no VLM answer: not walking in now')
             return False
@@ -6320,10 +6369,11 @@ class MissionRunner(Node):
         if cells is None:
             return False
         options = []
+        rooms_u = self.room_cells()
         for i in range(cells.ni):
             for j in range(cells.nj):
-                if (i, j) in cells.first:
-                    continue
+                if (i, j) in cells.first or (i, j) in rooms_u:
+                    continue        # (never a room: caven, never walk into rooms)
                 (x, y), _ = cell_centre(cells, (i, j))
                 options.append((math.hypot(x - robot[0], y - robot[1]), x, y, (i, j)))
         leads = []
@@ -8074,8 +8124,12 @@ class MissionRunner(Node):
                     if o.type == 'curtain' or getattr(o, 'type', '') == 'curtain?']
         start = cells.of(*self.start_pose[:2]) if self.start_pose is not None else None
         out, why = set(), []
+        sticky = self.__dict__.setdefault('lidar_room_sticky', set())
         for r in getattr(self, 'lidar_rooms', None) or []:
             c = cells.of(r['x'], r['y'])
+            if c in sticky:
+                out.add(c)          # (once a room, always: real dog full8 (0, 0) "dropped:
+                continue            # walked" after the dog walked in anyway)
             if c is None or c == start or c in cells.first:
                 why.append(f'{c} ' + ('outside' if c is None else
                                       'start' if c == start else 'walked'))
@@ -8094,6 +8148,7 @@ class MissionRunner(Node):
                 why.append(f'{c} passage')
                 continue
             out.add(c)
+            sticky.add(c)
         key = (tuple(sorted(out)), tuple(why))
         if key != getattr(self, 'room_cells_logged', None):
             # one line each time the outcome changes: which LiDAR rooms count, which don't
@@ -8158,7 +8213,7 @@ class MissionRunner(Node):
                 self.face(cx + 2.0 * math.cos(a), cy + 2.0 * math.sin(a), min_deg=5.0,
                           dwell=1.0)
                 self.sleep(1.0)
-                ans = self.scene_look(f'room {r} {off:+.0f} deg') \
+                ans = self.scene_look(f'room {r} {off:+.0f} deg', wait=12.0) \
                     if getattr(self, 'scene_look_pub', None) is not None else None
                 if ans and ans.get('survivor') and \
                         ans.get('survivor_qr') not in (True, False, 'true', 'false', 'yes', 'no'):
@@ -8166,7 +8221,7 @@ class MissionRunner(Node):
                     # sent. One more look from here before moving on (capped like the first)
                     self.log(f'room {r}: survivor in view, QR not judged: one more look')
                     self.sleep(1.0)
-                    ans2 = self.scene_look(f'room {r} {off:+.0f} deg again')
+                    ans2 = self.scene_look(f'room {r} {off:+.0f} deg again', wait=12.0)
                     ans = ans2 or ans
                 if off == 0.0 and r in dead and r not in cand and ans and \
                         ans.get('brain') != 'none' and not ans.get('error'):
@@ -8313,8 +8368,18 @@ class MissionRunner(Node):
             self.scene_room_cells_logged = sc_
             self.log(f'scene room cells: {sorted(sc_)} (from {sorted(getattr(self, "scene_room_xy", set()))})')
         out |= sc_
-        # dead ends the VLM called a room from their opening (dead_end_look_ok)
+        # dead ends the VLM called a room from their opening (dead_end_look_ok), late answers
+        # included, and dead ends whose photo got no answer yet (no walk in without a "no
+        # room": real dog 26 Nov full8 (0, 0), "no VLM answer: not walking in now", then in)
+        try:
+            MissionRunner.scene_late_answers(self)
+        except Exception:
+            pass
         out |= getattr(self, 'look_room_cells', set())
+        out |= {c_ for c_ in getattr(self, 'dead_end_looks', {})
+                if c_ not in getattr(self, 'dead_end_clear', set())}
+        out |= MissionRunner.map_dead_ends(self, way | {st_c} |
+                                           set(getattr(self, 'stairs_cells_seen', {})))
         for it in (getattr(self, 'items', None) or {}).values():
             if not str(it.get('type', '')).startswith('room_'):
                 continue
@@ -8322,7 +8387,22 @@ class MissionRunner(Node):
             if c is not None and math.hypot(cell_centre(cells, c)[0][0] - it['x'],
                                             cell_centre(cells, c)[0][1] - it['y']) < 0.45:
                 out.add(c)
-        return out
+        # every room signal blocks dead ends only (caven 26 Nov 14:18Z "what if stuff is wrongly
+        # identified as room?"): never a cell seen open to 2+ sides (its outline side open
+        # counts: the final cell), the start cell, or the stairs' / curtain's cells. A false
+        # room then only keeps the dog out of a dead end, never off a route
+        keep_ = way | {st_c} | set(getattr(self, 'stairs_cells_seen', {}))
+        res = set()
+        eso_ = getattr(self, 'edge_seen_open', None)
+        owo_ = getattr(self, 'outer_wall_open_at', None)
+        for c in out:
+            if c in keep_:
+                continue
+            opens = sum(1 for m in cells.neighbours(c) if eso_(c, m)) if eso_ else 0
+            if opens >= 2 or (opens >= 1 and owo_ is not None and owo_(c)):
+                continue
+            res.add(c)
+        return res
 
     def edge_seen_open(self, a, b):
         """cell_open_to(a, b), and the strip across their shared edge is all seen on the map
@@ -8463,6 +8543,58 @@ class MissionRunner(Node):
                     continue
                 return True
         return False
+
+    def map_dead_ends(self, keep):
+        """caven 26 Nov 14:16Z: "use the lidar to tell that its a dead end, and then to not walk
+        into that room". Cells never stood in with three of their four sides a wall on the SLAM
+        map (inner edges by edge_walled, outline sides by the wall line at the outline): rooms
+        sit only in dead ends, so never entered (photographed from the opening). Not a cell in
+        keep (start, the stairs' / curtain's cells) nor one holding a 0.60 m+ track (maybe the
+        stairs). A side not yet seen as wall leaves the cell to the photo check. Cached per map
+        message. LITE3_MAP_DEAD_ENDS=false turns it off."""
+        cells = getattr(self, 'cells', None)
+        if cells is None or getattr(self, 'map', None) is None or \
+                os.environ.get('LITE3_MAP_DEAD_ENDS', 'true').lower() in ('0', 'false', 'no'):
+            return set()
+        key = (id(self.map), len(cells.first), tuple(sorted(keep, key=str)))
+        ck = getattr(self, '_map_dead_cache', None)
+        if ck is not None and ck[0] == key:
+            return set(ck[1])
+        tall = set()
+        for o in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
+            if float(getattr(o, 'max_height', 0.0) or 0.0) >= 0.60 and \
+                    o.type not in ('curtain', 'curtain?'):
+                ex_, ey_, eyaw_ = pose_xyyaw(o.entry_pose)
+                for k_ in (0.0, 0.5):
+                    tall.add(cells.of(ex_ + k_ * math.cos(eyaw_), ey_ + k_ * math.sin(eyaw_)))
+        syaw = cells.bounds.start[2]
+        half = cells.cell / 2
+        out = set()
+        for i in range(cells.ni):
+            for j in range(cells.nj):
+                c = (i, j)
+                if c in cells.first or c in keep or c in tall:
+                    continue
+                (cx, cy), _ = cell_centre(cells, c)
+                walled = 0
+                for k in range(4):
+                    a = syaw + k * math.pi / 2
+                    ox, oy = math.cos(a), math.sin(a)
+                    m = cells.of(cx + cells.cell * ox, cy + cells.cell * oy)
+                    if m is not None:
+                        w_ = self.edge_walled(c, m)
+                    else:
+                        w_ = any(self.wall_line_on_edge(cx + (half + d) * ox, cy + (half + d) * oy,
+                                                        ox, oy) for d in (0.0, -0.1, 0.1))
+                    walled += 1 if w_ else 0
+                if walled >= 3:
+                    out.add(c)
+        logged = self.__dict__.setdefault('map_dead_logged', set())
+        for c in sorted(out - logged):
+            logged.add(c)
+            self.log(f'dead end {c}: not entering (lidar)')
+        self._map_dead_cache = (key, set(out))
+        return out
 
     def edge_walled(self, a, b):
         """A wall along the edge between neighbour cells a and b on the SLAM map, searched
@@ -10896,7 +11028,7 @@ class MissionRunner(Node):
                 spare = False
             cells = getattr(self, 'cells', None)
             if spec.get('stop_when_all_visited') and cells is not None and \
-                    len(cells.first) >= cells.ni * cells.nj and \
+                    len(cells.first | self.room_cells()) >= cells.ni * cells.nj and \
                     not (BOX_TILES and self.leaning_steep(10.0)):
                 # (not while leaning 10+ deg: real dog 25 Nov troughs, "all 3 cells visited",
                 # MISSION COMPLETE with the hind legs in the last gap at tilt 11.5)
@@ -11027,7 +11159,7 @@ class MissionRunner(Node):
                     (left is None or left > reserve + 60.0) and \
                     state.get('unvisited_walks', 0) < 6 and \
                     getattr(self, 'cells', None) is not None and \
-                    len(self.cells.first) < self.cells.ni * self.cells.nj:
+                    len(self.cells.first | self.room_cells()) < self.cells.ni * self.cells.nj:
                 # nothing on the map to go for, but cells never stood in and minutes left: the
                 # rooms and their items are in those (12 min runs, caven: spend spare time
                 # exploring). E tr113 t2: "exploration done" at 250 s with 7 of 15 cells
@@ -11042,7 +11174,7 @@ class MissionRunner(Node):
                     state['failed_goals'].clear()
                     continue
             if not targets and spec.get('stop_when_all_visited') and cells is not None and \
-                    len(cells.first) < cells.ni * cells.nj:
+                    len(cells.first | self.room_cells()) < cells.ni * cells.nj:
                 # a test course whose target is every cell: never "done" with one unvisited.
                 # Real dog 24 Nov (box_0813, blocks): backed off the 23 cm box at tilt 25, called
                 # the box cell "a look, not walk in", "exploration done in 14 s" and MISSION
@@ -12597,7 +12729,8 @@ class MissionRunner(Node):
                                 # view (mixed courses 16, 30)
                                 max_len=0.6)
         todo = [b for b in found if not near_any(b.centroid, looked, 0.6)
-                and not self.on_known_obstacle(*b.centroid, margin=0.2, min_depth=1.1)]
+                and not self.on_known_obstacle(*b.centroid, margin=0.2, min_depth=1.1)
+                and not MissionRunner.in_dead_end_wall(self, b)]
         if max_d is not None:
             todo = [b for b in todo if math.hypot(b.centroid[0] - robot[0],
                                                   b.centroid[1] - robot[1]) < max_d]
@@ -12627,6 +12760,19 @@ class MissionRunner(Node):
             self.face(cx, cy, min_deg=15.0, dwell=self.get_parameter('scan_dwell').value)
         return True
 
+    def in_dead_end_wall(self, b):
+        """A wall piece of a dead-end cell (a room cell, or a dead end the VLM called no room):
+        no wall scan for it. caven 26 Nov 14:19Z: no QR or signs in a non-room dead end, and a
+        room is photographed from its opening."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return False
+        dead = set(self.room_cells()) | set(getattr(self, 'dead_end_clear', set()))
+        if not dead:
+            return False
+        (cx, cy), (nx, ny) = b.centroid, b.normal
+        return any(cells.of(cx + k * nx, cy + k * ny) in dead for k in (0.2, -0.2))
+
     def look_at_walls(self, bounds, robot, state):
         """Nothing left to explore. Before ending, face every stretch of wall inside the arena
         that the camera never faced (from 1.2-2.3 m, square on) and that has unknown space right
@@ -12642,7 +12788,8 @@ class MissionRunner(Node):
         if self.costmap is not None:
             found += phantom_walls(grid, Grid.from_msg(self.costmap), bounds, views)
         todo = [b for b in found if not near_any(b.centroid, state['walls_looked'], 0.8)
-                and not self.on_known_obstacle(*b.centroid)]
+                and not self.on_known_obstacle(*b.centroid)
+                and not MissionRunner.in_dead_end_wall(self, b)]
         self.log(f'explore: {len(found)} walls the camera never faced (unknown space behind, or '
                  f'blocked for Nav2 but not for SLAM), {len(todo)} still to look at')
         if not todo:

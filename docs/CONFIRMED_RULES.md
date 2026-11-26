@@ -410,3 +410,15 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   a first face over 0.35 m is furniture and is not climbed unless STAIRS_CHECK gives a clear yes;
   unclear leaves STAIRS_CHECK alone. Stairs-like with the centre 0.06+ m off: one slow sideways move by
   it (at most 0.15 m) before the climb (LITE3_DEPTH_STAIRS).
+- 26 Nov 2026 14:16Z (caven: "can u use the lidar to tell that its a dead end? and then to not walk into
+  that room?" and "a clump of dots in a cell indicates it might be a room"): never walk into a room. Any
+  one signal keeps the dog out of a cell: (1) dead-end geometry on the SLAM map, 3 of 4 sides seen as wall
+  (log "dead end (r, c): not entering (lidar)", LITE3_MAP_DEAD_ENDS); (2) a LiDAR room clump (rooms.py),
+  sticky once flagged; (3) a VLM room answer, a late one included; (4) a dead-end photo still unanswered
+  (no walk in without a "no room"; after 3 unanswered looks it stays unvisited). Not the start cell, the
+  stairs' or the curtain's cells, or a cell holding a 0.60 m+ track. Photographed from the opening; room
+  cells count as covered for "all cells visited". Room/dead-end photo wait 12 s (was 8).
+  14:18Z (caven "what if stuff is wrongly identified as room?"): every room signal blocks dead ends
+  only: never a cell seen open on 2+ sides (an open outline side counts), the start, stairs or curtain
+  cells, so a false room can never cut a route. 14:19Z caven: no QR or signs in a non-room dead end:
+  no wall scans of dead-end walls (rooms are photographed from the opening).
