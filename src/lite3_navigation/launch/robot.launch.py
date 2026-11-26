@@ -97,6 +97,11 @@ def setup(context):
         # the real stairs' handrails may read tall: only a 1.20 m+ stairs track is a wall
         actions += [SetEnvironmentVariable('LITE3_STAIRS_MAX_H', '1.20'),
                     LogInfo(msg='real dog: LITE3_STAIRS_MAX_H 1.20')]
+    if not os.environ.get('LITE3_MUSTDO_FIRST'):
+        # no sim-made refusal vetoes the curtain or the stairs on the real dog (tile-first,
+        # 0-room pre-stage, the 5-min stalled-walk cap), and 4 tries before giving up on one
+        actions += [SetEnvironmentVariable('LITE3_MUSTDO_FIRST', 'true'),
+                    LogInfo(msg='real dog: LITE3_MUSTDO_FIRST true')]
     if not os.environ.get('LITE3_TURN_BACKOFF'):
         # the slow back-off off a tile before a ~180 deg turn: real dog only (caven 26 Nov 16:20Z
         # card "Off in sims only": the legless sim dog's hind end drops off the edge, 0 of 8)

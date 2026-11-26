@@ -144,6 +144,9 @@ STAIRS_MAX_H = float(os.environ.get('LITE3_STAIRS_MAX_H', '0.95'))
 # the untracked stairs is how trial 2 passed in R163-R170 (B tr1598 lost the stairs at 25)
 SQUARE_PITCH_STOP = float(os.environ.get('LITE3_SQUARE_PITCH_STOP', '0'))
 # a needed survivor / QR seen from afar: one scan trip of up to 2 cells (pending caven's card)
+# real dog (robot.launch.py sets it): no sim-made refusal vetoes the curtain or the stairs
+# outright; the must-dos get 4 failed tries, not 2 (live testing 26 Nov)
+MUSTDO_FIRST = os.environ.get('LITE3_MUSTDO_FIRST', 'false').lower() in ('1', 'true', 'on')
 SCAN_PENDING = os.environ.get('LITE3_SCAN_PENDING', 'true').lower() in ('1', 'true', 'on')
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
@@ -4052,7 +4055,7 @@ class MissionRunner(Node):
         just_crossed = False
         walk_stalled_ = False
         box_walk_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-        if box_walk_ is not None and sum(
+        if box_walk_ is not None and not MUSTDO_FIRST and sum(
                 1 for h in getattr(self, 'box_walk_stalls', [])
                 if time.monotonic() - h[3] < 300.0 and
                 math.hypot(h[0] - box_walk_[0], h[1] - box_walk_[1]) < 0.3 and
@@ -12374,8 +12377,9 @@ class MissionRunner(Node):
                     # (round 4 seed 1: 90 s + 56 s on the same cell)
                     # the curtain is a must-do: one more go after a timeout
                     # so are the stairs: on these courses every way out climbs them
+                    must_n_ = 4 if MUSTDO_FIRST else 2
                     timed_out = self.time_limit and r is None and \
-                        not (o.type in ('curtain', 'stairs') and n < 2)
+                        not (o.type in ('curtain', 'stairs') and n < must_n_)
                     h_c = float(getattr(o, 'max_height', 0.0) or 0.0)
                     if o.type == 'curtain' and NOT_PASSABLE in msg and 0.55 <= h_c <= 0.95 and \
                             0.6 <= float(getattr(o, 'face_width', 0.0) or 0.0) <= 1.0 and \
@@ -12394,7 +12398,8 @@ class MissionRunner(Node):
                         # 549 sat on its false course_step 2 at the start walking 0.12 m "to
                         # turn in the middle of the cell" into the wall, 6 collisions (r181)
                         self.__dict__.setdefault('not_cells', set()).add(o.id)
-                    if NOT_PASSABLE in msg or NEEDS_PERSON in msg or n >= 2 or timed_out:
+                    if NOT_PASSABLE in msg or NEEDS_PERSON in msg or timed_out or \
+                            n >= (must_n_ if o.type in ('curtain', 'stairs') else 2):
                         self.get_logger().warn(f'explore: giving up on {o.type} {o.id}')
                         if NOT_PASSABLE in msg or NEEDS_PERSON in msg:
                             # stood on it or pushed at it already: no more walk stops in
