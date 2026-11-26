@@ -129,7 +129,7 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 SIDE_WALK_OFF = os.environ.get('LITE3_SIDE_WALK_OFF', 'false').lower() not in ('false', '0', 'no')
 SIDE_WALK_SPEED = 0.10
 # caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
-TURN_BACKOFF = os.environ.get('LITE3_TURN_BACKOFF', 'true').lower() not in ('0', 'false', 'off', 'no')  # ~180 deg on a tile: back off first
+TURN_BACKOFF = os.environ.get('LITE3_TURN_BACKOFF', 'false').lower() not in ('0', 'false', 'off', 'no')  # ~180 deg on a tile: back off first (real dog only: robot.launch.py sets it; caven card 16:20Z)
 TURN_TILT_MAX = float(os.environ.get('LITE3_TURN_TILT_MAX', '12'))  # deg: no stepped turn on a tile from here
 OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.0'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from

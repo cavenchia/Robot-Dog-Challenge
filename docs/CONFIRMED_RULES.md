@@ -446,3 +446,5 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   gets the camera checks before any blind refusal; tall tracks line up 0.9 m out (straight back-off).
 - 26 Nov 2026 15:57Z (caven card "Turn up to 12°"): stepped turns on a tile are allowed up to 12° tilt or
   roll (was 8°); above that the dog backs or walks off first. LITE3_TURN_TILT_MAX.
+- 26 Nov 2026 16:20Z (caven card "Off in sims only"): the slow back-off off a tile before a ~180° turn runs on
+  the real dog only (robot.launch.py sets LITE3_TURN_BACKOFF=true; code default false for sims).
