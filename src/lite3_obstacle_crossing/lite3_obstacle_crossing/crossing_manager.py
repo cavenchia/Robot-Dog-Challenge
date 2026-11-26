@@ -3303,8 +3303,15 @@ class CrossingManager(Node):
         else:
             self.run_plan(o, plan, gh)
 
-        # 4b. Another cell straight on (back to back): keep going, don't stop on it in flat gait
-        self.chain_on(o, start, total, gh)
+        # 4b. Another cell straight on (back to back): keep going, don't stop on it in flat gait.
+        # Never after the stairs: past them is the final cell (real dog 26 Nov
+        # launch_20261127-032919: off the AI stairs, "unknown 13 starts right after: carrying
+        # on 1.61 m", walked out of the arena past the final cell, no drone)
+        if not (o.type == 'stairs' or (p.get('stairs_ai', False) and (
+                self.stairs_shaped_step(o) or self.vlm_stairs(o)))):
+            self.chain_on(o, start, total, gh)
+        else:
+            self.get_logger().info('stairs crossed: no chain onto a track past them')
 
         # 5. Back to flat ground gait.
         self.set_state('SETTLE', gh)
