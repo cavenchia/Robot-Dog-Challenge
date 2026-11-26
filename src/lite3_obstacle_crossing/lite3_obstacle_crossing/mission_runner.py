@@ -14450,7 +14450,9 @@ class MissionRunner(Node):
                 self.stop()
             if robot is not None:
                 ox, oy = self.last_stop_dir
-                self.log(f'exit: time up in a cell on the exit wall at ({robot[0]:.1f},'
+                lt_ = self.time_left()
+                self.log(f'exit: last stop ({"time up" if lt_ is None or lt_ < 20.0 else f"{lt_:.0f} s left"})'
+                         f' in a cell on the exit wall at ({robot[0]:.1f},'
                          f'{robot[1]:.1f}), facing ({ox:.1f},{oy:.1f}) out: stopping here '
                          'as the final cell')
             # no turn: the stop counts after 3 s standing still (caven 26 Nov): FINAL_HOLD_S
