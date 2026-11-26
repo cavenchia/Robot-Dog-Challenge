@@ -603,8 +603,11 @@ class MissionRunner(Node):
                 al_a = ct * (a[0] - tx) + st * (a[1] - ty)
                 al_b = ct * (b[0] - tx) + st * (b[1] - ty)
                 # (no rise floor over 0.12: sim stairs climbs rise only +0.13-0.15 at the body)
-                if -0.15 <= al <= depth + 0.15 and abs(ac) <= w and al_a <= 0.15 and \
-                        al_b >= float(o.depth) - 0.15:
+                # (either way over: the stairs tracked from their far side later, H tr1400/1401
+                # walked them west from (4,0) before stairs 24/26 were tracked from the east)
+                d_ = float(o.depth) - 0.15
+                if -0.15 <= al <= depth + 0.15 and abs(ac) <= w and (
+                        (al_a <= 0.15 and al_b >= d_) or (al_b <= 0.15 and al_a >= d_)):
                     self.log(f'climb: the walk ({a[0]:.1f},{a[1]:.1f})->({b[0]:.1f},{b[1]:.1f}) '
                              f'rose {top:+.2f} m over {o.type} {o.id}: the stairs are done '
                              '(caven 26 Nov card)')
