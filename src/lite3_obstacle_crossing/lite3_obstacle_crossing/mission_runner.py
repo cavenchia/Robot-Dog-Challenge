@@ -134,6 +134,9 @@ TURN_TILT_MAX = float(os.environ.get('LITE3_TURN_TILT_MAX', '12'))  # deg: no st
 STAIRS_FAR_FINAL = os.environ.get('LITE3_STAIRS_FAR_FINAL', 'true').lower() in ('1', 'true', 'on')
 OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.0'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
+# first-step floor for the height retype (sims 0.12: E1509/B1561 phantoms at 0.08; the real dog
+# 0.08 from robot.launch.py)
+TALL_STAIRS_STEP_MIN = float(os.environ.get('LITE3_TALL_STAIRS_STEP_MIN', '0.12'))
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
 # (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is
@@ -2434,6 +2437,12 @@ class MissionRunner(Node):
                 # (written off as a wall, 2+ crossings with no rise: E tr383 t1 sat "on
                 # triangles 10", a start-wedge phantom, its tile rules holding the dog there)
                 continue
+            if t.type != 'stairs' and max(float(t.face_width), float(t.depth)) > 1.3 and \
+                    not MissionRunner.raised(self):
+                # more than a cell wide or deep, the dog level on the floor: not a tile under
+                # it (H tr1563: phantom triangles 17 w 1.59 in flat (4, 0), tile turns into the
+                # walls, 4 collisions)
+                continue
             if t.type == 'unknown':
                 # wall feet and cell side boards beside a platform cell (challenge course
                 # 2026-11-10: a 1.7 m "unknown" along the wall froze every turn in a corner).
@@ -4021,7 +4030,20 @@ class MissionRunner(Node):
         crosses it the proper way)."""
         on_stairs = False
         just_crossed = False
-        box_walk_ = None
+        walk_stalled_ = False
+        box_walk_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if box_walk_ is not None and sum(
+                1 for h in getattr(self, 'box_walk_stalls', [])
+                if time.monotonic() - h[3] < 300.0 and
+                math.hypot(h[0] - box_walk_[0], h[1] - box_walk_[1]) < 0.3 and
+                abs(math.atan2(math.sin(h[2] - box_walk_[2]), math.cos(h[2] - box_walk_[2]))) <
+                math.radians(20.0)) >= 2:
+            # two straight walks from here this way went under 0.10 m in 5 min: a wall that
+            # way. L tr1558: 23 collisions at one spot from exit legs and back-offs. (Before:
+            # off a box only, D tr1523 x58)
+            self.get_logger().info('walk: two walks from here this way stalled already: not '
+                                   'this way', throttle_duration_sec=5.0)
+            return 0.0
         if BOX_TILES:
             rw0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             tu0 = self.track_under(rw0) if rw0 is not None else None
@@ -4067,18 +4089,6 @@ class MissionRunner(Node):
                 self.log(f'walk: raised and leaning {math.degrees(zt_w[1]):.0f} deg on an '
                          'untracked cell: no walk')
                 return 0.0
-            now_b = time.monotonic()
-            if rw is not None and sum(
-                    1 for h in getattr(self, 'box_walk_stalls', [])
-                    if now_b - h[3] < 300.0 and math.hypot(h[0] - rw[0], h[1] - rw[1]) < 0.3 and
-                    abs(math.atan2(math.sin(h[2] - rw[2]), math.cos(h[2] - rw[2]))) <
-                    math.radians(20.0)) >= 2:
-                # two walks off this box from here this way went under 0.10 m: a wall that
-                # way, not a step down. D tr1523: "off it in rug_general" x58 at yaw 175, 5 hits
-                self.get_logger().info('walk: on a box tile: two walks off it this way stalled '
-                                       'here already: not this way', throttle_duration_sec=5.0)
-                return 0.0
-            box_walk_ = rw
             box_gait = step_up_gait(gait, BOX_STEP, 'terrain')
             if box_gait != gait or (speed or 1.0) > STEPUP_SPEED:
                 self.log(f'walk: on a box tile: off it in {box_gait} at {STEPUP_SPEED:.2f} m/s')
@@ -4199,6 +4209,7 @@ class MissionRunner(Node):
                     t_end = max(t_end, time.monotonic() + 25.0)
                     continue
                 self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m')
+                walk_stalled_ = True
                 if best < 0.10:
                     bumps.append((start[0], start[1], start[2], time.monotonic()))
                 break
@@ -4274,7 +4285,7 @@ class MissionRunner(Node):
             time.sleep(0.05)
         self.stop()
         self.sleep(1.0)
-        if box_walk_ is not None and best < 0.10:
+        if box_walk_ is not None and best < 0.10 and walk_stalled_ and dist >= 0.15:
             self.__dict__.setdefault('box_walk_stalls', []).append(
                 (box_walk_[0], box_walk_[1], box_walk_[2], time.monotonic()))
         return best
@@ -6140,7 +6151,7 @@ class MissionRunner(Node):
         """Under LITE3_BOX_TILES: into cell n from the middle of a visited neighbour open to it,
         square on, straight in at STEPUP_SPEED (it may be a ~20 cm box). True if it went."""
         cells = self.cells
-        if n in self.room_cells():
+        if n in self.room_cells() or n in getattr(self, 'explore_room_cells', set()):
             # never into a room (L tr1323 t1: off a box towards the workshop room (0, 2), froze
             # there to the end)
             self.log(f'explore: {why}: {n} is a room cell: not walking into it')
@@ -7610,7 +7621,7 @@ class MissionRunner(Node):
         # terrain_cell 16 past the curtain read 0.06)
         # (0.70, was 0.75: real dog full8, the stairs as terrain_triangles 44 h 0.74; they read
         # 0.74-0.87 across runs. STAIRS_CHECK still confirms at the line-up)
-        return TALL_STAIRS_H <= h <= RAIL_MAX and 0.08 <= st <= 0.25 and 0.6 <= w <= 1.0
+        return TALL_STAIRS_H <= h <= RAIL_MAX and TALL_STAIRS_STEP_MIN <= st <= 0.25 and 0.6 <= w <= 1.0
 
     def stairs_hints(self, state):
         """Stairs glimpsed once and lost: unconfirmed tracks typed stairs, or unknown with a
@@ -7724,6 +7735,10 @@ class MissionRunner(Node):
                 if sc_ in room_c_:
                     room_c_.discard(sc_)
                     src_[sc_] = f'not a room: {w_} (stairs) there'
+            # (kept for the square-on walk into a cell: E tr1569 t1, the workshop (0, 2) a room
+            # here by its scan, not in room_cells(), "stuck here twice: into cell (0, 2)
+            # square on", tipped in its opening)
+            self.explore_room_cells = set(room_c_)
             lg_r = self.__dict__.setdefault('room_c_logged', {})
             for c_, w_ in src_.items():
                 if lg_r.get(c_) != w_:
@@ -13374,14 +13389,23 @@ class MissionRunner(Node):
                             self.face(mx_, my_, min_deg=8.0, dwell=0.3)
                             here_ = lookup_xyyaw(self.tf_buffer, self.frame,
                                                  self.robot_frame) or robot
-                            free_ = free_distance(Grid.from_msg(self.map), here_[0], here_[1],
-                                                  here_[2], skip=0.2, max_range=1.0,
-                                                  half_width=0.2)
+                            # (a terrain track's map cells count as floor, and its walk stop
+                            # is off: in the final cell it is a phantom. H tr1564 t2: phantom
+                            # triangles 18 in the final cell, Nav2 refused, no straight walk,
+                            # stopped 0.18 m from the edge, "NOT STOPPED")
+                            free_ = self.free_over_terrain(Grid.from_msg(self.map), here_[0],
+                                                           here_[1], here_[2], skip=0.2,
+                                                           max_range=1.0, half_width=0.2)
                             dw = min(d_m, free_ - self.config.robot_length / 2 - 0.08)
+                            fc_ = self.cells.of(here_[0], here_[1])
+                            ign_ = {t.id for t in (self.obstacles.obstacles
+                                                   if self.obstacles else [])
+                                    if t.type != 'stairs' and
+                                    self.cells.of(*pose_xyyaw(t.entry_pose)[:2]) == fc_}
                             if dw >= 0.1:
                                 self.log(f'exit: no Nav2 way to the middle: {dw:.2f} m straight '
                                          'towards it')
-                                self.walk_straight(dw, gait)
+                                self.walk_straight(dw, gait, ignore=ign_)
                             robot = lookup_xyyaw(self.tf_buffer, self.frame,
                                                  self.robot_frame) or robot
                         self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)

@@ -796,7 +796,8 @@ class CrossingManager(Node):
         st = float(getattr(o, 'entry_step_height', 0.0) or 0.0)
         w = float(getattr(o, 'face_width', 0.0) or 0.0)
         th = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))
-        return th <= h <= RAIL_MAX and 0.08 <= st <= 0.25 and 0.6 <= w <= 1.0
+        sm = float(os.environ.get('LITE3_TALL_STAIRS_STEP_MIN', '0.12'))
+        return th <= h <= RAIL_MAX and sm <= st <= 0.25 and 0.6 <= w <= 1.0
 
     def tall_track(self, o):
         """The stairs, stairs-shaped, or a tile-like track 0.40 m+ tall: lined up from 0.9 m and
@@ -2315,7 +2316,10 @@ class CrossingManager(Node):
         t = self.config.type_by_name(o.type)
         # set when the plan is cut to stop short of a wall or the course outline: a stall in
         # its last 0.45 m is the wall, and gets no stall push (caven card 2026-11-25)
-        self.wall_capped = False
+        # (or the curtain's box-tile plan cut at a wall / the outline: no stall push there
+        # either, F tr1567 t1)
+        self.wall_capped = bool(getattr(self, 'curtain_capped', False))
+        self.curtain_capped = False
         if p['wall_clearance'] < 0 or self.map is None or (t is not None and t.push_through):
             return plan
         robot = self.robot(p['global_frame'])
@@ -2712,6 +2716,7 @@ class CrossingManager(Node):
     def multi_cell(self, o, plan):
         """A track deeper than multi_cell_depth is cells back to back that the detector saw as
         one: cross it all in multi_cell_gait, whatever the first cell needed."""
+        self.curtain_capped = False
         if self.stairs_shaped_step(o):
             self.get_logger().info(f'{o.type} {o.id}: stairs-shaped (h {o.max_height:.2f}, face '
                                    f'{o.face_width:.2f}): crossing it as the stairs')
@@ -2773,6 +2778,7 @@ class CrossingManager(Node):
                     self.get_logger().info(f'curtain {o.id}: a wall {free:.2f} m ahead past the '
                                            f'cloth: crossing {cap:.2f} m, not {total:.2f}')
                     total = cap
+                    self.curtain_capped = True
             if robot is not None and self.grid is not None:
                 # nor past the course outline, wall on the map or not: E tr474 t1 crossed curtain
                 # 6 west 2.15 m from x 1.9, trial 1's west wall at x 0 missing from the map
@@ -2790,7 +2796,10 @@ class CrossingManager(Node):
                         t_out = min(t_out, (lo_ - p_) / d_)
                 ex, ey, _ = pose_xyyaw(o.entry_pose)
                 along = math.cos(robot[2]) * (ex - robot[0]) + math.sin(robot[2]) * (ey - robot[1])
-                cap = t_out - max(half + 0.15, 0.60)    # (room to turn there, E tr603 t1)
+                # (0.80 m off the outline, not 0.60: pose error. F tr1567 t1 and ~9 of F's
+                # last 15 trial-1 runs: cut to 0.60 m off it, the push took the nose into the
+                # west wall on the blocks, no room to turn, frozen)
+                cap = t_out - max(half + 0.15, 0.80)    # (room to turn there, E tr603 t1)
                 if cap < total:
                     # (never past the outline: with the outline nearer than the tail clearing
                     # the cloth, just clear of the cloth, not the whole plan. F tr540 t1 planned
@@ -2812,6 +2821,7 @@ class CrossingManager(Node):
                         self.get_logger().info(f'curtain {o.id}: the course outline {t_out:.2f} m '
                                                f'ahead: crossing {cap:.2f} m, not {total:.2f}')
                         total = cap
+                        self.curtain_capped = True
             self.get_logger().info(f'curtain {o.id}: maybe a box tile behind it, crossing '
                                    f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s')
             return [Segment(gait, total, min(STEPUP_SPEED, min(seg.speed for seg in plan)))]
@@ -3302,8 +3312,15 @@ class CrossingManager(Node):
         else:
             self.run_plan(o, plan, gh)
 
-        # 4b. Another cell straight on (back to back): keep going, don't stop on it in flat gait
-        self.chain_on(o, start, total, gh)
+        # 4b. Another cell straight on (back to back): keep going, don't stop on it in flat gait.
+        # Never after the stairs: past them is the final cell (real dog 26 Nov
+        # launch_20261127-032919: off the AI stairs, "unknown 13 starts right after: carrying
+        # on 1.61 m", walked out of the arena past the final cell, no drone)
+        if not (o.type == 'stairs' or (p.get('stairs_ai', False) and (
+                self.stairs_shaped_step(o) or self.vlm_stairs(o)))):
+            self.chain_on(o, start, total, gh)
+        else:
+            self.get_logger().info('stairs crossed: no chain onto a track past them')
 
         # 5. Back to flat ground gait.
         self.set_state('SETTLE', gh)
