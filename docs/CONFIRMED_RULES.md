@@ -418,3 +418,6 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   (no walk in without a "no room"; after 3 unanswered looks it stays unvisited). Not the start cell, the
   stairs' or the curtain's cells, or a cell holding a 0.60 m+ track. Photographed from the opening; room
   cells count as covered for "all cells visited". Room/dead-end photo wait 12 s (was 8).
+  14:18Z (caven "what if stuff is wrongly identified as room?"): every room signal blocks dead ends
+  only: never a cell seen open on 2+ sides (an open outline side counts), the start, stairs or curtain
+  cells, so a false room can never cut a route.

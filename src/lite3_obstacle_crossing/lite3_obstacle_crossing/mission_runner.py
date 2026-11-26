@@ -8358,7 +8358,20 @@ class MissionRunner(Node):
             if c is not None and math.hypot(cell_centre(cells, c)[0][0] - it['x'],
                                             cell_centre(cells, c)[0][1] - it['y']) < 0.45:
                 out.add(c)
-        return out
+        # every room signal blocks dead ends only (caven 26 Nov 14:18Z "what if stuff is wrongly
+        # identified as room?"): never a cell seen open to 2+ sides (its outline side open
+        # counts: the final cell), the start cell, or the stairs' / curtain's cells. A false
+        # room then only keeps the dog out of a dead end, never off a route
+        keep_ = way | {st_c} | set(getattr(self, 'stairs_cells_seen', {}))
+        res = set()
+        for c in out:
+            if c in keep_:
+                continue
+            opens = sum(1 for m in cells.neighbours(c) if self.edge_seen_open(c, m))
+            if opens >= 2 or (opens >= 1 and self.outer_wall_open_at(c)):
+                continue
+            res.add(c)
+        return res
 
     def edge_seen_open(self, a, b):
         """cell_open_to(a, b), and the strip across their shared edge is all seen on the map
