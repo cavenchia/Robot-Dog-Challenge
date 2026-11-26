@@ -914,6 +914,9 @@ class MissionRunner(Node):
                 continue
             if not self.scan_wanted(o):
                 continue
+            np_ = self.__dict__.get('scan_noplan', {}).get(k)
+            if np_ is not None and math.hypot(np_[0] - robot[0], np_[1] - robot[1]) < 1.0:
+                continue
             sp = self.scan_spot(o)
             dd = math.hypot(o['x'] - robot[0], o['y'] - robot[1])
             if sp is None and 0.5 <= dd <= 1.8 and \
@@ -969,6 +972,12 @@ class MissionRunner(Node):
         if not near and (L is None or L > max_d + 1.0):
             self.log(f'scan: {o["name"]} scan spot ({sx:.1f},{sy:.1f}): ' +
                      ('no Nav2 plan' if L is None else f'{L:.1f} m by Nav2') + ': not on the way')
+            # not a try: no move was made. Checked again from 1 m+ away only (R181 B1663,
+            # H1670, G1659: the far detour check used up QR / Survivor-2's one try, no scans)
+            self.scan_tries[k] = max(0, self.scan_tries[k] - 1) if not second_ else 1
+            if second_:
+                again_.add(k)
+            self.__dict__.setdefault('scan_noplan', {})[k] = (robot[0], robot[1])
             return True
         t_scan = time.monotonic()
         self.log(f'scan: going to scan {o["name"]} ({o["type"]}) from ({sx:.1f},{sy:.1f})')
@@ -2004,6 +2013,8 @@ class MissionRunner(Node):
                 # level (under 6 deg) and refused here 45 s+: the same forced 30 deg steps as
                 # on the floor, stopping at a stall. G tr1496: level on the box top at
                 # (0.47,1.63), this refusal x13 from 268 to 587 s
+                if self.backout_before_forced_turn(robot):
+                    return
                 self.log(f'in a turn on a terrain cell, refused here 45 s+, level: turning '
                          f'{math.degrees(err):.0f} deg in 30 deg steps' + self.lean_txt())
                 self.stepped_turn(robot, err, math.radians(30.0), min_deg)
@@ -2083,6 +2094,8 @@ class MissionRunner(Node):
                         self.log(f'not turning {math.degrees(err):.0f} deg: both ways sweep a '
                                  'wall and a forced step here stalled already')
                         return
+                    if self.backout_before_forced_turn(robot):
+                        return
                     self.log(f'turning {math.degrees(err):.0f} deg with a wall in both sweeps: '
                              '30 deg steps' + self.lean_txt())
                     self.stepped_turn(robot, err, math.radians(30.0), min_deg)
@@ -2090,6 +2103,16 @@ class MissionRunner(Node):
                     return
         self.turn(err)
         self.sleep(dwell)
+
+    def backout_before_forced_turn(self, robot):
+        """Up on the tile just past the crossed curtain (within 120 s): the curtain back-out
+        (caven 26 Nov 21:15Z card) instead of forced 30 deg steps there. F tr1656/1657 t1: the
+        forced steps tipped the dog to 12-21 deg on the post-curtain blocks. True if it moved."""
+        if getattr(self, 'curtain_xy', None) is None or \
+                time.monotonic() - getattr(self, 'cross_done_t', -1e9) > 120.0 or \
+                not (self.raised() or self.up_on_box() or self.track_under(robot) is not None):
+            return False
+        return bool(self.curtain_backout(robot, 'before a forced turn on the tile past the curtain'))
 
     def sweep_refused_long(self, robot):
         """A both-ways-sweep turn refused within 0.3 m of here for 45 s+ (the first refusal
@@ -4607,9 +4630,24 @@ class MissionRunner(Node):
             return None
         d_ = min(-al_ + 0.35, 1.2)
         self.__dict__.setdefault('curtain_backout_spots', []).append((robot[0], robot[1]))
-        self.log(f'{why}: no room either way, the crossed curtain {-al_:.2f} m behind: one slow '
+        self.log(f'{why}: the crossed curtain {-al_:.2f} m behind: one slow '
                  f'back-off through it, {d_:.2f} m at most (caven 26 Nov card)')
-        return self._move_till_level(robot, d_, -1.0, why, until='off')
+        moved_ = self._move_till_level(robot, d_, -1.0, why, until='off')
+        if moved_:
+            # back on the start side: the curtain is not done any more, cross it again (L tr1664
+            # t1 got loose 0.83 m back at tilt 0 and never recrossed)
+            cid_ = next((t.id for t in (self.obstacles.obstacles if self.obstacles else [])
+                         if t.type == 'curtain' and
+                         math.hypot(pose_xyyaw(t.entry_pose)[0] - cx,
+                                    pose_xyyaw(t.entry_pose)[1] - cy) < 0.5), None)
+            self.__dict__.setdefault('uncrossed', set())
+            if cid_ is not None:
+                self.uncrossed.add(cid_)
+            self.__dict__.get('crossed_types', set()).discard('curtain')
+            for a_ in ('curtain_t', 'curtain_xy', 'curtain_yaw'):
+                self.__dict__.pop(a_, None)
+            self.log(f'{why}: backed out through curtain {cid_}: not crossed, crossing it again')
+        return moved_
 
     def tile_walk_off(self, robot, err):
         """Up on a tile top with a turn over 30 deg wanted: no turn there (caven 2026-11-26
@@ -7712,6 +7750,8 @@ class MissionRunner(Node):
             seen.setdefault(o.id, now)
             if o.id in cws_ and o.type != 'stairs':
                 o.type = 'stairs'       # a "curtain" that did not give way (H tr1457)
+            if o.id in getattr(self, 'uncrossed', ()):
+                o.crossed = False   # backed out through it (curtain_backout)
             if o.id == getattr(self, 'stairs_credit_id', None):
                 # walked over as the stairs (the climb credit): the stairs, crossed. D tr1645 t2
                 # crossed terrain_cell 16 again 9 s after its credit, in rug_general (scorer:
@@ -11209,6 +11249,9 @@ class MissionRunner(Node):
         self.wait_map_covers_robot()
         while time.monotonic() - start < timeout:
             self.check_pause()
+            for u_ in getattr(self, 'uncrossed', ()):
+                state['crossed'].discard(u_)
+                state['blocked'].discard(u_)
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             if robot is None or self.map is None:
                 # said out loud: 542 r262 B logged nothing for its last 108 s after a cancel

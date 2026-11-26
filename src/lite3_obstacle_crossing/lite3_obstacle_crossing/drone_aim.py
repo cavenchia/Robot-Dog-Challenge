@@ -131,6 +131,33 @@ def find_colour(bgr, hsv_ranges, min_area=400):
     return float(cents[i][0]), float(cents[i][1]), area
 
 
+def find_glow(bgr, sat=130, val=150, min_area=40, min_round=0.6, min_fill=0.6):
+    """The lit ball in ANY colour (caven 27 Nov: it changes colour): the roundest bright,
+    strongly saturated blob, as (cx, cy, diameter_px), or None. The warm-lit hall itself is
+    only ~90-100 saturated; the lit ball is ~200 (real photos 27 Nov, ball found in 8/8 at
+    320 and 640 wide, also with its hue turned 60 and 120 deg)."""
+    import cv2
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, np.array((0, sat, val), np.uint8), np.array((179, 255, 255), np.uint8))
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    best = None
+    for c in cs:
+        a = cv2.contourArea(c)
+        if a < min_area:
+            continue
+        (cx, cy), r = cv2.minEnclosingCircle(c)
+        per = cv2.arcLength(c, True)
+        rnd = 4 * math.pi * a / (per * per) if per else 0.0
+        fill = a / (math.pi * r * r) if r else 0.0
+        if rnd < min_round or fill < min_fill:
+            continue
+        score = a * rnd * fill
+        if best is None or score > best[0]:
+            best = (score, float(cx), float(cy), float(2 * r))
+    return None if best is None else best[1:]
+
+
 def find_aruco(bgr, dict_name='DICT_4X4_50', ids=()):
     """Centre (cx, cy, side_px) of the first ArUco / AprilTag marker (with an id in ids, if
     given), or None. dict_name is a cv2.aruco constant, e.g. DICT_APRILTAG_36h11."""

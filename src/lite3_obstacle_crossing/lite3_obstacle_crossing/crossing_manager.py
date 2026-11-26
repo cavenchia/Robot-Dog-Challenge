@@ -3237,13 +3237,14 @@ class CrossingManager(Node):
                                        f'{on_t.id}: lining up anyway (the {o.type}, real dog)')
                 on_t = None
             if on_t is not None and on_t.id != o.id and on_t.type != 'stairs' and \
-                    o.type == 'curtain' and tf_n.get(o.id, 0) >= 2:
+                    o.type in ('curtain', 'stairs') and tf_n.get(o.id, 0) >= 2:
+                # (the stairs too: H tr1651, triangles 19 vetoed stairs 20 nine times)
                 # the curtain is a must-do: after two "onto that tile first" refusals nothing
                 # got the dog onto it (real dog 26 Nov launch_20261127-041822, curtain 24 given
                 # up): line up anyway, Nav2 reaches the spot if the tile is a phantom on floor
                 self.get_logger().info(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
                                        f'{on_t.id}, refused twice already: lining up anyway '
-                                       '(the curtain)')
+                                       f'(the {o.type})')
                 on_t = None
             if on_t is not None and on_t.id != o.id and on_t.type != 'stairs':
                 tf_n[o.id] = tf_n.get(o.id, 0) + 1
