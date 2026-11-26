@@ -1890,6 +1890,11 @@ class MissionRunner(Node):
             # too): the way on is to the side, so turn in small steps with a pause between
             e2 = self.sweep_ok(robot, err)
             if e2 is None:
+                r2 = MissionRunner.turn_room_shuffle(self, robot, err)
+                if r2 is not None:
+                    robot = r2
+                    e2 = self.sweep_ok(robot, err)
+            if e2 is None:
                 self.log(f'in a turn on a terrain cell: not turning {math.degrees(err):.0f} deg, '
                          'both ways sweep a wall here')
                 return
@@ -1946,6 +1951,47 @@ class MissionRunner(Node):
                     return
         self.turn(err)
         self.sleep(dwell)
+
+    def turn_room_shuffle(self, robot, err):
+        """Level (under 8 deg) on a tile top with the turn's body sweep hitting a wall both
+        ways: one slow straight move of 0.05-0.25 m, forward or back along the body, to the
+        nearest spot where the turn clears the map, once a spot (0.3 m). E tr1265 t1: level on
+        the blocks past the curtain, 0.40 m clear ahead, "both ways sweep a wall here" x15,
+        handover a cell short of the final cell. LITE3_TURN_SHUFFLE=false turns it off. The
+        new pose, or None."""
+        if os.environ.get('LITE3_TURN_SHUFFLE', 'true').lower() in ('0', 'false', 'no') or \
+                not BOX_TILES or self.map is None or self.leaning_steep(8.0):
+            return None
+        spots = self.__dict__.setdefault('turn_shuffle_spots', [])
+        if any(math.hypot(a - robot[0], b - robot[1]) < 0.3 for a, b in spots):
+            return None
+        g = Grid.from_msg(self.map)
+        half = self.config.robot_length / 2
+        fwd = free_distance(g, robot[0], robot[1], robot[2], skip=half, max_range=1.0,
+                            half_width=0.2) - 0.08
+        back = free_distance(g, robot[0], robot[1], robot[2] + math.pi, skip=half,
+                             max_range=1.0, half_width=0.2) - 0.08
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        for d in (0.05, 0.10, 0.15, 0.20, 0.25):
+            for sg, room in ((1.0, fwd), (-1.0, back)):
+                if d > room:
+                    continue
+                px, py = robot[0] + sg * d * c, robot[1] + sg * d * s_
+                if self.sweep_ok((px, py, robot[2]), err) is None:
+                    continue
+                spots.append((robot[0], robot[1]))
+                self.log(f'on a tile top, level, the turn sweeps a wall both ways: '
+                         f'{d:.2f} m {"on" if sg > 0 else "back"} first, where it clears')
+                self.box_gait_if_raised('turn room')
+                if sg > 0:
+                    self.walk_straight(d, self.get_parameter('explore_walk_gait').value,
+                                       speed=STEPUP_SPEED)
+                else:
+                    self.back_off(d)
+                self.stop()
+                self.sleep(1.0)
+                return lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+        return None
 
     def sweep_ok(self, robot, err):
         """err, or the long way round, whichever turn's body sweep clears the SLAM map; None if
