@@ -11204,9 +11204,11 @@ class MissionRunner(Node):
                     getattr(self, 'cells', None) is not None and \
                     getattr(self, 'stairs_land_cell', None) is None and \
                     self.cells.of(robot[0], robot[1]) is not None and not self.raised() and \
-                    not self.leaning_steep(6.0) and self.track_under(robot) is None:
+                    not self.leaning_steep(6.0) and self.track_under(robot) is None and \
+                    self.cells.of(robot[0], robot[1]) not in self.stairs_track_cells():
                 # the first cell the dog stands level in once the stairs are done: the one
-                # straight off their far side
+                # straight off their far side (not a cell the stairs stand in: B tr1627 t2
+                # "landed" at (1.4,4.7), still on the stairs, then held there tilted 18 deg)
                 self.stairs_land_cell = self.cells.of(robot[0], robot[1])
                 self.log(f'explore: stairs done, landed in cell {self.stairs_land_cell}')
             land_ = getattr(self, 'stairs_land_cell', None)
@@ -13465,7 +13467,8 @@ class MissionRunner(Node):
                 # out through the gap chosen (in a corner cell the nearest side is a wall)
                 ox, oy = ch[2:] if ch else (fc[2:] if fc else
                                             getattr(self, 'gap_cell_out', None) if stay else
-                                            self.bounds.outward(robot[0], robot[1]))
+                                            None) or self.bounds.outward(robot[0], robot[1])
+                # (the far-side final cell stays with no gap seen: B tr1627 t2 crashed 4x here)
                 self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
                 # 0.3 m on towards the gap first, where the floor is clear: past the cell's
                 # inner 0.3 m everything out to and through the opening counts, and 550 r428 H a
@@ -14025,6 +14028,23 @@ class MissionRunner(Node):
                 if cells_.of(tx + 0.6 * math.cos(tyaw), ty + 0.6 * math.sin(tyaw)) == here:
                     return True
         return False
+
+    def stairs_track_cells(self):
+        """The cells under any stairs-typed track (its entry, middle and far end)."""
+        out = set()
+        cells = getattr(self, 'cells', None)
+        if cells is None or self.obstacles is None:
+            return out
+        for t in self.obstacles.obstacles:
+            if t.type != 'stairs' or getattr(t, 'entry_pose', None) is None:
+                continue
+            x, y, yaw = pose_xyyaw(t.entry_pose)
+            d = min(max(float(t.depth), 0.5), 1.2)
+            for f in (0.05, 0.5, 0.95):
+                c = cells.of(x + f * d * math.cos(yaw), y + f * d * math.sin(yaw))
+                if c is not None:
+                    out.add(c)
+        return out
 
     def stairs_far_final(self, robot):
         """Standing level in the outline cell the dog first stood in once the stairs were done
