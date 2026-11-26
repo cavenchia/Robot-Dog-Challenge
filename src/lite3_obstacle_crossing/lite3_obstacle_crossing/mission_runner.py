@@ -7468,7 +7468,9 @@ class MissionRunner(Node):
         if cur is None:
             return False
         skip = []
-        for r in sorted(self.lidar_room_cells()):
+        cand = set(self.lidar_room_cells())
+        dead = self.scene_dead_ends(cur)
+        for r in sorted(cand | dead):
             if r in done or abs(r[0] - cur[0]) + abs(r[1] - cur[1]) != 1 or \
                     not self.cell_open_to(cur, r):
                 skip.append(f'{r} ' + ('done' if r in done else 'not next to ' + str(cur)
@@ -7482,8 +7484,8 @@ class MissionRunner(Node):
             (cx, cy), _ = cell_centre(cells, cur)
             (rx, ry), _ = cell_centre(cells, r)
             head = math.atan2(ry - cy, rx - cx)
-            self.log(f'room: LiDAR room in cell {r}, open to {cur}: photos from the middle of '
-                     f'{cur}')
+            self.log(f'room: {"LiDAR room" if r in cand else "dead end"} in cell {r}, open to '
+                     f'{cur}: photos from the middle of {cur}')
             self.set_state('EXPLORE:ROOM')
             if math.hypot(cx - robot[0], cy - robot[1]) > 0.25:
                 self.goto(cx, cy, math.degrees(head), timeout=20.0)
@@ -7494,6 +7496,22 @@ class MissionRunner(Node):
                 self.sleep(1.0)
                 ans = self.scene_look(f'room {r} {off:+.0f} deg') \
                     if getattr(self, 'scene_look_pub', None) is not None else None
+                if ans and ans.get('survivor') and \
+                        ans.get('survivor_qr') not in (True, False, 'true', 'false', 'yes', 'no'):
+                    # real dog 26 Nov full2: a survivor seen once, its QR never judged, M05 never
+                    # sent. One more look from here before moving on (capped like the first)
+                    self.log(f'room {r}: survivor in view, QR not judged: one more look')
+                    self.sleep(1.0)
+                    ans2 = self.scene_look(f'room {r} {off:+.0f} deg again')
+                    ans = ans2 or ans
+                if off == 0.0 and r in dead and r not in cand and ans and \
+                        ans.get('brain') != 'none' and not ans.get('error'):
+                    # the straight look also answers dead_end_look_ok's question (no second stop)
+                    st_ = str(ans.get('scene_type') or 'none').strip().lower()
+                    if st_ in ('', 'none', 'null', 'corridor', 'empty'):
+                        self.__dict__.setdefault('dead_end_clear', set()).add(r)
+                    else:
+                        self.__dict__.setdefault('look_room_cells', set()).add(r)
                 if off == 0.0 and ans and ans.get('scene_type') not in (None, '', 'none') and \
                         (ans.get('survivor') or ans.get('objects') or
                          ans.get('hazard') not in (None, '', 'none')):
@@ -7511,6 +7529,27 @@ class MissionRunner(Node):
             self.room_skip_logged = tuple(skip)
             self.log(f'room photos: none from {cur}: {", ".join(skip)}')
         return False
+
+    def scene_dead_ends(self, cur):
+        """With the scene node on (real dog): cells next to cur, open to it, never stood in, walled
+        on every other side as seen on the map (rooms sit only in dead ends, caven). The room
+        photos look into them from cur and wait for the VLM (caven 26 Nov full2: the survivor
+        was looked at but never reported, 'is stopping for longer at room scans doable?').
+        Not a cell holding the stairs or the curtain."""
+        if getattr(self, 'scene_look_pub', None) is None or cur is None or self.raised():
+            return set()            # (not from a tile top: no extra turns up there)
+        cells, out = self.cells, set()
+        keep = [cells.of(*pose_xyyaw(o.entry_pose)[:2])
+                for o in (self.obstacles.obstacles if self.obstacles else [])
+                if o.type in ('stairs', 'curtain', 'curtain?')]
+        start = cells.of(*cells.bounds.start[:2])
+        for r in cells.neighbours(cur):
+            if r in cells.first or r == start or r in keep or not self.cell_open_to(cur, r):
+                continue
+            if any(self.cell_open_to(r, m) for m in cells.neighbours(r) if m != cur):
+                continue
+            out.add(r)
+        return out
 
     def room_cells(self):
         """Cells with a seen room scene well inside them (within 0.45 m of the middle), and
@@ -7537,7 +7576,21 @@ class MissionRunner(Node):
         # seen open to 2+ neighbours, is the cell it was seen from, not the room. Real dog 26 Nov
         # full2: kitchen on the start cell (0,0) and the one beside it, the explorer fenced out
         st_c = cells.of(*cells.bounds.start[:2])
-        sc_ = {c for c in sc_ if c != st_c and
+        # nor a cell holding the stairs' or the curtain's line-up or footprint: that is a way
+        # through. Real dog 26 Nov full2: 'clinic' at [3.06, 0] (row 3 left, flat, the stairs'
+        # approach cell), the real clinic one cell back; its walls read as a dead end
+        way = set()
+        for o in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
+            if o.type in ('stairs', 'curtain', 'curtain?') or (
+                    o.type == 'unknown' and o.confirmed and self.stairs_shaped_crossing(o)):
+                # (full2's stairs were 'unknown 48', stairs-shaped)
+                ex_, ey_, eyaw_ = pose_xyyaw(o.entry_pose)
+                # (the entry pose is on the face: 0.3 m before it, and the middle past it)
+                for k_ in (-0.3, 0.5 * max(float(o.depth), 0.3)):
+                    c = cells.of(ex_ + k_ * math.cos(eyaw_), ey_ + k_ * math.sin(eyaw_))
+                    if c is not None:
+                        way.add(c)
+        sc_ = {c for c in sc_ if c != st_c and c not in way and
                sum(1 for m in cells.neighbours(c) if self.edge_seen_open(c, m)) < 2}
         if sc_ != getattr(self, 'scene_room_cells_logged', None) and hasattr(self, 'log'):
             self.scene_room_cells_logged = sc_
