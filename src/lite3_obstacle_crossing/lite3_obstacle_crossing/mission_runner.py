@@ -8482,6 +8482,15 @@ class MissionRunner(Node):
                     len(cells.first) and lc not in cells.first and \
                     len(cells.first) < cells.ni * cells.nj:
                 ct = []
+            elif need and abs(lc[0] - cur0[0]) + abs(lc[1] - cur0[1]) > 1 and \
+                    self.plan_path(lx, ly) is None:
+                # 2+ cells from the line-up cell, not reached, no Nav2 way: crossing from here
+                # is a pre-stage Nav2 leg that fails (F tr1260 t1 from (1,0) two rows off, L
+                # tr1268, B tr1281 t1). On with the rest; back when a new cell is visited
+                self.__dict__.setdefault('curtain_wait_visits', {})[o.id] = len(cells.first)
+                self.log(f'walk: curtain {o.id}: line-up cell {lc} 2+ cells off, not reached and '
+                         'no Nav2 way there: on with the rest, back when a new cell is visited')
+                ct = []
             elif need:
                 self.get_logger().info(f'walk: curtain {o.id}: line-up cell {lc} not reached '
                                        'in one go: crossing from here',
