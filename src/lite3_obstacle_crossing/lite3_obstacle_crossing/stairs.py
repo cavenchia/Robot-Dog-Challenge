@@ -147,6 +147,10 @@ def ai_label_check(run):
     """(ok, why): enter AI only on a track that really is the stairs. Points scored in AI on any
     other cell don't count, so a wrong label must never put the dog in AI."""
     cm, o = run.cm, run.obstacle
+    if getattr(o, 'id', None) in getattr(cm, '__dict__', {}).get('stairs_retyped', ()):
+        # STAIRS_CHECK yes / DEPTH_STAIRS stairs-like squared up: committed, label checks
+        # skipped (caven 26 Nov 15:02Z); the level and 1-cell checks still apply
+        return _ai_pose_check(run)
     shaped = getattr(o, 'type', 'stairs') != 'stairs' and \
         getattr(cm, 'stairs_shaped_step', lambda _o: False)(o)
     if shaped:
