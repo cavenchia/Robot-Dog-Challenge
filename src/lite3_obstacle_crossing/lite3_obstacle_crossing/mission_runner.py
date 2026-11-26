@@ -5013,7 +5013,11 @@ class MissionRunner(Node):
             # tall (triangles rim ~10, ledge ~20 cm). B tr263, H tr268, C tr272 t2: the real
             # stairs typed triangles, h 0.60-0.67, a walk on took the dog up them)
             tall = 0.60 <= h_ <= RAIL_MAX and 0.6 <= w_ <= 1.1
-            if t.crossed or not (t.type == 'stairs' or t.id in hints or tall):
+            # (a remembered stairs hint only 0.50 m+ tall: K tr1483 t1, the real triangles
+            # (terrain_cell 1, once a stairs glimpse) "maybe the stairs ... no walk on", no
+            # recovery move left at tilt 23)
+            hint_ = t.id in hints and h_ >= 0.50
+            if t.crossed or not (t.type == 'stairs' or hint_ or tall):
                 continue
             tx, ty, tyaw_ = pose_xyyaw(t.entry_pose)
             if tall or t.type == 'stairs':
@@ -7538,6 +7542,10 @@ class MissionRunner(Node):
                     self.get_logger().info(f'{o.type} {o.id} is {TALL_STAIRS_H:.2f} m+ tall with a '
                                            f'{o.entry_step_height:.2f} m first step: the stairs')
                 o.type = 'stairs'
+        try:
+            MissionRunner.mark_stairs_curtains(self, m.obstacles)
+        except Exception as e:          # never let this break the subscription
+            self.get_logger().warn(f'stairs curtains: {e}', throttle_duration_sec=30.0)
         # note stairs glimpses on every update, not only when the explore step plans: 511's
         # three on-target tracks lived 6 s while it walked to a terrain cell and were gone by
         # the next plan (round 167). (On the full list: the furniture filter below spares them)
@@ -7684,7 +7692,9 @@ class MissionRunner(Node):
         for o in (self.obstacles.obstacles if self.obstacles else []) + \
                 self.stairs_hints(state):
             if o.crossed or o.id in state['blocked'] or o.id in state['crossed'] or \
-                    self.passed_over_any(o):
+                    self.passed_over_any(o) or \
+                    (o.type in ('curtain', 'curtain?') and
+                     o.id in getattr(self, 'stairs_curtain_ids', ())):
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
@@ -8311,6 +8321,32 @@ class MissionRunner(Node):
             self.room_cells_logged = key
             self.log(f'room cells: {sorted(out)}; dropped: {", ".join(why) or "none"}')
         return out
+
+    def mark_stairs_curtains(self, obs):
+        """Curtain tracks on the stairs: entry within 0.6 m of a stairs track's entry, on the
+        track, or a handrail of it. They are the stairs, not a curtain: no walk stops for them
+        and they are never a crossing target. Real dog 26 Nov fullA_1804: "walk stopped at
+        0.00 m: curtain 16 0.88 m ahead" on the stairs' face kept the dog off the stairs."""
+        stairs = [s for s in obs if s.type == 'stairs']
+        if not stairs:
+            return
+        out = self.__dict__.setdefault('stairs_curtain_ids', set())
+        ng = self.__dict__.setdefault('no_guard', set())
+        for t in obs:
+            if t.type not in ('curtain', 'curtain?') or t.crossed or t.id in out:
+                continue
+            tx, ty, _ = pose_xyyaw(t.entry_pose)
+            for s in stairs:
+                x, y, yaw = pose_xyyaw(s.entry_pose)
+                if math.hypot(tx - x, ty - y) < 0.6 or \
+                        MissionRunner.handrail_of(self, t, x, y, yaw) or \
+                        MissionRunner.point_on_track(self, s, tx, ty, 0.15):
+                    out.add(t.id)
+                    ng.add(t.id)
+                    self.get_logger().info(f'{t.type} {t.id} at ({tx:.2f},{ty:.2f}) is on stairs '
+                                           f'{s.id}: the stairs, not a curtain (no walk stop, '
+                                           'not a crossing)')
+                    break
 
     def handrail_of(self, t, x, y, yaw):
         """Is curtain track t a handrail of the stairs-shaped track entered at (x, y, yaw)? Its
@@ -11868,6 +11904,22 @@ class MissionRunner(Node):
                             self.stairs_credit_id = o.id
                             ok = True
                 self.log(f'explore: cross {o.type} {o.id}: {ok} {msg}')
+                if ok and self.final_mode() and self.final_outside_on() and \
+                        self.done_type('stairs') and self.done_curtain() and \
+                        self.bounds is not None:
+                    # over the stairs and out past the outline straight off them: that is the
+                    # final cell outside the maze (arena A: above the stairs). Stop here, never
+                    # back in through the stairs gap (real dog fullA_1804: "walked out of the
+                    # arena at (4.61,0.22)", then "back in through it", stuck at (5.52,0.27))
+                    p_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    if p_ is not None and not self.bounds.inside(p_[0], p_[1], 0.1):
+                        self.stop()
+                        self.log(f'exit: over the stairs and out of the maze at ({p_[0]:.2f},'
+                                 f'{p_[1]:.2f}), curtain done: the final cell, stopping here')
+                        self.last_stop_done = True
+                        self.stop_here = True
+                        self.last_stop_dir = (math.cos(p_[2]), math.sin(p_[2]))
+                        raise LastStop()
                 if not ok:
                     spent = self.__dict__.setdefault('cross_spent', {})
                     spent[o.id] = spent.get(o.id, 0.0) + time.monotonic() - t_cross
@@ -15546,10 +15598,11 @@ class MissionRunner(Node):
             # cell; if it is the wrong cell the run ends the same as at time-up
             self.stop()
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-            if robot is not None and not getattr(self, 'finish_by_operator', False):
+            here_ = getattr(self, 'finish_by_operator', False) or getattr(self, 'stop_here', False)
+            if robot is not None and not here_:
                 self.last_stop_deeper(robot)
                 robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
-            if robot is not None and not getattr(self, 'finish_by_operator', False) and \
+            if robot is not None and not here_ and \
                     self.final_outside_on() and self.last_stop_dir is not None:
                 # the final cell is outside the maze (real course): on out through the gap to
                 # its middle, as the normal exit does. J tr1040 t2 stopped at time-up inside
