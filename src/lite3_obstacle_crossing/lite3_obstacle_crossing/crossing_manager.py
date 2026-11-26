@@ -2602,6 +2602,16 @@ class CrossingManager(Node):
                 dres = self.depth_stairs(gh)
                 self.__dict__.setdefault('depth_verdicts', {})[o.id] = dres[0] if dres else None
                 if dres and dres[0] == 'stairs':
+                    st_ = dres[3].get('step') if len(dres) > 3 else None
+                    g_ = self.robot(self.p['global_frame'])
+                    if st_ is not None and g_ is not None:
+                        # where the first riser is on the map, from the depth camera (x is
+                        # base_link axes from the camera, 0.25 m ahead of base_link): the track
+                        # can be stale by 0.4 m (real dog stairs6: "already in line 1.04 m",
+                        # riser 0.65 m off, refused as "a wall 0.60 m ahead")
+                        d_ = float(st_) + float(os.environ.get('LITE3_DEPTH_CAM_X', '0.25'))
+                        self.__dict__.setdefault('depth_riser', {})[o.id] = (
+                            g_[0] + d_ * math.cos(g_[2]), g_[1] + d_ * math.sin(g_[2]))
                     self.depth_recentre(dres, gh)
             except (Aborted, Retryable):
                 raise
@@ -2644,6 +2654,17 @@ class CrossingManager(Node):
             self.__dict__.setdefault('stairs_retyped', set()).add(o.id)
             self.get_logger().warn(f'STAIRS_CHECK: {ty_} {o.id} retyped stairs (VLM {v}, '
                                    f'depth {dv}): the AI stairs')
+        rz = self.__dict__.get('depth_riser', {}).get(o.id)
+        g_ = self.robot(self.p['global_frame'])
+        if o.type == 'stairs' and rz is not None and g_ is not None and v is not False:
+            # line up on the depth camera's riser, not the (stale) track entry
+            o = copy.deepcopy(o)
+            o.entry_pose.position.x, o.entry_pose.position.y = rz
+            along = math.cos(g_[2]) * (rz[0] - g_[0]) + math.sin(g_[2]) * (rz[1] - g_[1])
+            self.standoff = max(0.0, along)
+            self.__dict__.setdefault('depth_posed', set()).add(o.id)
+            self.get_logger().info(f'DEPTH_STAIRS: {o.type} {o.id}: first riser {along:.2f} m '
+                                   'ahead by the depth camera: lining up on it')
         self.get_logger().info(f'STAIRS_CHECK: {ty_} {o.id} h {h:.2f}: '
                                + ('the stairs: crossing with the stairs plan' if v else
                                   'not the stairs: crossing as before' if v is False else
@@ -3175,7 +3196,16 @@ class CrossingManager(Node):
                 half = self.config.robot_length / 2
                 free = free_distance(Grid.from_msg(self.map), *g, skip=0.2,
                                      max_range=half + approach + 0.3, half_width=0.15)
-                if free < half + approach + 0.05 and not self.curtain_at(g, free):
+                checked_ = o.type == 'stairs' and (
+                    o.id in self.__dict__.get('depth_posed', ()) or self.vlm_stairs(o) or
+                    o.id in self.__dict__.get('stairs_retyped', ()))
+                if checked_ and free < half + approach + 0.05:
+                    # the "wall" is the stairs' riser (real dog stairs6, 0.60 m ahead with
+                    # STAIRS_CHECK yes and DEPTH_STAIRS 4/4): walk in to it, not refused
+                    approach = max(0.0, min(approach, free - half - 0.05))
+                    self.get_logger().info(f'stairs {o.id} checked: the wall {free - half:.2f} m '
+                                           f'ahead is their riser: approach {approach:.2f} m')
+                elif free < half + approach + 0.05 and not self.curtain_at(g, free):
                     raise Retryable(f'{o.type} {o.id} not in view and a wall '
                                     f'{free - half:.2f} m ahead: not walking in blind')
         if approach > 0.01:
