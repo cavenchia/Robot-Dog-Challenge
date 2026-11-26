@@ -272,6 +272,12 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   the side and no straight walk off: one slow sideways walk (0.10 m/s, box gait, up to 0.6 m, map
   clear that side, until off), once a spot, before the stepped turns (LITE3_SIDE_WALK_OFF).
 
+- 26 Nov 2026 (caven, scoring rule): the final stop counts only after 3 s standing still in the
+  final cell with all four feet inside and clear of the frame. The mission holds 4 s
+  (LITE3_FINAL_HOLD_S) and, out in the final cell, walks on / backs off so the feet (about
+  +-0.20 m along, +-0.15 m across the body centre) stay 0.12 m+ inside the frame, logging the
+  smallest foot-to-frame clearance. The drone's 0.25 m step out comes only after the hold.
+
 ## D. Rooms, scans and reports
 
 1. Rooms open off the main corridor. Floor height is not a room cue. Detect rooms with the
