@@ -3049,6 +3049,11 @@ class MissionRunner(Node):
             strong = [t for t in (self.obstacles.obstacles if self.obstacles else [])
                       if t.type == 'stairs' and t.id != o.id and not t.crossed and t.confirmed
                       and int(t.observations) >= max(30, 3 * n_o) and
+                      # (stairs by its votes, not only its label: J tr866 real_703's stairs 1
+                      # {unknown 94, stairs 13} on the triangles outranked the real stairs
+                      # crossed as stairs 25, the dog walked back and stuck. A real_715b's real
+                      # stairs had 79 of 94)
+                      float(getattr(t, 'type_share', 0.0) or 0.0) >= 0.5 and
                       math.hypot(pose_xyyaw(t.entry_pose)[0] - ox,
                                  pose_xyyaw(t.entry_pose)[1] - oy) > 1.0]
             if strong:
