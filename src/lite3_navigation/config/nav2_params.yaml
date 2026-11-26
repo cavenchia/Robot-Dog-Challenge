@@ -300,6 +300,14 @@ global_costmap:
       transform_tolerance: 1.5
       # unknown space is plannable: the map grows as the dog explores (no pre-built map)
       track_unknown_space: true
+      # real dog 26 Nov (fullB1): sized from the growing SLAM /map, the global costmap often did
+      # not contain the robot ("Robot is out of bounds of the costmap!") and planner_server
+      # (SmacPlanner2D) then died with SIGSEGV (exit -11) every ~16 s. A 16 x 16 m window that
+      # follows the robot always contains it and the whole maze (and the final cell outside);
+      # the static layer is copied into the window.
+      rolling_window: true
+      width: 16
+      height: 16
       plugins: ["static_layer", "voxel_layer", "known_layer", "inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
