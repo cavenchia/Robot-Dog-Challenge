@@ -252,6 +252,11 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   along its axis counts the stairs done, the same test as crossings (caven card 26 Nov "Yes,
   same test as crossings"; H tr951/tr952 t2). (26 Nov)
 
+- 26 Nov 2026 (card "Yes, slow back-off over the edge"): up on a tile, a turn over 30 deg wanted, the
+  walk off ahead refused: the straight back-off may go over the measured step edge behind (the
+  tile's own edge, the way down), once a spot, slowly in the box gait, until off. Exception to C15's
+  back-off edge check, only in this case (LITE3_EDGE_BACKOFF=false turns it off).
+
 ## D. Rooms, scans and reports
 
 1. Rooms open off the main corridor. Floor height is not a room cue. Detect rooms with the
