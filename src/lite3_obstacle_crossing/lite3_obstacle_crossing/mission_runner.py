@@ -144,7 +144,7 @@ STAIRS_MAX_H = float(os.environ.get('LITE3_STAIRS_MAX_H', '0.95'))
 # the untracked stairs is how trial 2 passed in R163-R170 (B tr1598 lost the stairs at 25)
 SQUARE_PITCH_STOP = float(os.environ.get('LITE3_SQUARE_PITCH_STOP', '0'))
 # a needed survivor / QR seen from afar: one scan trip of up to 2 cells (pending caven's card)
-SCAN_PENDING = os.environ.get('LITE3_SCAN_PENDING', 'false').lower() in ('1', 'true', 'on')
+SCAN_PENDING = os.environ.get('LITE3_SCAN_PENDING', 'true').lower() in ('1', 'true', 'on')
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
 # (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is
