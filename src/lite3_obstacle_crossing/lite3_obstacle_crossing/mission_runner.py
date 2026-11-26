@@ -8343,6 +8343,13 @@ class MissionRunner(Node):
             if c in sticky:
                 out.add(c)          # (once a room, always: real dog full8 (0, 0) "dropped:
                 continue            # walked" after the dog walked in anyway)
+            if c is not None and c in cells.first and c != start and \
+                    c in getattr(self, '_room_cells_last', set()):
+                # a room already, walked into after (a recovery backing in): still a room.
+                # E tr1553: the kitchen (0, 0) "dropped: walked" after a Nav2 backup 0.2 m in
+                out.add(c)
+                sticky.add(c)
+                continue
             if c is None or c == start or c in cells.first:
                 why.append(f'{c} ' + ('outside' if c is None else
                                       'start' if c == start else 'walked'))
