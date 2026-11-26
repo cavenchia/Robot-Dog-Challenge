@@ -1848,6 +1848,18 @@ class MissionRunner(Node):
             if room < self.config.robot_length / 2 + 0.03 and \
                     self.tile_recover(robot, 'on a tile by a wall'):
                 return
+            if room < self.config.robot_length / 2 + 0.03 and not self.leaning_steep(8.0):
+                # level by a wall: the one shuffle first, then the turn (E tr1345 t1, tilt 1.2
+                # on the blocks past the curtain: "wall 0.28 m off: not turning here", handover
+                # a cell short of the final cell; caven 26 Nov 12:46Z card)
+                r_ = MissionRunner.turn_room_shuffle(self, robot, err)
+                if r_ is not None:
+                    e_ = math.atan2(y - r_[1], x - r_[0]) - r_[2]
+                    e_ = self.sweep_ok(r_, math.atan2(math.sin(e_), math.cos(e_)))
+                    if e_ is not None:
+                        self.stepped_turn(r_, e_, step, min_deg)
+                        self.sleep(dwell)
+                        return
             if room < self.config.robot_length / 2 + 0.03:
                 self.get_logger().info(f'on a terrain cell with a wall {room:.2f} m off: not '
                                        'turning here', throttle_duration_sec=10.0)
@@ -4464,6 +4476,12 @@ class MissionRunner(Node):
         """tile_recover's move: straight on (sgn +1) or back (-1) at the step-up speed in the
         box gait, stopping when level (under 8 deg) after 5 cm, after dist m, when stalled 2 s,
         or when the tilt rises 8 deg over the start (a foot onto something)."""
+        if sgn > 0 and not side:
+            # never a walk on onto the stairs (or a 0.60 m+ track) ahead, from any side
+            sh_ = self.stairs_hint_ahead(robot, dist + 0.3)
+            if sh_ is not None:
+                self.log(f'{why}: {sh_}: no walk on')
+                return False
         zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         tilt0 = zt0[1] if zt0 is not None else 0.0
         heading = robot[2] if sgn > 0 else robot[2] + math.pi
@@ -4868,6 +4886,17 @@ class MissionRunner(Node):
             if t.crossed or not (t.type == 'stairs' or t.id in hints or tall):
                 continue
             tx, ty, tyaw_ = pose_xyyaw(t.entry_pose)
+            if tall or t.type == 'stairs':
+                # the walk's end on its footprint, whatever the side: a walk onto the stairs'
+                # end from the side went up to tilt 25-28 and froze (H tr1341/1342, B tr1302,
+                # E tr1289, K tr1312)
+                ex_, ey_ = robot[0] + reach * c, robot[1] + reach * s_
+                ct_, st_ = math.cos(tyaw_), math.sin(tyaw_)
+                al_ = ct_ * (ex_ - tx) + st_ * (ey_ - ty)
+                ac_ = -st_ * (ex_ - tx) + ct_ * (ey_ - ty)
+                if -0.1 <= al_ <= max(float(t.depth), 0.5) + 0.1 and \
+                        abs(ac_) <= max(w_, 0.6) / 2 + 0.1:
+                    return f'maybe the stairs ({t.type} {t.id}) under the way on'
             if t.type != 'stairs' and \
                     abs(math.atan2(math.sin(tyaw_ - robot[2]), math.cos(tyaw_ - robot[2]))) > \
                     math.radians(50.0):
