@@ -118,6 +118,10 @@ SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'false').lower() in ('true',
 # tile to tile (caven 2026-11-23: the trial maze has tiles side by side): a square-on walk
 # from one tile into the next. LITE3_BOX_TO_BOX=false refuses it again (96ea64e/5fb367b)
 BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false', '0', 'no')
+# up on a tile, the walk off ahead refused: tile_walk_off's straight back-off may go over the
+# measured step edge behind (the tile's own edge), caven 2026-11-26 card. LITE3_EDGE_BACKOFF=false
+# refuses it again
+EDGE_BACKOFF = os.environ.get('LITE3_EDGE_BACKOFF', 'true').lower() not in ('false', '0', 'no')
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .step_edges import edge_check, edge_check_back, edge_check_move, swept_points
 from .ros_utils import lookup_roll_side, lookup_nose_pitch
@@ -3892,6 +3896,16 @@ class MissionRunner(Node):
             w = self.edge_guard(now, 'back', frozen=d)
             if w is None and self.move_blocked(now, now[2] + math.pi):
                 w = 'a move back from here went nowhere before'
+            if w is not None and EDGE_BACKOFF and w.startswith('a step edge') and \
+                    (self.raised() or self.up_on_box()):
+                # caven 2026-11-26 card "Yes, slow back-off over the edge": up on a tile with the
+                # walk ahead refused, the measured edge behind is the tile's own edge, the way
+                # down: one slow straight back-off over it in the box gait, until off (K tr976b,
+                # tr912, tr942 t1: on the blocks after the curtain to the end, a cell short of
+                # the final cell). Once a spot (walk_off_spots), the tilt-rise stop still applies
+                self.log(f'{why}: no straight way off ahead, back over the tile\'s own edge '
+                         f'({w}): one slow back-off (caven 26 Nov card)')
+                w = None
             if w is None:
                 self.box_gait_if_raised('walk off back')
                 self.stop()
