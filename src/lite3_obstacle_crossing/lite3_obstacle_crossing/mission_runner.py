@@ -901,8 +901,14 @@ class MissionRunner(Node):
         # (caven 2026-11-21: no run-wide scan budget, no 30 s cooldown, one try per item; the
         # rules kept are the 1.2 m detour, spare time and the 40 s per room)
         best = None
+        again_ = self.__dict__.setdefault('scan_again', set())
+        both_done_ = self.done_type('stairs') and self.done_curtain()
         for k, o in list(self.items.items()):  # the scene callback adds to it (r353 J crash)
-            if k in self.scanned or self.scan_tries.get(k, 0) >= 1:
+            # (one second try after a failed one, before the stairs and curtain are both done:
+            # caven 26 Nov 21:50Z card "Yes, once, with spare time"; G tr1641 t2 QR-1)
+            if k in self.scanned or (self.scan_tries.get(k, 0) >= 1 and
+                                     not (k in again_ and not both_done_ and
+                                          self.scan_tries.get(k, 0) < 2)):
                 continue
             if types is not None and not str(o['type']).startswith(types):
                 continue
@@ -939,7 +945,7 @@ class MissionRunner(Node):
                 rc, sc_ = cm.of(robot[0], robot[1]), cm.of(sp[0], sp[1])
                 if rc is None or sc_ is None or \
                         abs(rc[0] - sc_[0]) + abs(rc[1] - sc_[1]) > cells_max \
-                        or self.scan_tries.get(k, 0) >= 1:
+                        or (self.scan_tries.get(k, 0) >= 1 and k not in again_):
                     continue
             if room_cap is not None and getattr(self, 'cells', None) is not None and \
                     self.__dict__.setdefault('room_scan_s', {}).get(
@@ -952,7 +958,12 @@ class MissionRunner(Node):
             return False
         _, o, (sx, sy, syaw) = best
         k = o['id']
-        self.scan_tries[k] = self.scan_tries.get(k, 0) + 1
+        if k in again_:
+            again_.discard(k)       # the second try: the last one
+            self.scan_tries[k] = 2
+        else:
+            self.scan_tries[k] = self.scan_tries.get(k, 0) + 1
+        second_ = self.scan_tries[k] >= 2
         near = math.hypot(sx - robot[0], sy - robot[1]) <= 0.3
         L = None if near else self.plan_length(sx, sy)
         if not near and (L is None or L > max_d + 1.0):
@@ -977,7 +988,9 @@ class MissionRunner(Node):
                 self.scan_cooldown = (robot[0], robot[1], time.monotonic())
                 self.log(f'scan: {o["name"]}: could not reach the scan spot: no scan' +
                          (', another spot later' if len(bad) < 2 else ''))
-                self.scan_tries[k] = 1 if len(bad) < 2 else 2
+                self.scan_tries[k] = 1 if len(bad) < 2 and not second_ else 2
+                if self.scan_tries[k] == 1:
+                    again_.add(k)
                 self.note_scan_time(sx, sy, t_scan)
                 return True
         self.face(o['x'], o['y'], min_deg=8.0, dwell=0.5)
@@ -995,9 +1008,10 @@ class MissionRunner(Node):
             # estimate (543 r300: Survivor-2 seen from 2.9 m, 0.4 m off, never tried again;
             # r302 scanned it, M05). The next try plans a new spot from the refined estimate
             rt = self.__dict__.setdefault('scan_retried', set())
-            if k not in rt:
+            if k not in rt and not second_:
                 rt.add(k)
                 self.scan_tries[k] = 1
+                again_.add(k)
                 self.log(f'scan: {o["name"]}: one more try later from a new spot')
             else:
                 self.scan_tries[k] = 2
