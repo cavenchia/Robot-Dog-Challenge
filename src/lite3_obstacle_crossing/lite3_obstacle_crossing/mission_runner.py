@@ -4561,6 +4561,10 @@ class MissionRunner(Node):
                 self.log(f'{why}: no straight way off ahead, back over the tile\'s own edge '
                          f'({w}): one slow back-off (caven 26 Nov card)')
                 w = None
+            if w is None and not TURN_BACKOFF:
+                # (sims: no slow back-off off a tile, caven 26 Nov 16:20Z card "Off in sims
+                # only"; K tr1425 at 96 deg went tilt 2 -> 22 in 1 s, stuck to the end)
+                w = 'no back-off off a tile in sims (LITE3_TURN_BACKOFF off)'
             if w is None:
                 self.box_gait_if_raised('walk off back')
                 self.stop()
@@ -7625,7 +7629,10 @@ class MissionRunner(Node):
                         self.stairs_shaped_crossing(t_) or
                         # (or any track 0.60-0.95 m tall and 0.5 m+ deep: J real_711 R144, the
                         # stairs seen as triangles 7 / 20, their cells (3,2)/(4,2) made rooms)
-                        (0.60 <= h_t <= 0.95 and float(getattr(t_, 'depth', 0.0) or 0.0) >= 0.5)):
+                        (0.60 <= h_t <= 0.95 and float(getattr(t_, 'depth', 0.0) or 0.0) >= 0.5
+                         and float(getattr(t_, 'face_width', 0.0) or 0.0) <= 1.2)):
+                    # (a stairs-wide face only: K tr1425, terrain_triangles 21 w 2.18 h 0.67 in
+                    # the kitchen (0,0), "not a room")
                     tx_, ty_, tyaw_ = pose_xyyaw(t_.entry_pose)
                     for d_ in (0.0, 0.5):
                         sc_ = self.cells.of(tx_ + d_ * math.cos(tyaw_), ty_ + d_ * math.sin(tyaw_))
