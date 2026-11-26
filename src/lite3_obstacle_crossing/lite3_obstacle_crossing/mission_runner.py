@@ -13016,6 +13016,14 @@ class MissionRunner(Node):
         here = cells_.of(robot[0], robot[1])
         if here is None:
             return False
+        for t in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
+            if t.type == 'curtain' and getattr(t, 'crossed', False):
+                tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+                if cells_.of(tx + 0.3 * math.cos(tyaw), ty + 0.3 * math.sin(tyaw)) == here:
+                    # the crossed curtain's own cell is never the final cell: G tr1255 t1
+                    # "in the final cell at (0.2,3.7)" with the curtain just crossed, truth
+                    # (0.37,3.91), a row short of it
+                    return False
         if not self.raised() and self.track_under(robot) is None and \
                 self.outer_wall_open_at(here):
             # (level floor only: B tr842 t1 stood +0.19 m on the blocks under trial 1's
