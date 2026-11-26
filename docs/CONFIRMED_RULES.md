@@ -420,4 +420,5 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   cells count as covered for "all cells visited". Room/dead-end photo wait 12 s (was 8).
   14:18Z (caven "what if stuff is wrongly identified as room?"): every room signal blocks dead ends
   only: never a cell seen open on 2+ sides (an open outline side counts), the start, stairs or curtain
-  cells, so a false room can never cut a route.
+  cells, so a false room can never cut a route. 14:19Z caven: no QR or signs in a non-room dead end:
+  no wall scans of dead-end walls (rooms are photographed from the opening).

@@ -8364,11 +8364,13 @@ class MissionRunner(Node):
         # room then only keeps the dog out of a dead end, never off a route
         keep_ = way | {st_c} | set(getattr(self, 'stairs_cells_seen', {}))
         res = set()
+        eso_ = getattr(self, 'edge_seen_open', None)
+        owo_ = getattr(self, 'outer_wall_open_at', None)
         for c in out:
             if c in keep_:
                 continue
-            opens = sum(1 for m in cells.neighbours(c) if self.edge_seen_open(c, m))
-            if opens >= 2 or (opens >= 1 and self.outer_wall_open_at(c)):
+            opens = sum(1 for m in cells.neighbours(c) if eso_(c, m)) if eso_ else 0
+            if opens >= 2 or (opens >= 1 and owo_ is not None and owo_(c)):
                 continue
             res.add(c)
         return res
@@ -12698,7 +12700,8 @@ class MissionRunner(Node):
                                 # view (mixed courses 16, 30)
                                 max_len=0.6)
         todo = [b for b in found if not near_any(b.centroid, looked, 0.6)
-                and not self.on_known_obstacle(*b.centroid, margin=0.2, min_depth=1.1)]
+                and not self.on_known_obstacle(*b.centroid, margin=0.2, min_depth=1.1)
+                and not MissionRunner.in_dead_end_wall(self, b)]
         if max_d is not None:
             todo = [b for b in todo if math.hypot(b.centroid[0] - robot[0],
                                                   b.centroid[1] - robot[1]) < max_d]
@@ -12728,6 +12731,19 @@ class MissionRunner(Node):
             self.face(cx, cy, min_deg=15.0, dwell=self.get_parameter('scan_dwell').value)
         return True
 
+    def in_dead_end_wall(self, b):
+        """A wall piece of a dead-end cell (a room cell, or a dead end the VLM called no room):
+        no wall scan for it. caven 26 Nov 14:19Z: no QR or signs in a non-room dead end, and a
+        room is photographed from its opening."""
+        cells = getattr(self, 'cells', None)
+        if cells is None:
+            return False
+        dead = set(self.room_cells()) | set(getattr(self, 'dead_end_clear', set()))
+        if not dead:
+            return False
+        (cx, cy), (nx, ny) = b.centroid, b.normal
+        return any(cells.of(cx + k * nx, cy + k * ny) in dead for k in (0.2, -0.2))
+
     def look_at_walls(self, bounds, robot, state):
         """Nothing left to explore. Before ending, face every stretch of wall inside the arena
         that the camera never faced (from 1.2-2.3 m, square on) and that has unknown space right
@@ -12743,7 +12759,8 @@ class MissionRunner(Node):
         if self.costmap is not None:
             found += phantom_walls(grid, Grid.from_msg(self.costmap), bounds, views)
         todo = [b for b in found if not near_any(b.centroid, state['walls_looked'], 0.8)
-                and not self.on_known_obstacle(*b.centroid)]
+                and not self.on_known_obstacle(*b.centroid)
+                and not MissionRunner.in_dead_end_wall(self, b)]
         self.log(f'explore: {len(found)} walls the camera never faced (unknown space behind, or '
                  f'blocked for Nav2 but not for SLAM), {len(todo)} still to look at')
         if not todo:
