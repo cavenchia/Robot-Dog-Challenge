@@ -5955,6 +5955,10 @@ class MissionRunner(Node):
         (nx, ny), _ = cell_centre(cells, n)
         e = math.atan2(ny - robot[1], nx - robot[0]) - robot[2]
         if abs(math.atan2(math.sin(e), math.cos(e))) > math.radians(20.0):
+            self.get_logger().info(
+                f'{why}: lean walk ahead: {n} is '
+                f'{math.degrees(abs(math.atan2(math.sin(e), math.cos(e)))):.0f} deg off the '
+                'heading (straight ahead only)', throttle_duration_sec=10.0)
             return False
         spots = self.__dict__.setdefault('lean_walk_spots', [])
         if any(math.hypot(a - robot[0], b - robot[1]) < 0.3 for a, b in spots):
