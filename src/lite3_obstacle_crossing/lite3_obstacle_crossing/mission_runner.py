@@ -6751,7 +6751,14 @@ class MissionRunner(Node):
                 # a tile there, or refused for a square-on walk: never a Nav2 goal into it. H
                 # tr227 t1: Nav2 to (1, 1), the troughs cell, rolled 21 and froze to the end
                 continue
-            if self.plan_path(x, y):
+            pp_ = self.plan_path(x, y)
+            if pp_ and self.bounds is not None and \
+                    any(not self.bounds.inside(px_, py_, -0.3) for px_, py_ in pp_):
+                # never round the outside: H tr1650 t2, from the final cell to (1, 1) by Nav2,
+                # out through its open top and round the arena
+                self.log(f'explore: unvisited cell {n}: the Nav2 plan leaves the course: not that')
+                continue
+            if pp_:
                 self.log(f'explore: nothing left on the map: walking to '
                          f'unvisited cell {n} at ({x:.1f},{y:.1f})')
                 self.goto(x, y, math.degrees(math.atan2(y - robot[1], x - robot[0])),
