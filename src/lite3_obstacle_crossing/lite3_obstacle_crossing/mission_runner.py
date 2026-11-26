@@ -4474,6 +4474,18 @@ class MissionRunner(Node):
                                    'waiting for the operator (HANDOVER)',
                                    throttle_duration_sec=10.0)
             return False
+        if (self.raised() or self.leaning_steep(6.0)) and \
+                time.monotonic() - getattr(self, 'cross_done_t', -1e9) <= 120.0 and \
+                getattr(self, 'curtain_xy', None) is not None:
+            # just past the crossed curtain, up on its tile: back out the way it came first
+            # (caven 26 Nov 21:15Z card). F tr1638 t1: the slow walk on went first, the tilt
+            # rose 15 -> 24 and nothing could start after
+            self.recover_tries = getattr(self, 'recover_tries', []) + [(robot[0], robot[1])]
+            self.box_gait_if_raised('tile recover')
+            cb_ = self.curtain_backout(robot, why)
+            if cb_ is not None:
+                return cb_
+            self.recover_tries.pop()
         if self.leaning_steep(15.0) and not self.leaning_steep(25.0) and \
                 getattr(self, 'cells', None) is not None:
             # leaning 15-25 deg: the one slow walk straight ahead into the next cell first
@@ -4564,6 +4576,9 @@ class MissionRunner(Node):
         one slow back-off the way it came, through the cloth, until off the tile, at most
         0.35 m past the cloth. Once a spot (tile_recover's tries). None if it does not
         apply. F tr1603/tr1604, L tr1634, D tr1616: frozen on trial 1's blocks past curtain 5."""
+        if any(math.hypot(a - robot[0], b - robot[1]) < 0.3
+               for a, b in self.__dict__.get('curtain_backout_spots', [])):
+            return None
         if not CURTAIN_BACKOUT or getattr(self, 'curtain_xy', None) is None or \
                 getattr(self, 'curtain_yaw', None) is None:
             return None
@@ -4577,6 +4592,7 @@ class MissionRunner(Node):
                 abs(math.cos(robot[2] - self.curtain_yaw)) < 0.8:
             return None
         d_ = min(-al_ + 0.35, 1.2)
+        self.__dict__.setdefault('curtain_backout_spots', []).append((robot[0], robot[1]))
         self.log(f'{why}: no room either way, the crossed curtain {-al_:.2f} m behind: one slow '
                  f'back-off through it, {d_:.2f} m at most (caven 26 Nov card)')
         return self._move_till_level(robot, d_, -1.0, why, until='off')
@@ -6167,6 +6183,13 @@ class MissionRunner(Node):
         once a spot (0.3 m). 8 trial-1 sims (K tr1178/1193/1225/1246, G tr1213, F tr1228, L
         tr1216/1237) jammed on the blocks past the curtain at 12-14 deg, a cell short of the
         final cell. True if it walked."""
+        if time.monotonic() - getattr(self, 'cross_done_t', -1e9) <= 120.0 and \
+                getattr(self, 'curtain_xy', None) is not None:
+            # just past the crossed curtain: the back-out through it first (caven 26 Nov
+            # 21:15Z card; F tr1638 t1 walked on 15 -> 24 deg, then nothing could start)
+            cb_ = self.curtain_backout(robot, why)
+            if cb_ is not None:
+                return bool(cb_)
         if not BOX_TILES or self.map is None or not (self.raised() or self.up_on_box() or
                                                      self.track_under(robot) is not None):
             return False
@@ -7668,6 +7691,12 @@ class MissionRunner(Node):
             seen.setdefault(o.id, now)
             if o.id in cws_ and o.type != 'stairs':
                 o.type = 'stairs'       # a "curtain" that did not give way (H tr1457)
+            if o.id == getattr(self, 'stairs_credit_id', None):
+                # walked over as the stairs (the climb credit): the stairs, crossed. D tr1645 t2
+                # crossed terrain_cell 16 again 9 s after its credit, in rug_general (scorer:
+                # stairs not in the stairs gait)
+                o.type = 'stairs'
+                o.crossed = True
             if MissionRunner.tall_stairs(o) and o.type != 'stairs':
                 # caven 26 Nov card "Yes" (b7ced1c): 0.75 m+ tall with a first step of 25 cm
                 # or less on a 0.6-1.0 m face is the stairs, whatever the votes. Real dog 26 Nov
@@ -11344,7 +11373,7 @@ class MissionRunner(Node):
             if SCAN_PENDING and not stairs_now and not ready and \
                     (left is None or left > reserve + spare_s + 30.0) and \
                     not self.raised() and self.track_under(robot) is None and \
-                    self.scan_convenient(robot, max_d=2.4, types=('survivor', 'qr_code'),
+                    self.scan_convenient(robot, max_d=3.0, types=('survivor', 'qr_code'),
                                          room_cap=40.0, cells_max=2):
                 # a survivor or QR the missions still need, seen from afar: one trip of up to
                 # two cells, with spare time (LITE3_SCAN_PENDING). H tr1619: QR-1 seen 2.9 m off
