@@ -952,6 +952,17 @@ class MissionRunner(Node):
                 bx, by = o['x'] + 0.9 * ux, o['y'] + 0.9 * uy
                 if self.goal_clear(bx, by):
                     sp = (bx, by, math.atan2(-uy, -ux))
+            if sp is None and 0.5 <= dd <= 3.0:
+                # no spot off its face: one on the line from it to the dog, 0.8-1.0 m out, if
+                # that is free floor in sight of it. H tr1704 t2: QR-1 1.8 m off from (2.5,2.6),
+                # 'no spot', never scanned (the runs that read it stood at (1.8-2.2,2.5-2.7))
+                ux, uy = (robot[0] - o['x']) / dd, (robot[1] - o['y']) / dd
+                for d_ in (0.8, 1.0, 0.6):
+                    bx, by = o['x'] + d_ * ux, o['y'] + d_ * uy
+                    if self.known_free(bx, by) and self.goal_clear(bx, by) and \
+                            self.in_sight(bx, by, o['x'], o['y']):
+                        sp = (bx, by, math.atan2(-uy, -ux))
+                        break
             if sp is None:
                 continue
             cm = getattr(self, 'cells', None)
