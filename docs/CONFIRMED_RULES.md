@@ -452,5 +452,6 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 18:21Z (caven card): AI walk-off past the stairs is 0.45 m (LITE3_AI_EXIT_M default, was 0.5; fullA_1804 stopped ~5 cm too far).
 - 26 Nov 2026 18:27Z (caven card): once stairs and curtain are done, scans only from the dog's own cell (no scan walk out of a likely final cell).
 - 26 Nov 2026 21:06Z (caven card): a needed survivor or QR seen up to 2.4 m away gets one detour of up to 2 cells to scan it, once per target, only when level, with spare time, and not after stairs+curtain (own-cell rule above wins). LITE3_SCAN_PENDING default on.
+- 26 Nov 2026 21:15Z (caven card "Back out through the cloth"): stuck on a tile just past the crossed curtain with no room ahead or behind on the map, one slow back-off the way it came through the cloth until off the tile (≤0.35 m past the cloth, ≤1.2 m), once per spot, within 120 s of the crossing. LITE3_CURTAIN_BACKOUT default on.
 - 26 Nov 2026 19:15Z (caven card): the outline cell straight off the stairs' far side (first level cell after the stairs), with stairs and curtain done, is the final cell: settle and stop there (LITE3_STAIRS_FAR_FINAL).
   - 26 Nov 2026 20:50Z refinement (sim J tr1550c): that landing cell must be walled, with at most one inner side seen open (the way the stairs came in).

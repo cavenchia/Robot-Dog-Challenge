@@ -161,6 +161,9 @@ BLOCKED_MARK = os.environ.get('LITE3_BLOCKED_MARK', 'false').lower() in ('true',
 # from a ledge up (K tr1033b t1 backed UP triangles' 21 cm ledge, tilt 24 to the end; 1 clean of 7).
 # LITE3_EDGE_BACKOFF=true turns it on
 EDGE_BACKOFF = os.environ.get('LITE3_EDGE_BACKOFF', 'false').lower() in ('true', '1', 'yes')
+# caven 26 Nov 21:15Z card "Back out through the cloth": stuck on a tile just past the crossed
+# curtain with no room either way, one slow back-off the way it came, through the cloth
+CURTAIN_BACKOUT = os.environ.get('LITE3_CURTAIN_BACKOUT', 'true').lower() in ('true', '1', 'yes')
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .step_edges import edge_check, edge_check_back, edge_check_move, swept_points
 from .ros_utils import lookup_roll_side, lookup_nose_pitch
@@ -4544,9 +4547,36 @@ class MissionRunner(Node):
                 return self._move_till_level(robot, back, -1.0, why, until='off')
             self.log(f'{why}: no way on ahead and {w}: no recovery move')
         else:
+            cb_ = self.curtain_backout(robot, why)
+            if cb_ is not None:
+                return cb_
             self.log(f'{why}: no room ahead ({max(fwd, 0.0):.2f} m) or behind '
                      f'({max(back, 0.0):.2f} m): no recovery move')
         return False
+
+    def curtain_backout(self, robot, why):
+        """caven 26 Nov 21:15Z card "Back out through the cloth": on a tile just past the
+        crossed curtain (within 120 s of a crossing, 1.6 m of the cloth, facing away from it
+        along its axis) with no room ahead or behind on the map (the cloth reads as a wall):
+        one slow back-off the way it came, through the cloth, until off the tile, at most
+        0.35 m past the cloth. Once a spot (tile_recover's tries). None if it does not
+        apply. F tr1603/tr1604, L tr1634, D tr1616: frozen on trial 1's blocks past curtain 5."""
+        if not CURTAIN_BACKOUT or getattr(self, 'curtain_xy', None) is None or \
+                getattr(self, 'curtain_yaw', None) is None:
+            return None
+        if time.monotonic() - getattr(self, 'cross_done_t', -1e9) > 120.0:
+            return None
+        cx, cy = self.curtain_xy
+        c, s_ = math.cos(robot[2]), math.sin(robot[2])
+        al_ = c * (cx - robot[0]) + s_ * (cy - robot[1])     # the cloth along the nose (< 0: behind)
+        lt_ = -s_ * (cx - robot[0]) + c * (cy - robot[1])
+        if not -1.6 <= al_ <= -0.1 or abs(lt_) > 0.5 or \
+                abs(math.cos(robot[2] - self.curtain_yaw)) < 0.8:
+            return None
+        d_ = min(-al_ + 0.35, 1.2)
+        self.log(f'{why}: no room either way, the crossed curtain {-al_:.2f} m behind: one slow '
+                 f'back-off through it, {d_:.2f} m at most (caven 26 Nov card)')
+        return self._move_till_level(robot, d_, -1.0, why, until='off')
 
     def tile_walk_off(self, robot, err):
         """Up on a tile top with a turn over 30 deg wanted: no turn there (caven 2026-11-26
