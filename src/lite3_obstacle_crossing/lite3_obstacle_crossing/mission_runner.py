@@ -719,7 +719,16 @@ class MissionRunner(Node):
         pub = getattr(self, 'scene_look_pub', None)
         if pub is None:
             return None
+        # answers that came after their wait ran out (a slow queue, not a lost wire)
+        asked = self.__dict__.setdefault('scene_looks_asked', {})
+        for d in list(self.scene_judged):
+            k = d.get('look')
+            if k in asked and asked[k] is not None:
+                self.log(f'scene: late answer to "{k}", {d["rx"] - asked[k]:.1f} s after asking: '
+                         f'{d.get("scene_type")}' + (f' ({d["error"]})' if d.get('error') else ''))
+                asked[k] = None
         lid = f'{why} {time.monotonic():.1f}'
+        asked[lid] = time.monotonic()
         pub.publish(String(data=json.dumps({'id': lid})))
         if wait <= 0:
             return None
@@ -728,6 +737,7 @@ class MissionRunner(Node):
         while time.monotonic() - t0 < wait:
             for d in list(self.scene_judged):
                 if d.get('look') == lid:
+                    asked[lid] = None
                     self.log(f'scene: {why}: answer in {time.monotonic() - t0:.1f} s: '
                              f'{d.get("scene_type")} objects {d.get("objects")} hazard '
                              f'{d.get("hazard")} survivor {d.get("survivor")}'
@@ -3923,6 +3933,19 @@ class MissionRunner(Node):
                 fwd = 0.0
         if fwd >= 0.10:
             return self._move_till_level(robot, fwd, 1.0, why)
+        np_ = lookup_nose_pitch(self.tf_buffer, self.frame, self.robot_frame) or 0.0
+        if np_ <= math.radians(-15.0):
+            # front legs already down off the far edge (nose down 15+ deg): a short slow walk on
+            # takes the hind legs off too, in a narrower strip than the walk-on check (the wall
+            # beside). Real dog 26 Nov full6 296-310 s: nose down 17-26 deg, the back-off up
+            # onto the tile stopped at 30 deg tilt, then "no recovery move" and the hand-back
+            fwd2 = min(0.35, self.outline_room(robot),
+                       free_distance(g, robot[0], robot[1], robot[2], skip=0.2, max_range=1.0,
+                                     half_width=0.12) - half - 0.03)
+            if fwd2 >= 0.10 and self.stairs_hint_ahead(robot, 1.0) is None:
+                self.log(f'{why}: nose down {-math.degrees(np_):.0f} deg, front legs off: '
+                         f'{fwd2:.2f} m slowly on to bring the hind legs off')
+                return self._move_till_level(robot, fwd2, 1.0, why)
         back = min(0.45, self.stairs_free_behind(robot, 0.45),
                    min(free_distance(g, robot[0] - off * math.sin(robot[2] + math.pi),
                                      robot[1] + off * math.cos(robot[2] + math.pi),
@@ -3972,6 +3995,13 @@ class MissionRunner(Node):
             return True
         now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
         if not (self.raised() or self.up_on_box()) or self.map is None:
+            return True
+        if (lookup_nose_pitch(self.tf_buffer, self.frame, self.robot_frame) or 0.0) <= \
+                math.radians(-15.0):
+            # the walk off stopped with the front legs down (full6 294 s, nose down 17): no
+            # back-off up onto the tile (it stopped at 30 deg tilt); the recovery move, which
+            # walks on from here
+            self.tile_recover(now, why)
             return True
         g = Grid.from_msg(self.map)
         half = self.config.robot_length / 2
