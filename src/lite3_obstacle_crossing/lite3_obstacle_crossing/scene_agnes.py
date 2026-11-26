@@ -257,6 +257,15 @@ CONFIRM_N   = {'vlm': 1, 'clip': 2}   # sightings before a survivor/hazard/objec
 CONFIRM_SCORE = 0.85                  # ... or one sighting this sure (CLIP poster prob; posters are seen briefly)
 QR_PAIR_M   = 1.2       # a QR this close to a survivor belongs to it
 MIN_RESEND_S = 2.0
+NO_SLOT_RETRY_S = 10.0      # a report rejected with "no active competition slot": resent this often
+
+
+def no_slot(res):
+    """The server turned the report down only because no competition slot is open yet."""
+    if not isinstance(res, dict) or str(res.get('status', '')).lower() == 'accepted':
+        return False
+    txt = ' '.join(str(res.get(k, '')) for k in ('reason', 'message', 'detail', 'error')).lower()
+    return 'no active' in txt and 'slot' in txt
 POS_SETTLE_S = 5.0      # integration: a task already sent changes only after the new answer held this long
 
 ROOM_COLORS = {'kitchen': (1.0, 0.55, 0.0), 'market': (0.2, 0.8, 0.2), 'workshop': (0.55, 0.35, 0.2),
@@ -694,9 +703,15 @@ class Reporter:
             for tid, key, p, why in todo:
                 res = {'status': 'dry-run'} if DRY_RUN else self.post(p)
                 st = str(res.get('status', 'error'))
+                if no_slot(res):
+                    st = 'pending'
                 with self.lock:
                     if st == 'error':
                         self.sent[tid] = (None, time.time())          # retry after MIN_RESEND_S
+                    elif st == 'pending':
+                        # real dog 26 Nov: "No active competition slot" before the slot opened lost
+                        # M02-M04. Not done: send again in about NO_SLOT_RETRY_S
+                        self.sent[tid] = (None, time.time() - MIN_RESEND_S + NO_SLOT_RETRY_S)
                     else:
                         self.sent[tid] = (key, time.time())           # accepted/rejected: resend only if it changes
                     self.info[tid] = {'status': st, 'payload': p, 'reply': res, 'why': why,
