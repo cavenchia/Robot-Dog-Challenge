@@ -69,9 +69,14 @@ def setup(context):
         # caven 26 Nov: the scoring server files reports under the arena of the group's slot (set
         # on the marshal page, not by us). scene_agnes checks each reply's "course" against this
         # and warns loudly on a mismatch, so a slot started on the wrong arena shows at once.
-        actions += [SetEnvironmentVariable('SCENE_ARENA', arena),
-                    LogInfo(msg=f'arena {arena}: reports are checked against the server\'s course '
-                                f'(the slot must be started on arena {arena})')]
+        actions += [SetEnvironmentVariable('SCENE_ARENA', arena)]
+        # the scoring server has one report route per practice course (/task_report_A,
+        # /task_report_B; plain /task_report files under the group's marshal-page course)
+        if arena in ('A', 'B') and not os.environ.get('SCENE_REPORT_URL'):
+            url = f'http://192.168.10.141:8001/task_report_{arena}'
+            actions += [SetEnvironmentVariable('SCENE_REPORT_URL', url),
+                        LogInfo(msg=f'arena {arena}: scene reports go to {url}')]
+        actions += [LogInfo(msg=f'arena {arena}: each reply\'s course is checked against {arena}')]
     pre, actions = actions, []      # pre: environment, set before the IMU gate and everything
 
     lab = lc('lab_launch').strip()

@@ -308,6 +308,9 @@ class CrossingManager(Node):
                                  callback_group=self.cb)
         self.create_subscription(Imu, self.p['imu_topic'], self.on_imu, 50,
                                  callback_group=self.cb)
+        self.junction_looks = {}        # track id -> (time, [map yaws]) from the mission
+        self.create_subscription(String, '/mission/junction_look', self.on_junction_look, 10,
+                                 callback_group=self.cb)
         self.map = None
         self.grid = None                # the mission's course grid (/mission/grid)
         self.create_subscription(
@@ -545,6 +548,50 @@ class CrossingManager(Node):
         else:
             self.get_logger().info(f'H-Step -> {seg.gait}: switched with all four feet up')
         return seg
+
+    def on_junction_look(self, m):
+        try:
+            import json
+            d = json.loads(m.data)
+            self.junction_looks[int(d['id'])] = (time.monotonic(), [float(y) for y in d['yaws']])
+        except Exception:
+            pass
+
+    def junction_look_around(self, o, gh):
+        """caven 26 Nov: on a junction tile, look around instead of going straight off. Fully
+        on the tile, switched to General: turn (turn_to: terrain_turn_max_deg steps, its tilt
+        guard) to each heading the mission sent, stand 3.5 s (a /scene/look for the photo),
+        then back to the crossing heading and on. Once per track, within 60 s of the note."""
+        got = self.junction_looks.pop(o.id, None)
+        if got is None or time.monotonic() - got[0] > 60.0:
+            return
+        if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(8.0):
+            self.get_logger().info(f'junction look on {o.type} {o.id}: leaning 8+ deg, skipped')
+            return
+        r0 = self.robot(self.p['global_frame'])
+        if r0 is None:
+            return
+        self.get_logger().info(f'junction look on {o.type} {o.id}: {len(got[1])} headings')
+        pub = getattr(self, '_scene_look_pub', None)
+        if pub is None:
+            pub = self._scene_look_pub = self.create_publisher(String, '/scene/look', 10)
+        try:
+            for yaw in got[1]:
+                self.set_state('CROSS:JUNCTION_LOOK', gh)
+                self.turn_to(yaw, gh)
+                if max(abs(self.tilt[0]), abs(self.tilt[1])) > math.radians(10.0):
+                    self.get_logger().warn('junction look: leaning 10+ deg: stopped')
+                    break
+                import json
+                pub.publish(String(data=json.dumps({'id': f'junction {o.id} {yaw:.2f}'})))
+                self.hold(3.5, gh)
+        except (Retryable, Aborted) as e:
+            self.get_logger().warn(f'junction look: {e}: on with the crossing')
+        finally:
+            try:
+                self.turn_to(r0[2], gh)
+            except (Retryable, Aborted) as e:
+                self.get_logger().warn(f'junction look: back to the crossing heading: {e}')
 
     def check_cancel(self, gh):
         if self.shutting_down or not rclpy.ok():
@@ -3130,6 +3177,7 @@ class CrossingManager(Node):
             if seg.gait != self.current_gait:
                 if split_ and i == 1 and self.current_gait == 'rug_h_step':
                     seg = self.hstep_switch(seg, gh)
+                    self.junction_look_around(o, gh)
                 else:
                     self.switch_gait(seg.gait, gh)
             timeout = seg.distance / max(seg.speed, 0.02) * p['cross_timeout_factor'] \

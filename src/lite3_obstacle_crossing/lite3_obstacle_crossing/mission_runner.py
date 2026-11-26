@@ -2984,6 +2984,7 @@ class MissionRunner(Node):
         g = CrossObstacle.Goal()
         g.obstacle_id = o.id
         g.obstacle_type = o.type
+        MissionRunner.junction_note(self, o)
         lbl = getattr(self, 'route_label', None)
         self.cross_from = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
         r = self.run_action(self.cross, g, 'cross_obstacle',
@@ -3960,6 +3961,55 @@ class MissionRunner(Node):
             self.sleep(1.0)
             return False
         return True
+
+    def junction_note(self, o):
+        """Before a terrain crossing: when the tile's cell is a junction (3+ open sides, not
+        looked from yet), tell the crossing manager (/mission/junction_look) the headings of up
+        to 3 open sides not stood in; it looks around on the tile top after the H-Step ->
+        General switch, then goes on (caven 26 Nov; real dog full7: triangles 25 crossed in one
+        go, the workshop and kitchen never looked at)."""
+        try:
+            if not JUNCTION_LOOK or not BOX_TILES or getattr(self, 'cells', None) is None or \
+                    self.obstacle_kind(o) != 'terrain':
+                return
+            lt = self.time_left()
+            if lt is not None and lt <= 120.0:      # (the exit reserve ~60 s + 60 s)
+                return
+            cells = self.cells
+            ex, ey, eyaw = pose_xyyaw(o.entry_pose)
+            d = 0.5 * max(float(o.depth), 0.3)
+            c = cells.of(ex + d * math.cos(eyaw), ey + d * math.sin(eyaw))
+            done = self.__dict__.setdefault('junction_looked', set())
+            if c is None or c in done:
+                return
+            open_ = [n for n in cells.neighbours(c) if self.cell_open_to(c, n)]
+            if len(open_) < 3:
+                return
+            sides = [n for n in open_ if n not in cells.first]
+            if not sides:
+                return
+            (cx, cy), _ = cell_centre(cells, c)
+
+            def ang(n):
+                (nx, ny), _ = cell_centre(cells, n)
+                e = math.atan2(ny - cy, nx - cx) - eyaw
+                return math.atan2(math.sin(e), math.cos(e))
+            sides = sorted(sorted(sides, key=lambda n: abs(ang(n)))[:3], key=ang)
+            if abs(ang(sides[-1])) < abs(ang(sides[0])):
+                sides.reverse()
+            yaws = [math.atan2(cell_centre(cells, n)[0][1] - cy, cell_centre(cells, n)[0][0] - cx)
+                    for n in sides]
+            done.add(c)
+            pub = getattr(self, 'junction_pub', None)
+            if pub is None:
+                pub = self.junction_pub = self.create_publisher(String, '/mission/junction_look', 10)
+            pub.publish(String(data=json.dumps({'id': int(o.id), 'yaws': yaws,
+                                                'cell': list(c)})))
+            self.log(f'junction tile {c}: look-around {len(sides)} steps on {o.type} {o.id} '
+                     f'(open {open_}, facing {sides})')
+            time.sleep(0.2)
+        except Exception as e:      # noqa: BLE001 - a look, never a reason not to cross
+            self.log(f'junction note failed: {e!r}')
 
     def junction_look(self, robot, left, reserve):
         """caven 26 Nov 11:10Z: "if the terrain tile is in a junction, it should look around
@@ -7003,6 +7053,17 @@ class MissionRunner(Node):
         now = time.monotonic()
         for o in m.obstacles:
             seen.setdefault(o.id, now)
+            if MissionRunner.tall_stairs(o) and o.type != 'stairs':
+                # caven 26 Nov card "Yes" (b7ced1c): 0.75 m+ tall with a first step of 25 cm
+                # or less on a 0.6-1.0 m face is the stairs, whatever the votes. Real dog 26 Nov
+                # full7: the stairs typed terrain_triangles 33 (h 0.87, step 0.24, w 0.87),
+                # never crossed. No tile stands 0.75 m tall
+                lg_ = self.__dict__.setdefault('tall_stairs_logged', set())
+                if o.id not in lg_:
+                    lg_.add(o.id)
+                    self.get_logger().info(f'{o.type} {o.id} is 0.75 m+ tall with a '
+                                           f'{o.entry_step_height:.2f} m first step: the stairs')
+                o.type = 'stairs'
         # note stairs glimpses on every update, not only when the explore step plans: 511's
         # three on-target tracks lived 6 s while it walked to a terrain cell and were gone by
         # the next plan (round 167). (On the full list: the furniture filter below spares them)
@@ -7010,6 +7071,19 @@ class MissionRunner(Node):
             self.stairs_hints(None)
         except Exception as e:          # never let the hint memory break the subscription
             self.get_logger().warn(f'stairs_hints: {e!r}')
+
+    @staticmethod
+    def tall_stairs(o):
+        """0.75 m+ tall (to RAIL_MAX), first step 0.25 m or less, face 0.6-1.0 m, a tile-like
+        or untyped track: the stairs (caven 26 Nov, b7ced1c)."""
+        from .obstacle_types import RAIL_MAX
+        ty_ = str(getattr(o, 'type', ''))
+        if not (ty_ in ('course_step', 'unknown', 'stairs?') or ty_.startswith('terrain')):
+            return False
+        h = float(getattr(o, 'max_height', 0.0) or 0.0)
+        st = float(getattr(o, 'entry_step_height', 0.0) or 0.0)
+        w = float(getattr(o, 'face_width', 0.0) or 0.0)
+        return 0.75 <= h <= RAIL_MAX and 0.0 < st <= 0.25 and 0.6 <= w <= 1.0
 
     def stairs_hints(self, state):
         """Stairs glimpsed once and lost: unconfirmed tracks typed stairs, or unknown with a
@@ -11091,6 +11165,7 @@ class MissionRunner(Node):
                 # through during it (r186: every curtain "led to explored cells" that way)
                 before_seen = set(self.cells.first)
                 self.set_state(f'EXPLORE:CROSS:{o.type}')
+                MissionRunner.junction_note(self, o)
                 g = CrossObstacle.Goal()
                 g.obstacle_id = o.id
                 g.obstacle_type = 'curtain' if o.id in getattr(self, 'curtain_suspects', set()) \
