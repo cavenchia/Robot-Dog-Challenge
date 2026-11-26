@@ -88,6 +88,7 @@ STALL_PUSH = float(os.environ.get('LITE3_STALL_PUSH', '0.3') or 0.0)
 # many degrees above where it started (L tr467: the approach drove onto another tile's edge and
 # rolled to 21). Roll only: a step-up's approach may pitch up legitimately.
 APPROACH_ROLL_STOP = float(os.environ.get('LITE3_APPROACH_ROLL_STOP', '0') or 0.0)
+STAIRS_APPROACH_PITCH = float(os.environ.get('LITE3_STAIRS_APPROACH_PITCH', '6.0'))  # deg
 # the H-Step stairs crossing gets the same push (sim R5 trial 2: three stairs crossings stalled
 # 0.38, 0.47 and 0.95 of 1.30 m up and waited for a person until time ran out);
 # LITE3_STAIRS_PUSH=false keeps the stairs out of it. The AI stairs gait has no stall rule
@@ -1931,10 +1932,26 @@ class CrossingManager(Node):
         roll_stop = math.radians(APPROACH_ROLL_STOP) if state == 'APPROACH' and \
             APPROACH_ROLL_STOP > 0 and not reverse else None
         pushed = False
+        pitch0 = self.tilt[1]
+        pitch_guard = state == 'APPROACH' and not reverse and \
+            getattr(self, 'stairs_approach_guard', False)
         while True:
             self.check_cancel(gh)
             r = self.robot(p['odom_frame'])
             now = time.monotonic()
+            if pitch_guard and abs(self.tilt[1] - pitch0) > math.radians(STAIRS_APPROACH_PITCH):
+                # the stairs approach climbing before AI (real dog stairs6, caven: "it didnt
+                # switch to ai mode, and it started to climb"): stop, back off 0.15 m to level
+                # ground, and go on to the AI entry from there. Never up them in H-Step
+                self.send_vel()
+                self.get_logger().warn(
+                    f'APPROACH: pitch {math.degrees(self.tilt[1] - pitch0):+.0f} deg at the '
+                    f'stairs before AI: stopping, backing 0.15 m, then AI from there')
+                self.stairs_approach_guard = False
+                self.drive_straight(0.15, p['backout_speed'], gh, 'BACK_OFF',
+                                    0.15 / p['backout_speed'] * 3 + 5, False, reverse=True)
+                self.hold(0.5, gh)
+                return
             if r is None:
                 self.send_vel()
                 if now - t0 > timeout:
@@ -3212,8 +3229,12 @@ class CrossingManager(Node):
             v = min(p['approach_speed'], STEPUP_SPEED) if self.stepup else p['approach_speed']
             # (+30 s for a box: the climb can start in the approach. 3x5_real E tr15 t1 timed
             # out "after 0.00 of 0.06 m" twice at the start box and never left the start cell)
+            # (the stairs with the AI gait on: a pitch stop in the approach, never a climb in
+            # H-Step before STAIRS:AI_ENTER)
+            self.stairs_approach_guard = o.type == 'stairs' and bool(p.get('stairs_ai', False))
             self.drive_straight(approach, v, gh, 'APPROACH',
                                 approach / v * 3 + 5 + (30.0 if self.stepup else 0.0), False)
+            self.stairs_approach_guard = False
         self.set_state('SETTLE', gh)
         self.hold(p['settle_time'], gh)
         plan = self.cap_at_wall(o, plan)
