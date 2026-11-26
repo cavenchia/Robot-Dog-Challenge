@@ -6151,7 +6151,7 @@ class MissionRunner(Node):
         """Under LITE3_BOX_TILES: into cell n from the middle of a visited neighbour open to it,
         square on, straight in at STEPUP_SPEED (it may be a ~20 cm box). True if it went."""
         cells = self.cells
-        if n in self.room_cells():
+        if n in self.room_cells() or n in getattr(self, 'explore_room_cells', set()):
             # never into a room (L tr1323 t1: off a box towards the workshop room (0, 2), froze
             # there to the end)
             self.log(f'explore: {why}: {n} is a room cell: not walking into it')
@@ -7735,6 +7735,10 @@ class MissionRunner(Node):
                 if sc_ in room_c_:
                     room_c_.discard(sc_)
                     src_[sc_] = f'not a room: {w_} (stairs) there'
+            # (kept for the square-on walk into a cell: E tr1569 t1, the workshop (0, 2) a room
+            # here by its scan, not in room_cells(), "stuck here twice: into cell (0, 2)
+            # square on", tipped in its opening)
+            self.explore_room_cells = set(room_c_)
             lg_r = self.__dict__.setdefault('room_c_logged', {})
             for c_, w_ in src_.items():
                 if lg_r.get(c_) != w_:
