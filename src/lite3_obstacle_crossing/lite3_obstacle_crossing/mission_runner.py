@@ -735,7 +735,10 @@ class MissionRunner(Node):
         # (r186-187: rooms scanned, the QR codes and survivors beside them never)
         for da in (0.0, 0.35, -0.35, 0.7, -0.7):
             a = o['face'] + da
-            for d in (1.0, 1.3, 0.8, 0.6):
+            # (a QR code within 0.8 m first, never past 1.0: it decodes at ~0.8 m. H tr1532/
+            # 1533/1542/1543, L1491/1501/1528: QR-1's spots 1.4 m off, out of reach, never read)
+            for d in ((0.8, 0.6, 1.0) if str(o.get('type', '')) == 'qr_code'
+                      else (1.0, 1.3, 0.8, 0.6)):
                 x, y = o['x'] + d * math.cos(a), o['y'] + d * math.sin(a)
                 if any(math.hypot(x - fx, y - fy) < 0.3 for fx, fy in
                        getattr(self, 'scan_spot_failed', {}).get(o.get('id'), ())):
