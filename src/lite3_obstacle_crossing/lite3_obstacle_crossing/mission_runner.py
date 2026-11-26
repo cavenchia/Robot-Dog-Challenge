@@ -131,7 +131,7 @@ SIDE_WALK_SPEED = 0.10
 # caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
 TURN_BACKOFF = os.environ.get('LITE3_TURN_BACKOFF', 'false').lower() not in ('0', 'false', 'off', 'no')  # ~180 deg on a tile: back off first (real dog only: robot.launch.py sets it; caven card 16:20Z)
 TURN_TILT_MAX = float(os.environ.get('LITE3_TURN_TILT_MAX', '12'))  # deg: no stepped turn on a tile from here
-STAIRS_FAR_FINAL = os.environ.get('LITE3_STAIRS_FAR_FINAL', 'false').lower() in ('1', 'true', 'on')
+STAIRS_FAR_FINAL = os.environ.get('LITE3_STAIRS_FAR_FINAL', 'true').lower() in ('1', 'true', 'on')
 OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.0'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
@@ -735,7 +735,10 @@ class MissionRunner(Node):
         # (r186-187: rooms scanned, the QR codes and survivors beside them never)
         for da in (0.0, 0.35, -0.35, 0.7, -0.7):
             a = o['face'] + da
-            for d in (1.0, 1.3, 0.8, 0.6):
+            # (a QR code within 0.8 m first, never past 1.0: it decodes at ~0.8 m. H tr1532/
+            # 1533/1542/1543, L1491/1501/1528: QR-1's spots 1.4 m off, out of reach, never read)
+            for d in ((0.8, 0.6, 1.0) if str(o.get('type', '')) == 'qr_code'
+                      else (1.0, 1.3, 0.8, 0.6)):
                 x, y = o['x'] + d * math.cos(a), o['y'] + d * math.sin(a)
                 if any(math.hypot(x - fx, y - fy) < 0.3 for fx, fy in
                        getattr(self, 'scan_spot_failed', {}).get(o.get('id'), ())):
@@ -8372,8 +8375,10 @@ class MissionRunner(Node):
         # (confirmed and no taller than the rails: E tr1530 stairs 20 was an unconfirmed
         # one-sighting 'stairs?' h 1.01 w 1.05 inside the medical room)
         # (0.95, not RAIL_MAX 0.88: the real stairs read 0.86-0.87)
+        # (and 0.10 m+ deep, real stairs read 0.13+: J real_715 'stairs 3', an unknown retyped by height, d 0.05, the
+        # wall edge 0.58 m from the real curtain, which it hid)
         return bool(getattr(s, 'confirmed', False)) and 0.60 <= h_ <= 0.95 and \
-            0.5 <= w_ <= 1.2
+            0.5 <= w_ <= 1.2 and float(getattr(s, 'depth', 0.0) or 0.0) >= 0.10
 
     def mark_stairs_curtains(self, obs):
         """Curtain tracks on the stairs: entry within 0.6 m of a stairs-sized track's entry, on
@@ -10276,6 +10281,11 @@ class MissionRunner(Node):
         cells = self.cells
         sp = self.start_pose
         if cur is None or sp is None:
+            return False
+        if self.raised() or self.up_on_box() or self.track_under(robot) is not None:
+            # level floor only (not marked looked: again once off the tile). D tr1536b t1: just
+            # past the curtain on the blocks at tilt 3, this look's turn took it to 16.8 and
+            # froze it to the end
             return False
         (cx, cy), _ = cell_centre(cells, cur)
         if not self.far_wall_only():
@@ -12477,6 +12487,12 @@ class MissionRunner(Node):
             self.cross_from = None
         if a is None or b is None or self.obstacles is None:
             return False
+        if firm and math.hypot(b[0] - a[0], b[1] - a[1]) > 1.6:
+            # a plain walk's two cell-change poses 1.6 m+ apart (a crossing between them, its
+            # moves not tracked): the straight line between them is no path. J tr1529: entry
+            # into (0,1) at x~1.0, then a 2.4 m crossing north at x~1.5, credited the curtain
+            # at x 0.50 (crossing point ~0.62 m off its middle)
+            return False
         for c in self.obstacles.obstacles:
             if c.type != 'curtain' or c.crossed:
                 continue
@@ -12493,9 +12509,12 @@ class MissionRunner(Node):
                 t = -da / (db - da)
                 px, py = a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])
                 lat = abs(-(px - x) * uy + (py - y) * ux)
-                if lat < max(0.5, c.face_width / 2 + 0.2):
-                    self.log(f'walked through curtain {c.id}\'s line on that crossing: '
-                             'the curtain is done')
+                # (0.6 m at most off its middle: J tr1529 credited a tile crossing a column
+                # over, beside the curtain, then skipped the real one)
+                if lat < min(0.6, max(0.4, c.face_width / 2 + 0.1)):
+                    self.log(f'walked through curtain {c.id}\'s line on that crossing '
+                             f'({a[0]:.2f},{a[1]:.2f})->({b[0]:.2f},{b[1]:.2f}), {lat:.2f} m off '
+                             'its middle: the curtain is done')
                     if getattr(self, 'curtain_xy', None) is None:
                         # where it was, for the planner's "behind the curtain" rows
                         self.curtain_xy = (x, y)
