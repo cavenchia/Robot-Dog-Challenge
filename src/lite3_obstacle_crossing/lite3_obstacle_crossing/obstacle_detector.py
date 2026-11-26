@@ -54,6 +54,10 @@ from .tall_sheet import find_tall_sheets
 from .step_edges import EdgeMap
 from .geometry import Candidate, Rect
 
+# opt-in (LITE3_WALL_FOOT_REJECT=true): the outer wall's foot is not a tile. Off by default:
+# real tiles in outline cells seen side-on may put a raw entry near the wall (untested on the dog)
+WALL_FOOT_REJECT = os.environ.get('LITE3_WALL_FOOT_REJECT', 'false').lower() in ('1', 'true', 'on', 'yes')
+
 
 
 def drop_under_robot(pts, robot, box):
@@ -563,6 +567,14 @@ class ObstacleDetector(Node):
                 types = [self.config.classify(cd, self.hint_for(cd.entry_xy, None),
                                               float(np.hypot(*(cd.entry_xy - sensor_xy))))
                          if h else None for cd, h in zip(cands, hang)]
+            if WALL_FOOT_REJECT and self.course_grid is not None and cands:
+                # a low candidate whose entry sits within 0.30 m of the course outline is the
+                # outer wall's foot, not a tile: a tile's entry is on a cell edge's middle, 0.5
+                # m+ from any outer wall. Sim trial 2: the east wall foot (x 3.06) tracked as a
+                # 0.22 m triangles tile in 6 runs, blocking the stairs pre-stage poses in (4, 0)
+                keep_ = [not self.outline_foot(cd) for cd in cands]
+                cands = [cd for cd, k in zip(cands, keep_) if k]
+                types = [t for t, k in zip(types, keep_) if k]
             if self.grid_snap and self.course_grid is not None and primary:
                 cands = [geometry.grid_snap_candidate(cd, self.course_grid, robot_xy)
                          for cd in cands]
@@ -578,6 +590,19 @@ class ObstacleDetector(Node):
                     f'{topic} {t}: entry ({cnd.entry_xy[0]:.2f},{cnd.entry_xy[1]:.2f}) '
                     f'yaw {math.degrees(cnd.yaw):.0f} step {cnd.entry_step_height:.3f} '
                     f'width {cnd.face_width:.2f} depth {cnd.depth:.2f} maxh {cnd.max_height:.2f}')
+
+    def outline_foot(self, cd):
+        """Low (under 0.25 m, standing) candidate with its entry within 0.30 m of the course
+        outline (inside or out)."""
+        if cd.clearance > 0.0 or cd.max_height >= 0.25:
+            return False
+        (gx, gy, gyaw), (xmin, xmax, ymin, ymax), _ = self.course_grid
+        c, s = math.cos(gyaw), math.sin(gyaw)
+        dx, dy = float(cd.entry_xy[0]) - gx, float(cd.entry_xy[1]) - gy
+        u, v = c * dx + s * dy, -s * dx + c * dy
+        if not (xmin - 0.3 <= u <= xmax + 0.3 and ymin - 0.3 <= v <= ymax + 0.3):
+            return False
+        return min(abs(u - xmin), abs(u - xmax), abs(v - ymin), abs(v - ymax)) < 0.30
 
     def on_grid(self, msg):
         try:

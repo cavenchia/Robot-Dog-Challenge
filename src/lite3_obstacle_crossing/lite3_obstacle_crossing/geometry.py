@@ -49,7 +49,7 @@ class DetectorParams:
     # the troughs' 10 cm ribs with bare floor between them read as one tile, not thin strips
     # (F tr599 t1: trial 1's troughs only ever came out as a 0.17 m deep strip at its far end,
     # entry y 1.88 not 1.07, and Nav2 legs ran over the near ribs). 0 = off
-    low_join: float = float(os.environ.get('LITE3_LOW_JOIN_M', '0') or 0)
+    low_join: float = 0.0
     face_band: float = 0.12            # depth of the strip behind an edge used for its height (m)
     flush_band: float = 0.35           # ... for edge bins with nothing raised in face_band (m)
     profile_bin: float = 0.04          # bin size along the edge (m)

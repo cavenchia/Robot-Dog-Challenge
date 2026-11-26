@@ -2168,7 +2168,10 @@ class CrossingManager(Node):
         robot = self.robot(p['global_frame'])
         if robot is None:
             return plan
-        if BOX_TILES and self.grid is not None and o.type != 'stairs':
+        # (nor a stairs-shaped track under another label: it goes through STAIRS and the AI
+        # gait too, never cut short or refused at the outline, caven 2026-11-25 card)
+        if BOX_TILES and self.grid is not None and o.type != 'stairs' and \
+                not self.stairs_shaped_step(o):
             # never past the course outline, wall on the map or not (as the curtain's
             # carry-through): G tr554 t1 planned 2.21 m west over trial 1's triangles from x
             # 1.58, 0.6 m past the outer wall (missing from the map there), and stalled into it
@@ -2188,6 +2191,16 @@ class CrossingManager(Node):
             cap = t_out - max(self.config.robot_length / 2 + 0.15, 0.60)
             total = sum(seg.distance for seg in plan)
             if cap < total and cap > p['cross_standoff'] + 0.35:
+                # never a stop straddling the edge (caven): the cut must take base_link half a
+                # body + 0.10 m past the entry edge. D tr890 t1: 0.76 m from the triangles' edge,
+                # cut to 0.87 m, stopped 0.11 m past it, tilt 38, fell
+                ex_, ey_, _ = pose_xyyaw(o.entry_pose)
+                to_edge = math.cos(robot[2]) * (ex_ - robot[0]) + \
+                    math.sin(robot[2]) * (ey_ - robot[1])
+                if cap < to_edge + self.config.robot_length / 2 + 0.10:
+                    raise Aborted(f'{o.type} {o.id}: the course outline {t_out:.2f} m ahead '
+                                  f'cuts the crossing to {cap:.2f} m, {cap - to_edge:+.2f} m '
+                                  'past its edge: it would stop straddling the edge')
                 self.get_logger().info(f'the course outline {t_out:.2f} m ahead: crossing '
                                        f'{o.type} {o.id} {cap:.2f} m, not {total:.2f}')
                 plan = cap_plan(plan, cap)
@@ -2362,6 +2375,8 @@ class CrossingManager(Node):
             total = sum(seg.distance for seg in plan)
             robot = self.robot(self.p['global_frame'])
             far = self.tile_beyond_end(o, robot) if robot is not None else None
+            # the tracked tile's own far edge (tile_beyond_end adds half a body + 0.10 past it)
+            tile_far = far - self.config.robot_length / 2 - 0.10 if far is not None else None
             if far is not None:
                 # the tile starts at the cloth at the earliest: its far side is a full cell past
                 # the cloth whatever its track's entry says. E tr245 t2: the tile track's entry
@@ -2428,6 +2443,18 @@ class CrossingManager(Node):
                     # the cloth, just clear of the cloth, not the whole plan. F tr540 t1 planned
                     # 1.59-1.75 m west from x 1.90 into trial 1's west wall, hit it twice)
                     cap = max(cap, along + half + 0.1)
+                    if cap < total and tile_far is not None and \
+                            abs(cap - tile_far) < half + 0.10:
+                        # the cut ends with the body across the tracked tile's far edge (never
+                        # a stop straddling an edge): stop with the tail 0.10 m short of it,
+                        # all on the tile, if that still clears the cloth. E tr960 t1 / tr805 t1:
+                        # cut to 0.91 m over trial 1's blocks past curtain 4, rolled 22
+                        on_ = tile_far - half - 0.10
+                        if on_ >= along + half + 0.1:
+                            self.get_logger().info(
+                                f'curtain {o.id}: the outline cut {cap:.2f} m would straddle the '
+                                f'tile\'s far edge ({tile_far:.2f} m): {on_:.2f} m, on the tile')
+                            cap = on_
                     if cap < total:
                         self.get_logger().info(f'curtain {o.id}: the course outline {t_out:.2f} m '
                                                f'ahead: crossing {cap:.2f} m, not {total:.2f}')
@@ -2847,7 +2874,9 @@ class CrossingManager(Node):
         # teammate can replace; its default runs this same plan (docs/STAIRS_FUNCTION.md)
         start = self.robot(p['global_frame'])
         total = sum(seg.distance for seg in plan)
-        if o.type == 'stairs':
+        if o.type == 'stairs' or (p.get('stairs_ai', False) and self.stairs_shaped_step(o)):
+            # (stairs-shaped under another label: the AI stairs too, caven 2026-11-25 card
+            # "Yes, AI when stairs-shaped"; with stairs_ai off it runs the same H-Step plan)
             from .stairs import STAIRS, StairsRun
             STAIRS(StairsRun(self, gh, o, plan))
         elif o.type == 'curtain':
