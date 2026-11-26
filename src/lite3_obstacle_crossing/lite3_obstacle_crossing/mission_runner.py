@@ -13455,7 +13455,17 @@ class MissionRunner(Node):
                             free_ = self.free_over_terrain(Grid.from_msg(self.map), here_[0],
                                                            here_[1], here_[2], skip=0.2,
                                                            max_range=1.0, half_width=0.2)
-                            dw = min(d_m, free_ - self.config.robot_length / 2 - 0.08)
+                            # (the turn to face the middle may be refused, walls in both
+                            # sweeps: then only the part of the way along the nose. H tr1580:
+                            # face refused, nothing logged, stopped 0.18 m from the edge)
+                            e_m = math.atan2(my_ - here_[1], mx_ - here_[0]) - here_[2]
+                            e_m = math.atan2(math.sin(e_m), math.cos(e_m))
+                            d_on = d_m * math.cos(e_m) if abs(e_m) < math.radians(75.0) else 0.0
+                            dw = min(d_on, free_ - self.config.robot_length / 2 - 0.08)
+                            if dw < 0.1:
+                                self.log(f'exit: no Nav2 way to the middle, and no straight walk '
+                                         f'towards it ({math.degrees(e_m):.0f} deg off, '
+                                         f'{free_:.2f} m clear)')
                             fc_ = self.cells.of(here_[0], here_[1])
                             ign_ = {t.id for t in (self.obstacles.obstacles
                                                    if self.obstacles else [])
@@ -15320,6 +15330,13 @@ class MissionRunner(Node):
                 # out" went back over them, tilt 27.5, a collision
                 self.log(f'exit: straight out to ({tx:.1f},{ty:.1f}) runs over {over_.type} '
                          f'{over_.id}: not walking it')
+                continue
+            pe_x = self.pitch_edge_on_leg(robot, yaw, d) if BOX_TILES else None
+            if pe_x is not None:
+                # past an edge it pitched up on (maybe the untracked stairs): H tr1609 t2, the
+                # plan step refused it, then "walking 2.00 m straight out" went up the stairs
+                self.log(f'exit: straight out to ({tx:.1f},{ty:.1f}) runs past an edge it '
+                         f'pitched up on at ({pe_x[0]:.2f},{pe_x[1]:.2f}): not walking it')
                 continue
             self.log(f'exit: no Nav2 way out; walking {d:.2f} m straight out towards '
                      f'({tx:.1f},{ty:.1f}) in {gait}')

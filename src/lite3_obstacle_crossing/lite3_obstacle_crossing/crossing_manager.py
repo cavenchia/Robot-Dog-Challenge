@@ -773,6 +773,14 @@ class CrossingManager(Node):
             self.__dict__.setdefault('stairs_retyped', set()).add(o.id)
             o = copy.deepcopy(o)
             o.type = 'stairs'
+        if o.type == 'curtain' and o.id in getattr(self, 'curtain_flip', ()):
+            # (crossed from the side the dog is on: the yaw turned round about the cloth)
+            o = copy.deepcopy(o)
+            yaw_ = pose_xyyaw(o.entry_pose)[2] + math.pi
+            o.entry_pose.orientation.x = 0.0
+            o.entry_pose.orientation.y = 0.0
+            o.entry_pose.orientation.z = math.sin(yaw_ / 2)
+            o.entry_pose.orientation.w = math.cos(yaw_ / 2)
         o = self.curtain_on_cell_line(self.box_face_to_dog(self.square_to_grid(o)))
         nd = getattr(self, 'side_nudge', {}).get(getattr(o, 'id', None))
         if nd is not None and getattr(o, 'entry_pose', None) is not None:
@@ -2833,6 +2841,20 @@ class CrossingManager(Node):
                                                f'ahead: crossing {cap:.2f} m, not {total:.2f}')
                         total = cap
                         self.curtain_capped = True
+            if tile_far is not None and robot is not None and \
+                    abs(total - tile_far) < self.config.robot_length / 2 + 0.10:
+                # any cut (wall or outline) ending with the body across the tile's far edge: on
+                # the tile instead, tail 0.10 m short of it, if that clears the cloth. F tr1603
+                # t1: "crossing 0.89 m after the approach" stopped astride the blocks' edge,
+                # tilt 26
+                ex2, ey2, _ = pose_xyyaw(o.entry_pose)
+                al2 = math.cos(robot[2]) * (ex2 - robot[0]) + math.sin(robot[2]) * (ey2 - robot[1])
+                on2 = tile_far - self.config.robot_length / 2 - 0.10
+                if on2 >= al2 + self.config.robot_length / 2 + 0.1 and on2 < total:
+                    self.get_logger().info(f'curtain {o.id}: {total:.2f} m would straddle the '
+                                           f'tile\'s far edge ({tile_far:.2f} m): {on2:.2f} m, '
+                                           'on the tile')
+                    total = on2
             total = max(total - ap_, 0.3)
             self.get_logger().info(f'curtain {o.id}: maybe a box tile behind it, crossing '
                                    f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s'
@@ -2948,6 +2970,28 @@ class CrossingManager(Node):
     def attempt(self, o, gh, attempt):
         """One try: Nav2, square up, approach, cross, switch back. Returns the final track."""
         p = self.p
+        if o.type == 'curtain':
+            # a curtain goes either way: line up on the side the dog is on. Real dog 26 Nov
+            # launch_20261127-041822: curtain 2's line-up on the far (M) side, Nav2 failed 3/3
+            # from the R side, "giving up on curtain 2", curtain never crossed
+            r_ = self.robot(p['global_frame'])
+            raw = next((t for t in (self.obstacles.obstacles if self.obstacles else [])
+                        if t.id == o.id), None)
+            if r_ is not None and raw is not None:
+                ex_, ey_, eyaw_ = pose_xyyaw(raw.entry_pose)
+                al_ = math.cos(eyaw_) * (r_[0] - ex_) + math.sin(eyaw_) * (r_[1] - ey_)
+                fl_ = self.__dict__.setdefault('curtain_flip', set())
+                was_ = raw.id in fl_
+                if al_ > 0.15:
+                    fl_.add(raw.id)
+                elif al_ < -0.15:
+                    fl_.discard(raw.id)
+                if (raw.id in fl_) != was_:
+                    self.get_logger().info(f'curtain {raw.id}: the dog is on its other side '
+                                           f'({al_:+.2f} m): lining up from this side'
+                                           if raw.id in fl_ else
+                                           f'curtain {raw.id}: lining up from its tracked side')
+                o = self.track_by_id(o.id) or o
         self.cross_type = o.type
         lean = math.degrees(max(abs(self.tilt[0]), abs(self.tilt[1])))
         if lean >= 18.0 and o.type != 'stairs':
@@ -3155,7 +3199,18 @@ class CrossingManager(Node):
                                        f'{on_t.id}, written off as a wall: not a tile, lining '
                                        'up anyway')
                 on_t = None
+            tf_n = self.__dict__.setdefault('tile_first_n', {})
+            if on_t is not None and on_t.id != o.id and on_t.type != 'stairs' and \
+                    o.type == 'curtain' and tf_n.get(o.id, 0) >= 2:
+                # the curtain is a must-do: after two "onto that tile first" refusals nothing
+                # got the dog onto it (real dog 26 Nov launch_20261127-041822, curtain 24 given
+                # up): line up anyway, Nav2 reaches the spot if the tile is a phantom on floor
+                self.get_logger().info(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
+                                       f'{on_t.id}, refused twice already: lining up anyway '
+                                       '(the curtain)')
+                on_t = None
             if on_t is not None and on_t.id != o.id and on_t.type != 'stairs':
+                tf_n[o.id] = tf_n.get(o.id, 0) + 1
                 raise Retryable(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
                                 f'{on_t.id}: onto that tile first', 0.0)
         if not ok and self.map is not None:
