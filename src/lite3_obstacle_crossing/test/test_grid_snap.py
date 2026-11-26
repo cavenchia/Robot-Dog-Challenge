@@ -53,3 +53,15 @@ def test_side_face_just_past_the_outline_snaps_in():
                        half=np.array([0.3, 0.04]))
     out = grid_snap_candidate(c, GRID, (0.0, 0.0))
     assert np.allclose(out.entry_xy, [0.51, 0.0], atol=1e-6)
+
+
+def test_corner_near_part_does_not_pull_into_the_cell_beyond():
+    # real dog full2: tile centred in cell (1, -1), its footprint reaching just past the line at
+    # u 1.53, seen diagonally from (2.0, 0.0): the near corner lies past the line, the centre not
+    grid = ((0.0, 0.0, 0.0), (-0.51, 4.59, -2.55, 0.51), 1.02)
+    c = cand(1.0, -0.6, math.radians(-90))
+    c.footprint = Rect(center=np.array([1.15, -1.0]), axes=np.array([[1.0, 0.0], [0.0, 1.0]]),
+                       half=np.array([0.45, 0.45]))
+    out = grid_snap_candidate(c, grid, (2.3, 0.0))
+    # the row-1 middle cell (centre (1.02, -1.02)), entered from the side facing the dog
+    assert np.allclose(out.footprint.center, [1.02, -1.02], atol=1e-6)
