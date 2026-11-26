@@ -3064,6 +3064,40 @@ class MissionRunner(Node):
         if 'stairs' in self.crossed_types and not hasattr(self, 'stairs_t'):
             self.stairs_t = time.monotonic()
 
+    def walk_stairs_credit(self, start, why):
+        """caven 2026-11-26 card (Yes, same test as crossings): a square-on walk that climbed
+        a stairs-shaped track (rise 0.12-0.17 m, face 0.6-1.0 m, sides 0.55 m+) and ended level
+        past it along its axis counts the stairs done. H tr951 / tr952 t2 walked over the real
+        stairs into the final cell, no credit, explored on and rolled 16 on them."""
+        if self.done_type('stairs') or self.obstacles is None or not getattr(self, 'z_live', False):
+            return
+        rise = getattr(self, 'walk_peak_rise', None)
+        if rise is None or not 0.12 <= rise < 0.17:
+            return
+        end = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if end is None or self.leaning_steep(6.0) or self.raised():
+            return              # not ended level on the floor past it
+        for o in self.obstacles.obstacles:
+            if o.type in ('curtain',) or not self.stairs_shaped_crossing(o):
+                continue
+            if not self.ended_across(o, end, start):
+                continue
+            ox, oy, oyaw = pose_xyyaw(o.entry_pose)
+            # the walk went over it: its entry between the start and the end along the walk
+            c_, s_ = math.cos(start[2]), math.sin(start[2])
+            a_ = c_ * (ox - start[0]) + s_ * (oy - start[1])
+            d_ = c_ * (end[0] - start[0]) + s_ * (end[1] - start[1])
+            if not -0.2 <= a_ <= d_:
+                continue
+            self.log(f'explore: {why}: the walk rose {rise:+.2f} m over stairs-shaped {o.type} '
+                     f'{o.id} and ended level past it: the stairs are done (caven 26 Nov card)')
+            self.__dict__.setdefault('crossed_types', set()).add('stairs')
+            self.stairs_credit_xy = (ox, oy)
+            self.stairs_credit_pose = (ox, oy, oyaw, max(float(o.depth), 0.95))
+            self.stairs_credit_id = o.id
+            self.stairs_t = time.monotonic()
+            return
+
     def ended_across(self, o, end, start=None):
         """Did the dog end the crossing past the track's face along its crossing axis, not
         beside it? E tr43 t2: the real stairs crossed as terrain_cell 17 rose +0.15 m, but the
@@ -3579,12 +3613,18 @@ class MissionRunner(Node):
         defer_tilt = None
         fz0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame) \
             if getattr(self, '_frozen_walk', False) else None
+        self.walk_peak_rise = None      # highest level-body rise over the start floor
         while time.monotonic() < t_end:
             self.check_pause()
             cur = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             if cur is None:
                 self.sleep(0.05)
                 continue
+            zpk = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if zpk is not None and self.floor_z is not None and zpk[1] < math.radians(15.0):
+                dz_ = zpk[0] - self.floor_z
+                if self.walk_peak_rise is None or dz_ > self.walk_peak_rise:
+                    self.walk_peak_rise = dz_
             if fz0 is not None:
                 fz = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
                 if fz is not None and (fz[1] >= math.radians(24.0) or
@@ -3753,8 +3793,7 @@ class MissionRunner(Node):
         frozen on or beside a tile: settle 2 s in the box gait, then one straight move at the
         step-up speed until level (under 8 deg) or 0.45 m: forward if the map is clear and no
         stairs hint or course outline is ahead, else backward if C15's measured-edge guard
-        allows it. No move while rolled 12+ deg (both sim falls came from moving rolled). Two
-        tries per spot (0.3 m); after that the dog waits for the operator (the HANDOVER alarm).
+        allows it, at any roll (caven 2026-11-26). Two tries per spot (0.3 m); after that the dog waits for the operator (the HANDOVER alarm).
         True if it moved."""
         if robot is None or self.map is None or not BOX_TILES:
             return False
@@ -3762,11 +3801,8 @@ class MissionRunner(Node):
                  if math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3]
         if len(tries) >= 2:
             return False
-        side = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
-        if side is not None and side > math.radians(12.0):
-            self.log(f'{why}: rolled {math.degrees(side):.0f} deg to the side: no recovery '
-                     'move, waiting for the operator')
-            return False
+        # (at any roll: caven 2026-11-26 card "Yes, at any roll"; 13 of 59 sims froze at roll
+        # 12+ with no move. The tilt-rise stop and the edge guard still apply)
         self.recover_tries = getattr(self, 'recover_tries', []) + [(robot[0], robot[1])]
         self.box_gait_if_raised('tile recover')
         self.stop()
@@ -5527,9 +5563,11 @@ class MissionRunner(Node):
                              f'{free_n:.2f} m along the nose: no square-on walk')
                     return False
                 walk_d = min(walk_d, free_n - 0.48)
+            w_start = now
             went = self.walk_straight(walk_d, gait,
                                       speed=STEPUP_SPEED, stall_s=12.0, ignore=ignore,
                                       push=STALL_PUSH if BOX_TILES and STALL_PUSH > 0 else None)
+            self.walk_stairs_credit(w_start, why)
             if went is not None and went < 0.05:
                 # never got going: not "it went" again and again from the same spot
                 fails = self.__dict__.setdefault('square_stuck', {})
