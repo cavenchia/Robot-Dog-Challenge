@@ -245,6 +245,7 @@ FLAT_STD       = 8.0    # integration (real dog 26 Nov full2): grey std of the 3
 ROOM_GUESS_S   = 20.0   # integration (full2: M05 'waiting' all run): a survivor with no room after this long takes the
                         # room of the nearest decided cell (within ROOM_GUESS_M), so it is reported at all
 ROOM_GUESS_M   = 1.6
+OWN_CELL_WAIT_S = 60.0  # integration: a hazard/object's room from its own cell's vote; others only after this
 # integration (real dog 26 Nov full2: QR "My friend is in the market.", the QR-less survivor never seen, M05 never
 # sent; booklet: the QR text hints the other survivor's room type): with no QR-less poster seen, M05 is sent with
 # the room the QR names (5 points for scene_type alone); a seen poster always replaces it. SCENE_QR_HINT_M05=0: off
@@ -2061,6 +2062,10 @@ class SceneNew(Node):
             r, _ = self.cell_room(cell)
             if r:
                 return r, 'cell vote'
+            if thing.kind in ('hazard', 'object') and time.time() - thing.first < OWN_CELL_WAIT_S:
+                # integration (real dog 26 Nov full3: radioactive at [0,-1.02] sent as 'clinic', the room
+                # in view at [2.04,0]): a sign / object with a cell waits for that cell's own vote first
+                return None, ''
         if thing.rooms:
             return thing.rooms.most_common(1)[0][0], 'seen with'
         r = self.room_around(thing.first, thing.last)
