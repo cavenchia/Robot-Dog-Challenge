@@ -383,3 +383,6 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   (metallic shiny) to know that the dog is in front of the stairs". STAIRS_CHECK on every stairs
   candidate at the line-up: a clear "no" (twice) is not climbed; "yes" not filling the frame gets
   one more square-up and the question again, then climbs; no answer climbs on shape.
+- 26 Nov 2026 12:03Z (card "Yes, once, straight ahead"): leaning 10-15 deg on a tile with the next
+  cell straight ahead (within 20 deg; the final cell or unvisited, no wall on the map between): one
+  slow walk into it (box gait, until off, tilt-rise stop), once a spot (lean_walk_ahead).
