@@ -29,12 +29,13 @@ ANCHOR_OBS = 30        # a track seen this often is pinned near where it is (obs
 ANCHOR_R = 0.4         # m: candidates further than this from the pinned spot start a new track
 RAIL_MAX = 0.88        # max_height over this is a curtain post or bar, not a handrail
 
-@dataclass
 
 # one or two terrain votes against this many times as many unknown: no type (8526bea; was 30).
 # LITE3_TERRAIN_NOISE_X=30 brings the old rule back (sim A/B, R113 G tr1124)
 TERRAIN_NOISE_X = float(os.environ.get('LITE3_TERRAIN_NOISE_X', '8') or 8)
 
+
+@dataclass
 class Segment:
     """One straight leg of a crossing, driven at constant speed in one gait."""
     gait: str
