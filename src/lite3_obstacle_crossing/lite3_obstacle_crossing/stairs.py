@@ -285,14 +285,45 @@ def _odom_went(run, start, trk):
     return _along(run, start)
 
 
+def _odom_zp(run):
+    """(z, nose pitch deg) of the body in the odom frame (FAST-LIO), or None."""
+    cm = run.cm
+    buf = getattr(cm, 'tf_buffer', None)
+    if buf is None:
+        return None
+    try:
+        from .ros_utils import lookup_z_tilt, lookup_nose_pitch
+        zt = lookup_z_tilt(buf, cm.p['odom_frame'], cm.p['robot_frame'])
+        np_ = lookup_nose_pitch(buf, cm.p['odom_frame'], cm.p['robot_frame'])
+    except Exception:
+        return None
+    if zt is None:
+        return None
+    return zt[0], math.degrees(np_ or 0.0)
+
+
 def _phase(run, name, speed, max_m, done, start, trk, real=False):
-    """Walk forward at `speed` until done(pitch_deg) is true. Returns True when it was, False
-    past max_m (cumulative from the AI start). Raises _AiTimeout past the AI distance/time caps."""
+    """Walk forward at `speed` until done(pitch_deg, dz) is true: |pitch| from the IMU (its sign
+    is not trusted: real dog 26 Nov stairs_1542 read the climb the other way) and dz the odom
+    height over the AI start (None without odometry). Returns True when it was, False past max_m
+    (cumulative from the AI start). Raises _AiTimeout past the AI distance/time caps."""
     run.state(name)
+    zp = _odom_zp(run)
+    imu = run.tilt() or (0.0, 0.0)
+    if zp is not None and trk.get('z0') is None:
+        trk['z0'] = zp[0]
+    run.log.info(f'{name}: IMU pitch {math.degrees(imu[1]):+.1f} roll {math.degrees(imu[0]):+.1f}'
+                 + ('' if zp is None else f', odom pitch {zp[1]:+.1f}, z '
+                    f'{zp[0] - trk["z0"]:+.3f} m over the AI start'))
     while True:
         roll, pitch = run.tilt() or (0.0, 0.0)
         pitch_deg = PITCH_UP_SIGN * math.degrees(pitch)
         roll_deg = math.degrees(roll)
+        zp = _odom_zp(run)
+        dz = None if zp is None or trk.get('z0') is None else zp[0] - trk['z0']
+        if dz is not None:
+            trk['zmax'] = max(trk.get('zmax', 0.0), dz)
+            trk['op_max'] = max(trk.get('op_max', 0.0), abs(zp[1]))
         went = _check_ai(run, trk)
         if abs(roll_deg) > ROLL_LIMIT_DEG:
             # leaning sideways: freeze and let the dog steady itself
@@ -309,9 +340,15 @@ def _phase(run, name, speed, max_m, done, start, trk, real=False):
                 if went < 0.3:   # still on the floor in front: back out and line up again
                     run.retry(f'{name}: rolling {roll_deg:.0f} deg at the start', went)
             continue
-        if done(pitch_deg):
+        if done(pitch_deg, dz):
             return True
         w_ = _odom_went(run, start, trk) if real else went
+        if w_ > max_m and real and (trk.get('zmax', 0.0) > 0.08 or trk.get('op_max', 0.0) > 8.0):
+            # risen or pitched already: on the stairs, never "no climb" (real dog stairs_1542 left
+            # AI on top at z +0.23, odom pitch 16.5): on in AI to the distance caps
+            run.log.warn(f'{name}: {w_:.2f} m, risen {trk.get("zmax", 0.0):+.2f} m / pitched '
+                         f'{trk.get("op_max", 0.0):.0f} deg: on the stairs, going on in AI')
+            return True
         if w_ > max_m:
             run.log.warn(f'{name}: no pitch change after {w_:.2f} m'
                          + (' (odometry)' if real else ''))
@@ -346,17 +383,32 @@ def ai_stairs(run):
     try:
         run.enter_ai()
         trk['t0'] = time.monotonic()
+        # by |pitch| or the odom height (z up 0.10 = climbing, a +0.20 m plateau = the top, back
+        # within 0.05 m after 1.8 m = down): the IMU pitch sign read the climb backwards on the
+        # real dog (stairs_1537/1539/1542 phases ended on distance at +-25 deg odom pitch)
         if not _phase(run, 'STAIRS:AI_UP_START', speed, AI_FIND_CLIMB_M,
-                      lambda pd: pd > CLIMB_DEG, start, trk, real=True):
+                      lambda pd, dz: abs(pd) > CLIMB_DEG or (dz is not None and dz > 0.10),
+                      start, trk, real=True):
             went = _went(run, start, trk)
             run.stop()
             run.exit_ai('no climb: not stairs')
             run.abort(f'AI: walked {went:.2f} m and never pitched up: not the stairs')
-        _phase(run, 'STAIRS:AI_UP', speed, MAX_UP_M, lambda pd: abs(pd) < LEVEL_DEG, start, trk)
-        _phase(run, 'STAIRS:AI_TOP', speed, MAX_UP_M + MAX_TOP_M, lambda pd: pd < -CLIMB_DEG,
-               start, trk)
+        _phase(run, 'STAIRS:AI_UP', speed, MAX_UP_M,
+               lambda pd, dz: (abs(pd) < LEVEL_DEG) if dz is None else
+               (dz >= 0.20 and abs(pd) < LEVEL_DEG + 2.0) or dz >= 0.30, start, trk)
+        _phase(run, 'STAIRS:AI_TOP', speed, MAX_UP_M + MAX_TOP_M,
+               lambda pd, dz: (abs(pd) > CLIMB_DEG) if dz is None else
+               trk.get('zmax', 0.0) - dz > 0.06, start, trk)
         _phase(run, 'STAIRS:AI_DOWN', speed, MAX_UP_M + MAX_TOP_M + MAX_DOWN_M,
-               lambda pd: abs(pd) < LEVEL_DEG, start, trk)
+               lambda pd, dz: (abs(pd) < LEVEL_DEG) if dz is None else
+               dz < 0.05 and (_odom_went(run, start, trk) >= 1.8 or abs(pd) < LEVEL_DEG),
+               start, trk)
+        zp_ = _odom_zp(run)
+        run.log.info('STAIRS:AI_DOWN done: IMU pitch '
+                     f'{math.degrees((run.tilt() or (0.0, 0.0))[1]):+.1f}'
+                     + ('' if zp_ is None or trk.get('z0') is None else
+                        f', odom pitch {zp_[1]:+.1f}, z {zp_[0] - trk["z0"]:+.3f} m, top '
+                        f'{trk.get("zmax", 0.0):+.2f} m'))
         run.state('STAIRS:AI_EXIT_WALK')
         target = _went(run, start, trk) + AI_EXIT_M
         while _went(run, start, trk) < min(target, max_m - 0.05):
