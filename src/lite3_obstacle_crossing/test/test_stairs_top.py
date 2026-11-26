@@ -199,3 +199,20 @@ def test_no_tops_no_change():
         a.update(cs, ['unknown', 'terrain_cell'], float(k))
         b.update(cs, ['unknown', 'terrain_cell'], float(k))
     assert [(t.type, t.x, t.y) for t in a.tracks] == [(t.type, t.x, t.y) for t in b.tracks]
+
+
+
+def test_second_track_on_the_same_stairs_face_dropped():
+    # full2 replay: stairs track 9 (91 looks) and a younger '14:unknown' 0.23 m from it on the
+    # same face; the real run crossed such an unknown stairs track in rugged General
+    from lite3_obstacle_crossing.obstacle_types import Track
+    tr = Tracker()
+    tr.tracks = [Track(9, 'unknown', 3.87, 0.15, 0.0, 0.8, 0.22, 0.78, 0.37, 0.84,
+                       observations=91, last_seen=0.0),
+                 Track(14, 'unknown', 3.91, -0.07, 0.0, 0.9, 0.24, 0.93, 0.37, 0.85,
+                       observations=12, last_seen=0.0),
+                 Track(20, 'terrain_cell', 2.05, -0.05, 0.0, 0.9, 0.10, 1.0, 1.0, 0.3,
+                       observations=50, last_seen=0.0)]
+    tr.stairs_tops = firm_top(4.29, -0.04)
+    tr.update([], [], 1.0)
+    assert [(t.id, t.type) for t in tr.tracks] == [(9, 'stairs'), (20, 'terrain_cell')]

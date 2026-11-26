@@ -773,10 +773,22 @@ class Tracker:
                     f'track {best.id} ({best.type}) typed stairs by the top tread at '
                     f'({top.centre[0]:.2f},{top.centre[1]:.2f})')
             best.type = 'stairs'
+            dup = set()
             for t in near:
-                if t is not best and (str(t.type).startswith('terrain') or
-                                      t.type in ('course_step', 'stairs')):
+                if t is best:
+                    continue
+                if math.hypot(t.x - best.x, t.y - best.y) < 0.5:
+                    # a second track on the same stairs face (best is anchored, so a candidate a
+                    # little off starts a new one): full2 replay, '14:unknown' 0.23 m from the
+                    # stairs track 9. The real run crossed such an unknown stairs track in rugged
+                    # General (track 48, 498 s). One stairs track: drop the copy
+                    dup.add(t.id)
+                elif str(t.type).startswith('terrain') or t.type in ('course_step', 'stairs'):
                     t.type = 'unknown'
+            if dup:
+                self.top_events.append(f'tracks {sorted(dup)}: a second track on the face of '
+                                       f'stairs {best.id}: dropped')
+                self.tracks = [t for t in self.tracks if t.id not in dup]
         drop = set()
         for t in self.tracks:
             if t.type != 'curtain' or t.crossed:

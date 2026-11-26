@@ -335,7 +335,9 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   can't see the first step, so it measured the second riser (0.22-0.24) and the stairs were
   typed terrain_triangles, crossed in H-Step (35 deg tilt, aborted); the rails were six curtain
   tracks. Replay of full1: stairs typed at 425 s (the triangles crossing started at 482 s), the
-  rail curtains gone, nothing else changed. On by default, `LITE3_STAIRS_TOP=false` turns it off.
+  rail curtains gone, nothing else changed. Bag `full2` (same stairs, crossed as `unknown` in
+  rugged General at 498 s, then by hand): stairs typed at 426 s, its duplicate track and the
+  rail curtains dropped, the real curtain kept. On by default, `LITE3_STAIRS_TOP=false` turns it off.
 - Open question for that: the stairs track's first step read 0.18-0.24 in `full1` (the second
   riser), and C12 lets a typed stairs track into the AI gait only up to 22 cm. Raise it to 26 cm
   for stairs typed by their top tread? Not changed on the branch.
