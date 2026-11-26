@@ -6488,10 +6488,22 @@ class MissionRunner(Node):
                     return False
                 walk_d = min(walk_d, free_n - 0.48)
             w_start = now
+            self.pitch_stopped = None
+            # (nose up 20 deg+: steeper than any box tile's edge, the untracked stairs. L tr1578,
+            # H tr1579: "into cell (4, 1) square on (maybe a box tile)" up the stairs body to
+            # tilt 27-28, frozen)
             went = self.walk_straight(walk_d, gait,
                                       speed=STEPUP_SPEED, stall_s=12.0, ignore=ignore,
-                                      push=STALL_PUSH if BOX_TILES and STALL_PUSH > 0 else None)
+                                      push=STALL_PUSH if BOX_TILES and STALL_PUSH > 0 else None,
+                                      pitch_stop=(walk_d + 0.1, 20.0))
             self.walk_stairs_credit(w_start, why)
+            if self.pitch_stopped is not None:
+                self.pitch_stopped = None
+                self.__dict__.setdefault('square_nogo', set()).add((nb, n))
+                self.log(f'explore: {why}: nose up 20+ deg walking into {n}: steeper than a box '
+                         'tile (maybe the stairs): back off, not this way again')
+                self.pitch_step_back(w_start, why=f'square-on walk into {n}')
+                return True
             if went is not None and went < 0.05:
                 # never got going: not "it went" again and again from the same spot
                 fails = self.__dict__.setdefault('square_stuck', {})
@@ -11097,9 +11109,13 @@ class MissionRunner(Node):
                 self.log(f'explore: walked out through the gap at ({g[0]:.1f},{g[1]:.1f}) with '
                          'the stairs and the curtain done: heading for the exit')
                 return True
+            if self.done_type('stairs'):
+                self.__dict__.setdefault('stairs_done_seen_t', time.monotonic())
             if STAIRS_FAR_FINAL and self.done_type('stairs') and \
+                    time.monotonic() - self.stairs_done_seen_t < 30.0 and \
                     getattr(self, 'cells', None) is not None and \
-                    'stairs_land_cell' not in self.__dict__ and not self.raised() and \
+                    getattr(self, 'stairs_land_cell', None) is None and \
+                    self.cells.of(robot[0], robot[1]) is not None and not self.raised() and \
                     not self.leaning_steep(6.0) and self.track_under(robot) is None:
                 # the first cell the dog stands level in once the stairs are done: the one
                 # straight off their far side
