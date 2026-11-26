@@ -2035,7 +2035,9 @@ class MissionRunner(Node):
         if fwd >= 0.10 and abs(err) < math.radians(20.0):
             return False            # a way on ahead: that first
         e2 = self.sweep_ok(robot, err)
-        if e2 is None:
+        if e2 is None or abs(e2) > math.pi:
+            # (the short way only: F tr1360 t1 took the long way round, 279 deg in 30 deg
+            # steps at tilt 14, and tipped to 16 on the way)
             return False
         spots.append((robot[0], robot[1]))
         zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
@@ -4328,6 +4330,17 @@ class MissionRunner(Node):
                                    'waiting for the operator (HANDOVER)',
                                    throttle_duration_sec=10.0)
             return False
+        if self.leaning_steep(15.0) and not self.leaning_steep(25.0) and \
+                getattr(self, 'cells', None) is not None:
+            # leaning 15-25 deg: the one slow walk straight ahead into the next cell first
+            # (caven 26 Nov 14:37Z card; 8 trial-1 sims froze on the blocks at 15-24 deg a cell
+            # short of the final cell)
+            n_ = self.cells.of(robot[0] + self.cells.cell * math.cos(robot[2]),
+                               robot[1] + self.cells.cell * math.sin(robot[2]))
+            if n_ is not None and n_ != self.cells.of(robot[0], robot[1]) and \
+                    n_ not in self.room_cells() and \
+                    MissionRunner.lean_walk_ahead(self, n_, robot, why):
+                return True
         # (at any roll: caven 2026-11-26 card "Yes, at any roll"; 13 of 59 sims froze at roll
         # 12+ with no move. The tilt-rise stop and the edge guard still apply)
         self.recover_tries = getattr(self, 'recover_tries', []) + [(robot[0], robot[1])]
@@ -5941,8 +5954,8 @@ class MissionRunner(Node):
         if d < 0.15:
             return False
         spots.append((robot[0], robot[1]))
-        self.log(f'explore: {why}: leaning 10-15 deg, {n} straight ahead: one slow walk in '
-                 f'({d:.2f} m, caven 26 Nov card)')
+        self.log(f'explore: {why}: leaning 10-25 deg, {n} straight ahead: one slow walk in '
+                 f'({d:.2f} m, caven 26 Nov cards 12:03Z / 14:37Z)')
         self.box_gait_if_raised('lean walk ahead')
         self._move_till_level(robot, d, 1.0, why, until='off')
         return True
@@ -5956,7 +5969,7 @@ class MissionRunner(Node):
             # there to the end)
             self.log(f'explore: {why}: {n} is a room cell: not walking into it')
             return False
-        if self.leaning_steep(10.0) and not self.leaning_steep(15.0) and robot is not None and \
+        if self.leaning_steep(10.0) and not self.leaning_steep(25.0) and robot is not None and \
                 MissionRunner.lean_walk_ahead(self, n, robot, why):
             return True
         if self.leaning_steep(10.0):
@@ -8358,7 +8371,9 @@ class MissionRunner(Node):
                 # (full2's stairs were 'unknown 48', stairs-shaped)
                 ex_, ey_, eyaw_ = pose_xyyaw(o.entry_pose)
                 # (the entry pose is on the face: 0.3 m before it, and the middle past it)
-                for k_ in (-0.3, 0.5 * max(float(o.depth), 0.3)):
+                # (and the cell past it: real_710 "dead end (1,0): not entering" on the cell
+                # past the curtain)
+                for k_ in (-0.3, 0.5 * max(float(o.depth), 0.3), max(float(o.depth), 0.3) + 0.5):
                     c = cells.of(ex_ + k_ * math.cos(eyaw_), ey_ + k_ * math.sin(eyaw_))
                     if c is not None:
                         way.add(c)
@@ -11028,7 +11043,7 @@ class MissionRunner(Node):
                 spare = False
             cells = getattr(self, 'cells', None)
             if spec.get('stop_when_all_visited') and cells is not None and \
-                    len(cells.first | self.room_cells()) >= cells.ni * cells.nj and \
+                    len(set(cells.first) | self.room_cells()) >= cells.ni * cells.nj and \
                     not (BOX_TILES and self.leaning_steep(10.0)):
                 # (not while leaning 10+ deg: real dog 25 Nov troughs, "all 3 cells visited",
                 # MISSION COMPLETE with the hind legs in the last gap at tilt 11.5)
@@ -11159,7 +11174,7 @@ class MissionRunner(Node):
                     (left is None or left > reserve + 60.0) and \
                     state.get('unvisited_walks', 0) < 6 and \
                     getattr(self, 'cells', None) is not None and \
-                    len(self.cells.first | self.room_cells()) < self.cells.ni * self.cells.nj:
+                    len(set(self.cells.first) | self.room_cells()) < self.cells.ni * self.cells.nj:
                 # nothing on the map to go for, but cells never stood in and minutes left: the
                 # rooms and their items are in those (12 min runs, caven: spend spare time
                 # exploring). E tr113 t2: "exploration done" at 250 s with 7 of 15 cells
@@ -11174,7 +11189,7 @@ class MissionRunner(Node):
                     state['failed_goals'].clear()
                     continue
             if not targets and spec.get('stop_when_all_visited') and cells is not None and \
-                    len(cells.first | self.room_cells()) < cells.ni * cells.nj:
+                    len(set(cells.first) | self.room_cells()) < cells.ni * cells.nj:
                 # a test course whose target is every cell: never "done" with one unvisited.
                 # Real dog 24 Nov (box_0813, blocks): backed off the 23 cm box at tilt 25, called
                 # the box cell "a look, not walk in", "exploration done in 14 s" and MISSION
@@ -12481,8 +12496,11 @@ class MissionRunner(Node):
             if o.id in getattr(self, 'check_no', set()) and \
                     time.monotonic() - getattr(self, 'gave_up_t', {}).get(o.id, 0.0) < 65.0:
                 continue
-            if not self.track_in_course(o, -0.15):
-                continue            # on or past the outer wall (548 r267 J)
+            if not self.track_in_course(o, -0.15) and o.type != 'curtain':
+                # on or past the outer wall (548 r267 J). Not for a curtain, the must-do: its
+                # track wanders (F tr1344 t1: curtain 4 "in the outer wall" early, given up,
+                # walked past from its line-up cell (3, 1) at 576 s with no retry, no curtain)
+                continue
             failed = sides.get(o.id, set())
             if here is None or not failed or here in failed:
                 continue
