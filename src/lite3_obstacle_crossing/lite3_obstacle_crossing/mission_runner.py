@@ -11888,7 +11888,10 @@ class MissionRunner(Node):
         here = cells_.of(robot[0], robot[1])
         if here is None:
             return False
-        if self.outer_wall_open_at(here):
+        if not self.raised() and self.track_under(robot) is None and \
+                self.outer_wall_open_at(here):
+            # (level floor only: B tr842 t1 stood +0.19 m on the blocks under trial 1's
+            # curtain in (3, 0), the outer wall read open from up there, stopped a cell short)
             return True
         if not self.exits or not self.exit_gap_seen():
             return False
@@ -11937,7 +11940,7 @@ class MissionRunner(Node):
                 continue
             ok = True
             for lat in (-0.25, 0.0, 0.25):
-                for d in (0.65, 0.8, 0.95):
+                for d in (0.45, 0.55, 0.65, 0.8, 0.95):     # the wall line itself seen free too
                     i, j = g.cell(cx + d * ox - lat * oy, cy + d * oy + lat * ox)
                     if not (0 <= i < g.data.shape[0] and 0 <= j < g.data.shape[1]) or \
                             not (0 <= g.data[i, j] <= FREE_MAX):
