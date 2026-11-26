@@ -2734,7 +2734,14 @@ class CrossingManager(Node):
             # crossing 1.19 m in rug_h_step" fell at the pipe box's edge behind the cloth
             # (3x5_real trial 2 on d6d0a70)
             gait = step_up_gait('rug_h_step', BOX_STEP, 'terrain')
-            total = sum(seg.distance for seg in plan)
+            # everything below is measured from where the dog stands now (the line-up, before
+            # the approach), the plan from the crossing start after it: the plan's total made
+            # robot-relative here and back at the end. F tr1589 / tr1567 t1: the outline cut
+            # 1.25 m from the line-up ran 1.25 m from after a ~0.5 m approach, nose into the
+            # west wall
+            ap_ = max(0.0, float(getattr(self, 'standoff', self.p['cross_standoff'])) -
+                      self.p['cross_standoff'])
+            total = sum(seg.distance for seg in plan) + ap_
             robot = self.robot(self.p['global_frame'])
             far = self.tile_beyond_end(o, robot) if robot is not None else None
             # the tracked tile's own far edge (tile_beyond_end adds half a body + 0.10 past it)
@@ -2826,8 +2833,10 @@ class CrossingManager(Node):
                                                f'ahead: crossing {cap:.2f} m, not {total:.2f}')
                         total = cap
                         self.curtain_capped = True
+            total = max(total - ap_, 0.3)
             self.get_logger().info(f'curtain {o.id}: maybe a box tile behind it, crossing '
-                                   f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s')
+                                   f'{total:.2f} m in {gait} at {STEPUP_SPEED:.2f} m/s'
+                                   + (f' after the {ap_:.2f} m approach' if ap_ > 0.01 else ''))
             return [Segment(gait, total, min(STEPUP_SPEED, min(seg.speed for seg in plan)))]
         if is_step_up(o.entry_step_height, o.type):
             # a box tile: the whole crossing stays in the step-up gait at its speed. "cells back
