@@ -4030,7 +4030,20 @@ class MissionRunner(Node):
         crosses it the proper way)."""
         on_stairs = False
         just_crossed = False
-        box_walk_ = None
+        walk_stalled_ = False
+        box_walk_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        if box_walk_ is not None and sum(
+                1 for h in getattr(self, 'box_walk_stalls', [])
+                if time.monotonic() - h[3] < 300.0 and
+                math.hypot(h[0] - box_walk_[0], h[1] - box_walk_[1]) < 0.3 and
+                abs(math.atan2(math.sin(h[2] - box_walk_[2]), math.cos(h[2] - box_walk_[2]))) <
+                math.radians(20.0)) >= 2:
+            # two straight walks from here this way went under 0.10 m in 5 min: a wall that
+            # way. L tr1558: 23 collisions at one spot from exit legs and back-offs. (Before:
+            # off a box only, D tr1523 x58)
+            self.get_logger().info('walk: two walks from here this way stalled already: not '
+                                   'this way', throttle_duration_sec=5.0)
+            return 0.0
         if BOX_TILES:
             rw0 = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
             tu0 = self.track_under(rw0) if rw0 is not None else None
@@ -4076,18 +4089,6 @@ class MissionRunner(Node):
                 self.log(f'walk: raised and leaning {math.degrees(zt_w[1]):.0f} deg on an '
                          'untracked cell: no walk')
                 return 0.0
-            now_b = time.monotonic()
-            if rw is not None and sum(
-                    1 for h in getattr(self, 'box_walk_stalls', [])
-                    if now_b - h[3] < 300.0 and math.hypot(h[0] - rw[0], h[1] - rw[1]) < 0.3 and
-                    abs(math.atan2(math.sin(h[2] - rw[2]), math.cos(h[2] - rw[2]))) <
-                    math.radians(20.0)) >= 2:
-                # two walks off this box from here this way went under 0.10 m: a wall that
-                # way, not a step down. D tr1523: "off it in rug_general" x58 at yaw 175, 5 hits
-                self.get_logger().info('walk: on a box tile: two walks off it this way stalled '
-                                       'here already: not this way', throttle_duration_sec=5.0)
-                return 0.0
-            box_walk_ = rw
             box_gait = step_up_gait(gait, BOX_STEP, 'terrain')
             if box_gait != gait or (speed or 1.0) > STEPUP_SPEED:
                 self.log(f'walk: on a box tile: off it in {box_gait} at {STEPUP_SPEED:.2f} m/s')
@@ -4208,6 +4209,7 @@ class MissionRunner(Node):
                     t_end = max(t_end, time.monotonic() + 25.0)
                     continue
                 self.log(f'explore: walk stalled at {along:.2f} of {dist:.2f} m')
+                walk_stalled_ = True
                 if best < 0.10:
                     bumps.append((start[0], start[1], start[2], time.monotonic()))
                 break
@@ -4283,7 +4285,7 @@ class MissionRunner(Node):
             time.sleep(0.05)
         self.stop()
         self.sleep(1.0)
-        if box_walk_ is not None and best < 0.10:
+        if box_walk_ is not None and best < 0.10 and walk_stalled_ and dist >= 0.15:
             self.__dict__.setdefault('box_walk_stalls', []).append(
                 (box_walk_[0], box_walk_[1], box_walk_[2], time.monotonic()))
         return best
