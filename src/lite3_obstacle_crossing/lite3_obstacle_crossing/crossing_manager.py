@@ -96,6 +96,9 @@ STAIRS_PUSH = os.environ.get('LITE3_STAIRS_PUSH', 'true').strip().lower() not in
 # caven 2026-11-25 card: a tile reading a first step over this is never stairs-shaped
 # a tile-like track not in view from the pre-stage pose: squared up and approached on its last
 # pose (true) or the attempt retried (false, since 26 Nov: those approaches ended on the edge)
+# real dog (robot.launch.py sets it): no sim-made refusal vetoes the curtain or the stairs
+# outright (live testing 26 Nov: curtains 2/24/26 and stairs 17/18 given up on refusals)
+MUSTDO_FIRST = os.environ.get('LITE3_MUSTDO_FIRST', 'false').lower() in ('1', 'true', 'on')
 BLIND_TILE_APPROACH = os.environ.get('LITE3_BLIND_TILE_APPROACH', 'false').lower() in \
     ('true', '1', 'yes')
 STAIRS_SHAPED_MAX_STEP = float(os.environ.get('LITE3_STAIRS_SHAPED_MAX_STEP', '0.22') or 0.22)
@@ -2997,9 +3000,15 @@ class CrossingManager(Node):
             if r_ is not None and raw is not None:
                 ex_, ey_, eyaw_ = pose_xyyaw(raw.entry_pose)
                 al_ = math.cos(eyaw_) * (r_[0] - ex_) + math.sin(eyaw_) * (r_[1] - ey_)
+                lt_ = -math.sin(eyaw_) * (r_[0] - ex_) + math.cos(eyaw_) * (r_[1] - ey_)
                 fl_ = self.__dict__.setdefault('curtain_flip', set())
                 was_ = raw.id in fl_
-                if al_ > 0.15:
+                # only with the dog in the curtain's own line (0.5 m sideways at most): J tr712
+                # stood a row away, 0.28 m past the cloth's x, flipped onto the side with no way
+                # in, 'gave up after 1 attempts' every time, never left the start row
+                if abs(lt_) > 0.5:
+                    pass
+                elif al_ > 0.15:
                     fl_.add(raw.id)
                 elif al_ < -0.15:
                     fl_.discard(raw.id)
@@ -3217,6 +3226,11 @@ class CrossingManager(Node):
                                        'up anyway')
                 on_t = None
             tf_n = self.__dict__.setdefault('tile_first_n', {})
+            if on_t is not None and MUSTDO_FIRST and o.type in ('curtain', 'stairs') and \
+                    on_t.id != o.id:
+                self.get_logger().info(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
+                                       f'{on_t.id}: lining up anyway (the {o.type}, real dog)')
+                on_t = None
             if on_t is not None and on_t.id != o.id and on_t.type != 'stairs' and \
                     o.type == 'curtain' and tf_n.get(o.id, 0) >= 2:
                 # the curtain is a must-do: after two "onto that tile first" refusals nothing
@@ -3235,8 +3249,9 @@ class CrossingManager(Node):
             # Nav2 leg to it. L tr1472 curtain 21 (1.72,3.11), L tr1511 curtain 26 (1.66,3.16)
             sx_, sy_, syaw_ = self.staging_pose(o, first)
             g_ = Grid.from_msg(self.map)
-            if all(free_distance(g_, sx_, sy_, syaw_ + k * math.pi / 2, skip=0.0, max_range=1.0,
-                                 half_width=0.05) <= 0.0 for k in range(4)):
+            if not (MUSTDO_FIRST and o.type in ('curtain', 'stairs')) and \
+                    all(free_distance(g_, sx_, sy_, syaw_ + k * math.pi / 2, skip=0.0,
+                                      max_range=1.0, half_width=0.05) <= 0.0 for k in range(4)):
                 pf_[o.id] = pf_.get(o.id, 0) + 1
                 raise Retryable(f'{o.type} {o.id}: pre-stage pose ({sx_:.2f},{sy_:.2f}) in a wall '
                                 'on the map: Nav2 could not reach the pre-stage pose')
