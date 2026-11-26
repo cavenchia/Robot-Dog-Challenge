@@ -2035,7 +2035,9 @@ class MissionRunner(Node):
         if fwd >= 0.10 and abs(err) < math.radians(20.0):
             return False            # a way on ahead: that first
         e2 = self.sweep_ok(robot, err)
-        if e2 is None:
+        if e2 is None or abs(e2) > math.pi:
+            # (the short way only: F tr1360 t1 took the long way round, 279 deg in 30 deg
+            # steps at tilt 14, and tipped to 16 on the way)
             return False
         spots.append((robot[0], robot[1]))
         zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
