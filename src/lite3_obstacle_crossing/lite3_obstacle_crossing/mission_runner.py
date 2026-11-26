@@ -13487,10 +13487,23 @@ class MissionRunner(Node):
                 self.bounds is None or self.start_pose is None:
             return
         left = self.time_left()
+        if left is None or left > 20.0:
+            return
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame, timeout=0.2)
+        if robot is not None and (not self.done_type('stairs') or not self.done_curtain()):
+            # in the final cell in the last 20 s, a must-do not credited: stop there anyway
+            # (the scorer counts the final stop on its own). H tr1413 t2: over the untracked
+            # stairs blind, in the final cell, no credit, wandered and never stopped
+            fc_ = self.final_cell_at(robot)
+            if fc_ is not None:
+                self.log(f'exit: {left:.0f} s left, in the final cell, stairs/curtain not '
+                         'credited: stopping here anyway')
+                self.last_stop_done = True
+                self.last_stop_dir = fc_[2:4]
+                raise LastStop()
         # final cell outside the maze: 15 s, time for the walk out through the gap first
         if left is None or left > (15.0 if self.final_outside_on() else 6.0):
             return
-        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame, timeout=0.2)
         if not self.done_type('stairs') or not self.done_curtain():
             # must-dos not both counted, but beside a gap the dog walked out through: stop
             # there anyway, the last seconds are worth nothing else. H tr227 t2 stood 0.4 m
