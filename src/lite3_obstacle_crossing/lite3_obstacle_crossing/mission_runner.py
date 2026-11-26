@@ -12483,8 +12483,11 @@ class MissionRunner(Node):
             if o.id in getattr(self, 'check_no', set()) and \
                     time.monotonic() - getattr(self, 'gave_up_t', {}).get(o.id, 0.0) < 65.0:
                 continue
-            if not self.track_in_course(o, -0.15):
-                continue            # on or past the outer wall (548 r267 J)
+            if not self.track_in_course(o, -0.15) and o.type != 'curtain':
+                # on or past the outer wall (548 r267 J). Not for a curtain, the must-do: its
+                # track wanders (F tr1344 t1: curtain 4 "in the outer wall" early, given up,
+                # walked past from its line-up cell (3, 1) at 576 s with no retry, no curtain)
+                continue
             failed = sides.get(o.id, set())
             if here is None or not failed or here in failed:
                 continue
