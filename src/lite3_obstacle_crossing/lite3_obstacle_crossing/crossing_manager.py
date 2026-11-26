@@ -275,7 +275,7 @@ class CrossingManager(Node):
         # The node default stays False so the sims (which can't do AI, and don't load
         # robot_params.yaml) keep crossing stairs in H-Step; the real-dog launch turns it on.
         P('stairs_ai', False)
-        P('stairs_ai_speed', 0.12)      # m/s in AI (AI is fast; stairs.py caps it at 0.20)
+        P('stairs_ai_speed', 0.40)      # m/s in AI (caven 26 Nov: up to 1 m/s is fine; stairs.py caps it at 1.0)
         P('ai_enter_wait', 2.0)         # s standing still after Enter AI
         P('ai_exit_wait', 2.0)          # s standing still after Exit AI, before auto mode
         # Pause SLAM (slam_toolbox) while the dog is tilted on an obstacle: tilted LiDAR scans

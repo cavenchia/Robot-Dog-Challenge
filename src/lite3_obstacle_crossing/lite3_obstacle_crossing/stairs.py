@@ -112,7 +112,7 @@ def default_stairs(run):
 
 
 # ===================== AI gait STAIRS (Iyaad's, knobs to tune on the dog) =====================
-AI_MAX_SPEED = 0.20         # m/s hard cap, whatever stairs_ai_speed says (AI is FAST)
+AI_MAX_SPEED = 1.00         # m/s hard cap (caven 26 Nov 15:12Z: "faster than 0.2 ... 1m/s is fine too")
 AI_EXIT_M = 0.5             # walk on this far once level past the stairs, then leave AI
 AI_FIND_CLIMB_M = 1.2       # no nose-up pitch within this far (REAL odometry): not stairs, leave AI
 # caven 26 Nov 15:02Z: once squared up, commit; the AI gait gets the dog across. Real dog
@@ -314,9 +314,9 @@ def _phase(run, name, speed, max_m, done, start, trk, real=False):
         if real and time.monotonic() - trk.get('t_kick', trk['t0']) > 3.0 and \
                 _odom_went(run, start, trk) < 0.03 + trk.get('kick_at', 0.0) and \
                 speed < AI_MAX_SPEED - 1e-3:
-            # not moving in AI at this speed (real dog stairs_one: vx 0.12 for 12 s, odom
+            # not moving in AI at this speed (+0.10 every 3 s; real dog stairs_one: vx 0.12 for 12 s, odom
             # 0.04 m): a little faster, up to the AI cap
-            speed = min(AI_MAX_SPEED, speed + 0.04)
+            speed = min(AI_MAX_SPEED, speed + 0.10)
             trk['t_kick'], trk['kick_at'] = time.monotonic(), _odom_went(run, start, trk)
             run.log.warn(f'{name}: no progress in AI for 3 s: {speed:.2f} m/s')
         run.velocity(speed, 0.0, _heading_hold(run, trk))
