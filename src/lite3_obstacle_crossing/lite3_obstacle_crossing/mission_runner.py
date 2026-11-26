@@ -11978,6 +11978,17 @@ class MissionRunner(Node):
                 self.last_stop_dir = fc[2:4]
                 raise LastStop()
 
+    def final_outside_on(self):
+        """The final cell is one cell outside the maze (LITE3_FINAL_OUTSIDE or the exit step's
+        final_outside: true)."""
+        if FINAL_OUTSIDE:
+            return True
+        for st in getattr(self, 'steps', None) or []:
+            v = st.get('exit') if isinstance(st, dict) else None
+            if isinstance(v, dict) and bool(v.get('final_outside', False)):
+                return True
+        return False
+
     def last_stop_check(self):
         """In the last 6 s (4 s left a 545 r377 D stop at 300 s uncounted), stairs and curtain done, standing in a cell on the exit (far)
         wall: raise LastStop so the run ends with the stop there. Runs ended at time-up in
@@ -11995,7 +12006,8 @@ class MissionRunner(Node):
                 self.bounds is None or self.start_pose is None:
             return
         left = self.time_left()
-        if left is None or left > 6.0:
+        # final cell outside the maze: 15 s, time for the walk out through the gap first
+        if left is None or left > (15.0 if self.final_outside_on() else 6.0):
             return
         robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame, timeout=0.2)
         if not self.done_type('stairs') or not self.done_curtain():
@@ -13902,6 +13914,14 @@ class MissionRunner(Node):
             if robot is not None and not getattr(self, 'finish_by_operator', False):
                 self.last_stop_deeper(robot)
                 robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
+            if robot is not None and not getattr(self, 'finish_by_operator', False) and \
+                    self.final_outside_on() and self.last_stop_dir is not None:
+                # the final cell is outside the maze (real course): on out through the gap to
+                # its middle, as the normal exit does. J tr1040 t2 stopped at time-up inside
+                # the maze at (1.0,4.7), the final cell one cell further out
+                ox, oy = self.last_stop_dir
+                robot = self.final_cell_outside(robot, ox, oy) or robot
+                self.stop()
             if robot is not None:
                 ox, oy = self.last_stop_dir
                 self.log(f'exit: time up in a cell on the exit wall at ({robot[0]:.1f},'
