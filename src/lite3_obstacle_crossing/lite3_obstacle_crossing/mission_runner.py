@@ -5654,10 +5654,49 @@ class MissionRunner(Node):
                 return o
         return None
 
+    def lean_walk_ahead(self, n, robot, why):
+        """caven 26 Nov 12:03Z card "Yes, once, straight ahead": leaning 10-15 deg on a tile
+        with cell n straight ahead (within 20 deg) and n the final cell or not visited yet: one
+        slow walk straight into it (step-up speed, box gait, until off, the tilt-rise stop),
+        once a spot (0.3 m). 8 trial-1 sims (K tr1178/1193/1225/1246, G tr1213, F tr1228, L
+        tr1216/1237) jammed on the blocks past the curtain at 12-14 deg, a cell short of the
+        final cell. True if it walked."""
+        if not BOX_TILES or self.map is None or not (self.raised() or self.up_on_box() or
+                                                     self.track_under(robot) is not None):
+            return False
+        cells = self.cells
+        if n in cells.first and not self.outer_wall_open_at(n):
+            return False
+        (nx, ny), _ = cell_centre(cells, n)
+        e = math.atan2(ny - robot[1], nx - robot[0]) - robot[2]
+        if abs(math.atan2(math.sin(e), math.cos(e))) > math.radians(20.0):
+            return False
+        spots = self.__dict__.setdefault('lean_walk_spots', [])
+        if any(math.hypot(a - robot[0], b - robot[1]) < 0.3 for a, b in spots):
+            return False
+        here_ = cells.of(robot[0], robot[1])
+        if here_ is not None and self.edge_walled(here_, n):
+            return False
+        g = Grid.from_msg(self.map)
+        free = free_distance(g, robot[0], robot[1], robot[2], skip=0.2, max_range=1.2,
+                             half_width=0.2) - self.config.robot_length / 2 - 0.08
+        d = min(0.8, math.hypot(nx - robot[0], ny - robot[1]), free, self.outline_room(robot))
+        if d < 0.15:
+            return False
+        spots.append((robot[0], robot[1]))
+        self.log(f'explore: {why}: leaning 10-15 deg, {n} straight ahead: one slow walk in '
+                 f'({d:.2f} m, caven 26 Nov card)')
+        self.box_gait_if_raised('lean walk ahead')
+        self._move_till_level(robot, d, 1.0, why, until='off')
+        return True
+
     def enter_cell_square(self, n, robot, why, wall_risky_ok=False):
         """Under LITE3_BOX_TILES: into cell n from the middle of a visited neighbour open to it,
         square on, straight in at STEPUP_SPEED (it may be a ~20 cm box). True if it went."""
         cells = self.cells
+        if self.leaning_steep(10.0) and not self.leaning_steep(15.0) and robot is not None and \
+                MissionRunner.lean_walk_ahead(self, n, robot, why):
+            return True
         if self.leaning_steep(10.0):
             # raised and tilted on a box: a square-on walk from there fell at 32 deg
             # (3x5_real trial 1 on e31bed8, "raised: z +0.125, tilt 12.4" just before). The
