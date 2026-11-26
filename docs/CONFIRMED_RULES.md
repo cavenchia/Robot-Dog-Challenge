@@ -450,3 +450,4 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   the real dog only (robot.launch.py sets LITE3_TURN_BACKOFF=true; code default false for sims).
 
 - 26 Nov 2026 18:21Z (caven card): AI walk-off past the stairs is 0.45 m (LITE3_AI_EXIT_M default, was 0.5; fullA_1804 stopped ~5 cm too far).
+- 26 Nov 2026 18:27Z (caven card): once stairs and curtain are done, scans only from the dog's own cell (no scan walk out of a likely final cell).

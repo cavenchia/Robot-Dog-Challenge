@@ -2177,6 +2177,8 @@ class CrossingManager(Node):
         for t in self.obstacles.obstacles:
             if not (str(t.type).startswith('terrain') or t.type in ('course_step', 'stairs')):
                 continue
+            if t.type != 'stairs' and max(float(t.face_width), float(t.depth)) > 1.3:
+                continue        # more than a cell: not a tile (L tr1511, course_step 23 w 2.80)
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
             c, s_ = math.cos(tyaw), math.sin(tyaw)
             along = c * (r[0] - tx) + s_ * (r[1] - ty)
@@ -2950,6 +2952,15 @@ class CrossingManager(Node):
         if o2 is not o:
             o = o2
             first = self.fitted_standoff(o)
+        pf_ = self.__dict__.setdefault('prestage_fail_n', {})
+        if pf_.get(o.id, 0) == 2:
+            # two goals in a row "could not reach the pre-stage pose": one try from 0.3 m
+            # further back along the approach line (the retries only come closer), then as
+            # before. L1490/L1472/B1492: curtain 4's spot (1.42-1.59,3.57), 0.43 m from a
+            # wall, failed 7-14 times
+            first += 0.3
+            self.get_logger().info(f'{o.type} {o.id}: pre-stage failed twice: one try from '
+                                   f'{first:.2f} m back')
         self.standoff = first
         ok = False
         # already in line in front of it (the next cell of a run, just stepped off the last
@@ -3121,6 +3132,16 @@ class CrossingManager(Node):
             if on_t is not None and on_t.id != o.id and on_t.type != 'stairs':
                 raise Retryable(f'line-up spot ({sp[0]:.2f},{sp[1]:.2f}) on {on_t.type} '
                                 f'{on_t.id}: onto that tile first', 0.0)
+        if not ok and self.map is not None:
+            # the line-up spot inside a wall on the map (0.00 m of room all four ways): no
+            # Nav2 leg to it. L tr1472 curtain 21 (1.72,3.11), L tr1511 curtain 26 (1.66,3.16)
+            sx_, sy_, syaw_ = self.staging_pose(o, first)
+            g_ = Grid.from_msg(self.map)
+            if all(free_distance(g_, sx_, sy_, syaw_ + k * math.pi / 2, skip=0.0, max_range=1.0,
+                                 half_width=0.05) <= 0.0 for k in range(4)):
+                pf_[o.id] = pf_.get(o.id, 0) + 1
+                raise Retryable(f'{o.type} {o.id}: pre-stage pose ({sx_:.2f},{sy_:.2f}) in a wall '
+                                'on the map: Nav2 could not reach the pre-stage pose')
         tried_direct = False
         must = o.type in ('stairs', 'curtain')
         for i in range(0 if ok else p['nav_retries'] + 1):
@@ -3186,6 +3207,7 @@ class CrossingManager(Node):
                 f'nearest wall {room_ if room_ is None else f"{room_:.2f} m"}'
                 + ('' if room_ is None else
                    ' (ahead/left/behind/right ' + '/'.join(f'{r:.2f}' for r in rooms_) + ')'))
+            pf_[o.id] = pf_.get(o.id, 0) + 1
             raise Retryable('Nav2 could not reach the pre-stage pose')
         self.to_flat(gh)        # left in a rough gait on a cell earlier; now on the floor?
 

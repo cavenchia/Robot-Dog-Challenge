@@ -903,6 +903,12 @@ class MissionRunner(Node):
             if sp is None:
                 continue
             cm = getattr(self, 'cells', None)
+            if cm is not None and self.done_type('stairs') and self.done_curtain() and \
+                    cm.of(sp[0], sp[1]) != cm.of(robot[0], robot[1]):
+                # caven 26 Nov 18:27Z card: stairs and curtain done, scans from the dog's own
+                # cell only. J tr1487 real_719, G1465, E1475: in the final cell, a scan of
+                # Room-3 from (2.6,3.3) walked it out and it never came back
+                continue
             # (no "not out of the curtain line-up cell" or "not off the planned route" rules:
             # caven 2026-11-21)
             if self.simple_extras() and cm is not None:
@@ -1953,6 +1959,19 @@ class MissionRunner(Node):
                 if r2 is not None:
                     robot = r2
                     e2 = self.sweep_ok(robot, err)
+            if e2 is None and not self.leaning_steep(6.0) and \
+                    MissionRunner.sweep_refused_long(self, robot) and \
+                    not any(time.monotonic() - h[0] < 600.0 and
+                            math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3
+                            for h in getattr(self, 'turn_stalls', [])):
+                # level (under 6 deg) and refused here 45 s+: the same forced 30 deg steps as
+                # on the floor, stopping at a stall. G tr1496: level on the box top at
+                # (0.47,1.63), this refusal x13 from 268 to 587 s
+                self.log(f'in a turn on a terrain cell, refused here 45 s+, level: turning '
+                         f'{math.degrees(err):.0f} deg in 30 deg steps' + self.lean_txt())
+                self.stepped_turn(robot, err, math.radians(30.0), min_deg)
+                self.sleep(dwell)
+                return
             if e2 is None:
                 self.log(f'in a turn on a terrain cell: not turning {math.degrees(err):.0f} deg, '
                          'both ways sweep a wall here')
@@ -5854,8 +5873,9 @@ class MissionRunner(Node):
         (cx, cy), _ = cell_centre(cells, n)
         for t in self.obstacles.obstacles:
             if not (t.crossed or t.id in done) or t.type == 'stairs' or \
-                    not (str(t.type).startswith('terrain') or t.type == 'course_step'):
-                continue
+                    not (str(t.type).startswith('terrain') or t.type == 'course_step') or \
+                    max(float(t.face_width), float(t.depth)) > 1.3:
+                continue        # (more than a cell is no tile: L tr1511 course_step 23 w 2.80)
             tx, ty, tyaw = pose_xyyaw(t.entry_pose)
             mid = max(t.depth, 0.3) / 2
             mx, my = tx + mid * math.cos(tyaw), ty + mid * math.sin(tyaw)
