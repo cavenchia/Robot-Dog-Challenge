@@ -11872,6 +11872,22 @@ class MissionRunner(Node):
                             self.stairs_credit_id = o.id
                             ok = True
                 self.log(f'explore: cross {o.type} {o.id}: {ok} {msg}')
+                if ok and self.final_mode() and self.final_outside_on() and \
+                        self.done_type('stairs') and self.done_curtain() and \
+                        self.bounds is not None:
+                    # over the stairs and out past the outline straight off them: that is the
+                    # final cell outside the maze (arena A: above the stairs). Stop here, never
+                    # back in through the stairs gap (real dog fullA_1804: "walked out of the
+                    # arena at (4.61,0.22)", then "back in through it", stuck at (5.52,0.27))
+                    p_ = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+                    if p_ is not None and not self.bounds.inside(p_[0], p_[1], 0.1):
+                        self.stop()
+                        self.log(f'exit: over the stairs and out of the maze at ({p_[0]:.2f},'
+                                 f'{p_[1]:.2f}), curtain done: the final cell, stopping here')
+                        self.last_stop_done = True
+                        self.stop_here = True
+                        self.last_stop_dir = (math.cos(p_[2]), math.sin(p_[2]))
+                        raise LastStop()
                 if not ok:
                     spent = self.__dict__.setdefault('cross_spent', {})
                     spent[o.id] = spent.get(o.id, 0.0) + time.monotonic() - t_cross
@@ -15550,10 +15566,11 @@ class MissionRunner(Node):
             # cell; if it is the wrong cell the run ends the same as at time-up
             self.stop()
             robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
-            if robot is not None and not getattr(self, 'finish_by_operator', False):
+            here_ = getattr(self, 'finish_by_operator', False) or getattr(self, 'stop_here', False)
+            if robot is not None and not here_:
                 self.last_stop_deeper(robot)
                 robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or robot
-            if robot is not None and not getattr(self, 'finish_by_operator', False) and \
+            if robot is not None and not here_ and \
                     self.final_outside_on() and self.last_stop_dir is not None:
                 # the final cell is outside the maze (real course): on out through the gap to
                 # its middle, as the normal exit does. J tr1040 t2 stopped at time-up inside
