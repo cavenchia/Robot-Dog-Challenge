@@ -1,0 +1,14 @@
+# Flat-ground exploration with rooms, to test scene reports (caven 2026-11-26), trial maze 2.
+# Start: 2nd row, 1st column (sim cell (0,1)), facing the far wall. Area = the left two columns,
+# rows 1-4 of the maze (start row's room behind included): Room 1 behind (0,0), Room 2 ahead
+# (0,3), Room 3 ahead-right (1,3); the workshop room (1,0) is inside too.
+# Bounds [behind, ahead, right, left] in metres from the start cell's middle, 1.02 m cells.
+# The triangles tile at (1,1) is inside these bounds: take it out for a flat-only test.
+on_fail: operator
+wait_for_start: true
+time_limit: 600
+steps:
+  - auto_mode: true
+  - gait: rug_general
+  - explore: {bounds: [-1.53, 2.55, -1.53, 0.51], timeout: 540, depth_first: true, cell: 1.02,
+              scan_walls: true, stop_when_all_visited: true}

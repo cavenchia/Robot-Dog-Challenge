@@ -9728,8 +9728,14 @@ class MissionRunner(Node):
         if not getattr(self, 'start_fit_late', False) or robot is None:
             return
         raw = getattr(self, 'start_pose_raw', None)
-        if raw is None or self.map is None or self.bounds is None or \
-                math.hypot(robot[0] - raw[0], robot[1] - raw[1]) < 0.6 or self.raised():
+        out_ = math.hypot(robot[0] - raw[0], robot[1] - raw[1]) if raw is not None else 0.0
+        if raw is not None and out_ > 1.5:
+            # (only on the way out of the start cell: from 2-3 m the map round the start had
+            # drifted, J tr1173 "back wall 0.05" from 2.9 m, the grid moved 0.30 m)
+            self.start_fit_late = False
+            self.log(f'explore: late start fit: already {out_:.1f} m out: grid kept')
+            return
+        if raw is None or self.map is None or self.bounds is None or out_ < 0.6 or self.raised():
             return
         self.start_fit_late = False
         cell = self.cells.cell
@@ -9741,9 +9747,13 @@ class MissionRunner(Node):
                               half_width=0.05)
             return d if d < half + 0.40 else None
         back, left, right = wall(math.pi), wall(math.pi / 2), wall(-math.pi / 2)
-        if back is None:
-            self.log('explore: late start fit: back wall still not on the map: grid kept')
+        if back is None or not 0.25 <= back <= half + 0.25:
+            # (a wall 0.25 m or less behind the start pose is no back wall: the dog stood there)
+            self.log(f'explore: late start fit: back wall {"?" if back is None else f"{back:.2f}"} '
+                     'm: not a usable back wall, grid kept')
             return
+        left = left if left is not None and left >= 0.25 else None
+        right = right if right is not None and right >= 0.25 else None
         dx = max(-0.30, min(0.30, half - back))
         if left is not None and right is not None:
             dy = (left - right) / 2
