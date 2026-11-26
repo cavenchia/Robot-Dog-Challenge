@@ -7,6 +7,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 
 def _f():
+    import pytest
+    pytest.importorskip('cv2')          # scene_agnes needs OpenCV (not in every test container)
     os.environ.setdefault('SCENE_GROUP_ID', '')
     mod = importlib.import_module('lite3_obstacle_crossing.scene_agnes')
     return mod.arena_mismatch
