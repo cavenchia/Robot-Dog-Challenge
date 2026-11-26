@@ -374,3 +374,7 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   gait, more code, so held until a sim round shows the case on the real-like courses).
 
 - Exit replaced by a drone launch step: being built in its own thread.
+- 26 Nov 2026 11:28Z (card "Yes, rise + next cell"): any walk (plan step, square-on walk,
+  crossing) that rises 0.12 m+ over the start floor and comes down in another cell gives the stairs
+  credit once a confirmed stairs or stairs-shaped track lies on its path, even one tracked later
+  (climb_watch).
