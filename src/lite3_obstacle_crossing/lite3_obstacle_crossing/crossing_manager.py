@@ -2372,6 +2372,8 @@ class CrossingManager(Node):
             total = sum(seg.distance for seg in plan)
             robot = self.robot(self.p['global_frame'])
             far = self.tile_beyond_end(o, robot) if robot is not None else None
+            # the tracked tile's own far edge (tile_beyond_end adds half a body + 0.10 past it)
+            tile_far = far - self.config.robot_length / 2 - 0.10 if far is not None else None
             if far is not None:
                 # the tile starts at the cloth at the earliest: its far side is a full cell past
                 # the cloth whatever its track's entry says. E tr245 t2: the tile track's entry
@@ -2438,6 +2440,18 @@ class CrossingManager(Node):
                     # the cloth, just clear of the cloth, not the whole plan. F tr540 t1 planned
                     # 1.59-1.75 m west from x 1.90 into trial 1's west wall, hit it twice)
                     cap = max(cap, along + half + 0.1)
+                    if cap < total and tile_far is not None and \
+                            abs(cap - tile_far) < half + 0.10:
+                        # the cut ends with the body across the tracked tile's far edge (never
+                        # a stop straddling an edge): stop with the tail 0.10 m short of it,
+                        # all on the tile, if that still clears the cloth. E tr960 t1 / tr805 t1:
+                        # cut to 0.91 m over trial 1's blocks past curtain 4, rolled 22
+                        on_ = tile_far - half - 0.10
+                        if on_ >= along + half + 0.1:
+                            self.get_logger().info(
+                                f'curtain {o.id}: the outline cut {cap:.2f} m would straddle the '
+                                f'tile\'s far edge ({tile_far:.2f} m): {on_:.2f} m, on the tile')
+                            cap = on_
                     if cap < total:
                         self.get_logger().info(f'curtain {o.id}: the course outline {t_out:.2f} m '
                                                f'ahead: crossing {cap:.2f} m, not {total:.2f}')
