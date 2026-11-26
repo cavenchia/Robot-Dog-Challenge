@@ -5013,7 +5013,11 @@ class MissionRunner(Node):
             # tall (triangles rim ~10, ledge ~20 cm). B tr263, H tr268, C tr272 t2: the real
             # stairs typed triangles, h 0.60-0.67, a walk on took the dog up them)
             tall = 0.60 <= h_ <= RAIL_MAX and 0.6 <= w_ <= 1.1
-            if t.crossed or not (t.type == 'stairs' or t.id in hints or tall):
+            # (a remembered stairs hint only 0.50 m+ tall: K tr1483 t1, the real triangles
+            # (terrain_cell 1, once a stairs glimpse) "maybe the stairs ... no walk on", no
+            # recovery move left at tilt 23)
+            hint_ = t.id in hints and h_ >= 0.50
+            if t.crossed or not (t.type == 'stairs' or hint_ or tall):
                 continue
             tx, ty, tyaw_ = pose_xyyaw(t.entry_pose)
             if tall or t.type == 'stairs':
