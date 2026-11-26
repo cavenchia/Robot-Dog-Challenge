@@ -234,7 +234,8 @@ VLM_TIMEOUT_S  = 20.0   # wait for slow answers: giving up does not free the gat
 BACKLOG_N      = 12     # views kept while the VLM is busy / stalled, judged afterwards ...
 BACKLOG_GAP_S  = 2.5    # ... at least this far apart (bag/camera time), so a long stall keeps the whole stretch
 BACKLOG_MAX_S  = 90.0   # ... and dropped when older than this (wall time)
-VLM_MIN_GAP_S  = 2.0    # between VLM queries (the gateway rate-limits: HTTP 429 at ~1 query / 2.5 s)
+VLM_MIN_GAP_S  = 4.0    # integration (real dog 26 Nov full3: 5 HTTP 429 pauses, 4 timeouts at 2.0 s; was 2.0)
+                        # between VLM queries (the gateway rate-limits: HTTP 429 at ~1 query / 2.5 s)
 CLIP_MIN_GAP_S = 1.5    # between local CLIP queries (CPU)
 CLIP_THREADS   = 2
 REVISIT_S      = 30.0   # the same cell from the same heading is judged again only after this ...
@@ -2159,6 +2160,13 @@ class SceneNew(Node):
                 text = self.qr_near(t)
                 if text:
                     self.attach_qr(t, text, 'next to it on the map')
+                elif t.label == 'unk':
+                    # integration (real dog 26 Nov full3: the clinic poster with the QR, 'unk' at 01:09, went
+                    # out as M05): a QR read within 30 s of an undecided poster's sightings is its QR
+                    for text_, q_ in list(self.qrs.items()):
+                        if abs(q_['first'] - t.first) < 30.0 or abs(q_['first'] - t.last) < 30.0:
+                            self.attach_qr(t, text_, 'read within 30 s of it')
+                            break
         sv = self.confirmed(self.survivors)
         # M03: the conscious survivor = the one with a QR code
         with_qr = [t for t in sv if t.label == 'qr']
@@ -2183,7 +2191,13 @@ class SceneNew(Node):
             if m03 is None:
                 # the QR is beside the conscious survivor: until the poster itself is recognised, report M03
                 # at the QR (same cell, same room)
-                rp.submit('M03', qroom or self.room_before(q['first']) or '', '', qcell or q.get('guess'),
+                qroom = qroom or self.room_before(q['first']) or self.room_around(q['first'], q['first'])
+                if not qroom and qcell is not None:
+                    # integration (full3: M03 never sent, 'scene_type not known yet'): the nearest decided room
+                    near_ = sorted((math.dist(c, qcell), self.cell_room(c)[0]) for c in list(self.cells)
+                                   if self.cell_room(c)[0])
+                    qroom = near_[0][1] if near_ and near_[0][0] < ROOM_GUESS_M else None
+                rp.submit('M03', qroom or '', '', qcell or q.get('guess'),
                           why=f'at QR "{qr_text[:30]}" (poster not recognised yet)'
                               + ('' if qcell else (', pos guessed' if q.get('guess') else ', no pos')))
         # M05: the survivor WITHOUT a QR code. The QR message says nothing about where it is (rules 2026-11-24).
@@ -2191,8 +2205,16 @@ class SceneNew(Node):
         # be read) is that one survivor seen several times. dog_2026-11-23: measured at 20 s (good odometry, no
         # room in view), seen again by the toy stove at 45 s ('kitchen', odometry broken, position only guessed).
         # -> pos from the best measured sighting, room from the views that showed the poster with its room.
-        unk = [t for t in sv if t.label == 'unk' and time.time() - t.last > QR_SAME_TIME_S + 1.0]
+        # (integration, full3: and 20 s after it was first seen, the QR's chance to be read and paired)
+        unk = [t for t in sv if t.label == 'unk' and time.time() - t.last > QR_SAME_TIME_S + 1.0 and
+               time.time() - t.first > 20.0]
         noqr = [t for t in sv if t.label == 'noqr'] + unk
+        hint_ = None
+        if QR_HINT_M05:
+            for text in sorted(self.qrs, key=lambda k: self.qrs[k]['first']):
+                hint_ = qr_room_hint(text)
+                if hint_:
+                    break
         if noqr:
             t = max(noqr, key=lambda t: (t.measured(), t.label == 'noqr', t.score))   # measured pos first
             seen = Counter()
@@ -2202,18 +2224,20 @@ class SceneNew(Node):
                 r, src = seen.most_common(1)[0][0], 'seen with' + (f' (over {len(noqr)} tracks)' if len(noqr) > 1 else '')
             else:
                 r, src = self.room_of(t)
+            if hint_:
+                r, src = hint_, 'the QR hint'      # integration: the organisers' hint beats a view's room
             rp.submit('M05', r or '', '', t.cell(),
                       why=f'survivor #{t.id} without QR, room by {src}{self.why_pos(t)}')
-        elif QR_HINT_M05 and self.qrs:
-            # integration: no QR-less poster seen: the room a QR names ("My friend is in the market.")
-            for text in sorted(self.qrs, key=lambda k: self.qrs[k]['first']):
-                r = qr_room_hint(text)
-                if r:
-                    cells_ = [c for c in list(self.cells) if self.cell_room(c)[0] == r]
-                    rp.submit('M05', r, '', cells_[0] if cells_ else None,
-                              why=f'room named by QR "{text[:40]}" (poster not seen)'
-                                  + ('' if cells_ else ', no pos'))
-                    break
+        elif hint_:
+            # integration: no QR-less poster seen: the room a QR names ("My friend is in the market."). Its pos
+            # is that room's decided cell, else fixed at the first send (full3: 9 M05 sends as the
+            # placeholder followed the dog)
+            cells_ = [c for c in list(self.cells) if self.cell_room(c)[0] == hint_]
+            pos = cells_[0] if cells_ else getattr(self, 'hint_m05_pos', None)
+            if pos is None:
+                pos = self.hint_m05_pos = tuple(self.last_good_cell or (0.0, 0.0))
+            rp.submit('M05', hint_, '', pos,
+                      why=f'room named by the QR (poster not seen)' + ('' if cells_ else ', pos a placeholder'))
 
     # ---------- outputs ----------
     def draw_debug(self, small, signs, faces):
