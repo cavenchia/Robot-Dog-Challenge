@@ -427,3 +427,8 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   10-25 deg on a tile with the next cell (unvisited or final) straight ahead within 20 deg: one slow walk
   in, once a spot, tilt-rise stop, never onto a stairs / 0.60 m+ track footprint (lean_walk_ahead, also
   tried first in tile_recover at 15-25 deg).
+- 26 Nov 2026 15:02Z (caven: "regardless of whether the other side is free, can the dog cross? once in ai
+  mode ... the dog will make it across as long as the approach was square"): once squared up at the stairs,
+  commit to the AI climb. No far-side check; the "not the stairs" exit only after 1.2 m of REAL odometry
+  with no pitch-up; AI first step range 0.08-0.28 m; with no odometry progress the AI speed steps up to
+  the 0.20 m/s cap. The operator override and the TA one-cell caps (by odometry) still stop it.

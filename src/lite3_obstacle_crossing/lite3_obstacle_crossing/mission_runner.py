@@ -2222,6 +2222,15 @@ class MissionRunner(Node):
                                    throttle_duration_sec=10.0)
             self.turn_spots = st_
             return False
+        zt_s = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        rl_s = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
+        if BOX_TILES and (self.raised() or self.up_on_box()) and (
+                (zt_s is not None and zt_s[1] >= math.radians(8.0)) or
+                (rl_s is not None and rl_s >= math.radians(8.0))):
+            # no stepped turn from a tilt or roll of 8+ deg on a tile (real dog 26 Nov fullB1:
+            # 175-177 deg stepped turns at tilt 9 roll 8-9 on tile tops)
+            self.log('stepped turn: tilted 8+ deg on a tile: not starting' + self.lean_txt())
+            return False
         self.turn_spots = st_ + [(now_t, robot[0], robot[1])]
         lean0 = self.leaning_steep(10.0)
         # (what each step really turned comes off err, not what it asked: F tr1309 t1 on the
@@ -4423,13 +4432,19 @@ class MissionRunner(Node):
         now_t = time.monotonic()
         spots = [h for h in getattr(self, 'walk_off_spots', []) if now_t - h[2] < 60.0]
         self.walk_off_spots = spots
-        if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3 for h in spots):
+        if any(math.hypot(h[0] - robot[0], h[1] - robot[1]) < 0.3 and
+               (len(h) < 4 or abs(math.atan2(math.sin(h[3] - robot[2]),
+                                             math.cos(h[3] - robot[2]))) < math.radians(25.0))
+               for h in spots):
+            # (per heading: after a turn step the way straight off is a new one. E tr1359 /
+            # L tr1363r t1: one refused try in the first second, then "tried here already"
+            # for 60+ s while the stepped turns changed the heading)
             self.get_logger().info(f'{why}: walk off tried here already: stepped turns',
                                    throttle_duration_sec=5.0)
             return None
         if MissionRunner.junction_look(self, robot, self.time_left(), 0.0):
             return None             # looked around in 30 deg steps: face() goes on the same way
-        self.walk_off_spots.append((robot[0], robot[1], now_t))
+        self.walk_off_spots.append((robot[0], robot[1], now_t, robot[2]))
         self.log(f'{why}: no turn on the tile, walking straight off first')
         if self.step_off_terrain(robot):
             return True
@@ -5949,6 +5964,10 @@ class MissionRunner(Node):
         (nx, ny), _ = cell_centre(cells, n)
         e = math.atan2(ny - robot[1], nx - robot[0]) - robot[2]
         if abs(math.atan2(math.sin(e), math.cos(e))) > math.radians(20.0):
+            self.get_logger().info(
+                f'{why}: lean walk ahead: {n} is '
+                f'{math.degrees(abs(math.atan2(math.sin(e), math.cos(e)))):.0f} deg off the '
+                'heading (straight ahead only)', throttle_duration_sec=10.0)
             return False
         spots = self.__dict__.setdefault('lean_walk_spots', [])
         if any(math.hypot(a - robot[0], b - robot[1]) < 0.3 for a, b in spots):

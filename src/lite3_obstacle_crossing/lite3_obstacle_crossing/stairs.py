@@ -114,7 +114,10 @@ def default_stairs(run):
 # ===================== AI gait STAIRS (Iyaad's, knobs to tune on the dog) =====================
 AI_MAX_SPEED = 0.20         # m/s hard cap, whatever stairs_ai_speed says (AI is FAST)
 AI_EXIT_M = 0.5             # walk on this far once level past the stairs, then leave AI
-AI_FIND_CLIMB_M = 0.8       # no nose-up pitch within this far: not stairs, leave AI and give up
+AI_FIND_CLIMB_M = 1.2       # no nose-up pitch within this far (REAL odometry): not stairs, leave AI
+# caven 26 Nov 15:02Z: once squared up, commit; the AI gait gets the dog across. Real dog
+# stairs_one: "no pitch change after 1.08 m" was commanded distance, the dog stood at the
+# first step (HANDOVER stuck at (0.20,0.03)). The find-climb check counts odometry only
 # TA rule: AI on at most 1 cell before the stairs and off at most 1 cell after.
 CELL_M = 1.02
 AI_MAX_ENTER_M = 0.9        # enter AI only this close to the first step (inside the cell before)
@@ -165,7 +168,9 @@ def ai_label_check(run):
     h = float(o.entry_step_height)
     # a track already typed stairs: its first step may drift a little after typing (sims read
     # the real stairs 0.14-0.19); up to the stairs-shaped cap (22 cm), not the typing range
-    hi = max(hi, 0.22)
+    # (0.08-0.28: the LiDAR over-reads the first step 5-8 cm, the real stairs read 0.233 on the
+    # real dog stairs_one and depth 0.13-0.14; caven 26 Nov 15:02Z, commit once square)
+    lo, hi = min(lo, 0.08), max(hi, 0.28)
     if not lo <= h <= hi:
         return False, f'first step {h:.3f} m outside the stairs range {lo:.2f}-{hi:.2f} m'
     inner = getattr(t, 'inner_height', None) if t is not None else None
@@ -227,7 +232,9 @@ def _went(run, start, trk):
     if start is None or run.odom_pose() is None:
         return went_t
     went_o = _along(run, start)
-    return went_o if abs(went_o - went_t) < 0.5 + 0.5 * went_t else went_t
+    # odometry unless it jumped AHEAD of the command (FAST-LIO on the stairs); behind it is the
+    # dog not moving (real dog stairs_one: stood at the first step while the command ran on)
+    return went_o if went_o <= went_t + 0.5 else went_t
 
 
 def _check_ai(run, trk):
@@ -265,7 +272,15 @@ def _heading_hold(run, trk):
     return max(-HOLD_WZ, min(HOLD_WZ, -HOLD_K * err))
 
 
-def _phase(run, name, speed, max_m, done, start, trk):
+def _odom_went(run, start, trk):
+    """Distance walked by odometry alone (no commanded-distance fallback); the commanded one
+    when there is no odometry at all."""
+    if start is None or run.odom_pose() is None:
+        return trk['est']
+    return _along(run, start)
+
+
+def _phase(run, name, speed, max_m, done, start, trk, real=False):
     """Walk forward at `speed` until done(pitch_deg) is true. Returns True when it was, False
     past max_m (cumulative from the AI start). Raises _AiTimeout past the AI distance/time caps."""
     run.state(name)
@@ -291,9 +306,19 @@ def _phase(run, name, speed, max_m, done, start, trk):
             continue
         if done(pitch_deg):
             return True
-        if went > max_m:
-            run.log.warn(f'{name}: no pitch change after {went:.2f} m')
+        w_ = _odom_went(run, start, trk) if real else went
+        if w_ > max_m:
+            run.log.warn(f'{name}: no pitch change after {w_:.2f} m'
+                         + (' (odometry)' if real else ''))
             return False
+        if real and time.monotonic() - trk.get('t_kick', trk['t0']) > 3.0 and \
+                _odom_went(run, start, trk) < 0.03 + trk.get('kick_at', 0.0) and \
+                speed < AI_MAX_SPEED - 1e-3:
+            # not moving in AI at this speed (real dog stairs_one: vx 0.12 for 12 s, odom
+            # 0.04 m): a little faster, up to the AI cap
+            speed = min(AI_MAX_SPEED, speed + 0.04)
+            trk['t_kick'], trk['kick_at'] = time.monotonic(), _odom_went(run, start, trk)
+            run.log.warn(f'{name}: no progress in AI for 3 s: {speed:.2f} m/s')
         run.velocity(speed, 0.0, _heading_hold(run, trk))
         trk['est'] += speed / RATE
         time.sleep(1.0 / RATE)
@@ -317,7 +342,7 @@ def ai_stairs(run):
         run.enter_ai()
         trk['t0'] = time.monotonic()
         if not _phase(run, 'STAIRS:AI_UP_START', speed, AI_FIND_CLIMB_M,
-                      lambda pd: pd > CLIMB_DEG, start, trk):
+                      lambda pd: pd > CLIMB_DEG, start, trk, real=True):
             went = _went(run, start, trk)
             run.stop()
             run.exit_ai('no climb: not stairs')
