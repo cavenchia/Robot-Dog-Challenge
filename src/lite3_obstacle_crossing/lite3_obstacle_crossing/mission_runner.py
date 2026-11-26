@@ -1743,6 +1743,11 @@ class MissionRunner(Node):
         err = math.atan2(math.sin(err), math.cos(err))
         if abs(err) < math.radians(min_deg):
             return
+        if BOX_TILES and not look and self.leaning_steep(10.0) and \
+                not self.leaning_steep(15.0) and abs(err) > math.radians(30.0) and \
+                MissionRunner.lean_turn(self, robot, err):
+            self.sleep(dwell)
+            return
         if BOX_TILES and self.leaning_steep(12.0):
             # leaning 12+ deg, on a tracked cell or not: no turn to face anything (F tr319 t1:
             # rolled 21 half over terrain_cell 6's edge with no track under it, "looking at
@@ -1963,6 +1968,56 @@ class MissionRunner(Node):
                     return
         self.turn(err)
         self.sleep(dwell)
+
+    def lean_turn(self, robot, err):
+        """caven 26 Nov 13:00Z card "Yes, stepped turns": leaning 10-15 deg on a tile (not the
+        stairs) with no way ahead or back: turns in 30 deg steps (terrain_turn_max_deg) with
+        the settle pause, stopping if the tilt rises 5 deg over the start or reaches 15, or a
+        step stalls; then the straight walk in (lean_walk_ahead). Once a spot (0.3 m). L
+        tr1298 t1: all 4 done, 13-14 deg on the blocks past the curtain, the final cell 96 deg
+        to the side, a step edge behind: no turn, handover. True if it turned."""
+        under = self.track_under(robot)
+        if not (self.raised() or self.up_on_box() or under is not None) or \
+                (under is not None and under[0].type in NO_TURN_TYPES) or self.map is None:
+            return False
+        spots = self.__dict__.setdefault('lean_turn_spots', [])
+        if any(math.hypot(a - robot[0], b - robot[1]) < 0.3 for a, b in spots):
+            return False
+        g = Grid.from_msg(self.map)
+        half = self.config.robot_length / 2
+        fwd = free_distance(g, robot[0], robot[1], robot[2], skip=0.2, max_range=1.0,
+                            half_width=0.2) - half - 0.08
+        if fwd >= 0.10 and abs(err) < math.radians(20.0):
+            return False            # a way on ahead: that first
+        e2 = self.sweep_ok(robot, err)
+        if e2 is None:
+            return False
+        spots.append((robot[0], robot[1]))
+        zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        t0 = zt0[1] if zt0 is not None else math.radians(12.0)
+        step = math.radians(self.get_parameter('terrain_turn_max_deg').value)
+        self.log(f'leaning {math.degrees(t0):.0f} deg on a tile: turning '
+                 f'{math.degrees(e2):.0f} deg in {math.degrees(step):.0f} deg steps '
+                 '(caven 26 Nov card)')
+        self.box_gait_if_raised('lean turn')
+        self.stop()
+        self.sleep(self.get_parameter('terrain_turn_pause').value)
+        left = e2
+        while abs(left) > math.radians(5.0):
+            part = max(-step, min(step, left))
+            done = self.turn(part)
+            self.stop()
+            self.sleep(self.get_parameter('terrain_turn_pause').value)
+            zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if zt is not None and (zt[1] > t0 + math.radians(5.0) or
+                                   zt[1] >= math.radians(15.0)):
+                self.log(f'lean turn: tilt rose to {math.degrees(zt[1]):.0f} deg: no more steps')
+                break
+            if done is not None and done < abs(part) / 3:
+                self.log(f'lean turn: a step stalled ({math.degrees(done):.0f} deg)')
+                break
+            left -= math.copysign(abs(done) if done is not None else abs(part), part)
+        return True
 
     def turn_room_shuffle(self, robot, err):
         """Level (under 8 deg) on a tile top with the turn's body sweep hitting a wall both

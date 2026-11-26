@@ -394,3 +394,6 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 12:46Z (card "Yes, one shuffle"): level (under 8 deg) on a tile top with the turn's
   body sweep blocked both ways: one slow 0.05-0.25 m move on or back to where the turn clears, once a
   spot, then the turn (LITE3_TURN_SHUFFLE).
+- 26 Nov 2026 13:00Z (card "Yes, stepped turns"): leaning 10-15 deg on a tile (not the stairs), the
+  next cell 30+ deg to the side: turns in 30 deg steps with the settle pause, stopping if the tilt
+  rises 5 deg or reaches 15 or a step stalls, once a spot; then the straight walk in (lean_turn).
