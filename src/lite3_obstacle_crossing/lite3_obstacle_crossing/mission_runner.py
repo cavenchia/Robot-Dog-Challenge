@@ -2025,7 +2025,60 @@ class MissionRunner(Node):
                 self.log(f'lean turn: a step stalled ({math.degrees(done):.0f} deg)')
                 break
             left -= math.copysign(abs(done) if done is not None else abs(part), part)
+            MissionRunner.turn_recentre(self, ' (lean turn)')
         return True
+
+    def turn_recentre(self, why=''):
+        """caven 26 Nov 13:20Z: turning on a terrain tile, keep to the cell's middle (full8:
+        lost its centre turning on the triangles). Between turn steps on a tile, level under
+        10 deg, base 0.08+ m from the cell centre: one slow straight move towards it (forward/
+        sideways mix, 0.08 m/s), at most 0.15 m, only as far as the SLAM map is clear, stopping
+        if the tilt rises 3 deg. Not on the stairs. LITE3_TURN_RECENTRE=false turns it off."""
+        if os.environ.get('LITE3_TURN_RECENTRE', 'true').lower() in ('0', 'false', 'no') or \
+                getattr(self, 'cells', None) is None or self.map is None:
+            return
+        robot = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame)
+        zt0 = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+        if robot is None or zt0 is None or zt0[1] >= math.radians(10.0):
+            return
+        under = self.track_under(robot)
+        if not (self.raised() or self.up_on_box() or under is not None) or \
+                (under is not None and under[0].type in NO_TURN_TYPES):
+            return
+        c_ = self.cells.of(robot[0], robot[1])
+        if c_ is None:
+            return
+        (mx, my), _ = cell_centre(self.cells, c_)
+        dx, dy = mx - robot[0], my - robot[1]
+        off = math.hypot(dx, dy)
+        if off < 0.08:
+            return
+        mv = math.atan2(dy, dx)
+        rel = mv - robot[2]
+        g = Grid.from_msg(self.map)
+        ext = abs(math.cos(rel)) * self.config.robot_length / 2 + abs(math.sin(rel)) * 0.19
+        room = free_distance(g, robot[0], robot[1], mv, skip=0.0, max_range=1.0,
+                             half_width=0.15) - ext - 0.05
+        d = min(off, 0.15, room)
+        if d < 0.04:
+            return
+        self.log(f'turning on a tile{why}: {off:.2f} m off the cell middle, {d:.2f} m back '
+                 'towards it (caven 26 Nov)')
+        sp = 0.08
+        vx, vy = sp * math.cos(rel), sp * math.sin(rel)
+        end = time.monotonic() + d / sp
+        while time.monotonic() < end:
+            self.check_pause()
+            t = Twist()
+            t.linear.x, t.linear.y = vx, vy
+            self.cmd_pub.publish(t)
+            time.sleep(0.05)
+            zt = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
+            if zt is not None and zt[1] > zt0[1] + math.radians(3.0):
+                self.log(f're-centre: tilt rose to {math.degrees(zt[1]):.0f} deg: stopped')
+                break
+        self.stop()
+        self.sleep(0.5)
 
     def turn_room_shuffle(self, robot, err):
         """Level (under 8 deg) on a tile top with the turn's body sweep hitting a wall both
@@ -2134,6 +2187,7 @@ class MissionRunner(Node):
                     [(time.monotonic(), robot[0], robot[1], sgn_)]
                 return False
             err -= part
+            MissionRunner.turn_recentre(self, ' (stepped turn)')
         return True
 
     def face_to_walk(self, x, y, min_deg, dwell, force=False):
