@@ -7270,7 +7270,8 @@ class MissionRunner(Node):
                     float(getattr(o, 'max_height', 0.0) or 0.0) >= 0.55 and \
                     not any(t.type in ('curtain', 'curtain?') and t.id != o.id and
                             math.hypot(*(a_ - b_ for a_, b_ in zip(pose_xyyaw(t.entry_pose)[:2],
-                                                                     (x, y)))) < 1.2
+                                                                     (x, y)))) < 1.2 and
+                            not MissionRunner.handrail_of(self, t, x, y, yaw)
                             for t in (self.obstacles.obstacles if self.obstacles else [])) and \
                     (o.id in state['inspected'] or o.id in getattr(self, 'hint_ids', ()) or
                      o.id in getattr(self, 'ever_stairs', ())):
@@ -7550,6 +7551,18 @@ class MissionRunner(Node):
             self.log(f'room cells: {sorted(out)}; dropped: {", ".join(why) or "none"}')
         return out
 
+    def handrail_of(self, t, x, y, yaw):
+        """Is curtain track t a handrail of the stairs-shaped track entered at (x, y, yaw)? Its
+        face runs along the climb (yaw 65-115 deg off), within 0.65 m of the centreline, from
+        0.3 m before the entry to 1.3 m past it. Real dog 26 Nov launch 18:44: the real stairs,
+        unknown 43 h 0.86, never crossed: curtain tracks 16/17/27 0.43-0.51 m either side on
+        the rails vetoed it (the 1.2 m no-curtain rule)."""
+        tx, ty, tyaw = pose_xyyaw(t.entry_pose)
+        dx, dy = tx - x, ty - y
+        along = dx * math.cos(yaw) + dy * math.sin(yaw)
+        side = -dx * math.sin(yaw) + dy * math.cos(yaw)
+        return abs(math.cos(tyaw - yaw)) < 0.42 and abs(side) <= 0.65 and -0.3 <= along <= 1.3
+
     def room_photos(self, robot):
         """In the corridor cell in front of an open LiDAR room not yet looked into: to the
         cell's middle, square up facing the room, a look straight in and 30 deg to each side
@@ -7605,12 +7618,16 @@ class MissionRunner(Node):
                         self.__dict__.setdefault('dead_end_clear', set()).add(r)
                     else:
                         self.__dict__.setdefault('look_room_cells', set()).add(r)
-                if off == 0.0 and ans and ans.get('scene_type') not in (None, '', 'none') and \
-                        (ans.get('survivor') or ans.get('objects') or
-                         ans.get('hazard') not in (None, '', 'none')):
+                if off == 0.0 and ans and not ans.get('error') and \
+                        ans.get('brain') != 'none' and \
+                        str(ans.get('scene_type') or 'none').strip().lower() not in \
+                        ('', 'none', 'null', 'corridor', 'empty'):
                     # caven 2026-11-21 13:05: skip the side photos if the straight one
-                    # already covers the room
-                    self.log(f'room {r}: the straight photo covered it: no side photos')
+                    # already covers the room. 26 Nov (9 min budget): any named room in the
+                    # straight answer covers it; the +-30 deg photos only when that answer is
+                    # missing, an error, or no room
+                    self.log(f'room {r}: the straight photo named the room '
+                             f'({ans.get("scene_type")}): no side photos')
                     break
                 for k, o in list((getattr(self, 'items', None) or {}).items()):
                     if k not in self.scanned and self.item_in_view(k):
@@ -12168,6 +12185,13 @@ class MissionRunner(Node):
                     # scorer's 0.3 m line (E tr894 t2 stopped 0.30 m in by the truth, 0.28 m
                     # of drift, "0.3 m inside False")
                     mx_, my_ = mx_ + 0.2 * ox, my_ + 0.2 * oy
+                    # and 0.15 m towards any other outline side of this cell: the scorer's line
+                    # can be across the gap's way (D tr1189 t2: out sideways, stopped at the
+                    # middle (0.7,4.6), the map 0.23 m ahead, truth 1 cm short of 0.3 m past
+                    # the row's inner line). 0.36 m from that wall, along it
+                    for sx_, sy_ in outward_sides(self.bounds, mx_, my_, near=0.75):
+                        if abs(sx_ * ox + sy_ * oy) < 0.5:
+                            mx_, my_ = mx_ + 0.15 * sx_, my_ + 0.15 * sy_
                     if math.hypot(mx_ - robot[0], my_ - robot[1]) > 0.15:
                         self.log(f'exit: to the final cell\'s middle ({mx_:.1f},{my_:.1f}) for '
                                  'the stop')

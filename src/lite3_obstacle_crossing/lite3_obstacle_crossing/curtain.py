@@ -73,12 +73,27 @@ class CurtainView:
             self.log.warn('CURTAIN_CHECK: no camera image')
             return None
         p = self.cm.p
+        cap = float(timeout or p['vlm_timeout'])
         hold = self._scene_hold()
+        t0 = time.monotonic()
         try:
             if hold is not None:    # the scene node (scene_agnes) pauses its own queries meanwhile
-                hold(float((timeout or p['vlm_timeout']) + 2.0))
-            return vlm.ask(p['vlm_url'], p['vlm_group'], prompt, image_msg=img,
-                           timeout=timeout or p['vlm_timeout'], log=self.log)
+                hold(cap + 2.0)
+            # 26 Nov full4: checks came back None in 2 s while scene queries had the gateway.
+            # The scene holds from now; vlm.ask waits out a 429 busy; any other failure is asked
+            # once more on a fresh image while the cap allows.
+            ans = vlm.ask(p['vlm_url'], p['vlm_group'], prompt, image_msg=img, timeout=cap,
+                          log=self.log)
+            left = cap - (time.monotonic() - t0)
+            if ans is None and left > 3.0:
+                self.log.warn(f'CHECK: no VLM answer: asking once more ({left:.1f} s left)')
+                time.sleep(1.0)
+                ans = vlm.ask(p['vlm_url'], p['vlm_group'], prompt,
+                              image_msg=self.image() or img, timeout=left - 1.0, log=self.log)
+            if ans is None:
+                self.log.warn(f'CHECK: no VLM answer in {time.monotonic() - t0:.1f} s '
+                              f'(cap {cap:.0f} s; the error is logged above)')
+            return ans
         finally:
             if hold is not None:
                 hold(0.0)
