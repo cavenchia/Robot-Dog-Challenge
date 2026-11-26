@@ -7641,10 +7641,12 @@ class MissionRunner(Node):
                 if (getattr(t_, 'confirmed', False) or str(t_.type).startswith('stairs')) and \
                         t_.type not in ('curtain', 'curtain?') and (
                         str(t_.type).startswith('stairs') or MissionRunner.tall_stairs(t_) or
-                        self.stairs_shaped_crossing(t_) or
-                        # (or any track 0.60-0.95 m tall and 0.5 m+ deep: J real_711 R144, the
+                        # (untyped ones 0.70 m+ only: E tr1447, the triangles at the medical
+                        # room's edge read h 0.61 w 0.95, "(2,2) not a room")
+                        (h_t >= 0.70 and self.stairs_shaped_crossing(t_)) or
+                        # (or any track 0.70-0.95 m tall and 0.5 m+ deep: J real_711 R144, the
                         # stairs seen as triangles 7 / 20, their cells (3,2)/(4,2) made rooms)
-                        (0.60 <= h_t <= 0.95 and float(getattr(t_, 'depth', 0.0) or 0.0) >= 0.5
+                        (0.70 <= h_t <= 0.95 and float(getattr(t_, 'depth', 0.0) or 0.0) >= 0.5
                          and float(getattr(t_, 'face_width', 0.0) or 0.0) <= 1.2)):
                     # (a stairs-wide face only: K tr1425, terrain_triangles 21 w 2.18 h 0.67 in
                     # the kitchen (0,0), "not a room")
