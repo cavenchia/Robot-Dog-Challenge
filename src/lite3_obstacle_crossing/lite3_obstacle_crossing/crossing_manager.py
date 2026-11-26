@@ -1629,9 +1629,14 @@ class CrossingManager(Node):
                     # unknown 3}, squared up on its last-seen pose, fell at its 18 cm edge
                     raise Aborted(f'stairs {o.id} seen in only {o.observations} clouds and not in '
                                   'view from the pre-stage pose: not crossing it blind')
+                refused_ = self.__dict__.setdefault('blind_refused', {})
                 if not BLIND_TILE_APPROACH and o.type not in ('curtain', 'stairs') and \
                         (str(o.type).startswith('terrain') or o.type in ('course_step', 'unknown')) and \
-                        not self.stairs_shaped_step(o):
+                        not self.stairs_shaped_step(o) and refused_.get(o.id, 0) < 2:
+                    # (twice at most per track, then the blind approach as before: R112 E tr1102,
+                    # B tr1105, the stairs' line-up spot on triangles 13/29, refused every
+                    # time, so neither the tile nor the stairs was ever crossed)
+                    refused_[o.id] = refused_.get(o.id, 0) + 1
                     # a tile not in view from the pre-stage pose: no blind APPROACH on its old
                     # pose. L tr1062/tr1023, E961, G957/G958 t1: that APPROACH ended with the
                     # front legs on the real edge (tilt 18-22), every crossing refused after
