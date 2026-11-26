@@ -612,7 +612,12 @@ class MissionRunner(Node):
                 # (either way over: the stairs tracked from their far side later, H tr1400/1401
                 # walked them west from (4,0) before stairs 24/26 were tracked from the east)
                 d_ = float(o.depth) - 0.15
-                if -0.15 <= al <= depth + 0.15 and abs(ac) <= w and (
+                # (and along the climb axis, within 35 deg: J tr1455 real_717, a walk
+                # (1.2,2.7)->(2.4,2.4) across terrain_cell 26 credited as the stairs)
+                wl_ = math.hypot(b[0] - a[0], b[1] - a[1])
+                along_ = wl_ > 0.3 and abs(ct * (b[0] - a[0]) + st * (b[1] - a[1])) >= \
+                    math.cos(math.radians(35.0)) * wl_
+                if along_ and -0.15 <= al <= depth + 0.15 and abs(ac) <= w and (
                         (al_a <= 0.15 and al_b >= d_) or (al_b <= 0.15 and al_a >= d_)):
                     self.log(f'climb: the walk ({a[0]:.1f},{a[1]:.1f})->({b[0]:.1f},{b[1]:.1f}) '
                              f'rose {top:+.2f} m over {o.type} {o.id}: the stairs are done '
