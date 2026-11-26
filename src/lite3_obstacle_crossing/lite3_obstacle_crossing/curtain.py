@@ -56,10 +56,11 @@ class CurtainView:
             return None
         return math.cos(yaw) * (x - r[0]) + math.sin(yaw) * (y - r[1])
 
-    def image(self, max_age=1.0):
-        """The latest camera image (sensor_msgs/Image), or None if none is newer than max_age."""
+    def image(self, max_age=1.5):
+        """The latest camera image (sensor_msgs/Image), or None if none is newer than max_age.
+        Waits up to 4 s (was 2: real dog 26 Nov full6 "no camera image")."""
         cam = getattr(self.cm, 'camera', None)
-        got = cam.get(max_age=max_age, wait=2.0) if cam is not None else \
+        got = cam.get(max_age=max_age, wait=4.0) if cam is not None else \
             getattr(self.cm, 'curtain_image', None)
         if got is None or time.monotonic() - got[0] > max_age:
             return None
