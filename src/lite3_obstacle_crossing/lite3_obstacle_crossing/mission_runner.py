@@ -7577,7 +7577,7 @@ class MissionRunner(Node):
             return set(getattr(self, '_room_cells_last', set()))
         self._room_cells_busy = True
         try:
-            out = self._room_cells()
+            out = MissionRunner._room_cells(self)
         finally:
             self._room_cells_busy = False
         self._room_cells_last = set(out)
