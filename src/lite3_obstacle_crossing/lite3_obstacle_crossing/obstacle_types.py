@@ -511,7 +511,12 @@ class Tracker:
                     # "on or past" / "runs over" a tile, 4 stairs tries lost
                     named = {}
                 if named and max(named.values()) < 3 and \
-                        best.type_votes.get('unknown', 0) >= 30 * max(named.values()):
+                        best.type_votes.get('unknown', 0) >= (
+                            8 if all(k.startswith('terrain') for k in named) else 30) * \
+                        max(named.values()):
+                    # (8x for terrain types, was 30x: real dog 26 Nov full2 replay, triangles 26 {unknown 22,
+                    # triangles 1} in the start cell, blocks 24 {unknown 10, blocks 1} past the
+                    # left wall. Real tiles early on read {terrain 2, unknown 5}: kept)
                     # one or two named votes in hundreds of unknown looks is noise, not a type:
                     # D tr98 t2's real stairs {unknown 1890, triangles 1} were "triangles" and
                     # never tried as the stairs
