@@ -112,6 +112,11 @@ STUCK_HANDOVER_S = float(os.environ.get('LITE3_STUCK_HANDOVER_S', '60') or 0.0)
 TURN_ROLL_MAX = 15.0
 # the final cell is one more cell outside the maze, past the exit gap (caven 25 Nov, real
 # course). LITE3_FINAL_OUTSIDE=true or the exit step's final_outside: true (mission_auto.yaml)
+# the final stop (caven 26 Nov: "stop in the final cell for 3 seconds with all four feet inside
+# and clear of the frame"): held FINAL_HOLD_S still; the feet stand about FOOT_X ahead/behind
+# and FOOT_Y beside the body centre, and stay FOOT_CLEAR inside the cell's frame
+FINAL_HOLD_S = float(os.environ.get('LITE3_FINAL_HOLD_S', '4.0'))
+FOOT_X, FOOT_Y, FOOT_CLEAR = 0.20, 0.15, 0.12
 FINAL_OUTSIDE = os.environ.get('LITE3_FINAL_OUTSIDE', 'false').lower() in ('true', '1', 'yes')
 # walked out with must-dos done but scans wanted: back in for them. Off since 25 Nov (caven card)
 SCAN_BACK_IN = os.environ.get('LITE3_SCAN_BACK_IN', 'false').lower() in ('true', '1', 'yes')
@@ -12041,10 +12046,12 @@ class MissionRunner(Node):
                                  'the final cell')
                 self.log(f'exit: stopped in the final cell at ({robot[0]:.1f},{robot[1]:.1f}), '
                          f'{"outside the maze, " if outside else ""}facing the drone target')
-                # and still for 2 s before the run ends (H tr522 t2: the stop was scored while
-                # the dog still drifted)
+                # and still before the run ends (H tr522 t2: the stop was scored while the dog
+                # still drifted). FINAL_HOLD_S (4 s): the stop counts after 3 s still with all
+                # four feet inside (caven 26 Nov). The drone's step out comes after this
                 self.stop()
-                self.sleep(2.0)
+                self.log(f'exit: holding still {FINAL_HOLD_S:.1f} s for the final stop')
+                self.sleep(FINAL_HOLD_S)
             return True
         gait = self.get_parameter('explore_walk_gait').value
         if robot is not None and gait and self.bounds is not None:
@@ -12121,7 +12128,44 @@ class MissionRunner(Node):
             self.log(f'exit: only {past:.2f} m past the outline after the walk out: not in the '
                      'final cell outside')
             return None
+        # all four feet FOOT_CLEAR inside the final cell's frame (caven 26 Nov): the rear feet
+        # past the gap's frame, the front ones short of the far side
+        lo, hi = FOOT_X + FOOT_CLEAR, cell - FOOT_X - FOOT_CLEAR
+        if past < lo:
+            self.log(f'exit: {past:.2f} m past the outline: {lo + 0.05 - past:.2f} m on, the rear '
+                     'feet clear of the frame')
+            self.walk_straight(lo + 0.05 - past, gait, ignore=far_ids)
+        elif past > hi:
+            self.log(f'exit: {past:.2f} m past the outline: backing {past - hi + 0.05:.2f} m, '
+                     'the front feet clear of the far frame')
+            self.back_off(past - hi + 0.05)
+        now = lookup_xyyaw(self.tf_buffer, self.frame, self.robot_frame) or now
+        self.final_feet_log(now, lu, lv, cell, math.atan2(oy, ox))
         return now
+
+    def final_feet_log(self, now, lu, lv, cell, out_yaw):
+        """Log the final pose and the smallest foot-to-frame clearance (feet at +-FOOT_X,
+        +-FOOT_Y; the final cell taken as the one past the outline in the walk-out direction,
+        across centred on the grid's cell lines)."""
+        try:
+            b = self.bounds
+            u2, v2 = b.local(now[0], now[1])
+            along = abs(lu) >= abs(lv)
+            past = (u2 - b.xmax if lu > 0 else b.xmin - u2) if along else \
+                (v2 - b.ymax if lv > 0 else b.ymin - v2)
+            a = (v2 - b.ymin) if along else (u2 - b.xmin)
+            off = a - (math.floor(a / cell) + 0.5) * cell        # across, from the cell's middle
+            yaw_l = now[2] - out_yaw                            # body yaw off the way out
+            c_, s_ = abs(math.cos(yaw_l)), abs(math.sin(yaw_l))
+            ext_a = FOOT_X * c_ + FOOT_Y * s_                     # feet reach along / across
+            ext_c = FOOT_X * s_ + FOOT_Y * c_
+            clear = min(past - ext_a, cell - past - ext_a, cell / 2 - abs(off) - ext_c)
+            self.log(f'exit: final pose ({now[0]:.2f},{now[1]:.2f}) yaw {math.degrees(now[2]):.0f}, '
+                     f'{past:.2f} m past the outline, {off:+.2f} m across: smallest foot-to-frame '
+                     f'clearance {clear:.2f} m' + ('' if clear >= FOOT_CLEAR else
+                                                   f' (under {FOOT_CLEAR:.2f})'))
+        except Exception as e:      # noqa: BLE001 - a log line only
+            self.log(f'exit: final pose log failed: {e!r}')
 
     def final_mode(self):
         return bool(self.get_parameter('exit_final_cell').value)
@@ -14224,8 +14268,9 @@ class MissionRunner(Node):
                 self.log(f'exit: time up in a cell on the exit wall at ({robot[0]:.1f},'
                          f'{robot[1]:.1f}), facing ({ox:.1f},{oy:.1f}) out: stopping here '
                          'as the final cell')
-            # no turn: the stop counts after 2 s standing still
-            for _ in range(10):
+            # no turn: the stop counts after 3 s standing still (caven 26 Nov): FINAL_HOLD_S
+            self.log(f'exit: holding still {FINAL_HOLD_S:.1f} s for the final stop')
+            for _ in range(int(FINAL_HOLD_S * 10)):
                 self.stop()
                 time.sleep(0.1)
         self.log('MISSION COMPLETE' + (f' (skipped steps {self.skipped})' if self.skipped else ''))

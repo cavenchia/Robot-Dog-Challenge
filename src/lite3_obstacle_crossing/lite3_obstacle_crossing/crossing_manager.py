@@ -2368,7 +2368,46 @@ class CrossingManager(Node):
 
     def plan_type(self, o):
         """The type whose plan and gait a crossing of o uses."""
-        return 'stairs' if self.stairs_shaped_step(o) else o.type
+        return 'stairs' if self.stairs_shaped_step(o) or self.vlm_stairs(o) else o.type
+
+    def vlm_stairs(self, o):
+        """STAIRS_CHECK said yes for this track (stairs_check.py)."""
+        return o is not None and self.__dict__.get('stairs_verdicts', {}).get(o.id) is True
+
+    def stairs_check(self, o, gh):
+        """STAIRS_CHECK (stairs_check.py) once per track, squared up at the line-up spot: only a
+        borderline track (0.40 m+ tall, not stairs-shaped), on the real dog (curtain_check
+        'vlm'). caven 26 Nov "yes sure" to a VLM stairs photo check."""
+        import os
+        if self.p.get('curtain_check') != 'vlm' or \
+                os.environ.get('LITE3_STAIRS_CHECK', 'true').lower() in ('0', 'false', 'off', 'no'):
+            return
+        ty_ = str(o.type)
+        h = float(getattr(o, 'max_height', 0.0) or 0.0)
+        if h < 0.40 or self.stairs_shaped_step(o) or not (
+                ty_ in ('stairs', 'stairs?', 'unknown', 'course_step') or ty_.startswith('terrain')):
+            return
+        verdicts = self.__dict__.setdefault('stairs_verdicts', {})
+        if o.id not in verdicts:
+            from .curtain import CurtainView
+            from .stairs_check import STAIRS_CHECK
+            self.set_state('STAIRS_CHECK', gh)
+            self.send_vel()
+            try:
+                verdicts[o.id] = STAIRS_CHECK(CurtainView(self, o))
+            except Aborted:
+                raise
+            except Exception as e:      # a bug in the check: as before
+                self.get_logger().error(f'STAIRS_CHECK failed: {e!r}; crossing as before')
+                verdicts[o.id] = None
+        v = verdicts[o.id]
+        if v is False and ty_ == 'stairs':
+            raise Aborted(f'STAIRS_CHECK: {ty_} {o.id} (h {h:.2f}, not stairs-shaped) is not the '
+                          f'stairs: {NOT_PASSABLE}')
+        self.get_logger().info(f'STAIRS_CHECK: {ty_} {o.id} h {h:.2f}: '
+                               + ('the stairs: crossing with the stairs plan' if v else
+                                  'not the stairs: crossing as before' if v is False else
+                                  'no answer: crossing as before'))
 
     def multi_cell(self, o, plan):
         """A track deeper than multi_cell_depth is cells back to back that the detector saw as
@@ -2842,6 +2881,8 @@ class CrossingManager(Node):
         o = self.square_up(o.id, gh)
         if o.type == 'curtain' and getattr(self, 'planned_type', '') == 'curtain':
             self.curtain_check(o, gh)
+        elif o.type != 'curtain':
+            self.stairs_check(o, gh)
         # The plan uses the depth seen from close up, which is the most accurate.
         self.planned_type = o.type      # what it was crossed as, for the result
         plan = self.config.plan(self.plan_type(o), o.depth, o.entry_step_height,
@@ -2888,7 +2929,8 @@ class CrossingManager(Node):
         # teammate can replace; its default runs this same plan (docs/STAIRS_FUNCTION.md)
         start = self.robot(p['global_frame'])
         total = sum(seg.distance for seg in plan)
-        if o.type == 'stairs' or (p.get('stairs_ai', False) and self.stairs_shaped_step(o)):
+        if o.type == 'stairs' or (p.get('stairs_ai', False) and (
+                self.stairs_shaped_step(o) or self.vlm_stairs(o))):
             # (stairs-shaped under another label: the AI stairs too, caven 2026-11-25 card
             # "Yes, AI when stairs-shaped"; with stairs_ai off it runs the same H-Step plan)
             from .stairs import STAIRS, StairsRun
@@ -3328,7 +3370,8 @@ class CrossingManager(Node):
             # (marked when it went the stairs way by its shape: the mission then runs its stairs
             # credit test, rise + ended across, on it. H tr1052 t2: triangles 16 crossed as the
             # stairs +0.13 m, no credit, the stairs hunted to the end)
-            sh_ = ' stairs-shaped' if done_as != 'stairs' and self.stairs_shaped_step(o) else ''
+            sh_ = ' stairs-shaped' if done_as != 'stairs' and (
+                self.stairs_shaped_step(o) or self.vlm_stairs(o)) else ''
             result.message = f'crossed obstacle {o.id}{sh_} ({done_as})'
             gh.succeed()
         except Aborted as e:

@@ -272,6 +272,12 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   the side and no straight walk off: one slow sideways walk (0.10 m/s, box gait, up to 0.6 m, map
   clear that side, until off), once a spot, before the stepped turns (LITE3_SIDE_WALK_OFF).
 
+- 26 Nov 2026 (caven, scoring rule): the final stop counts only after 3 s standing still in the
+  final cell with all four feet inside and clear of the frame. The mission holds 4 s
+  (LITE3_FINAL_HOLD_S) and, out in the final cell, walks on / backs off so the feet (about
+  +-0.20 m along, +-0.15 m across the body centre) stay 0.12 m+ inside the frame, logging the
+  smallest foot-to-frame clearance. The drone's 0.25 m step out comes only after the hold.
+
 ## D. Rooms, scans and reports
 
 1. Rooms open off the main corridor. Floor height is not a room cue. Detect rooms with the
@@ -292,6 +298,11 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 8. Survivor position: photo bearing + LiDAR range. Results go on the TA topics; the location
    report format is a placeholder until the organisers publish theirs. (12, 21 Nov)
 9. Room photos (D3) are on by default (`room_photos`, LITE3_ROOM_PHOTOS). (22 Nov)
+11. STAIRS_CHECK (stairs_check.py, real dog only): a borderline track (0.40 m+ tall, not
+    stairs-shaped) gets a VLM photo from the line-up spot with a broad OR prompt (steps, shiny
+    metal, tread/drain-cover plate, cross patterns, rails). Yes: stairs plan + stairs credit test;
+    two "no"s drop only a detector-typed 'stairs'; a clear shape fit is never asked, so a "no"
+    never stops it (LITE3_STAIRS_CHECK). (caven 26 Nov "yes sure", relayed with his message)
 10. M05 from the QR hint: with no QR-less survivor poster seen, M05 is sent with the room the QR
     message names ("My friend is in the market." -> market); a seen poster always replaces it
     (scene_agnes, SCENE_QR_HINT_M05, default on). (caven card 26 Nov "Yes, use the QR's room")
