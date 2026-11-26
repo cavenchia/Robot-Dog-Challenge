@@ -84,7 +84,7 @@ class DroneLaunch(Node):
         P('aruco_dict', 'DICT_4X4_50')
         P('aruco_ids', [-1])                # [-1] = any id
         # red, both ends of the hue circle (OpenCV H 0-179)
-        P('colour_hsv', '0,120,80,10,255,255;170,120,80,179,255,255')
+        P('colour_hsv', 'glow')             # 'glow' = lit ball in any colour, or HSV ranges
         P('colour_above_middle', True)      # the ball must be in the top half of the image
         P('colour_min_area', 60)            # px: the ball is ~20 px across at 320x240
         P('open_dist', 1.5)                 # m: a beam past this is open
@@ -356,7 +356,8 @@ class DroneLaunch(Node):
             topic = self.p['image_topic']
             self.image = None
             self.image_sub = self.create_subscription(
-                CompressedImage if topic.endswith('compressed') else Image, topic,
+                CompressedImage if topic.endswith(('compressed', '/scene/frame')) else Image,
+                topic,
                 lambda m: setattr(self, 'image', (time.monotonic(), m)),
                 QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
                 callback_group=self.cb)
@@ -424,8 +425,12 @@ class DroneLaunch(Node):
                 ids = tuple(i for i in self.p['aruco_ids'] if i >= 0)
                 hit = drone_aim.find_aruco(img, self.p['aruco_dict'], ids)
             else:
-                hit = drone_aim.find_colour(img, drone_aim.parse_hsv_ranges(self.p['colour_hsv']),
-                                            self.p['colour_min_area'])
+                if self.p['colour_hsv'].strip().lower() in ('', 'glow', 'any'):
+                    hit = drone_aim.find_glow(img)
+                else:
+                    hit = drone_aim.find_colour(
+                        img, drone_aim.parse_hsv_ranges(self.p['colour_hsv']),
+                        self.p['colour_min_area'])
         except Exception as e:          # noqa: BLE001 - a bad frame or no cv2: aim by LiDAR
             self.get_logger().error(f'drone: target finder failed: {e!r}')
             return None
