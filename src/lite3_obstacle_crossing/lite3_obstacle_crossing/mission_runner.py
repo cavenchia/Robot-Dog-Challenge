@@ -3057,7 +3057,7 @@ class MissionRunner(Node):
         cands = [o for o in self.obstacles.obstacles
                  if getattr(o, 'confirmed', False) and self.on_crossed_stairs(o) and
                  (o.type in ('stairs', 'unknown', 'course_step') or self.stairs_shaped(o)) and
-                 self.track_in_course(o)]
+                 self.track_in_course(o) and self.faces_back_over_stairs(o)]
         if not cands:
             self.log('exit: no way to the final cell from this side, and no far-side track of the '
                      'crossed stairs to cross back over')
@@ -3073,6 +3073,20 @@ class MissionRunner(Node):
             self.stairs_recross_now = False
         self.log(f'exit: stairs crossed back: {"yes" if ok else "no"}')
         return bool(ok)
+
+    def faces_back_over_stairs(self, o):
+        """A cross-back candidate: rail-high (0.55 m+) or typed stairs, facing back the way the
+        credited crossing went (entry yaw within 45 deg of its reverse). H tr1400 crossed
+        "back" over unknown 10, the cabinets 1 m from stairs 24, not the stairs."""
+        sp = getattr(self, 'stairs_credit_pose', None)
+        h = float(getattr(o, 'max_height', 0.0) or 0.0)
+        if o.type != 'stairs' and h < 0.55:
+            return False
+        if sp is None:
+            return True
+        yaw = pose_xyyaw(o.entry_pose)[2]
+        d = math.atan2(math.sin(yaw - sp[2] - math.pi), math.cos(yaw - sp[2] - math.pi))
+        return abs(d) < math.radians(45.0)
 
     def on_crossed_stairs(self, o):
         """A track (not crossed itself) within 0.6 m of the entry of the track the stairs
