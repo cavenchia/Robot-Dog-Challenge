@@ -4242,7 +4242,10 @@ class MissionRunner(Node):
                 # past a deferred stop: the tilt rising 3+ deg instead of falling is onto the
                 # next tile, not off this one. Stop
                 zt_d = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
-                if zt_d is not None and zt_d[1] >= defer_tilt + math.radians(3.0):
+                # (or past 20 deg from under it: B tr1597 / F tr1621 tipped half off an edge at
+                # 22-24 deg on this walk)
+                if zt_d is not None and (zt_d[1] >= defer_tilt + math.radians(3.0) or
+                                         zt_d[1] >= math.radians(20.0) > defer_tilt):
                     o = (f'tilt rising ({math.degrees(defer_tilt):.0f} -> '
                          f'{math.degrees(zt_d[1]):.0f} deg) past the deferred stop')
                     rising = True
