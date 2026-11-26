@@ -4404,6 +4404,12 @@ class MissionRunner(Node):
                     n_ not in self.room_cells() and \
                     MissionRunner.lean_walk_ahead(self, n_, robot, why):
                 return True
+            here_ = self.cells.of(robot[0], robot[1])
+            if here_ is not None and here_ not in self.room_cells() and \
+                    MissionRunner.lean_walk_ahead(self, here_, robot, why, own=True):
+                # (or deeper into the cell it is just inside, its middle straight ahead: K tr1449
+                # t1, 0.11 m into the final cell on the blocks edge at 21 deg to the end)
+                return True
         # (at any roll: caven 2026-11-26 card "Yes, at any roll"; 13 of 59 sims froze at roll
         # 12+ with no move. The tilt-rise stop and the edge guard still apply)
         self.recover_tries = getattr(self, 'recover_tries', []) + [(robot[0], robot[1])]
@@ -6040,7 +6046,7 @@ class MissionRunner(Node):
                 return o
         return None
 
-    def lean_walk_ahead(self, n, robot, why):
+    def lean_walk_ahead(self, n, robot, why, own=False):
         """caven 26 Nov 12:03Z card "Yes, once, straight ahead": leaning 10-15 deg on a tile
         with cell n straight ahead (within 20 deg) and n the final cell or not visited yet: one
         slow walk straight into it (step-up speed, box gait, until off, the tilt-rise stop),
@@ -6051,7 +6057,7 @@ class MissionRunner(Node):
                                                      self.track_under(robot) is not None):
             return False
         cells = self.cells
-        if n in cells.first and not self.outer_wall_open_at(n):
+        if n in cells.first and not self.outer_wall_open_at(n) and not own:
             return False
         (nx, ny), _ = cell_centre(cells, n)
         e = math.atan2(ny - robot[1], nx - robot[0]) - robot[2]
@@ -6065,7 +6071,7 @@ class MissionRunner(Node):
         if any(math.hypot(a - robot[0], b - robot[1]) < 0.3 for a, b in spots):
             return False
         here_ = cells.of(robot[0], robot[1])
-        if here_ is not None and self.edge_walled(here_, n):
+        if here_ is not None and here_ != n and self.edge_walled(here_, n):
             return False
         g = Grid.from_msg(self.map)
         free = free_distance(g, robot[0], robot[1], robot[2], skip=0.2, max_range=1.2,
