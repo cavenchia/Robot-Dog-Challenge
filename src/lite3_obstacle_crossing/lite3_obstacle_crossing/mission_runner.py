@@ -8298,6 +8298,10 @@ class MissionRunner(Node):
             self.log(f'room: {"LiDAR room" if r in cand else "dead end"} in cell {r}, open to '
                      + (f'terrain tile {diag[r]}: photos diagonally' if r in diag else
                         f'{cur}: photos') + f' from the middle of {cur}')
+            # a dead end or LiDAR room photographed is a room for good, whatever the VLM says
+            # (caven: never into a dead end; full run 26 Nov: (4, 0) photographed, "none" on the
+            # straight photo, "market objects" at +30, walked into at 373 s)
+            self.__dict__.setdefault('look_room_cells', set()).add(r)
             self.set_state('EXPLORE:ROOM')
             if math.hypot(cx - robot[0], cy - robot[1]) > 0.25:
                 self.goto(cx, cy, math.degrees(head), timeout=20.0)
@@ -8319,11 +8323,8 @@ class MissionRunner(Node):
                 if off == 0.0 and r in dead and r not in cand and ans and \
                         ans.get('brain') != 'none' and not ans.get('error'):
                     # the straight look also answers dead_end_look_ok's question (no second stop)
-                    st_ = str(ans.get('scene_type') or 'none').strip().lower()
-                    if st_ in ('', 'none', 'null', 'corridor', 'empty'):
-                        self.__dict__.setdefault('dead_end_clear', set()).add(r)
-                    else:
-                        self.__dict__.setdefault('look_room_cells', set()).add(r)
+                    # (no dead_end_clear from here: a photographed dead end stays a room)
+                    self.__dict__.setdefault('look_room_cells', set()).add(r)
                 if off == 0.0 and ans and not ans.get('error') and \
                         ans.get('brain') != 'none' and \
                         str(ans.get('scene_type') or 'none').strip().lower() not in \
