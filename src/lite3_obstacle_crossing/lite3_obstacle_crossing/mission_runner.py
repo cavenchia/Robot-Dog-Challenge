@@ -137,6 +137,9 @@ TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype 
 # first-step floor for the height retype (sims 0.12: E1509/B1561 phantoms at 0.08; the real dog
 # 0.08 from robot.launch.py)
 TALL_STAIRS_STEP_MIN = float(os.environ.get('LITE3_TALL_STAIRS_STEP_MIN', '0.12'))
+# a stairs track taller than this is a wall line (sims 0.95; the real dog 1.20 from robot.launch.py,
+# its handrails may read tall)
+STAIRS_MAX_H = float(os.environ.get('LITE3_STAIRS_MAX_H', '0.95'))
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
 # (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is
@@ -3305,6 +3308,10 @@ class MissionRunner(Node):
         if self.curtain_in_tile(o) is not None:
             t_ = self.curtain_in_tile(o)
             self.log(f'route: {o.type} {o.id} lies inside {t_.type} {t_.id}: not a curtain, '
+                     'not crossing it')
+            return False
+        if MissionRunner.stairs_too_tall(self, o):
+            self.log(f'route: stairs {o.id} is {o.max_height:.2f} m tall, over {STAIRS_MAX_H:.2f}: a wall, '
                      'not crossing it')
             return False
         if getattr(self, 'no_rise_fails', {}).get(o.id, 0) >= 2:
@@ -7767,7 +7774,7 @@ class MissionRunner(Node):
         for o in (self.obstacles.obstacles if self.obstacles else []) + \
                 self.stairs_hints(state):
             if o.crossed or o.id in state['blocked'] or o.id in state['crossed'] or \
-                    self.passed_over_any(o) or \
+                    self.passed_over_any(o) or MissionRunner.stairs_too_tall(self, o) or \
                     (o.type in ('curtain', 'curtain?') and
                      o.id in getattr(self, 'stairs_curtain_ids', ())):
                 continue
@@ -8419,6 +8426,14 @@ class MissionRunner(Node):
             self.room_cells_logged = key
             self.log(f'room cells: {sorted(out)}; dropped: {", ".join(why) or "none"}')
         return out
+
+    def stairs_too_tall(self, o):
+        """A stairs-typed track over 0.95 m tall, not crossed or camera-checked: a wall line,
+        not the stairs (they read 0.65-0.87). G tr1585 t1: stairs 27 h 1.13 d 0.15 on a wall
+        line, crossed into it."""
+        return o.type == 'stairs' and not getattr(o, 'crossed', False) and \
+            o.id not in getattr(self, 'stairs_retyped', ()) and \
+            float(getattr(o, 'max_height', 0.0) or 0.0) > STAIRS_MAX_H
 
     def stairs_sized(self, s):
         """A stairs track that looks like the real stairs, not a phantom: crossed, confirmed by
