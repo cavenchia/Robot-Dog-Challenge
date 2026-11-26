@@ -438,3 +438,9 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
   speed 0.20 m/s from the start (stairs1: 0.12 under-executed).
 - 26 Nov 2026 15:12Z (caven: "you can do faster than 0.2 also ... like 1m/s is fine too"): AI stairs start
   at 0.40 m/s, +0.10 every 3 s with no odometry progress, hard cap 1.0 m/s (replaces the 0.20 above).
+- 26 Nov 2026 ~15:25Z (caven at the stairs, fitted to the real stairs measured in 4 runs: h 0.65-0.66, step
+  0.11-0.15, w 0.89-0.92): on the real dog a tile-like/unknown track 0.55-0.88 m tall with a 0.08-0.25 m
+  first step and a 0.6-1.0 m face is the stairs (LITE3_TALL_STAIRS_H 0.55 set by robot.launch.py; sims keep
+  0.70), crossed as the stairs, never a wall between cells. STAIRS_CHECK yes or DEPTH_STAIRS stairs-like
+  (no clear VLM no) retypes any track stairs and takes the AI path. A tall track not in view at the line-up
+  gets the camera checks before any blind refusal; tall tracks line up 0.9 m out (straight back-off).

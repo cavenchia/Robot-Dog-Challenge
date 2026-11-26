@@ -7478,7 +7478,7 @@ class MissionRunner(Node):
         # terrain_cell 16 past the curtain read 0.06)
         # (0.70, was 0.75: real dog full8, the stairs as terrain_triangles 44 h 0.74; they read
         # 0.74-0.87 across runs. STAIRS_CHECK still confirms at the line-up)
-        return TALL_STAIRS_H <= h <= RAIL_MAX and 0.10 <= st <= 0.25 and 0.6 <= w <= 1.0
+        return TALL_STAIRS_H <= h <= RAIL_MAX and 0.08 <= st <= 0.25 and 0.6 <= w <= 1.0
 
     def stairs_hints(self, state):
         """Stairs glimpsed once and lost: unconfirmed tracks typed stairs, or unknown with a
