@@ -30,9 +30,10 @@ ANCHOR_R = 0.4         # m: candidates further than this from the pinned spot st
 RAIL_MAX = 0.88        # max_height over this is a curtain post or bar, not a handrail
 
 
-# one or two terrain votes against this many times as many unknown: no type (8526bea; was 30).
-# LITE3_TERRAIN_NOISE_X=30 brings the old rule back (sim A/B, R113 G tr1124)
-TERRAIN_NOISE_X = float(os.environ.get('LITE3_TERRAIN_NOISE_X', '8') or 8)
+# one or two terrain votes against this many times as many unknown: no type. 30 (the sim A/B
+# on R115, trial 2: 30 passed 4/6, 8 passed 2/6, stairs untracked). LITE3_TERRAIN_NOISE_X=8
+# drops the real dog's full2 one-vote start-cell phantoms (8526bea)
+TERRAIN_NOISE_X = float(os.environ.get('LITE3_TERRAIN_NOISE_X', '30') or 30)
 
 
 @dataclass
