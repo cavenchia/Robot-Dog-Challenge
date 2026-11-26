@@ -8491,7 +8491,15 @@ class MissionRunner(Node):
                 self.log(f'walk: curtain {o.id}: line-up cell {lc} 2+ cells off, not reached and '
                          'no Nav2 way there: on with the rest, back when a new cell is visited')
                 ct = []
+            elif need and cur0 in self.__dict__.get('curtain_from_cells', {}).get(o.id, set()) \
+                    and (self.time_left() or 1e9) > 150.0:
+                # crossed "from here" before from this cell and it failed (L tr1268 t1: curtain 6
+                # from (2, 1) twice, 3 Nav2 tries each, ~30 s each): once a cell
+                self.get_logger().info(f'walk: curtain {o.id}: tried from cell {cur0} before: '
+                                       'on with the rest', throttle_duration_sec=20.0)
+                ct = []
             elif need:
+                self.__dict__.setdefault('curtain_from_cells', {}).setdefault(o.id, set()).add(cur0)
                 self.get_logger().info(f'walk: curtain {o.id}: line-up cell {lc} not reached '
                                        'in one go: crossing from here',
                                        throttle_duration_sec=20.0)
