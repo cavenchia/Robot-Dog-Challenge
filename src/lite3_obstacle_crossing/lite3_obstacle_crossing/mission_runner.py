@@ -5879,6 +5879,11 @@ class MissionRunner(Node):
         """Under LITE3_BOX_TILES: into cell n from the middle of a visited neighbour open to it,
         square on, straight in at STEPUP_SPEED (it may be a ~20 cm box). True if it went."""
         cells = self.cells
+        if n in self.room_cells():
+            # never into a room (L tr1323 t1: off a box towards the workshop room (0, 2), froze
+            # there to the end)
+            self.log(f'explore: {why}: {n} is a room cell: not walking into it')
+            return False
         if self.leaning_steep(10.0) and not self.leaning_steep(15.0) and robot is not None and \
                 MissionRunner.lean_walk_ahead(self, n, robot, why):
             return True
@@ -9188,6 +9193,8 @@ class MissionRunner(Node):
                                          open_to)
             else:
                 opts = options()
+            rooms_w = self.room_cells()
+            opts = [o_ for o_ in opts if o_[1] not in rooms_w]     # never into a room
             why = 'next'
             if opts and opts[0][2] != cur:
                 why = f'back to the branch at {opts[0][2]}'
