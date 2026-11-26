@@ -3363,19 +3363,6 @@ class MissionRunner(Node):
             if math.hypot(wx - robot[0], wy - robot[1]) < 0.2 and len(route) > 1:
                 wx, wy = route[1]
             d = math.hypot(wx - robot[0], wy - robot[1])
-            cells_ = getattr(self, 'cells', None)
-            if BOX_TILES and cells_ is not None and not str(label).startswith('exit'):
-                # (not on the way out: the final cell itself got the mark, K tr976d, L tr1021)
-                # a leg into a cell marked blocked (no Nav2 way in, no tracked tile: caven 26
-                # Nov card) is the same blind walk in. H tr1014-1016 / J tr1031 t2: (1,0)
-                # marked, then curtain 1's route walk climbed its 18 cm blocks and froze
-                c_from, c_to = cells_.of(robot[0], robot[1]), cells_.of(wx, wy)
-                if c_to is not None and c_to != c_from and \
-                        c_to in getattr(self, 'cw_wall_hit', set()) and \
-                        self.terrain_in_cell(cells_, c_to) is None:
-                    self.log(f'{label}: the next leg goes into {c_to}, blocked from this side: '
-                             'not taken')
-                    return False
             # short legs, stopped short of anything the SLAM map shows on the line (a 4.6 m
             # leg through unknown space hit 12 walls, challenge round 3 seed 6)
             yaw_w = math.atan2(wy - robot[1], wx - robot[0])
