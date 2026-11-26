@@ -129,6 +129,7 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 SIDE_WALK_OFF = os.environ.get('LITE3_SIDE_WALK_OFF', 'false').lower() not in ('false', '0', 'no')
 SIDE_WALK_SPEED = 0.10
 # caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
+TURN_BACKOFF = os.environ.get('LITE3_TURN_BACKOFF', 'true').lower() not in ('0', 'false', 'off', 'no')  # ~180 deg on a tile: back off first
 TURN_TILT_MAX = float(os.environ.get('LITE3_TURN_TILT_MAX', '12'))  # deg: no stepped turn on a tile from here
 OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.40'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
@@ -4469,7 +4470,7 @@ class MissionRunner(Node):
             return None             # looked around in 30 deg steps: face() goes on the same way
         self.walk_off_spots.append((robot[0], robot[1], now_t, robot[2]))
         self.log(f'{why}: no turn on the tile, walking straight off first')
-        if abs(err) >= math.radians(150.0) and self.map is not None and \
+        if abs(err) >= math.radians(150.0) and self.map is not None and TURN_BACKOFF and \
                 (self.raised() or self.up_on_box()):
             # ~180 deg: the way it wants is behind. One slow straight back-off down the tile's
             # own edge, the map clear behind, once a spot, the tilt-rise stop (caven 26 Nov
