@@ -7542,6 +7542,10 @@ class MissionRunner(Node):
                     self.get_logger().info(f'{o.type} {o.id} is {TALL_STAIRS_H:.2f} m+ tall with a '
                                            f'{o.entry_step_height:.2f} m first step: the stairs')
                 o.type = 'stairs'
+        try:
+            MissionRunner.mark_stairs_curtains(self, m.obstacles)
+        except Exception as e:          # never let this break the subscription
+            self.get_logger().warn(f'stairs curtains: {e}', throttle_duration_sec=30.0)
         # note stairs glimpses on every update, not only when the explore step plans: 511's
         # three on-target tracks lived 6 s while it walked to a terrain cell and were gone by
         # the next plan (round 167). (On the full list: the furniture filter below spares them)
@@ -7688,7 +7692,9 @@ class MissionRunner(Node):
         for o in (self.obstacles.obstacles if self.obstacles else []) + \
                 self.stairs_hints(state):
             if o.crossed or o.id in state['blocked'] or o.id in state['crossed'] or \
-                    self.passed_over_any(o):
+                    self.passed_over_any(o) or \
+                    (o.type in ('curtain', 'curtain?') and
+                     o.id in getattr(self, 'stairs_curtain_ids', ())):
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
@@ -8315,6 +8321,32 @@ class MissionRunner(Node):
             self.room_cells_logged = key
             self.log(f'room cells: {sorted(out)}; dropped: {", ".join(why) or "none"}')
         return out
+
+    def mark_stairs_curtains(self, obs):
+        """Curtain tracks on the stairs: entry within 0.6 m of a stairs track's entry, on the
+        track, or a handrail of it. They are the stairs, not a curtain: no walk stops for them
+        and they are never a crossing target. Real dog 26 Nov fullA_1804: "walk stopped at
+        0.00 m: curtain 16 0.88 m ahead" on the stairs' face kept the dog off the stairs."""
+        stairs = [s for s in obs if s.type == 'stairs']
+        if not stairs:
+            return
+        out = self.__dict__.setdefault('stairs_curtain_ids', set())
+        ng = self.__dict__.setdefault('no_guard', set())
+        for t in obs:
+            if t.type not in ('curtain', 'curtain?') or t.crossed or t.id in out:
+                continue
+            tx, ty, _ = pose_xyyaw(t.entry_pose)
+            for s in stairs:
+                x, y, yaw = pose_xyyaw(s.entry_pose)
+                if math.hypot(tx - x, ty - y) < 0.6 or \
+                        MissionRunner.handrail_of(self, t, x, y, yaw) or \
+                        MissionRunner.point_on_track(self, s, tx, ty, 0.15):
+                    out.add(t.id)
+                    ng.add(t.id)
+                    self.get_logger().info(f'{t.type} {t.id} at ({tx:.2f},{ty:.2f}) is on stairs '
+                                           f'{s.id}: the stairs, not a curtain (no walk stop, '
+                                           'not a crossing)')
+                    break
 
     def handrail_of(self, t, x, y, yaw):
         """Is curtain track t a handrail of the stairs-shaped track entered at (x, y, yaw)? Its
