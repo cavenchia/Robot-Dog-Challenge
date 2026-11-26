@@ -129,6 +129,7 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 SIDE_WALK_OFF = os.environ.get('LITE3_SIDE_WALK_OFF', 'false').lower() not in ('false', '0', 'no')
 SIDE_WALK_SPEED = 0.10
 # caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
+TURN_TILT_MAX = float(os.environ.get('LITE3_TURN_TILT_MAX', '12'))  # deg: no stepped turn on a tile from here
 OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.40'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
@@ -2226,11 +2227,13 @@ class MissionRunner(Node):
         zt_s = lookup_z_tilt(self.tf_buffer, self.frame, self.robot_frame)
         rl_s = lookup_side_lean(self.tf_buffer, self.frame, self.robot_frame)
         if BOX_TILES and (self.raised() or self.up_on_box()) and (
-                (zt_s is not None and zt_s[1] >= math.radians(8.0)) or
-                (rl_s is not None and rl_s >= math.radians(8.0))):
-            # no stepped turn from a tilt or roll of 8+ deg on a tile (real dog 26 Nov fullB1:
-            # 175-177 deg stepped turns at tilt 9 roll 8-9 on tile tops)
-            self.log('stepped turn: tilted 8+ deg on a tile: not starting' + self.lean_txt())
+                (zt_s is not None and zt_s[1] >= math.radians(TURN_TILT_MAX)) or
+                (rl_s is not None and rl_s >= math.radians(TURN_TILT_MAX))):
+            # no stepped turn from a tilt or roll of TURN_TILT_MAX+ deg on a tile (real dog 26 Nov
+            # fullB1: 175-177 deg stepped turns at tilt 9 roll 8-9 on tile tops). 12, was 8:
+            # caven 26 Nov 15:57Z card "Turn up to 12"; R153 froze 500 s+ at a steady 8/8
+            self.log(f'stepped turn: tilted {TURN_TILT_MAX:.0f}+ deg on a tile: not starting'
+                     + self.lean_txt())
             return False
         self.turn_spots = st_ + [(now_t, robot[0], robot[1])]
         lean0 = self.leaning_steep(10.0)
