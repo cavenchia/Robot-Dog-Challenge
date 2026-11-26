@@ -7186,8 +7186,15 @@ class MissionRunner(Node):
                 out.append((d - gw_bonus - must + later, 'gateway', (o, sx, sy)))
             elif o.type == 'unknown' and cross_ok and not self.done_type('stairs') and \
                     getattr(o, 'confirmed', False) and self.stairs_shaped_crossing(o) and \
+                    float(getattr(o, 'max_height', 0.0) or 0.0) >= 0.55 and \
+                    not any(t.type in ('curtain', 'curtain?') and t.id != o.id and
+                            math.hypot(*(a_ - b_ for a_, b_ in zip(pose_xyyaw(t.entry_pose)[:2],
+                                                                     (x, y)))) < 1.2
+                            for t in (self.obstacles.obstacles if self.obstacles else [])) and \
                     (o.id in state['inspected'] or o.id in getattr(self, 'hint_ids', ()) or
                      o.id in getattr(self, 'ever_stairs', ())):
+                # (0.55 m+, not the 0.50 m with an 18 cm step, and no curtain track of any kind
+                # within 1.2 m: R112 J tr1115, unknown 14 h 0.53 w 0.78, a curtain beside blocks)
                 # looked at, still untyped, but stairs-shaped (rail-high on a stairs-wide face):
                 # cross it, the crossing manager takes it the stairs way (caven 25 Nov card). Real
                 # dog 26 Nov full1/full2: the real stairs, unknown h 0.86 w 0.95, looked at twice
