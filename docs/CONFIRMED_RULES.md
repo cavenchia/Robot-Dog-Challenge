@@ -196,8 +196,13 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
     on level floor (not raised) a short back-off of up to 0.30 m is allowed when the nearest
     measured edge behind stays 15 cm+ past where the tail stops after it (caven 24 Nov, card
     "Yes, tail stays 15+ cm short").
-    No "walk off forward first" rule on box tops: turns there stay ≤30° steps with settle pauses,
-    as on any tile. (22 Nov)
+    Turning more than 30° up on a tile top (not stairs, not leaning 10+): walk straight off first
+    (forward along the tile if the map is clear past its end, else straight back if the
+    measured-edge guard allows) and turn on the floor. No way off, or tried at that spot in the
+    last minute: the ≤30° settled steps on the tile as before, so it never freezes there.
+    (caven 26 Nov card "Yes, walk off first, turn on floor" and "sure make the changes u need";
+    replaces the 22 Nov "no walk off forward first" rule. Sim trial 1 tipped turning on the
+    triangles top, partly a legless-sim artefact; `tile_walk_off`)
     Stuck on a tile: ONE rule (caven 25 Nov, card "All five cuts"; replaces the frozen
     0.15 m back-offs, the frozen walk on, the gap and ribs walk-ons, the 10 deg frozen turns,
     the grid square-up, the box-centre move, the roll side step, the back-off until level and
