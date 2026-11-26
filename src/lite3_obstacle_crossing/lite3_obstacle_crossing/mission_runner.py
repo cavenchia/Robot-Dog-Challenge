@@ -6864,6 +6864,18 @@ class MissionRunner(Node):
         stairs_xy = [pose_xyyaw(t.entry_pose)[:2] for t in
                      (self.obstacles.obstacles if self.obstacles else [])
                      if t.type == 'stairs' and t.crossed] if musts_done else []
+        room_c_ = set()
+        if getattr(self, 'cells', None) is not None:
+            room_c_ = set(self.room_cells())
+            for k_, it_ in list((getattr(self, 'items', None) or {}).items()):
+                # (a scanned room's cell, wherever in it the room item sits)
+                if str(it_.get('type', '')).startswith('room_') and k_ in self.scanned:
+                    c_ = self.cells.of(it_['x'], it_['y'])
+                    # (a dead end only: a panel on a wall line can fall in the cell beside)
+                    if c_ is not None and c_ not in self.cells.first and sum(
+                            1 for m_ in self.cells.neighbours(c_)
+                            if self.edge_seen_open(c_, m_)) < 2:
+                        room_c_.add(c_)
         for o in (self.obstacles.obstacles if self.obstacles else []) + \
                 self.stairs_hints(state):
             if o.crossed or o.id in state['blocked'] or o.id in state['crossed'] or \
@@ -6871,6 +6883,18 @@ class MissionRunner(Node):
                 continue
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
+                continue
+            if room_c_ and o.type not in ('stairs', 'curtain') and (
+                    self.cells.of(x + 0.5 * math.cos(yaw), y + 0.5 * math.sin(yaw)) in room_c_):
+                # never into a room (caven 21 Nov): a track whose crossing ends in a room cell
+                # is the room's contents. H tr1131 t2: triangles 19 {unknown 76, triangles 26}
+                # in the scanned bathroom, crossed into it, boxed in to the end
+                lg_ = self.__dict__.setdefault('room_track_logged', set())
+                if o.id not in lg_:
+                    lg_.add(o.id)
+                    self.log(f'explore: {o.type} {o.id} crosses into room cell '
+                             f'{self.cells.of(x + 0.5 * math.cos(yaw), y + 0.5 * math.sin(yaw))}: '
+                             'not a crossing')
                 continue
             if o.type == 'unknown' and not bounds.inside(x, y, 0.2):   # 549 r210: (1.05,0.14)
                 # an unknown on the outer wall line is the wall: 549 looked at unknown 6 at
