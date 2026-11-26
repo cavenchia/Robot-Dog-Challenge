@@ -250,6 +250,18 @@ OWN_CELL_WAIT_S = 60.0  # integration: a hazard/object's room from its own cell'
 # sent; booklet: the QR text hints the other survivor's room type): with no QR-less poster seen, M05 is sent with
 # the room the QR names (5 points for scene_type alone); a seen poster always replaces it. SCENE_QR_HINT_M05=0: off
 QR_HINT_M05    = os.environ.get('SCENE_QR_HINT_M05', '1').lower() not in ('0', 'false', 'off', 'no')
+# caven 26 Nov: the arena this run is on (robot.launch.py arena:=A|B). The server files reports
+# under the arena of the group's slot; a reply naming another course means the slot is wrong.
+EXPECT_ARENA   = os.environ.get('SCENE_ARENA', '').strip().upper()
+
+
+def arena_mismatch(res, expect=None):
+    """The course the server filed a report under, when it is not the expected arena; else ''."""
+    expect = EXPECT_ARENA if expect is None else expect
+    course = str((res or {}).get('course') or '').strip().upper()
+    if not expect or not course:
+        return ''
+    return course if course != expect and not course.endswith('_' + expect) else ''
 SAME_VIEW_DIFF = 6.0    # mean grey change of a 32x24 thumbnail below this = same view as the last query
 OTHER_VIEW_DIFF = 14.0  # ... above this vs. the last query of the same cell+heading = worth judging again
 VLM_WEIGHT, CLIP_WEIGHT = 1.0, 0.6
@@ -751,6 +763,10 @@ class Reporter:
                 why_txt = res.get('reason') or ''
                 self.node.event('REPORT', f'{tid} {p["task_type"]}: {what} -> {st.upper()}'
                                 + (f'  [{ev}]' if ev else '') + (f' ({why_txt})' if why_txt else ''))
+                wrong = arena_mismatch(res)
+                if wrong:
+                    self.node.event('WARN', f'!!! REPORTS ARE GOING TO ARENA {wrong}, EXPECTED {EXPECT_ARENA}: '
+                                            f'restart the slot on arena {EXPECT_ARENA} !!!')
 
     @staticmethod
     def post(p):
@@ -879,7 +895,8 @@ class SceneNew(Node):
         mode = 'DRY RUN (nothing sent to the scoring server)' if DRY_RUN else f'REPORTING to {REPORT_URL} as {GROUP_ID}'
         self.event('INFO', f'scene_new5 up: {mode}; brain={BRAIN_MODE}; m01={M01_LABEL or "any"}, '
                            f'm03 room={M03_ROOM or "any"}; frame={ARENA_FRAME}; ranges from {SCAN_TOPIC} (no depth image)'
-                           + (' [bag/sim time]' if BAG else ''))
+                           + (' [bag/sim time]' if BAG else '')
+                           + (f'; arena {EXPECT_ARENA} expected' if EXPECT_ARENA else ''))
 
     # ---------- inputs ----------
     def on_image(self, raw):
