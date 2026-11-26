@@ -11367,7 +11367,7 @@ class MissionRunner(Node):
             if SCAN_PENDING and not stairs_now and not ready and \
                     (left is None or left > reserve + spare_s + 30.0) and \
                     not self.raised() and self.track_under(robot) is None and \
-                    self.scan_convenient(robot, max_d=2.4, types=('survivor', 'qr_code'),
+                    self.scan_convenient(robot, max_d=3.0, types=('survivor', 'qr_code'),
                                          room_cap=40.0, cells_max=2):
                 # a survivor or QR the missions still need, seen from afar: one trip of up to
                 # two cells, with spare time (LITE3_SCAN_PENDING). H tr1619: QR-1 seen 2.9 m off
