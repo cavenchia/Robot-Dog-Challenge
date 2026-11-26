@@ -6889,10 +6889,13 @@ class MissionRunner(Node):
             x, y, yaw = pose_xyyaw(o.entry_pose)
             if not bounds.inside(x, y, -0.2):
                 continue
-            if room_c_ and o.type not in ('stairs', 'curtain') and (
+            if room_c_ and o.type not in ('stairs', 'curtain') and not (
+                    not self.done_type('stairs') and
+                    float(getattr(o, 'max_height', 0.0) or 0.0) >= 0.40) and (
                     self.cells.of(x + 0.5 * math.cos(yaw), y + 0.5 * math.sin(yaw)) in room_c_):
                 # never into a room (caven 21 Nov): a track whose crossing ends in a room cell
-                # is the room's contents. H tr1131 t2: triangles 19 {unknown 76, triangles 26}
+                # is the room's contents (not one 0.40 m+ tall with the stairs not done: J tr1174
+                # t2, the real stairs' tracks beside Room-4's cell all dropped). H tr1131 t2: triangles 19 {unknown 76, triangles 26}
                 # in the scanned bathroom, crossed into it, boxed in to the end
                 lg_ = self.__dict__.setdefault('room_track_logged', set())
                 if o.id not in lg_:
@@ -12310,7 +12313,9 @@ class MissionRunner(Node):
             return None
         # all four feet FOOT_CLEAR inside the final cell's frame (caven 26 Nov): the rear feet
         # past the gap's frame, the front ones short of the far side
-        lo, hi = FOOT_X + FOOT_CLEAR, cell - FOOT_X - FOOT_CLEAR
+        # (0.45 m at least: the map can be 0.2 m off the truth, J tr1175 t2 0.299 m past the
+        # line in truth, 0.5 m on the map, the stop not scored)
+        lo, hi = max(FOOT_X + FOOT_CLEAR, 0.45), cell - FOOT_X - FOOT_CLEAR
         if past < lo:
             self.log(f'exit: {past:.2f} m past the outline: {lo + 0.05 - past:.2f} m on, the rear '
                      'feet clear of the frame')
