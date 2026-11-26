@@ -11526,11 +11526,29 @@ class MissionRunner(Node):
                     if math.hypot(mx_ - robot[0], my_ - robot[1]) > 0.15:
                         self.log(f'exit: to the final cell\'s middle ({mx_:.1f},{my_:.1f}) for '
                                  'the stop')
-                        self.goto(mx_, my_, math.degrees(math.atan2(oy, ox)), timeout=15.0)
+                        ok_ = self.goto(mx_, my_, math.degrees(math.atan2(oy, ox)), timeout=15.0)
                         self.stop()
                         self.sleep(0.5)
                         robot = lookup_xyyaw(self.tf_buffer, self.frame,
                                              self.robot_frame) or robot
+                        d_m = math.hypot(mx_ - robot[0], my_ - robot[1])
+                        if not ok_ and d_m > 0.25 and gait and self.map is not None:
+                            # Nav2 refused or timed out (H923, H925 R81: stopped 0.11 m from the
+                            # cell's side edge): a short straight walk towards the middle, as
+                            # far as the map is clear
+                            self.face(mx_, my_, min_deg=8.0, dwell=0.3)
+                            here_ = lookup_xyyaw(self.tf_buffer, self.frame,
+                                                 self.robot_frame) or robot
+                            free_ = free_distance(Grid.from_msg(self.map), here_[0], here_[1],
+                                                  here_[2], skip=0.2, max_range=1.0,
+                                                  half_width=0.2)
+                            dw = min(d_m, free_ - self.config.robot_length / 2 - 0.08)
+                            if dw >= 0.1:
+                                self.log(f'exit: no Nav2 way to the middle: {dw:.2f} m straight '
+                                         'towards it')
+                                self.walk_straight(dw, gait)
+                            robot = lookup_xyyaw(self.tf_buffer, self.frame,
+                                                 self.robot_frame) or robot
                         self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
                     lt = self.time_left()
                 elif gait and self.map is not None and (lt is None or lt > 12.0):
