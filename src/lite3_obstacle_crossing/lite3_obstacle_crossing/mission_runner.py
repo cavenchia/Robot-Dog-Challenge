@@ -1068,6 +1068,8 @@ class MissionRunner(Node):
         return True
 
     def set_state(self, s):
+        if s != getattr(self, 'cur_state', None):
+            self.cur_state_t = time.monotonic()
         self.cur_state = s
         try:
             self.state_pub.publish(String(data=s))
@@ -4623,6 +4625,12 @@ class MissionRunner(Node):
             return
         now = time.monotonic()
         ss = getattr(self, 'stuck_since', None)
+        if str(getattr(self, 'cur_state', '')).startswith('EXPLORE:ROOM') and \
+                now - getattr(self, 'cur_state_t', now) < 90.0:
+            # standing still on purpose for room photos (and the walk to the photo spot): not
+            # stuck. Real dog 26 Nov full run: HANDOVER 60 s at (3.05,-1.86), 30 s of it photos
+            self.stuck_since = None
+            return
         if ss is None or math.hypot(p[0] - ss[1], p[1] - ss[2]) > 0.3:
             self.stuck_since = (now, p[0], p[1])
             return

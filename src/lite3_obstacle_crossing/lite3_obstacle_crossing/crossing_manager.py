@@ -803,7 +803,8 @@ class CrossingManager(Node):
         STAIRS_CHECK'd before a blind refusal."""
         h = float(getattr(o, 'max_height', 0.0) or 0.0)
         ty_ = str(getattr(o, 'type', ''))
-        return ty_ == 'stairs' or self.stairs_shaped_step(o) or (h >= 0.40 and (
+        # (0.55 m+, the stairs band: 0.40 backed off a 0.46 m terrain tile on the real dog)
+        return ty_ == 'stairs' or self.stairs_shaped_step(o) or (h >= 0.55 and (
             ty_.startswith('terrain') or ty_ in ('course_step', 'unknown', 'stairs?')))
 
     def box_face_to_dog(self, o):
