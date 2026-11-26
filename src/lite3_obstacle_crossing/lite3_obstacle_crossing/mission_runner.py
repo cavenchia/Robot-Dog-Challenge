@@ -8369,7 +8369,11 @@ class MissionRunner(Node):
             return True
         h_ = float(getattr(s, 'max_height', 0.0) or 0.0)
         w_ = float(getattr(s, 'face_width', 0.0) or 0.0)
-        return h_ >= 0.60 and 0.5 <= w_ <= 1.2
+        # (confirmed and no taller than the rails: E tr1530 stairs 20 was an unconfirmed
+        # one-sighting 'stairs?' h 1.01 w 1.05 inside the medical room)
+        from .obstacle_types import RAIL_MAX
+        return bool(getattr(s, 'confirmed', False)) and 0.60 <= h_ <= RAIL_MAX and \
+            0.5 <= w_ <= 1.2
 
     def mark_stairs_curtains(self, obs):
         """Curtain tracks on the stairs: entry within 0.6 m of a stairs-sized track's entry, on
