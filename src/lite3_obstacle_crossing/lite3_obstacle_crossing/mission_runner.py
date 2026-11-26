@@ -11514,7 +11514,26 @@ class MissionRunner(Node):
                 # dog, short of the cell
                 gait = self.get_parameter('explore_walk_gait').value
                 lt = self.time_left()
-                if gait and self.map is not None and (lt is None or lt > 12.0):
+                if stay and getattr(self, 'cells', None) is not None and \
+                        self.cells.of(robot[0], robot[1]) is not None and \
+                        (lt is None or lt > 12.0):
+                    # stopped where explore stayed (often the stairs' far end, on the cell's
+                    # edge): to the final cell's middle first, by Nav2, facing out, instead of
+                    # the step across to the gap's middle. G tr900 t2: stopped off the stairs
+                    # at (1.0,4.5), the step across hit the wall, truth 0.25 m into the cell
+                    # (0.3 needed)
+                    (mx_, my_), _ = cell_centre(self.cells, self.cells.of(robot[0], robot[1]))
+                    if math.hypot(mx_ - robot[0], my_ - robot[1]) > 0.15:
+                        self.log(f'exit: to the final cell\'s middle ({mx_:.1f},{my_:.1f}) for '
+                                 'the stop')
+                        self.goto(mx_, my_, math.degrees(math.atan2(oy, ox)), timeout=15.0)
+                        self.stop()
+                        self.sleep(0.5)
+                        robot = lookup_xyyaw(self.tf_buffer, self.frame,
+                                             self.robot_frame) or robot
+                        self.face(robot[0] + ox, robot[1] + oy, min_deg=8.0, dwell=0.5)
+                    lt = self.time_left()
+                elif gait and self.map is not None and (lt is None or lt > 12.0):
                     robot = self.centre_in_gap(robot, ox, oy, gait) or robot
                     lt = self.time_left()
                 if gait and self.map is not None and (lt is None or lt > 8.0):
