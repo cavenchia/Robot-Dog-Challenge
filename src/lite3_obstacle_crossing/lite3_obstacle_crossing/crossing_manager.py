@@ -93,6 +93,10 @@ APPROACH_ROLL_STOP = float(os.environ.get('LITE3_APPROACH_ROLL_STOP', '0') or 0.
 # LITE3_STAIRS_PUSH=false keeps the stairs out of it. The AI stairs gait has no stall rule
 STAIRS_PUSH = os.environ.get('LITE3_STAIRS_PUSH', 'true').strip().lower() not in ('false', '0', 'no')
 # caven 2026-11-25 card: a tile reading a first step over this is never stairs-shaped
+# a tile-like track not in view from the pre-stage pose: squared up and approached on its last
+# pose (true) or the attempt retried (false, since 26 Nov: those approaches ended on the edge)
+BLIND_TILE_APPROACH = os.environ.get('LITE3_BLIND_TILE_APPROACH', 'false').lower() in \
+    ('true', '1', 'yes')
 STAIRS_SHAPED_MAX_STEP = float(os.environ.get('LITE3_STAIRS_SHAPED_MAX_STEP', '0.22') or 0.22)
 
 
@@ -1625,6 +1629,14 @@ class CrossingManager(Node):
                     # unknown 3}, squared up on its last-seen pose, fell at its 18 cm edge
                     raise Aborted(f'stairs {o.id} seen in only {o.observations} clouds and not in '
                                   'view from the pre-stage pose: not crossing it blind')
+                if not BLIND_TILE_APPROACH and o.type not in ('curtain', 'stairs') and \
+                        (str(o.type).startswith('terrain') or o.type in ('course_step', 'unknown')) and \
+                        not self.stairs_shaped_step(o):
+                    # a tile not in view from the pre-stage pose: no blind APPROACH on its old
+                    # pose. L tr1062/tr1023, E961, G957/G958 t1: that APPROACH ended with the
+                    # front legs on the real edge (tilt 18-22), every crossing refused after
+                    raise Retryable(f'{o.type} {o.id} not in view from the pre-stage pose: no '
+                                    'blind approach to a tile')
                 # Confirmed earlier but not seen from here (grid course seed 3: a 1.1 m
                 # triangles cell 0.6 m in front of the camera gave no detection at all). Line
                 # up on where it was seen; SLAM is paused, so the map pose holds still.
