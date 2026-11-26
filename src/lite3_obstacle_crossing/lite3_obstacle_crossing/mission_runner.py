@@ -124,8 +124,10 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 BLOCKED_MARK = os.environ.get('LITE3_BLOCKED_MARK', 'true').lower() not in ('false', '0', 'no')
 # up on a tile, the walk off ahead refused: tile_walk_off's straight back-off may go over the
 # measured step edge behind (the tile's own edge), caven 2026-11-26 card. LITE3_EDGE_BACKOFF=false
-# refuses it again
-EDGE_BACKOFF = os.environ.get('LITE3_EDGE_BACKOFF', 'true').lower() not in ('false', '0', 'no')
+# refuses it again. OFF by default since 26 Nov 06:40Z: the step-edge map can't tell the way down
+# from a ledge up (K tr1033b t1 backed UP triangles' 21 cm ledge, tilt 24 to the end; 1 clean of 7).
+# LITE3_EDGE_BACKOFF=true turns it on
+EDGE_BACKOFF = os.environ.get('LITE3_EDGE_BACKOFF', 'false').lower() in ('true', '1', 'yes')
 from .override import MISSION_STATE_TOPIC, OverrideListener, latched_qos
 from .step_edges import edge_check, edge_check_back, edge_check_move, swept_points
 from .ros_utils import lookup_roll_side, lookup_nose_pitch
