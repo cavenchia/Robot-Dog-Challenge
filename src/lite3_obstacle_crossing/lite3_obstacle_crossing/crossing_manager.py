@@ -796,7 +796,8 @@ class CrossingManager(Node):
         st = float(getattr(o, 'entry_step_height', 0.0) or 0.0)
         w = float(getattr(o, 'face_width', 0.0) or 0.0)
         th = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))
-        return th <= h <= RAIL_MAX and 0.08 <= st <= 0.25 and 0.6 <= w <= 1.0
+        sm = float(os.environ.get('LITE3_TALL_STAIRS_STEP_MIN', '0.12'))
+        return th <= h <= RAIL_MAX and sm <= st <= 0.25 and 0.6 <= w <= 1.0
 
     def tall_track(self, o):
         """The stairs, stairs-shaped, or a tile-like track 0.40 m+ tall: lined up from 0.9 m and

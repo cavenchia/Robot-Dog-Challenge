@@ -134,6 +134,9 @@ TURN_TILT_MAX = float(os.environ.get('LITE3_TURN_TILT_MAX', '12'))  # deg: no st
 STAIRS_FAR_FINAL = os.environ.get('LITE3_STAIRS_FAR_FINAL', 'true').lower() in ('1', 'true', 'on')
 OFF_TILT_MIN_M = float(os.environ.get('LITE3_OFF_TILT_MIN_M', '0.0'))  # walk off: no tilt stop before
 TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
+# first-step floor for the height retype (sims 0.12: E1509/B1561 phantoms at 0.08; the real dog
+# 0.08 from robot.launch.py)
+TALL_STAIRS_STEP_MIN = float(os.environ.get('LITE3_TALL_STAIRS_STEP_MIN', '0.12'))
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
 # (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is
@@ -7610,7 +7613,7 @@ class MissionRunner(Node):
         # terrain_cell 16 past the curtain read 0.06)
         # (0.70, was 0.75: real dog full8, the stairs as terrain_triangles 44 h 0.74; they read
         # 0.74-0.87 across runs. STAIRS_CHECK still confirms at the line-up)
-        return TALL_STAIRS_H <= h <= RAIL_MAX and 0.08 <= st <= 0.25 and 0.6 <= w <= 1.0
+        return TALL_STAIRS_H <= h <= RAIL_MAX and TALL_STAIRS_STEP_MIN <= st <= 0.25 and 0.6 <= w <= 1.0
 
     def stairs_hints(self, state):
         """Stairs glimpsed once and lost: unconfirmed tracks typed stairs, or unknown with a
