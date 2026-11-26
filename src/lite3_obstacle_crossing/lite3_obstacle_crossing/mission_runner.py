@@ -7567,8 +7567,11 @@ class MissionRunner(Node):
             # J tr1174)
             for t_ in (self.obstacles.obstacles if self.obstacles else []):
                 h_t = float(getattr(t_, 'max_height', 0.0) or 0.0)
-                if getattr(t_, 'confirmed', False) and t_.type not in ('curtain', 'curtain?') and (
-                        t_.type == 'stairs' or MissionRunner.tall_stairs(t_) or
+                # (an unconfirmed 'stairs?' too: K tr1387, '2:stairs? ... h 0.73' in (2,2), the
+                # cell made a room)
+                if (getattr(t_, 'confirmed', False) or str(t_.type).startswith('stairs')) and \
+                        t_.type not in ('curtain', 'curtain?') and (
+                        str(t_.type).startswith('stairs') or MissionRunner.tall_stairs(t_) or
                         self.stairs_shaped_crossing(t_) or
                         # (or any track 0.60-0.95 m tall and 0.5 m+ deep: J real_711 R144, the
                         # stairs seen as triangles 7 / 20, their cells (3,2)/(4,2) made rooms)
