@@ -129,6 +129,7 @@ BOX_TO_BOX = os.environ.get('LITE3_BOX_TO_BOX', 'true').lower() not in ('false',
 SIDE_WALK_OFF = os.environ.get('LITE3_SIDE_WALK_OFF', 'false').lower() not in ('false', '0', 'no')
 SIDE_WALK_SPEED = 0.10
 # caven 26 Nov 11:10Z: on a junction tile (3+ open sides) look around first, not straight off
+TALL_STAIRS_H = float(os.environ.get('LITE3_TALL_STAIRS_H', '0.70'))   # retype as stairs from
 JUNCTION_LOOK = os.environ.get('LITE3_JUNCTION_LOOK', 'true').lower() not in ('false', '0', 'no')
 # at the start, the grid's origin moved so the start cell's back/side walls sit half a cell off
 # (fit_start_to_walls, capped 0.30 m). LITE3_START_FIT=false: the start pose as it is
@@ -567,12 +568,14 @@ class MissionRunner(Node):
         cl = getattr(self, '_climb', None)
         if rise < 0.05:
             if cl is not None and cl['high'] and c is not None and c != cl['cell']:
-                segs.append((cl['xy'], (robot[0], robot[1]), cl['top']))
+                segs.append((cl['xy'], (robot[0], robot[1]), cl['top'], cl['top_xy']))
                 self.log(f'climb: rose {cl["top"]:+.2f} m from {cl["cell"]} and came down in '
                          f'{c}: a stairs crossing if a stairs track lies on that path')
-            self._climb = {'cell': c, 'xy': (robot[0], robot[1]), 'high': False, 'top': 0.0}
+            self._climb = {'cell': c, 'xy': (robot[0], robot[1]), 'high': False, 'top': 0.0,
+                           'top_xy': (robot[0], robot[1])}
         elif cl is not None:
-            cl['top'] = max(cl['top'], rise)
+            if rise > cl['top']:
+                cl['top'], cl['top_xy'] = rise, (robot[0], robot[1])
             if rise >= 0.12:
                 cl['high'] = True
         if not segs:
@@ -580,23 +583,19 @@ class MissionRunner(Node):
         for o in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
             if not getattr(o, 'confirmed', False) or not (
                     o.type == 'stairs' or (o.type not in ('curtain', 'curtain?') and
-                                           self.stairs_shaped_crossing(o))):
+                                           self.stairs_shaped_crossing(o) and
+                                           float(getattr(o, 'max_height', 0.0) or 0.0) >= 0.60)):
                 continue
             tx, ty, tyaw = pose_xyyaw(o.entry_pose)
             ct, st = math.cos(tyaw), math.sin(tyaw)
             depth = max(float(o.depth), 0.9)
             w = max(float(o.face_width), 0.6) / 2 + 0.1
-            for a, b, top in segs:
-                hit = False
-                for k in range(11):
-                    px = a[0] + (b[0] - a[0]) * k / 10.0
-                    py = a[1] + (b[1] - a[1]) * k / 10.0
-                    al = ct * (px - tx) + st * (py - ty)
-                    ac = -st * (px - tx) + ct * (py - ty)
-                    if -0.1 <= al <= depth + 0.1 and abs(ac) <= w:
-                        hit = True
-                        break
-                if hit:
+            for a, b, top, txy in segs:
+                # the highest point of the climb must be on the track itself (G tr1280, D tr1295:
+                # the start blocks' +0.18 rise was credited to a low track next to the path)
+                al = ct * (txy[0] - tx) + st * (txy[1] - ty)
+                ac = -st * (txy[0] - tx) + ct * (txy[1] - ty)
+                if -0.15 <= al <= depth + 0.15 and abs(ac) <= w:
                     self.log(f'climb: the walk ({a[0]:.1f},{a[1]:.1f})->({b[0]:.1f},{b[1]:.1f}) '
                              f'rose {top:+.2f} m over {o.type} {o.id}: the stairs are done '
                              '(caven 26 Nov card)')
@@ -1961,6 +1960,15 @@ class MissionRunner(Node):
                 else:
                     # forced (the exit): in 30 deg steps, which stop at a stall and give up
                     # after 3 stalls here, not one long spin into the wall
+                    if any(time.monotonic() - h[0] < 600.0 and
+                           math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3
+                           for h in getattr(self, 'turn_stalls', [])):
+                        # walls in both sweeps on the map and a step here already stalled: the
+                        # wall is real. B tr1301 t1: forced 30 deg steps at (2.42,3.50) at 583,
+                        # 614 and 636 s, a wall hit each time
+                        self.log(f'not turning {math.degrees(err):.0f} deg: both ways sweep a '
+                                 'wall and a forced step here stalled already')
+                        return
                     self.log(f'turning {math.degrees(err):.0f} deg with a wall in both sweeps: '
                              '30 deg steps' + self.lean_txt())
                     self.stepped_turn(robot, err, math.radians(30.0), min_deg)
@@ -7241,7 +7249,7 @@ class MissionRunner(Node):
                 lg_ = self.__dict__.setdefault('tall_stairs_logged', set())
                 if o.id not in lg_:
                     lg_.add(o.id)
-                    self.get_logger().info(f'{o.type} {o.id} is 0.75 m+ tall with a '
+                    self.get_logger().info(f'{o.type} {o.id} is {TALL_STAIRS_H:.2f} m+ tall with a '
                                            f'{o.entry_step_height:.2f} m first step: the stairs')
                 o.type = 'stairs'
         # note stairs glimpses on every update, not only when the explore step plans: 511's
@@ -7265,7 +7273,9 @@ class MissionRunner(Node):
         w = float(getattr(o, 'face_width', 0.0) or 0.0)
         # (a first step of 0.10 m+: the real stairs read 0.13-0.24; E tr1263 t2's phantom
         # terrain_cell 16 past the curtain read 0.06)
-        return 0.75 <= h <= RAIL_MAX and 0.10 <= st <= 0.25 and 0.6 <= w <= 1.0
+        # (0.70, was 0.75: real dog full8, the stairs as terrain_triangles 44 h 0.74; they read
+        # 0.74-0.87 across runs. STAIRS_CHECK still confirms at the line-up)
+        return TALL_STAIRS_H <= h <= RAIL_MAX and 0.10 <= st <= 0.25 and 0.6 <= w <= 1.0
 
     def stairs_hints(self, state):
         """Stairs glimpsed once and lost: unconfirmed tracks typed stairs, or unknown with a
@@ -7359,9 +7369,14 @@ class MissionRunner(Node):
                     tx_, ty_, tyaw_ = pose_xyyaw(t_.entry_pose)
                     for d_ in (0.0, 0.5):
                         sc_ = self.cells.of(tx_ + d_ * math.cos(tyaw_), ty_ + d_ * math.sin(tyaw_))
-                        if sc_ in room_c_:
-                            room_c_.discard(sc_)
-                            src_[sc_] = f'not a room: {t_.type} {t_.id} (stairs) there'
+                        # sticky: once seen, the stairs' cell stays out of the rooms
+                        # (L tr1307: the track was dropped later and the cell became a room)
+                        self.__dict__.setdefault('stairs_cells_seen', {}).setdefault(
+                            sc_, f'{t_.type} {t_.id}')
+            for sc_, w_ in getattr(self, 'stairs_cells_seen', {}).items():
+                if sc_ in room_c_:
+                    room_c_.discard(sc_)
+                    src_[sc_] = f'not a room: {w_} (stairs) there'
             lg_r = self.__dict__.setdefault('room_c_logged', {})
             for c_, w_ in src_.items():
                 if lg_r.get(c_) != w_:
