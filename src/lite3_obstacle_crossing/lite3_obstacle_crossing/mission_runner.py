@@ -1921,6 +1921,18 @@ class MissionRunner(Node):
             # in a corner of the outer walls, 437 s, -235 pts
             g = Grid.from_msg(self.map)
             half = self.config.robot_length / 2
+            if not turn_sweep_clear(g, robot[0], robot[1], robot[2], err, half, 0.19) and \
+                    not look and (self.raised() or self.up_on_box()):
+                # on a tile top, level, walls in both sweeps: the one shuffle first (caven 26
+                # Nov 12:46Z card; F tr1285 t1 turned -93 deg with a wall in both sweeps, tipped
+                # to 15.9 deg beside the final cell)
+                e_ = self.sweep_ok(robot, err)
+                if e_ is None:
+                    r_ = MissionRunner.turn_room_shuffle(self, robot, err)
+                    if r_ is not None:
+                        robot = r_
+                        err = math.atan2(y - robot[1], x - robot[0]) - robot[2]
+                        err = math.atan2(math.sin(err), math.cos(err))
             if not turn_sweep_clear(g, robot[0], robot[1], robot[2], err, half, 0.19):
                 other = err - math.copysign(2 * math.pi, err)
                 if turn_sweep_clear(g, robot[0], robot[1], robot[2], other, half, 0.19):
@@ -7270,6 +7282,7 @@ class MissionRunner(Node):
         room_c_ = set()
         if getattr(self, 'cells', None) is not None:
             room_c_ = set(self.room_cells())
+            src_ = {c: 'scene/LiDAR room' for c in room_c_}
             for k_, it_ in list((getattr(self, 'items', None) or {}).items()):
                 # (a scanned room's cell, wherever in it the room item sits)
                 if str(it_.get('type', '')).startswith('room_') and k_ in self.scanned:
@@ -7279,6 +7292,27 @@ class MissionRunner(Node):
                             1 for m_ in self.cells.neighbours(c_)
                             if self.edge_seen_open(c_, m_)) < 2:
                         room_c_.add(c_)
+                        src_.setdefault(c_, f'scanned {it_["type"]} at ({it_["x"]:.1f},'
+                                            f'{it_["y"]:.1f})')
+            # never the stairs' cell: the stairs are not in a room. L tr1299 t2: Room-4's poster
+            # beside the stairs made their cell a room and the stairs body was dropped (also
+            # J tr1174)
+            for t_ in (self.obstacles.obstacles if self.obstacles else []):
+                if getattr(t_, 'confirmed', False) and t_.type != 'curtain' and (
+                        t_.type == 'stairs' or MissionRunner.tall_stairs(t_) or
+                        self.stairs_shaped_crossing(t_)):
+                    tx_, ty_, tyaw_ = pose_xyyaw(t_.entry_pose)
+                    for d_ in (0.0, 0.5):
+                        sc_ = self.cells.of(tx_ + d_ * math.cos(tyaw_), ty_ + d_ * math.sin(tyaw_))
+                        if sc_ in room_c_:
+                            room_c_.discard(sc_)
+                            src_[sc_] = f'not a room: {t_.type} {t_.id} (stairs) there'
+            lg_r = self.__dict__.setdefault('room_c_logged', {})
+            for c_, w_ in src_.items():
+                if lg_r.get(c_) != w_:
+                    lg_r[c_] = w_
+                    self.log(f'explore: cell {c_} ' + (w_ if w_.startswith('not a room') else
+                                                        f'is a room cell ({w_})'))
         for o in (self.obstacles.obstacles if self.obstacles else []) + \
                 self.stairs_hints(state):
             if o.crossed or o.id in state['blocked'] or o.id in state['crossed'] or \
