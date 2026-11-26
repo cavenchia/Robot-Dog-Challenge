@@ -391,3 +391,6 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 12:03Z (card "Yes, once, straight ahead"): leaning 10-15 deg on a tile with the next
   cell straight ahead (within 20 deg; the final cell or unvisited, no wall on the map between): one
   slow walk into it (box gait, until off, tilt-rise stop), once a spot (lean_walk_ahead).
+- 26 Nov 2026 12:46Z (card "Yes, one shuffle"): level (under 8 deg) on a tile top with the turn's
+  body sweep blocked both ways: one slow 0.05-0.25 m move on or back to where the turn clears, once a
+  spot, then the turn (LITE3_TURN_SHUFFLE).
