@@ -6603,7 +6603,10 @@ class MissionRunner(Node):
         # tracks ever typed stairs: 546 r273 D's real stairs read "stairs" 5 times, then
         # "unknown" 64 times, and "stairs next" went to another unknown first
         ever = self.__dict__.setdefault('ever_stairs', set())
-        ever.update(i for i, o in now.items() if o.type == 'stairs')
+        # (3 sightings+: L tr937 t1's track 6, the triangles box, read 'stairs?' on its first
+        # frame only, and 'back over crossed terrain_cell 6' then refused the way off the box x4)
+        ever.update(i for i, o in now.items()
+                    if o.type == 'stairs' and int(getattr(o, 'observations', 0) or 0) >= 3)
         for o in now.values():
             if o.crossed or o.id in keep or (o.confirmed and o.type != 'unknown'):
                 continue
