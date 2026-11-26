@@ -1953,6 +1953,19 @@ class MissionRunner(Node):
                 if r2 is not None:
                     robot = r2
                     e2 = self.sweep_ok(robot, err)
+            if e2 is None and not self.leaning_steep(6.0) and \
+                    MissionRunner.sweep_refused_long(self, robot) and \
+                    not any(time.monotonic() - h[0] < 600.0 and
+                            math.hypot(h[1] - robot[0], h[2] - robot[1]) < 0.3
+                            for h in getattr(self, 'turn_stalls', [])):
+                # level (under 6 deg) and refused here 45 s+: the same forced 30 deg steps as
+                # on the floor, stopping at a stall. G tr1496: level on the box top at
+                # (0.47,1.63), this refusal x13 from 268 to 587 s
+                self.log(f'in a turn on a terrain cell, refused here 45 s+, level: turning '
+                         f'{math.degrees(err):.0f} deg in 30 deg steps' + self.lean_txt())
+                self.stepped_turn(robot, err, math.radians(30.0), min_deg)
+                self.sleep(dwell)
+                return
             if e2 is None:
                 self.log(f'in a turn on a terrain cell: not turning {math.degrees(err):.0f} deg, '
                          'both ways sweep a wall here')
