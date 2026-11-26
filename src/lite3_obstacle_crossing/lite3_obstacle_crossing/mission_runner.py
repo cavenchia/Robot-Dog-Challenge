@@ -11863,7 +11863,9 @@ class MissionRunner(Node):
             din = b.xmax - u if lu > 0 else u - b.xmin
         else:
             din = b.ymax - v if lv > 0 else v - b.ymin
-        d = din + cell / 2
+        # (at most 1.2 m: the stop is just inside the gap. Bounds not set on the day put din
+        # up to 2 cells out, and past the final cell is open space with nothing to cap it)
+        d = min(din + cell / 2, 1.2)
         if self.map is not None:
             free = free_distance(Grid.from_msg(self.map), here[0], here[1], here[2],
                                  skip=0.35, max_range=d + 0.6, half_width=0.2)
@@ -11872,7 +11874,7 @@ class MissionRunner(Node):
                 self.log(f'exit: map clear {free:.2f} m out through the gap: '
                          f'{max(cap, 0.0):.2f} m of {d:.2f} m')
                 d = cap
-        if d < din + 0.30:
+        if d < min(din + 0.30, 1.0):
             # (not even 0.3 m past the outline: the cell outside not reached, stop where it is)
             self.log(f'exit: no room to walk into the final cell outside the maze '
                      f'({d:.2f} m, outline {din:.2f} m ahead)')
@@ -12071,6 +12073,10 @@ class MissionRunner(Node):
             if not self.exit_side_ok(ox, oy, robot[0], robot[1]):
                 continue
             far = math.cos(sp_[2]) * ox + math.sin(sp_[2]) * oy > 0.7
+            if not far and self.behind_crossed_curtain(robot[0] + 0.5 * cell * ox,
+                                                       robot[1] + 0.5 * cell * oy, ox, oy):
+                continue        # E1, as final_cell_at
+
             if not far and BOX_TILES and (self.on_box_tile() or self.up_on_box()):
                 # up on a box beside a side wall, tracked or not: the wall reads open past the
                 # box. E tr597 t1: "time up in a cell on the exit wall at (0.4,3.5), facing
@@ -12183,6 +12189,11 @@ class MissionRunner(Node):
             if self.cells.of(cx + self.cells.cell * ox, cy + self.cells.cell * oy) is not None:
                 continue            # an inner side
             if not self.exit_side_ok(ox, oy, cx, cy):
+                continue
+            if self.behind_crossed_curtain(cx + 0.51 * ox, cy + 0.51 * oy, ox, oy) and \
+                    math.cos(syaw) * ox + math.sin(syaw) * oy <= 0.7:
+                # E1, as final_cell_at: a side wall of the cell just past a crossed curtain
+                # reads open behind the tile the cloth hid (E tr1005 t1 stopped there)
                 continue
             ok = True
             for lat in (-0.25, 0.0, 0.25):
