@@ -247,10 +247,9 @@ ROOM_GUESS_S   = 20.0   # integration (full2: M05 'waiting' all run): a survivor
                         # room of the nearest decided cell (within ROOM_GUESS_M), so it is reported at all
 ROOM_GUESS_M   = 1.6
 OWN_CELL_WAIT_S = 60.0  # integration: a hazard/object's room from its own cell's vote; others only after this
-# integration (real dog 26 Nov full2: QR "My friend is in the market.", the QR-less survivor never seen, M05 never
-# sent; booklet: the QR text hints the other survivor's room type): with no QR-less poster seen, M05 is sent with
-# the room the QR names (5 points for scene_type alone); a seen poster always replaces it. SCENE_QR_HINT_M05=0: off
-QR_HINT_M05    = os.environ.get('SCENE_QR_HINT_M05', '1').lower() not in ('0', 'false', 'off', 'no')
+# caven 26 Nov: the QR message is only for M04. Its words never decide M03's or M05's room or position (the
+# QR-text room hint for M05 was removed: it reported M05 before any QR-less poster was seen, and overrode the
+# room the camera saw for the real one).
 # caven 26 Nov: the arena this run is on (robot.launch.py arena:=A|B). The server files reports
 # under the arena of the group's slot; a reply naming another course means the slot is wrong.
 EXPECT_ARENA   = os.environ.get('SCENE_ARENA', '').strip().upper()
@@ -326,19 +325,6 @@ def tf_matrix(tr):
                   [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                   [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
     return R, np.array([t.x, t.y, t.z])
-
-
-def qr_room_hint(text):
-    """integration: the scene type a QR message names ("My friend is in the market." -> 'market'), or None."""
-    t = ' ' + re.sub(r'[^a-z]+', ' ', str(text).lower()) + ' '
-    alias = {'fitness_centre': ('fitness centre', 'fitness center', 'gym'), 'clothes_shop': ('clothes shop',
-             'clothing shop', 'clothes store'), 'cleaning_room': ('cleaning room',), 'furniture_shop':
-             ('furniture shop', 'furniture store')}
-    for st in SCENE_TYPES:
-        for w in alias.get(st, (st.replace('_', ' '),)):
-            if f' {w} ' in t:
-                return st
-    return None
 
 
 def validate(p, check_group=True):
@@ -2257,12 +2243,8 @@ class SceneNew(Node):
         unk = [t for t in sv if t.label == 'unk' and time.time() - t.last > QR_SAME_TIME_S + 1.0 and
                time.time() - t.first > 20.0]
         noqr = [t for t in sv if t.label == 'noqr'] + unk
-        hint_ = None
-        if QR_HINT_M05:
-            for text in sorted(self.qrs, key=lambda k: self.qrs[k]['first']):
-                hint_ = qr_room_hint(text)
-                if hint_:
-                    break
+        # caven 26 Nov (full7: M05 'market' from the QR text before any QR-less poster was seen): the QR words
+        # never decide a survivor's room or position. M05 is sent only once a QR-less poster is seen.
         if noqr:
             t = max(noqr, key=lambda t: (t.measured(), t.label == 'noqr', t.score))   # measured pos first
             seen = Counter()
@@ -2272,20 +2254,8 @@ class SceneNew(Node):
                 r, src = seen.most_common(1)[0][0], 'seen with' + (f' (over {len(noqr)} tracks)' if len(noqr) > 1 else '')
             else:
                 r, src = self.room_of(t)
-            if hint_:
-                r, src = hint_, 'the QR hint'      # integration: the organisers' hint beats a view's room
             rp.submit('M05', r or '', '', t.cell(),
                       why=f'survivor #{t.id} without QR, room by {src}{self.why_pos(t)}')
-        elif hint_:
-            # integration: no QR-less poster seen: the room a QR names ("My friend is in the market."). Its pos
-            # is that room's decided cell, else fixed at the first send (full3: 9 M05 sends as the
-            # placeholder followed the dog)
-            cells_ = [c for c in list(self.cells) if self.cell_room(c)[0] == hint_]
-            pos = cells_[0] if cells_ else getattr(self, 'hint_m05_pos', None)
-            if pos is None:
-                pos = self.hint_m05_pos = tuple(self.last_good_cell or (0.0, 0.0))
-            rp.submit('M05', hint_, '', pos,
-                      why=f'room named by the QR (poster not seen)' + ('' if cells_ else ', pos a placeholder'))
 
     # ---------- outputs ----------
     def draw_debug(self, small, signs, faces):
