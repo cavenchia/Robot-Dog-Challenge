@@ -7760,7 +7760,7 @@ class MissionRunner(Node):
             return False
         ux, uy = (bx - ax) / d, (by - ay) / d
         mx, my = (ax + bx) / 2, (ay + by) / 2
-        if self.start_edge_unseen(a, b, mx, my, ux, uy):
+        if MissionRunner.start_edge_unseen(self, a, b, mx, my, ux, uy):
             return False
         if self.in_sight(mx - 0.45 * ux, my - 0.45 * uy, mx + 0.3 * ux, my + 0.3 * uy,
                          near=0.0):
