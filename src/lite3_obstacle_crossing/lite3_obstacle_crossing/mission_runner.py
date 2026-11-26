@@ -8355,10 +8355,22 @@ class MissionRunner(Node):
                          'not walking at it')
                 tries[tgt] = max(tries.get(tgt, 0), 2)
                 return 'acted'
+            if BOX_TILES and tgt not in hit and self.terrain_in_cell(cells, tgt) is None:
+                # no Nav2 way in and no tracked tile there to cross: that cell is blocked from
+                # this side, no blind square-on walk (caven 2026-11-26 card "Yes, cell blocked
+                # instead": it walked onto the stairs' side or a blocks tile and froze, H927,
+                # H906, D849, B885). Another side may still reach it (B5)
+                # (only the per-cell "hit" mark, not no_square_cells: a Nav2 leg or a frontier
+                # from another side, or the branch-cell walk that clears "hit", may still get in)
+                hit.add(tgt)
+                self.log(f'walk: no Nav2 way into cell {tgt} and no tracked tile there: blocked '
+                         'from this side, no blind walk in')
+                tries[tgt] = max(tries.get(tgt, 0), 1)
+                return 'acted'
             if BOX_TILES and tgt not in hit:
-                # under LITE3_BOX_TILES never from wherever the dog stands, at a slant: square
-                # on from a visited neighbour's middle (3x5_real trial 1 on 03e5e3f: "walking
-                # 0.48 m straight at it", a step up onto triangles 12 at a slant, fell at 38 deg)
+                # a tracked tile there: square on from a visited neighbour's middle (3x5_real
+                # trial 1 on 03e5e3f: "walking 0.48 m straight at it", a step up onto
+                # triangles 12 at a slant, fell at 38 deg)
                 if self.enter_cell_square(tgt, robot, 'no Nav2 way in'):
                     self.cw_pick_t = time.monotonic()
                     return 'acted'
