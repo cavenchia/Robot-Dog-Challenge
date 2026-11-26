@@ -42,7 +42,7 @@ def run_mode(bag, mode):
     import rosbag2_py
     from tf2_msgs.msg import TFMessage
     from sensor_msgs.msg import PointCloud2
-    from std_msgs.msg import Float32
+    from std_msgs.msg import Float32, String
 
     cfg = os.path.join(PKG, 'config')
     args = ['--ros-args', '--params-file', f'{cfg}/robot_params.yaml',
@@ -62,7 +62,9 @@ def run_mode(bag, mode):
     r.open(rosbag2_py.StorageOptions(uri=bag, storage_id='sqlite3'),
            rosbag2_py.ConverterOptions('cdr', 'cdr'))
     have = {t.name for t in r.get_all_topics_and_types()}
-    topics = ['/tf', '/tf_static', LIDAR] + ([CAMERA, TRIGGER] if mode == 'depth' else [])
+    # /mission/grid (latched, from the mission) gives the detector the cell grid for grid snap
+    topics = ['/tf', '/tf_static', '/mission/grid', LIDAR] + \
+        ([CAMERA, TRIGGER] if mode == 'depth' else [])
     r.set_filter(rosbag2_py.StorageFilter(topics=[t for t in topics if t in have]))
     stats = {'lidar': 0, 'camera': 0, 'snapshots': 0, 'have_camera': CAMERA in have,
              'have_trigger': TRIGGER in have}
@@ -79,6 +81,10 @@ def run_mode(bag, mode):
                     node.tf_buffer.set_transform_static(ts, 'bag')
                 else:
                     node.tf_buffer.set_transform(ts, 'bag')
+            continue
+        if topic == '/mission/grid':
+            node.on_grid(deserialize_message(data, String))
+            stats['grid'] = True
             continue
         if topic == TRIGGER:
             node.on_snapshot(deserialize_message(data, Float32))
