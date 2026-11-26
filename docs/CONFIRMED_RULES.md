@@ -242,6 +242,11 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
     tiles the hanging-panel test can miss it. On by default (A/B 22 Nov: found 4/4 at 6-35 s
     vs 3/4 at 63-122 s); `LITE3_TALL_CURTAIN=false` turns it off. (caven 22 Nov)
 
+- Stairs credit from a walk: a square-on walk that rose 0.12-0.17 m (level body) over a
+  stairs-shaped track (face 0.6-1.0 m, sides 0.55 m+) and ended level on the floor past it
+  along its axis counts the stairs done, the same test as crossings (caven card 26 Nov "Yes,
+  same test as crossings"; H tr951/tr952 t2). (26 Nov)
+
 ## D. Rooms, scans and reports
 
 1. Rooms open off the main corridor. Floor height is not a room cue. Detect rooms with the
