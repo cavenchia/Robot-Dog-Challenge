@@ -306,7 +306,7 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 4. No explicit "never stop on a cell line" check in code. Photo poses are simply cell
    centres. (21 Nov)
 5. A room scan stop never takes longer than 40 s; after that, give up and move on. (14, 21 Nov)
-6. One scan rule: spare time (A7), within the 1.2 m detour limit, one try per item, 40 s per
+6. One scan rule: spare time (A7), within the 1.2 m detour limit, one try per item (26 Nov 21:50Z caven card: plus one second try after a failed one, before stairs+curtain are both done), 40 s per
    room. No separate +15 s / +30 s tiers. (21 Nov)
 7. A scan counts only after: seen at a distance, walked closer, a 3 s square-on stop, saying
    it is sending the image to the VLM. (12 Nov)
