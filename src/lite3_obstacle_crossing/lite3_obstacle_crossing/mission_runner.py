@@ -3321,6 +3321,15 @@ class MissionRunner(Node):
             if rise >= 0.12:
                 # never backed onto again (stairs_free_behind)
                 self.__dict__.setdefault('high_crossed', set()).add(o.id)
+            if rise < float(os.environ.get('LITE3_FLAT_PHANTOM_RISE', '0.06')) and \
+                    o.type not in ('stairs', 'curtain', 'curtain?'):
+                # flat floor: no tile there, a phantom (caven's arena B run 26 Nov: the start
+                # cell's own front edge, terrain_cell 10, "crossed" +0.04, then "boxed in past
+                # terrain_cell 10: walking back over it"). Never a cell again, never walked
+                # back over
+                self.log(f'{o.type} {o.id}: rose under 6 cm: flat floor, not a tile (phantom)')
+                self.__dict__.setdefault('flat_crossed', set()).add(o.id)
+                self.__dict__.setdefault('not_cells', set()).add(o.id)
         # (not off a terrain cell's own height with typed stairs tracked elsewhere: 558 r452 G
         # a rose 0.11 m on terrain_triangles 31 next to stairs 35 and left them uncrossed; the
         # real flights read +0.15 m)
@@ -6500,8 +6509,9 @@ class MissionRunner(Node):
                 order = order[i_ + 1:]
                 break
         for o in reversed(order):
-            if o.id in done or o.type in ('stairs', 'curtain'):
-                continue
+            if o.id in done or o.type in ('stairs', 'curtain') or \
+                    o.id in getattr(self, 'flat_crossed', set()):
+                continue        # (a flat "crossing": nothing there to walk back over)
             x, y, yaw = pose_xyyaw(o.entry_pose)
             sc_ = getattr(self, 'stairs_credit_xy', None)
             if sc_ is not None and math.hypot(x - sc_[0], y - sc_[1]) < 0.6:
@@ -8577,10 +8587,16 @@ class MissionRunner(Node):
             return set(ck[1])
         tall = set()
         for o in (self.obstacles.obstacles if getattr(self, 'obstacles', None) else []):
+            ex_, ey_, eyaw_ = pose_xyyaw(o.entry_pose)
             if float(getattr(o, 'max_height', 0.0) or 0.0) >= 0.60 and \
                     o.type not in ('curtain', 'curtain?'):
-                ex_, ey_, eyaw_ = pose_xyyaw(o.entry_pose)
                 for k_ in (0.0, 0.5):
+                    tall.add(cells.of(ex_ + k_ * math.cos(eyaw_), ey_ + k_ * math.sin(eyaw_)))
+            if getattr(o, 'confirmed', False):
+                # a tile's faces read as walls on the 2D map: no cell beside a confirmed track
+                # is a map dead end (sim R149/150: (2,1) between the start and the stairs, a
+                # floor cell among tiles, marked in E1359, L1363r, G1352)
+                for k_ in (-0.5, 0.0, 0.5, max(float(o.depth), 0.3) + 0.5):
                     tall.add(cells.of(ex_ + k_ * math.cos(eyaw_), ey_ + k_ * math.sin(eyaw_)))
         syaw = cells.bounds.start[2]
         half = cells.cell / 2
@@ -8592,6 +8608,7 @@ class MissionRunner(Node):
                     continue
                 (cx, cy), _ = cell_centre(cells, c)
                 walled = 0
+                outline = False
                 for k in range(4):
                     a = syaw + k * math.pi / 2
                     ox, oy = math.cos(a), math.sin(a)
@@ -8599,10 +8616,13 @@ class MissionRunner(Node):
                     if m is not None:
                         w_ = self.edge_walled(c, m)
                     else:
+                        outline = True
                         w_ = any(self.wall_line_on_edge(cx + (half + d) * ox, cy + (half + d) * oy,
                                                         ox, oy) for d in (0.0, -0.1, 0.1))
                     walled += 1 if w_ else 0
-                if walled >= 3:
+                # (rooms sit on the course's edge: the real course's kitchen, workshop, clinic
+                # and market, the sims' trial rooms. An inner cell's "walls" were tiles)
+                if walled >= 3 and outline:
                     out.add(c)
         logged = self.__dict__.setdefault('map_dead_logged', set())
         for c in sorted(out - logged):

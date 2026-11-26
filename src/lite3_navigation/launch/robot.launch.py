@@ -77,6 +77,12 @@ def setup(context):
             actions += [SetEnvironmentVariable('SCENE_REPORT_URL', url),
                         LogInfo(msg=f'arena {arena}: scene reports go to {url}')]
         actions += [LogInfo(msg=f'arena {arena}: each reply\'s course is checked against {arena}')]
+    if not os.environ.get('LITE3_TERRAIN_NOISE_X'):
+        # the real dog: one terrain vote in 8+ unknown is no type (caven's arena B run 26 Nov:
+        # the start cell's own front edge, {unknown 17, terrain_cell 1}, crossed as a tile;
+        # full2/full5 the same). The sims keep 30 (sim A/B 4/6 vs 2/6)
+        actions += [SetEnvironmentVariable('LITE3_TERRAIN_NOISE_X', '8'),
+                    LogInfo(msg='real dog: LITE3_TERRAIN_NOISE_X 8')]
     pre, actions = actions, []      # pre: environment, set before the IMU gate and everything
 
     lab = lc('lab_launch').strip()

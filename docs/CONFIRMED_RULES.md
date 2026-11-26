@@ -413,7 +413,8 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 - 26 Nov 2026 14:16Z (caven: "can u use the lidar to tell that its a dead end? and then to not walk into
   that room?" and "a clump of dots in a cell indicates it might be a room"): never walk into a room. Any
   one signal keeps the dog out of a cell: (1) dead-end geometry on the SLAM map, 3 of 4 sides seen as wall
-  (log "dead end (r, c): not entering (lidar)", LITE3_MAP_DEAD_ENDS); (2) a LiDAR room clump (rooms.py),
+  (log "dead end (r, c): not entering (lidar)", LITE3_MAP_DEAD_ENDS; 14:58Z: outline cells only, never
+  beside a confirmed track, whose faces read as walls); (2) a LiDAR room clump (rooms.py),
   sticky once flagged; (3) a VLM room answer, a late one included; (4) a dead-end photo still unanswered
   (no walk in without a "no room"; after 3 unanswered looks it stays unvisited). Not the start cell, the
   stairs' or the curtain's cells, or a cell holding a 0.60 m+ track. Photographed from the opening; room
