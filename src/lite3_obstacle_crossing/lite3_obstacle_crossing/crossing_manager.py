@@ -3000,9 +3000,15 @@ class CrossingManager(Node):
             if r_ is not None and raw is not None:
                 ex_, ey_, eyaw_ = pose_xyyaw(raw.entry_pose)
                 al_ = math.cos(eyaw_) * (r_[0] - ex_) + math.sin(eyaw_) * (r_[1] - ey_)
+                lt_ = -math.sin(eyaw_) * (r_[0] - ex_) + math.cos(eyaw_) * (r_[1] - ey_)
                 fl_ = self.__dict__.setdefault('curtain_flip', set())
                 was_ = raw.id in fl_
-                if al_ > 0.15:
+                # only with the dog in the curtain's own line (0.5 m sideways at most): J tr712
+                # stood a row away, 0.28 m past the cloth's x, flipped onto the side with no way
+                # in, 'gave up after 1 attempts' every time, never left the start row
+                if abs(lt_) > 0.5:
+                    pass
+                elif al_ > 0.15:
                     fl_.add(raw.id)
                 elif al_ < -0.15:
                     fl_.discard(raw.id)
