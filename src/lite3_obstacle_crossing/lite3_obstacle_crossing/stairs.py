@@ -46,9 +46,6 @@ class StairsRun:
         """(roll, pitch) in radians from the IMU, or None before the first message."""
         return getattr(self.cm, 'tilt', None)
 
-    def first_step_height(self):
-        return float(self.obstacle.entry_step_height)
-
     def depth(self):
         """Stairs depth seen from the front (m). The far side is often hidden: a lower bound."""
         return float(self.obstacle.depth)

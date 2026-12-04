@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 import math
 import os
 
-import numpy as np
 import yaml
 
 from .geometry import Candidate, wrap_angle
@@ -764,19 +763,3 @@ class Tracker:
             if not t.crossed and self.in_crossed_region(t.x, t.y) and \
                     (own is None or self.in_crossed_region(t.x, t.y, types=(own,))):
                 t.crossed = t.inherited = True
-
-
-def nearest_track(tracks, robot_xy, type_name='', confirmed_only=True, tracker=None,
-                  include_crossed=False):
-    best, best_d = None, None
-    for t in tracks:
-        if confirmed_only and tracker is not None and not tracker.confirmed(t):
-            continue
-        if t.crossed and not include_crossed:
-            continue
-        if type_name and t.type != type_name:
-            continue
-        d = float(np.hypot(t.x - robot_xy[0], t.y - robot_xy[1]))
-        if best is None or d < best_d:
-            best, best_d = t, d
-    return best

@@ -4,7 +4,6 @@ The rule tests need nothing. The launch tests need the ROS 2 launch packages (sk
 them) and walk a stand-in lab launch file shaped like a typical Nav2 + slam_toolbox bringup.
 """
 
-import os
 import textwrap
 
 import pytest

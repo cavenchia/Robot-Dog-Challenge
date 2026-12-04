@@ -69,7 +69,6 @@ def main():
             self.tf_cache = {}          # sensor mounts are static: look each frame up once
             self.pub = self.create_publisher(PointCloud2, gp('output'), qos_profile_sensor_data)
             self.create_subscription(PointCloud2, gp('input'), self.cb, qos_profile_sensor_data)
-            self.dropped_total = 0
             self.get_logger().info(f'{gp("input")} -> {gp("output")} without the body box '
                                    f'{self.box} ({self.base})')
 
@@ -107,7 +106,6 @@ def main():
             self.pub.publish(out)
             n = int((~keep).sum())
             if n:
-                self.dropped_total += n
                 self.get_logger().info(f'cropping {n} body points per scan', once=True)
 
     rclpy.init()

@@ -176,7 +176,6 @@ class ObstacleDetector(Node):
         self.tracker.rail_height = self.config.stairs_rail_height
         self.unexplored = UnexploredTracker()
         self.hints = []
-        self.last_proc = 0.0
         self.clouds_processed = 0
         self.tf_waits = 0                # clouds held back a tick for their TF
         topics = [t for t in gp('cloud_topics').value if t] or [gp('cloud_topic').value]
@@ -457,7 +456,6 @@ class ObstacleDetector(Node):
             return
         received = {t: rt for t, (rt, _m) in self.latest.items()}
         self.latest = {}                 # each cloud is used once
-        self.last_proc = now
         # a depth snapshot first, then the primary, then the rest
         fresh.sort(key=lambda tm: -1 if tm[0] == self.snapshot_topic
                    else self.cloud_topics.index(tm[0]))
