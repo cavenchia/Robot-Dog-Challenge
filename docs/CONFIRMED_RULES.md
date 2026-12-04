@@ -374,6 +374,21 @@ Last updated 2026-11-25 (simplification: caven card "All five cuts").
 
 ## F. Proposed, waiting for caven
 
+- Stairs by their top tread (Iyaad 26 Nov, branch `iyaad/stairs-top-detection`, real-dog bag
+  `full1`). A flat tread 0.27-0.43 m over the hall floor with nothing above it (LiDAR, dog level
+  on the hall floor), with lower treads beside it or handrails over both long ends, makes the
+  track facing it square the stairs; curtain tracks on its handrail lines, or where the LiDAR
+  passes through the "sheet" (an open frame), are dropped. Why: from the line-up spot the LiDAR
+  can't see the first step, so it measured the second riser (0.22-0.24) and the stairs were
+  typed terrain_triangles, crossed in H-Step (35 deg tilt, aborted); the rails were six curtain
+  tracks. Replay of full1: stairs typed at 425 s (the triangles crossing started at 482 s), the
+  rail curtains gone, nothing else changed. Bag `full2` (same stairs, crossed as `unknown` in
+  rugged General at 498 s, then by hand): stairs typed at 426 s, its duplicate track and the
+  rail curtains dropped, the real curtain kept. On by default, `LITE3_STAIRS_TOP=false` turns it off.
+- Open question for that: the stairs track's first step read 0.18-0.24 in `full1` (the second
+  riser), and C12 lets a typed stairs track into the AI gait only up to 22 cm. Raise it to 26 cm
+  for stairs typed by their top tread? Not changed on the branch.
+
 - Stairs crossed away from the exit: allow recrossing them when it is the only route to the
   final cell (card 25 Nov said yes; not built yet: it needs a proper re-cross in the stairs
   gait, more code, so held until a sim round shows the case on the real-like courses).

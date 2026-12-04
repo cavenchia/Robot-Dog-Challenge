@@ -51,12 +51,18 @@ from .ros_utils import cloud_to_xyz, make_pose, pose_xyyaw, transform_points
 from .unexplored import UnexploredTracker
 from .rooms import RoomParams, find_rooms
 from .tall_sheet import find_tall_sheets
+from .stairs_top import OpenFrames, StairsTopMap, open_fraction
 from .step_edges import EdgeMap
 from .geometry import Candidate, Rect
 
 # opt-in (LITE3_WALL_FOOT_REJECT=true): the outer wall's foot is not a tile. Off by default:
 # real tiles in outline cells seen side-on may put a raw entry near the wall (untested on the dog)
 WALL_FOOT_REJECT = os.environ.get('LITE3_WALL_FOOT_REJECT', 'false').lower() in ('1', 'true', 'on', 'yes')
+# the stairs by their top tread, and handrails (open frames) never curtains (stairs_top.py;
+# Iyaad 26 Nov, bag full1). On by default; LITE3_STAIRS_TOP=false turns it off
+STAIRS_TOP = os.environ.get('LITE3_STAIRS_TOP', 'true').lower() in ('1', 'true', 'on', 'yes')
+STAIRS_TOP_MAX_TILT = 6.0       # deg: tread heights only from a dog standing level
+STAIRS_TOP_FLOOR_TOL = 0.05     # m: ...on the hall floor (a box top as "floor" made false tops)
 
 
 
@@ -262,6 +268,14 @@ class ObstacleDetector(Node):
         self.edge_robot = None
         self.edge_pub = self.create_publisher(OccupancyGrid, '/lite3_nav/step_edges', 10)
         self.create_timer(0.5, self.publish_edges)
+        # the stairs by their top tread and open frames (stairs_top.py, LITE3_STAIRS_TOP)
+        self.top_map = None
+        self.open_frames = OpenFrames()
+        self.tops_logged = []
+        self.frames_logged = []
+        if STAIRS_TOP:
+            self.create_timer(1.0, self.update_stairs_tops)
+            self.get_logger().info('detector: stairs by their top tread on (LITE3_STAIRS_TOP)')
         self.get_logger().info(
             f'listening on {self.cloud_topics}'
             f'{f" (+ {self.snapshot_topic} at cell stops)" if self.snapshot_topic else ""}, '
@@ -352,11 +366,13 @@ class ObstacleDetector(Node):
         if len(pts) == 0:
             return None
         q = rtf.transform.rotation
+        # the body's tilt from level (deg): R[2][2] = cos(tilt)
+        tilt = math.degrees(math.acos(max(-1.0, min(1.0, 1.0 - 2.0 * (q.x * q.x + q.y * q.y)))))
         return (transform_points(pts, tf),
                 np.array([tf.transform.translation.x, tf.transform.translation.y]),
                 np.array([rtf.transform.translation.x, rtf.transform.translation.y]),
                 quat_to_yaw(q.x, q.y, q.z, q.w), rtf.transform.translation.z,
-                tf.transform.translation.z)
+                tf.transform.translation.z, tilt)
 
     def add_room_points(self, pts, floor_z, robot_xy):
         p = self.room_p
@@ -472,7 +488,7 @@ class ObstacleDetector(Node):
                 self.latest.setdefault(topic, (received[topic], msg))
                 self.tf_waits += 1
                 continue
-            pts, sensor_xy, robot_xy, robot_yaw, robot_z, sensor_z = r
+            pts, sensor_xy, robot_xy, robot_yaw, robot_z, sensor_z, tilt = r
             dx, dy = pts[:, 0] - robot_xy[0], pts[:, 1] - robot_xy[1]
             keep = np.hypot(dx, dy) < (self.max_range if primary else self.secondary_max_range)
             c, s = math.cos(robot_yaw), math.sin(robot_yaw)
@@ -482,6 +498,14 @@ class ObstacleDetector(Node):
             pts = pts[keep]
             if not snap and 'depth' not in topic and self.stand_height is not None:
                 self.add_room_points(pts, robot_z - self.stand_height, robot_xy)
+            if STAIRS_TOP and not snap and 'depth' not in topic and 'camera' not in topic and \
+                    self.stand_height is not None and self.ground_z is not None and \
+                    tilt < STAIRS_TOP_MAX_TILT and \
+                    abs(robot_z - self.stand_height - self.ground_z) < STAIRS_TOP_FLOOR_TOL:
+                # tread heights only from a dog standing level on the hall floor
+                if self.top_map is None:
+                    self.top_map = StairsTopMap(robot_xy[0] - 12.0, robot_xy[1] - 12.0)
+                self.top_map.add(pts, robot_z - self.stand_height, robot_xy)
             if not snap:
                 if self.edges is None:
                     self.edges = EdgeMap(robot_xy[0] - 12.0, robot_xy[1] - 12.0)
@@ -547,7 +571,8 @@ class ObstacleDetector(Node):
                     self.ground_z = float(np.percentile(self.floor_fits, 10))
             if self.tall_curtain and not snap and 'depth' not in topic and \
                     'camera' not in topic and self.ground_z is not None:
-                self.add_tall_sheets(pts, robot_xy, now)
+                self.add_tall_sheets(pts, robot_xy, now,
+                                     np.array([sensor_xy[0], sensor_xy[1], sensor_z]))
             self.unexplored.update(rejected, now, 0.0 if primary else 0.30)
             if primary:
                 dists = [float(np.hypot(*(cd.entry_xy - sensor_xy))) for cd in cands]
@@ -612,8 +637,9 @@ class ObstacleDetector(Node):
         except (ValueError, KeyError, TypeError):
             pass
 
-    def add_tall_sheets(self, pts, robot_xy, now):
-        """Curtain candidates from thin sheets standing above the walls (tall_sheet.py)."""
+    def add_tall_sheets(self, pts, robot_xy, now, sensor=None):
+        """Curtain candidates from thin sheets standing above the walls (tall_sheet.py).
+        sensor: the LiDAR's (x, y, z) in the map frame, for the open-frame test (STAIRS_TOP)."""
         cands = []
         # the stairs' handrails are thin lines ~0.9 m up too: a sheet on a track with stairs
         # votes is a rail, not the curtain. D real_717r7: stairs track 26, h 0.91, typed curtain
@@ -631,9 +657,37 @@ class ObstacleDetector(Node):
                         abs(lat) <= max(t.face_width, 0.8) / 2 + 0.15:
                     return True
             return False
+        def on_top_rails(sh):
+            # on a firm stairs top's handrail line: parallel to its axis at a long end
+            for top in self.tracker.stairs_tops:
+                ax = np.asarray(top.axis, float)
+                lng = np.array([-ax[1], ax[0]])
+                rel = np.asarray(sh.centre, float) - np.asarray(top.centre, float)
+                if abs(float(sh.along @ ax)) >= math.cos(math.radians(35.0)) and \
+                        abs(abs(float(rel @ lng)) - top.length / 2) <= 0.3 and \
+                        abs(float(rel @ ax)) <= top.width / 2 + 0.9:
+                    return True
+            return False
         for sh in find_tall_sheets(pts, self.ground_z, robot_xy):
             if on_stairs(sh.centre):
                 continue
+            if STAIRS_TOP:
+                if on_top_rails(sh):
+                    continue
+                if sensor is not None:
+                    # rays pass through a handrail frame, the cloth stops them (full1: median
+                    # 50-100 % of rays pass on the rails, 0-7 % on the curtain)
+                    hits, passes = open_fraction(pts, sensor, sh.centre, sh.along, sh.length,
+                                                 self.ground_z)
+                    self.open_frames.add(sh.centre, hits, passes)
+                if self.open_frames.is_open(sh.centre):
+                    if not any(math.hypot(sh.centre[0] - a, sh.centre[1] - b) < 0.5
+                               for a, b in self.frames_logged):
+                        self.frames_logged.append((float(sh.centre[0]), float(sh.centre[1])))
+                        self.get_logger().info(
+                            f'tall sheet at ({sh.centre[0]:.2f},{sh.centre[1]:.2f}) is an open '
+                            'frame (LiDAR passes through it): a handrail, not a curtain')
+                    continue
             nrm = np.array([-sh.along[1], sh.along[0]])
             if float(nrm @ (sh.centre - np.asarray(robot_xy))) < 0:
                 nrm = -nrm                  # into the curtain, away from the dog
@@ -652,6 +706,28 @@ class ObstacleDetector(Node):
                                        f'{sh.top:.2f} m above the hall floor')
         if cands:
             self.tracker.update(cands, ['curtain'] * len(cands), now)
+
+    def update_stairs_tops(self):
+        """1 Hz: the firm stairs tops and open frames, handed to the tracker (stairs_top.py)."""
+        try:
+            tops = self.top_map.tops() if self.top_map is not None else []
+            firm = [t for t in tops if t.firm]
+            self.tracker.stairs_tops = firm
+            self.tracker.open_frames = self.open_frames.open_places()
+            for t in firm:
+                if not any(math.hypot(t.centre[0] - a, t.centre[1] - b) < 0.5
+                           for a, b in self.tops_logged):
+                    self.tops_logged.append((float(t.centre[0]), float(t.centre[1])))
+                    self.get_logger().info(
+                        f'stairs top tread at ({t.centre[0]:.2f},{t.centre[1]:.2f}), '
+                        f'{t.length:.2f} x {t.width:.2f} m, stairs axis '
+                        f'{math.degrees(t.axis_yaw):.0f} deg, lower treads {t.low_cells} cells, '
+                        f'handrails on {t.rail_sides} sides')
+            for msg in self.tracker.top_events:
+                self.get_logger().info(msg)
+            self.tracker.top_events = []
+        except Exception as e:          # noqa: BLE001
+            self.get_logger().error(f'stairs top finder failed: {e!r}', throttle_duration_sec=10.0)
 
     def in_primary_view(self, xy, robot_xy, robot_yaw):
         """Is xy where the primary (forward depth camera) sees well?"""

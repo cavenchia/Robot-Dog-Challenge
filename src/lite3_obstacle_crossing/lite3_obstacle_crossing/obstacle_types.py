@@ -366,6 +366,13 @@ class Tracker:
         # (cx, cy, yaw, half_depth, half_width, type) of crossed obstacles. The far side of a crossed
         # obstacle shows up as a new face afterwards; tracks born inside these are crossed too.
         self.crossed_regions = []
+        # the stairs found by their top tread (stairs_top.py, LITE3_STAIRS_TOP): firm StairsTop
+        # objects and open frames (handrails, (x, y)), set by obstacle_detector. See
+        # apply_stairs_tops(). Messages for the detector's log go in top_events.
+        self.stairs_tops = []
+        self.open_frames = []
+        self.top_events = []
+        self.top_typed = set()      # track ids typed stairs by a top (logged once)
 
     def confirmed(self, t: Track):
         return t.observations >= self.confirm_by_type.get(t.type, self.confirm_count)
@@ -734,10 +741,86 @@ class Tracker:
                 # walked over beside it: the fixed course's curtain was born "crossed" 0.4 m off
                 # a walked-over cell and never tried (4x6b rounds 65-66)
                 best.crossed = best.inherited = False
+        if self.stairs_tops or self.open_frames:
+            self.apply_stairs_tops()
         self.tracks = [t for t in self.tracks
                        if self.confirmed(t) or now - t.last_seen <
                        self.hold_by_type.get(t.type, self.drop_unconfirmed_after)]
         return self.tracks
+
+    def apply_stairs_tops(self):
+        """The stairs by their top tread (stairs_top.py; Iyaad 26 Nov, bag full1).
+
+        - For each firm top, the not-crossed track facing it square (its crossing direction
+          within 35 deg of the stairs' axis, either way: the stairs go up and down) with its entry
+          in front of the top (up to 1 m before its near edge) is the stairs; the one seen most
+          if several. Other tile-typed tracks there are pieces of the stairs: unknown. From the
+          line-up spot the LiDAR can't see the first step, so the measured first edge is the
+          second riser (0.22-0.24 in full1) and the vote rules above never typed them.
+        - A curtain track on a firm top's handrail line (parallel to its axis, at one of its long
+          ends), or on an open frame, is a handrail: dropped. full1: the rails beside the stairs
+          were six curtain tracks."""
+        for top in self.stairs_tops:
+            near = []
+            for t in self.tracks:
+                if t.crossed or t.type == 'curtain':
+                    continue
+                if abs(math.cos(t.yaw - top.axis_yaw)) < math.cos(math.radians(35.0)):
+                    continue
+                rel = np.asarray(top.centre, float) - np.array([t.x, t.y])
+                along = rel @ np.array([math.cos(t.yaw), math.sin(t.yaw)])
+                lat = rel @ np.array([-math.sin(t.yaw), math.cos(t.yaw)])
+                if -0.1 <= along <= top.width / 2 + 1.0 and abs(lat) <= top.length / 2 + 0.1:
+                    near.append(t)
+            # seen often enough to be a confirmed stairs track already: typing a younger one
+            # stairs made it unconfirmed (stairs confirm on 10), and it was dropped as soon as
+            # the dog looked away (full1 replay: three stairs tracks lost that way in 90 s)
+            ready = [t for t in near
+                     if t.observations >= self.confirm_by_type.get('stairs', self.confirm_count)]
+            if not ready:
+                continue
+            best = max(ready, key=lambda t: t.observations)
+            if best.id not in self.top_typed:
+                self.top_typed.add(best.id)
+                self.top_events.append(
+                    f'track {best.id} ({best.type}) typed stairs by the top tread at '
+                    f'({top.centre[0]:.2f},{top.centre[1]:.2f})')
+            best.type = 'stairs'
+            dup = set()
+            for t in near:
+                if t is best:
+                    continue
+                if math.hypot(t.x - best.x, t.y - best.y) < 0.5:
+                    # a second track on the same stairs face (best is anchored, so a candidate a
+                    # little off starts a new one): full2 replay, '14:unknown' 0.23 m from the
+                    # stairs track 9. The real run crossed such an unknown stairs track in rugged
+                    # General (track 48, 498 s). One stairs track: drop the copy
+                    dup.add(t.id)
+                elif str(t.type).startswith('terrain') or t.type in ('course_step', 'stairs'):
+                    t.type = 'unknown'
+            if dup:
+                self.top_events.append(f'tracks {sorted(dup)}: a second track on the face of '
+                                       f'stairs {best.id}: dropped')
+                self.tracks = [t for t in self.tracks if t.id not in dup]
+        drop = set()
+        for t in self.tracks:
+            if t.type != 'curtain' or t.crossed:
+                continue
+            for top in self.stairs_tops:
+                ax = np.asarray(top.axis, float)
+                lng = np.array([-ax[1], ax[0]])
+                rel = np.array([t.x, t.y]) - np.asarray(top.centre, float)
+                a, b = float(rel @ ax), float(rel @ lng)
+                # a rail sheet's normal (the track's crossing direction) is across the stairs
+                across = abs(math.cos(t.yaw - top.axis_yaw)) < math.cos(math.radians(55.0))
+                if across and abs(abs(b) - top.length / 2) <= 0.3 and abs(a) <= top.width / 2 + 0.9:
+                    drop.add(t.id)
+            if any(math.hypot(t.x - x, t.y - y) < 0.4 for x, y in self.open_frames):
+                drop.add(t.id)
+        if drop:
+            self.top_events.append(f'curtain tracks {sorted(drop)} are handrails / open frames: '
+                                   'dropped')
+            self.tracks = [t for t in self.tracks if t.id not in drop]
 
     def in_crossed_region(self, x, y, margin=0.4, types=None):
         for cx, cy, yaw, hd, hw, tname in self.crossed_regions:
